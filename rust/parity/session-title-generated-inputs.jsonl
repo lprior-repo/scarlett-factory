@@ -1,0 +1,5 @@
+{"name":"generated-title","method":"POST","path":"/web/user-sessions/parity-title-generated/title","headers":{"Accept":"application/json"}}
+{"name":"generate-other-user","method":"POST","path":"/web/user-sessions/parity-title-other-user/title","headers":{"Accept":"application/json"}}
+{"name":"generate-other-org","method":"POST","path":"/web/user-sessions/parity-title-other-org/title","headers":{"Accept":"application/json"}}
+{"name":"generate-no-thread","method":"POST","path":"/web/user-sessions/parity-title-no-thread/title","headers":{"Accept":"application/json"}}
+{"name":"generate-main","method":"POST","path":"/web/user-sessions/parity-title-main/title","headers":{"Accept":"application/json"}}

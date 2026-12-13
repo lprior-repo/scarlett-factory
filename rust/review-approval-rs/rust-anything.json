@@ -1,0 +1,61 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "scripts/review-approval/",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "review-approval-rs",
+  "exports": [
+    {
+      "name": "approvesCurrentHead",
+      "file": "scripts/review-approval/eligibility.ts",
+      "line": 1,
+      "params": [
+        {
+          "name": "reviewVerdict",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "openPullRequestNumber",
+          "ts_type": "number | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "reviewedPullRequestNumber",
+          "ts_type": "number | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "reviewedHeadSha",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "pullRequestHeadSha",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "stages",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "scaffold"
+}

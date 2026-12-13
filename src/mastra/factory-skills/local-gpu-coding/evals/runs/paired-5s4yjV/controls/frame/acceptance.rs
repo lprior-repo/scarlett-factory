@@ -1,9 +1,5 @@
 use bench_subject::{decode, Frame, Decode, FrameError};
 
-// ============================================================================
-// Test vector helpers
-// ============================================================================
-
 fn xor_bytes(bytes: &[u8]) -> u8 {
     let mut result = 0u8;
     for &b in bytes {
@@ -42,10 +38,6 @@ fn build_frame(channel: u8, payload: &[u8]) -> Vec<u8> {
 fn frame_payload(channel: u8, payload: &[u8]) -> Vec<u8> {
     build_frame(channel, payload)
 }
-
-// ============================================================================
-// Valid frame basics
-// ============================================================================
 
 #[test]
 fn decodes_valid_frame_channel_0_empty_payload() {
@@ -101,10 +93,6 @@ fn decodes_valid_frame_channel_3_single_byte() {
     }
 }
 
-// ============================================================================
-// u16 max payload length
-// ============================================================================
-
 #[test]
 fn decodes_valid_frame_u16_max_payload_length() {
     let payload = vec![0xFF; 65535];
@@ -119,10 +107,6 @@ fn decodes_valid_frame_u16_max_payload_length() {
         _ => panic!("expected frame"),
     }
 }
-
-// ============================================================================
-// NeedMore cases - fewer than 5 bytes
-// ============================================================================
 
 #[test]
 fn returns_need_more_with_zero_bytes() {
@@ -166,10 +150,6 @@ fn need_more_ignores_partial_channel() {
     assert_eq!(result, Decode::NeedMore { additional: 2 });
 }
 
-// ============================================================================
-// BadMagic cases
-// ============================================================================
-
 #[test]
 fn bad_magic_first_byte_wrong() {
     let frame = build_frame(0, &[]);
@@ -203,10 +183,6 @@ fn bad_magic_wrong_values_after_good_prefix() {
     assert_eq!(result, Err(FrameError::BadMagic));
 }
 
-// ============================================================================
-// BadChannel cases
-// ============================================================================
-
 #[test]
 fn bad_channel_four() {
     let frame = build_frame(4, &[]);
@@ -234,10 +210,6 @@ fn bad_channel_255() {
     let result = decode(&frame, 256);
     assert_eq!(result, Err(FrameError::BadChannel));
 }
-
-// ============================================================================
-// Oversized cases
-// ============================================================================
 
 #[test]
 fn oversized_payload_length_exceeds_max() {
@@ -280,10 +252,6 @@ fn u16_max_payload_valid_when_max_is_u16_max() {
         _ => panic!("expected frame"),
     }
 }
-
-// ============================================================================
-// Incomplete frames - NeedMore after valid header
-// ============================================================================
 
 #[test]
 fn need_more_header_complete_no_payload_bytes() {
@@ -335,10 +303,6 @@ fn need_more_u16_max_payload_partially_received() {
     assert_eq!(result, Decode::NeedMore { additional: 65441 });
 }
 
-// ============================================================================
-// Checksum errors
-// ============================================================================
-
 #[test]
 fn checksum_mismatch_wrong_byte() {
     let mut frame = frame_payload(0, &[1, 2, 3]);
@@ -370,10 +334,6 @@ fn checksum_mismatch_empty_payload() {
     let result = decode(&frame, 256);
     assert_eq!(result, Err(FrameError::Checksum));
 }
-
-// ============================================================================
-// Checksum covers header bytes
-// ============================================================================
 
 #[test]
 fn checksum_mismatch_first_magic_byte() {
@@ -412,10 +372,6 @@ fn checksum_mismatch_payload_length_high_byte() {
     assert_eq!(result, Err(FrameError::Checksum));
 }
 
-// ============================================================================
-// Checksum covers payload bytes
-// ============================================================================
-
 #[test]
 fn checksum_mismatch_first_payload_byte() {
     let mut frame = frame_payload(0, &[1, 2, 3]);
@@ -431,10 +387,6 @@ fn checksum_mismatch_last_payload_byte() {
     let result = decode(&frame, 256);
     assert_eq!(result, Err(FrameError::Checksum));
 }
-
-// ============================================================================
-// Payload borrowing
-// ============================================================================
 
 #[test]
 fn payload_borrows_original_input_region() {
@@ -464,10 +416,6 @@ fn payload_is_slice_into_input_not_copy() {
         _ => panic!("expected frame"),
     }
 }
-
-// ============================================================================
-// Validation order precedence
-// ============================================================================
 
 #[test]
 fn magic_precedes_channel() {
@@ -500,10 +448,6 @@ fn magic_precedes_length() {
     let result = decode(&modified, 5);
     assert_eq!(result, Err(FrameError::BadMagic));
 }
-
-// ============================================================================
-// Little-endian byte order
-// ============================================================================
 
 #[test]
 fn payload_length_little_endian() {
@@ -542,10 +486,6 @@ fn payload_length_65535_little_endian() {
         _ => panic!("expected frame"),
     }
 }
-
-// ============================================================================
-// Extra data after frame is ignored
-// ============================================================================
 
 #[test]
 fn extra_bytes_after_frame_ignored() {
@@ -600,10 +540,6 @@ fn only_header_of_second_frame_truncated_ignored() {
     }
 }
 
-// ============================================================================
-// Consumed count verification
-// ============================================================================
-
 #[test]
 fn consumed_equals_frame_size_empty_payload() {
     let frame = frame_payload(0, &[]);
@@ -635,10 +571,6 @@ fn consumed_equals_frame_size_large_payload() {
     }
 }
 
-// ============================================================================
-// Checksum header + payload coverage
-// ============================================================================
-
 #[test]
 fn correct_checksum_validates_header_and_payload() {
     let payload = [5, 10, 15];
@@ -664,10 +596,6 @@ fn xor_of_all_bytes_equals_zero_for_valid_frame() {
     assert_eq!(xor, 0);
 }
 
-// ============================================================================
-// Table-driven channel validation
-// ============================================================================
-
 fn all_channels_test() {
     for ch in 0u8..=3 {
         let frame = frame_payload(ch, &[]);
@@ -689,10 +617,6 @@ fn all_channels_test() {
 fn validates_all_channel_boundaries() {
     all_channels_test();
 }
-
-// ============================================================================
-// Table-driven payload length validation
-// ============================================================================
 
 fn length_boundary_tests() {
     let cases: Vec<(u16, u16, bool)> = vec![

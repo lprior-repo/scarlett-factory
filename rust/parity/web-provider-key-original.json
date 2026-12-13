@@ -1,0 +1,293 @@
+{
+  "requests": [
+    {
+      "name": "put_missing_key",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: key"
+      }
+    },
+    {
+      "name": "put_blank_key",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: key"
+      }
+    },
+    {
+      "name": "put_null_body",
+      "status": 500,
+      "body": {
+        "error": "internal_error",
+        "message": "Cannot read properties of null (reading 'key')"
+      }
+    },
+    {
+      "name": "put_array_body",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: key"
+      }
+    },
+    {
+      "name": "put_number_key",
+      "status": 400,
+      "body": {
+        "error": "Missing required field: key"
+      }
+    },
+    {
+      "name": "put_malformed_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "put_empty_body",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "put_trims_key",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_openai_alias",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_mastra_alias",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "provider": {
+          "provider": "mastra",
+          "source": "stored-user",
+          "orgKey": false,
+          "userCredential": "api_key"
+        }
+      }
+    },
+    {
+      "name": "put_unknown_provider",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_openrouter",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_deployment_bedrock",
+      "status": 400,
+      "body": {
+        "error": "provider_configured_by_deployment",
+        "message": "amazon-bedrock is configured by the Factory deployment (credentials on the server), not per account."
+      }
+    },
+    {
+      "name": "put_deployment_vertex",
+      "status": 400,
+      "body": {
+        "error": "provider_configured_by_deployment",
+        "message": "google-vertex is configured by the Factory deployment (credentials on the server), not per account."
+      }
+    },
+    {
+      "name": "put_org_scope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_overwrite_user",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_foreign_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "put_no_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "put_malformed_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "put_urlencoded",
+      "status": 400,
+      "body": {
+        "error": "Invalid JSON body"
+      }
+    },
+    {
+      "name": "put_bom_body",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_default_scope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_again",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_org_scope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_unknown_scope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_unknown_provider",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_foreign_origin",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "delete_bedrock",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "put_subscope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "delete_subscope",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    }
+  ],
+  "before": [
+    {
+      "orgId": "local",
+      "userId": null,
+      "provider": "deepseek",
+      "type": "api_key",
+      "data": "{\"key\": \"sk-synthetic-deepseek-org-seed\", \"type\": \"api_key\"}",
+      "refreshFailed": false,
+      "createdAgo": false,
+      "updatedAgo": false,
+      "createdBeforeUpdated": true
+    },
+    {
+      "orgId": "local",
+      "userId": "local",
+      "provider": "deepseek",
+      "type": "api_key",
+      "data": "{\"key\": \"sk-synthetic-deepseek-seed\", \"type\": \"api_key\"}",
+      "refreshFailed": false,
+      "createdAgo": false,
+      "updatedAgo": false,
+      "createdBeforeUpdated": true
+    }
+  ],
+  "after": [
+    {
+      "orgId": "local",
+      "userId": null,
+      "provider": "deepseek",
+      "type": "api_key",
+      "data": "encrypted",
+      "refreshFailed": false,
+      "createdAgo": false,
+      "updatedAgo": false,
+      "createdBeforeUpdated": true
+    },
+    {
+      "orgId": "local",
+      "userId": "local",
+      "provider": "deepseek",
+      "type": "api_key",
+      "data": "encrypted",
+      "refreshFailed": false,
+      "createdAgo": false,
+      "updatedAgo": false,
+      "createdBeforeUpdated": true
+    },
+    {
+      "orgId": "local",
+      "userId": "local",
+      "provider": "mastra-gateway",
+      "type": "api_key",
+      "data": "encrypted",
+      "refreshFailed": false,
+      "createdAgo": true,
+      "updatedAgo": true,
+      "createdBeforeUpdated": true
+    },
+    {
+      "orgId": "local",
+      "userId": "local",
+      "provider": "openrouter",
+      "type": "api_key",
+      "data": "encrypted",
+      "refreshFailed": false,
+      "createdAgo": true,
+      "updatedAgo": true,
+      "createdBeforeUpdated": true
+    }
+  ]
+}

@@ -1,0 +1,832 @@
+[
+  {
+    "name": "basic_get_issue_fields_query",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-42?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10042",
+            "key": "ENG-42"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        {
+          "id": "10042",
+          "key": "ENG-42"
+        }
+      ]
+    }
+  },
+  {
+    "name": "bearer_project_header_get_issue_encoded",
+    "config": {
+      "baseUrl": "https://api.example.test/ex/jira/cid-1/",
+      "accessToken": "bearer-xyz",
+      "projectId": " proj-9 "
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://api.example.test/ex/jira/cid-1/rest/api/3/issue/ENG%204%2F2?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer bearer-xyz",
+        "accept": "application/json",
+        "extraHeaders": {
+          "x-mastra-project-id": "proj-9"
+        },
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "key": "x"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://api.example.test/ex/jira/cid-1",
+      "results": [
+        {
+          "key": "x"
+        }
+      ]
+    }
+  },
+  {
+    "name": "bearer_project_header_empty_when_blank",
+    "config": {
+      "baseUrl": "https://a.test",
+      "accessToken": "t",
+      "projectId": "   "
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://a.test/rest/api/3/serverInfo",
+        "authorization": "Bearer t",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "https://acme.atlassian.net"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://a.test",
+      "results": [
+        {
+          "baseUrl": "https://acme.atlassian.net"
+        }
+      ]
+    }
+  },
+  {
+    "name": "search_default_fields_and_token",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://acme.atlassian.net/rest/api/3/search/jql",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [],
+            "nextPageToken": null
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://acme.atlassian.net/rest/api/3/search/jql",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "x",
+          "fields": [
+            "summary"
+          ],
+          "maxResults": 5,
+          "nextPageToken": "tok-2"
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [],
+            "nextPageToken": null
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        {
+          "issues": [],
+          "nextPageToken": null
+        },
+        {
+          "issues": [],
+          "nextPageToken": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "list_projects_and_comments_query",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/project/search?startAt=0&maxResults=50",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "values": [],
+            "isLast": true
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/project/search?startAt=50&maxResults=50",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "values": [],
+            "isLast": true
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1/comment?startAt=3&maxResults=50",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "comments": [],
+            "total": 0
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        {
+          "values": [],
+          "isLast": true
+        },
+        {
+          "values": [],
+          "isLast": true
+        },
+        {
+          "comments": [],
+          "total": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "create_comment_adf_body",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1/comment",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "hi"
+                  }
+                ]
+              },
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "there"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 201,
+          "body": {
+            "id": "900"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        {
+          "id": "900"
+        }
+      ]
+    }
+  },
+  {
+    "name": "transitions_list_and_apply_204",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "transition": {
+            "id": "31"
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 204,
+          "body": null
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        [
+          {
+            "id": "31",
+            "to": {
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            }
+          }
+        ],
+        null
+      ]
+    }
+  },
+  {
+    "name": "list_transitions_missing_key_empty",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {}
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "https://acme.atlassian.net",
+      "results": [
+        []
+      ]
+    }
+  },
+  {
+    "name": "error_401_errorMessages",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 401,
+          "body": {
+            "errorMessages": [
+              "Unauthorized; scope mismatch"
+            ]
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (401): Unauthorized; scope mismatch",
+        "code": "jira_auth_failed",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "error_403_errors_map",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 403,
+          "body": {
+            "errors": {
+              "perm": "no perm"
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (403): no perm",
+        "code": "jira_auth_failed",
+        "status": 403
+      }
+    }
+  },
+  {
+    "name": "error_404_detail_field",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 404,
+          "body": {
+            "detail": "gone"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (404): gone",
+        "code": "jira_request_failed",
+        "status": 404
+      }
+    }
+  },
+  {
+    "name": "error_500_error_field",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 500,
+          "body": {
+            "error": "boom"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (500): boom",
+        "code": "jira_request_failed",
+        "status": 500
+      }
+    }
+  },
+  {
+    "name": "error_429_title_field",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 429,
+          "body": {
+            "title": "Too many"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (429): Too many",
+        "code": "jira_request_failed",
+        "status": 429
+      }
+    }
+  },
+  {
+    "name": "error_non_json_no_detail",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 502,
+          "raw": "<html>"
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (502)",
+        "code": "jira_request_failed",
+        "status": 502
+      }
+    }
+  },
+  {
+    "name": "error_empty_object_no_detail",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 400,
+          "body": {}
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (400)",
+        "code": "jira_request_failed",
+        "status": 400
+      }
+    }
+  },
+  {
+    "name": "error_errorMessages_empty_falls_through",
+    "config": {
+      "baseUrl": "https://acme.atlassian.net/",
+      "email": "bot@acme.test",
+      "apiToken": "tok123"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://acme.atlassian.net/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Basic Ym90QGFjbWUudGVzdDp0b2sxMjM=",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 400,
+          "body": {
+            "errorMessages": [],
+            "errors": {
+              "f": "field err"
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (400): field err",
+        "code": "jira_request_failed",
+        "status": 400
+      }
+    }
+  },
+  {
+    "name": "ctor_missing_base",
+    "config": {
+      "email": "a",
+      "apiToken": "b"
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient is missing required config: baseUrl."
+      }
+    }
+  },
+  {
+    "name": "ctor_bad_url",
+    "config": {
+      "baseUrl": "not a url",
+      "email": "a",
+      "apiToken": "b"
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient baseUrl is not an absolute URL: \"not a url\"."
+      }
+    }
+  },
+  {
+    "name": "ctor_bad_protocol",
+    "config": {
+      "baseUrl": "ftp://x.test",
+      "email": "a",
+      "apiToken": "b"
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient baseUrl must be an http(s) URL: \"ftp://x.test\"."
+      }
+    }
+  },
+  {
+    "name": "ctor_empty_token",
+    "config": {
+      "baseUrl": "https://x.test",
+      "accessToken": ""
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient is missing required config: accessToken."
+      }
+    }
+  },
+  {
+    "name": "ctor_missing_basic_fields",
+    "config": {
+      "baseUrl": "https://x.test",
+      "email": "a"
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient is missing required config: apiToken."
+      }
+    }
+  },
+  {
+    "name": "ctor_http_non_loopback_basic",
+    "config": {
+      "baseUrl": "http://jira.example.test",
+      "email": "a",
+      "apiToken": "b"
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "JiraApiClient baseUrl must use https when Basic credentials are configured."
+      }
+    }
+  },
+  {
+    "name": "ctor_http_loopback_basic_ok",
+    "config": {
+      "baseUrl": "http://localhost:8080",
+      "email": "a",
+      "apiToken": "b"
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "http://localhost:8080/rest/api/3/serverInfo",
+        "authorization": "Basic YTpi",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "http://localhost:8080"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "baseUrl": "http://localhost:8080",
+      "results": [
+        {
+          "baseUrl": "http://localhost:8080"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,919 @@
+{
+  "requests": [
+    {
+      "name": "missing",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "No session \"glm-state-missing\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "foreign_thread",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "requested_thread_missing",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "thread \"glm-state-absent\" not found"
+      }
+    },
+    {
+      "name": "requested_thread_foreign",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "thread \"glm-state-foreign\" not found"
+      }
+    },
+    {
+      "name": "unknown_controller",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      }
+    },
+    {
+      "name": "cold_nondefault",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-cold",
+        "resourceId": "local",
+        "threadId": "glm-state-cold",
+        "modeId": "build",
+        "modelId": "synthetic/cold-model",
+        "running": false,
+        "tasks": [
+          {
+            "id": "t1",
+            "content": "Read the spec",
+            "status": "completed",
+            "activeForm": "Reading the spec"
+          },
+          {
+            "id": "t2",
+            "content": "Port the route",
+            "status": "in_progress",
+            "activeForm": "Porting the route"
+          }
+        ],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "thinkingLevel": "high",
+          "notifications": "bell",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "cold_thresholds",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-thresholds",
+        "resourceId": "local",
+        "threadId": "glm-state-thresholds",
+        "modeId": "build",
+        "modelId": "synthetic/threshold-model",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 12345,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 23456,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "cold_legacy_model",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-legacy-model",
+        "resourceId": "local",
+        "threadId": "glm-state-legacy-model",
+        "modeId": "build",
+        "modelId": "synthetic/legacy-build",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "cold_legacy_only",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-legacy-only",
+        "resourceId": "local",
+        "threadId": "glm-state-legacy-only",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "cold_null_level",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-null-level",
+        "resourceId": "local",
+        "threadId": "glm-state-null-level",
+        "modeId": "build",
+        "modelId": "synthetic/null-level",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "cold_defaults",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-defaults",
+        "resourceId": "local",
+        "threadId": "glm-state-defaults",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "encoded_controller",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-defaults",
+        "resourceId": "local",
+        "threadId": "glm-state-defaults",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "encoded_session",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-defaults",
+        "resourceId": "local",
+        "threadId": "glm-state-defaults",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "unknown_query_parameter",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-defaults",
+        "resourceId": "local",
+        "threadId": "glm-state-defaults",
+        "modeId": "build",
+        "modelId": "openai/gpt-5.6-sol",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "invalid_tasks",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-invalid-tasks",
+        "resourceId": "local",
+        "threadId": "glm-state-invalid-tasks",
+        "modeId": "build",
+        "modelId": "synthetic/tasks-model",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "notifications": "off",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "requested_thread_same_resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-cold",
+        "resourceId": "local",
+        "threadId": "glm-state-defaults",
+        "modeId": "build",
+        "modelId": "synthetic/cold-model",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "thinkingLevel": "high",
+          "notifications": "bell",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "requested_thread_empty",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-cold",
+        "resourceId": "local",
+        "threadId": "",
+        "modeId": "build",
+        "modelId": "synthetic/cold-model",
+        "running": false,
+        "tasks": [],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "thinkingLevel": "high",
+          "notifications": "bell",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "thread_id_array",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "threadId",
+            "message": "Invalid input: expected string, received array"
+          }
+        ]
+      }
+    },
+    {
+      "name": "session_scope_removed",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "session_scope_removed_uc",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "live_model_switch",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "live_after_model_switch",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "live_mode_switch",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "live_after_mode_switch",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "live_state_put",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "live_after_state_put",
+      "status": 404,
+      "body": {
+        "error": "No session \"glm-state-live\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "resume_cold",
+      "status": 200,
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-cold",
+        "resourceId": "local",
+        "threadId": "glm-state-cold"
+      }
+    },
+    {
+      "name": "resumed_exact_thread",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-cold",
+        "resourceId": "local",
+        "threadId": "glm-state-cold",
+        "modeId": "build",
+        "modelId": "synthetic/cold-model",
+        "running": false,
+        "tasks": [
+          {
+            "id": "t1",
+            "content": "Read the spec",
+            "status": "completed",
+            "activeForm": "Reading the spec"
+          },
+          {
+            "id": "t2",
+            "content": "Port the route",
+            "status": "in_progress",
+            "activeForm": "Porting the route"
+          }
+        ],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "thinkingLevel": "high",
+          "notifications": "bell",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "runs_and_messages",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "glm-state-runs",
+        "resourceId": "local",
+        "threadId": "glm-state-runs",
+        "modeId": "build",
+        "modelId": "synthetic/runs-model",
+        "running": false,
+        "tasks": [
+          {
+            "id": "r1",
+            "content": "Write tests",
+            "status": "completed",
+            "activeForm": "Writing tests"
+          },
+          {
+            "id": "r2",
+            "content": "Review the diff",
+            "status": "pending",
+            "activeForm": "Reviewing the diff"
+          }
+        ],
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "projectedMessageRemoval": 0,
+          "projectedReflectionSavings": 0
+        },
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "settings": {
+          "yolo": true,
+          "thinkingLevel": "medium",
+          "notifications": "system",
+          "smartEditing": true
+        }
+      }
+    },
+    {
+      "name": "non_loopback_origin",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    }
+  ],
+  "before": {
+    "threads": [
+      {
+        "id": "glm-state-cold",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-defaults",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-foreign",
+        "resourceId": "foreign-synthetic"
+      },
+      {
+        "id": "glm-state-invalid-tasks",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-legacy-model",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-legacy-only",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-null-level",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-runs",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-thresholds",
+        "resourceId": "local"
+      }
+    ],
+    "messages": [
+      {
+        "id": "glm-state-runs-m1",
+        "threadId": "glm-state-runs"
+      },
+      {
+        "id": "glm-state-runs-m2",
+        "threadId": "glm-state-runs"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "glm-state-cold",
+        "type": "task"
+      },
+      {
+        "threadId": "glm-state-invalid-tasks",
+        "type": "task"
+      },
+      {
+        "threadId": "glm-state-runs",
+        "type": "task"
+      }
+    ]
+  },
+  "after": {
+    "threads": [
+      {
+        "id": "glm-state-cold",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-defaults",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-foreign",
+        "resourceId": "foreign-synthetic"
+      },
+      {
+        "id": "glm-state-invalid-tasks",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-legacy-model",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-legacy-only",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-null-level",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-runs",
+        "resourceId": "local"
+      },
+      {
+        "id": "glm-state-thresholds",
+        "resourceId": "local"
+      }
+    ],
+    "messages": [
+      {
+        "id": "glm-state-runs-m1",
+        "threadId": "glm-state-runs"
+      },
+      {
+        "id": "glm-state-runs-m2",
+        "threadId": "glm-state-runs"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "glm-state-cold",
+        "type": "task"
+      },
+      {
+        "threadId": "glm-state-invalid-tasks",
+        "type": "task"
+      },
+      {
+        "threadId": "glm-state-runs",
+        "type": "task"
+      }
+    ]
+  }
+}

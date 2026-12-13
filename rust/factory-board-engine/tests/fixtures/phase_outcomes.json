@@ -1,0 +1,2445 @@
+{
+  "phaseOutcomes": [
+    {
+      "name": "reported advance on build",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "review",
+            "to": "review",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": {
+        "outcome": "review",
+        "label": "Change request opened",
+        "to": "review",
+        "reason": "why",
+        "at": "2026-01-02T01:00:00.000Z"
+      }
+    },
+    {
+      "name": "reported verdict keeps label",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "replan",
+            "to": "plan",
+            "reason": "why",
+            "source": "verdict",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": {
+        "outcome": "replan",
+        "label": "Plan wrong",
+        "to": "plan",
+        "reason": "why",
+        "at": "2026-01-02T01:00:00.000Z"
+      }
+    },
+    {
+      "name": "reported outcome not declared",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "ghost",
+            "to": "review",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "reported before entry",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "review",
+            "to": "review",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-01T23:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "reported on other phase",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "plan",
+            "outcome": "advance",
+            "to": "build",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "reported on terminal stage",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "done"
+        ],
+        "stageHistory": [
+          {
+            "stage": "done",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "done",
+            "outcome": "x",
+            "to": "x",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "reported outcome with missing field",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "review",
+            "at": "2026-01-02T01:00:00.000Z"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "exit tool implicit outcome on plan",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "plan"
+        ],
+        "stageHistory": [
+          {
+            "stage": "plan",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "authorTrusted": true,
+          "labels": [],
+          "phaseExit": {
+            "phase": "plan",
+            "tool": "submit_plan",
+            "at": "2026-01-02T01:00:00.000Z"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": {
+        "outcome": "advance",
+        "label": "Plan approved",
+        "to": "build",
+        "reason": "submit_plan succeeded.",
+        "at": "2026-01-02T01:00:00.000Z",
+        "exitTool": "submit_plan"
+      }
+    },
+    {
+      "name": "exit stamp before reported outcome wins",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "plan"
+        ],
+        "stageHistory": [
+          {
+            "stage": "plan",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseExit": {
+            "phase": "plan",
+            "tool": "submit_plan",
+            "at": "2026-01-01T23:00:00.000Z"
+          },
+          "phaseOutcome": {
+            "phase": "plan",
+            "outcome": "rest",
+            "to": "intake",
+            "reason": "need",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b2"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": {
+        "outcome": "rest",
+        "label": "Needs a person",
+        "to": "intake",
+        "reason": "need",
+        "at": "2026-01-02T01:00:00.000Z"
+      }
+    },
+    {
+      "name": "reported older than exit stamp",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "plan"
+        ],
+        "stageHistory": [
+          {
+            "stage": "plan",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseExit": {
+            "phase": "plan",
+            "tool": "submit_plan",
+            "at": "2026-01-02T01:00:00.000Z"
+          },
+          "phaseOutcome": {
+            "phase": "plan",
+            "outcome": "rest",
+            "to": "intake",
+            "reason": "need",
+            "source": "agent",
+            "at": "2026-01-01T23:00:00.000Z",
+            "bindingId": "b2"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": {
+        "outcome": "advance",
+        "label": "Plan approved",
+        "to": "build",
+        "reason": "submit_plan succeeded.",
+        "at": "2026-01-02T01:00:00.000Z",
+        "exitTool": "submit_plan"
+      }
+    },
+    {
+      "name": "exit on ship with no advance (single working next)",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "ship"
+        ],
+        "stageHistory": [
+          {
+            "stage": "ship",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseExit": {
+            "phase": "ship",
+            "tool": "submit_ship",
+            "at": "2026-01-02T01:00:00.000Z"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "two stages",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "plan",
+          "build"
+        ],
+        "stageHistory": [
+          {
+            "stage": "plan",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          },
+          {
+            "stage": "build",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "build",
+            "outcome": "review",
+            "to": "review",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "resting stage",
+      "boards": {
+        "work": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "build",
+              "ship",
+              "review",
+              "done"
+            ]
+          },
+          "plan": {
+            "name": "Planning",
+            "title": "Planning",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "intake",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-plan"
+            },
+            "role": "work",
+            "autoStart": true,
+            "exitTool": {
+              "id": "submit_plan",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.trusted",
+                    "operator": "equals",
+                    "value": true
+                  }
+                ]
+              }
+            },
+            "outcomes": [
+              {
+                "key": "advance",
+                "label": "Plan approved",
+                "to": "build"
+              },
+              {
+                "key": "rest",
+                "label": "Needs a person",
+                "to": "intake"
+              },
+              {
+                "key": "cancel",
+                "label": "Not worth",
+                "to": "done"
+              }
+            ]
+          },
+          "build": {
+            "name": "Building",
+            "title": "Building",
+            "kind": "working",
+            "nextPhases": [
+              "review",
+              "plan",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-build"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "auto"
+                }
+              ]
+            },
+            "exitTool": {
+              "id": "factory_report",
+              "autoApprove": false
+            },
+            "outcomes": [
+              {
+                "key": "review",
+                "label": "Change request opened",
+                "to": "review"
+              },
+              {
+                "key": "replan",
+                "label": "Plan wrong",
+                "to": "plan"
+              },
+              {
+                "key": "done",
+                "label": "Nothing left",
+                "to": "done"
+              }
+            ]
+          },
+          "ship": {
+            "name": "Shipping",
+            "title": "Shipping",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "factory-ship"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "submit_ship",
+              "autoApprove": true
+            }
+          },
+          "review": {
+            "name": "Review",
+            "title": "Review",
+            "kind": "working",
+            "nextPhases": [
+              "build",
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "review",
+              "skill": "factory-review"
+            },
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": [
+              "review"
+            ]
+          }
+        }
+      },
+      "item": {
+        "id": "w1",
+        "title": "T",
+        "stages": [
+          "intake"
+        ],
+        "stageHistory": [
+          {
+            "stage": "intake",
+            "enteredAt": "2026-01-02T00:00:00.000Z"
+          }
+        ],
+        "metadata": {
+          "labels": [],
+          "phaseOutcome": {
+            "phase": "intake",
+            "outcome": "review",
+            "to": "review",
+            "reason": "why",
+            "source": "agent",
+            "at": "2026-01-02T01:00:00.000Z",
+            "bindingId": "b1"
+          }
+        },
+        "workItem": {
+          "labels": []
+        }
+      },
+      "expect": null
+    }
+  ]
+}

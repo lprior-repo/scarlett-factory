@@ -1,0 +1,102 @@
+[
+  {
+    "requested": "r0",
+    "at": 1000,
+    "calls": [
+      {
+        "kind": "group",
+        "ids": [
+          "r0",
+          "r1",
+          "r2",
+          "r3",
+          "r4",
+          "r5",
+          "r6",
+          "r7",
+          "r8",
+          "r9"
+        ]
+      },
+      {
+        "kind": "own",
+        "id": "r0"
+      }
+    ]
+  },
+  {
+    "requested": "r1",
+    "at": 1000,
+    "calls": [
+      {
+        "kind": "own",
+        "id": "r1"
+      }
+    ]
+  },
+  {
+    "requested": "r2",
+    "at": 1000,
+    "calls": [
+      {
+        "kind": "own",
+        "id": "r2"
+      }
+    ]
+  },
+  {
+    "requested": "r0",
+    "at": 60999,
+    "calls": [
+      {
+        "kind": "own",
+        "id": "r0"
+      }
+    ]
+  },
+  {
+    "requested": "r10",
+    "at": 60999,
+    "calls": [
+      {
+        "kind": "own",
+        "id": "r10"
+      }
+    ]
+  },
+  {
+    "requested": "r0",
+    "at": 61000,
+    "calls": [
+      {
+        "kind": "group",
+        "ids": [
+          "r0",
+          "r1",
+          "r2",
+          "r3",
+          "r4",
+          "r5",
+          "r6",
+          "r7",
+          "r8",
+          "r9"
+        ]
+      },
+      {
+        "kind": "own",
+        "id": "r0"
+      }
+    ]
+  },
+  {
+    "requested": "r10",
+    "at": 61000,
+    "calls": [
+      {
+        "kind": "own",
+        "id": "r10"
+      }
+    ]
+  }
+]

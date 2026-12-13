@@ -1,0 +1,61 @@
+{
+  "name": "mastra_db_message_round_trip",
+  "input": {
+    "id": "m1",
+    "role": "user",
+    "createdAt": "2026-01-02T03:04:05.000Z",
+    "threadId": "t1",
+    "resourceId": "r1",
+    "type": "text",
+    "content": {
+      "format": 2,
+      "parts": [
+        {
+          "type": "text",
+          "text": "hi",
+          "createdAt": 5
+        }
+      ],
+      "metadata": {
+        "mastra": {
+          "userTurn": true
+        }
+      },
+      "providerMetadata": {
+        "openai": {
+          "x": 1
+        }
+      },
+      "experimental_attachments": []
+    }
+  },
+  "output": {
+    "id": "m1",
+    "role": "user",
+    "createdAt": "2026-01-02T03:04:05.000Z",
+    "threadId": "t1",
+    "resourceId": "r1",
+    "type": "text",
+    "content": {
+      "format": 2,
+      "parts": [
+        {
+          "type": "text",
+          "text": "hi",
+          "createdAt": 5
+        }
+      ],
+      "metadata": {
+        "mastra": {
+          "userTurn": true
+        }
+      },
+      "providerMetadata": {
+        "openai": {
+          "x": 1
+        }
+      },
+      "experimental_attachments": []
+    }
+  }
+}

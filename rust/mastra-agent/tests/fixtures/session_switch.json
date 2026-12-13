@@ -1,0 +1,2027 @@
+{
+  "source": "installed @mastra/factory dist: tools/session-tools.js (factory_switch_session_model execute), tools/side-sessions.js (sessionModel), routes/config.js (buildModelCatalog)",
+  "cases": [
+    {
+      "name": "list models lists usable, current thread",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": "anthropic/claude-a"
+              }
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic",
+            "openai"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b",
+            "openai/gpt-x"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "models": [
+            "anthropic/claude-a",
+            "anthropic/claude-b",
+            "openai/gpt-x"
+          ]
+        }
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "set model success, live true",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic",
+            "openai"
+          ],
+          "messaging": true,
+          "setLive": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b",
+            "openai/gpt-x"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-b"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-b",
+          "live": true
+        }
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "r1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-b"
+        }
+      ],
+      "messagingCalls": 1
+    },
+    {
+      "name": "set model success, live false",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic",
+            "openai"
+          ],
+          "messaging": true,
+          "setLive": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b",
+            "openai/gpt-x"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "openai/gpt-x"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "threadId": "t1",
+          "modelId": "openai/gpt-x",
+          "live": false
+        }
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "r1",
+          "threadId": "t1",
+          "modelId": "openai/gpt-x"
+        }
+      ],
+      "messagingCalls": 1
+    },
+    {
+      "name": "thread without resourceId uses session id",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {}
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "setLive": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-a",
+          "live": true
+        }
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "s1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-a"
+        }
+      ],
+      "messagingCalls": 1
+    },
+    {
+      "name": "binding thread wins over current thread",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "binding": "tb",
+          "currentThread": "t1",
+          "threads": {
+            "tb": {
+              "resourceId": "rb"
+            },
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "setLive": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "threadId": "tb",
+          "modelId": "anthropic/claude-a",
+          "live": true
+        }
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "rb",
+          "threadId": "tb",
+          "modelId": "anthropic/claude-a"
+        }
+      ],
+      "messagingCalls": 1
+    },
+    {
+      "name": "row outside the scope project refuses even with a binding",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": null,
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "binding": "tb",
+          "currentThread": "t1",
+          "threads": {
+            "tb": {
+              "resourceId": "rb"
+            },
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "setLive": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "no thread refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session has no conversation thread yet."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "unknown model with usable list",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic",
+            "openai"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b",
+            "openai/gpt-x"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "nope/x"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Unknown model nope/x. Models available to it: anthropic/claude-a, anthropic/claude-b, openai/gpt-x."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "known model without credential",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "mistral/m-1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Model mistral/m-1 exists, but this session's credential scope (server) has no credential for its provider. Models available to it: anthropic/claude-a, anthropic/claude-b."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "known model, no usable models at all",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": false
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": false
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [],
+          "messaging": true,
+          "catalogUsable": []
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "mistral/m-1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Model mistral/m-1 exists, but this session's credential scope (server) has no credential for its provider. No models are available to it; connect a provider credential first."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "list with nine usable gets ellipsis",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/many-1",
+              "provider": "anthropic",
+              "modelName": "many-1",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-2",
+              "provider": "anthropic",
+              "modelName": "many-2",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-3",
+              "provider": "anthropic",
+              "modelName": "many-3",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-4",
+              "provider": "anthropic",
+              "modelName": "many-4",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-5",
+              "provider": "anthropic",
+              "modelName": "many-5",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-6",
+              "provider": "anthropic",
+              "modelName": "many-6",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-7",
+              "provider": "anthropic",
+              "modelName": "many-7",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-8",
+              "provider": "anthropic",
+              "modelName": "many-8",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/many-9",
+              "provider": "anthropic",
+              "modelName": "many-9",
+              "hasApiKey": true
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/many-1",
+            "anthropic/many-2",
+            "anthropic/many-3",
+            "anthropic/many-4",
+            "anthropic/many-5",
+            "anthropic/many-6",
+            "anthropic/many-7",
+            "anthropic/many-8",
+            "anthropic/many-9"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "models": [
+            "anthropic/many-1",
+            "anthropic/many-2",
+            "anthropic/many-3",
+            "anthropic/many-4",
+            "anthropic/many-5",
+            "anthropic/many-6",
+            "anthropic/many-7",
+            "anthropic/many-8",
+            "anthropic/many-9"
+          ]
+        }
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "list with nothing usable",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": false
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": false
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [],
+          "messaging": true,
+          "catalogUsable": []
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "models": []
+        }
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "missing row refuses",
+      "input": {
+        "world": {
+          "row": null,
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "other user's row refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "other",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "other org row refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "orgX",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "other project row refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "projX",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "no person: unrelated session refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": "other-origin"
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "interactive": false
+      },
+      "expected": {
+        "ok": false,
+        "error": "Without a person in this turn, only this session and the side sessions it started can switch models."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "no person: own session allowed",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "s1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "interactive": false
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "models": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        }
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "no person: side session started by this session allowed",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": "sess1"
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "interactive": false
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "models": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        }
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "messaging unavailable refuses",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session model switching is not available on this server."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "unowned row with messaging down asks ownership, not messaging",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "other",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "no person refusal never asks messaging",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": "other-origin"
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "interactive": false
+      },
+      "expected": {
+        "ok": false,
+        "error": "Without a person in this turn, only this session and the side sessions it started can switch models."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "owned row with messaging down asks messaging once",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session model switching is not available on this server."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "set model failure propagates",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "setError": "controller write failed",
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "controller write failed"
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "r1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-a"
+        }
+      ],
+      "messagingCalls": 1
+    },
+    {
+      "name": "live model wins",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "liveModel": "anthropic/claude-a",
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": "openai/gpt-x"
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "anthropic/claude-a"
+      }
+    },
+    {
+      "name": "persisted model on current thread",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": "openai/gpt-x"
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "persisted model on bound thread",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "binding": "tb",
+          "threads": {
+            "tb": {
+              "resourceId": "rb",
+              "metadata": {
+                "currentModelId": "mistral/m-1"
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "mistral/m-1"
+      }
+    },
+    {
+      "name": "empty persisted model is null",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": ""
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": null
+      }
+    },
+    {
+      "name": "non-string persisted model is null",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": 7
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": null
+      }
+    },
+    {
+      "name": "binding ignored without a row project",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": null,
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "binding": "tb",
+          "currentThread": "t1",
+          "threads": {
+            "tb": {
+              "resourceId": "rb",
+              "metadata": {
+                "currentModelId": "mistral/m-1"
+              }
+            },
+            "t1": {
+              "resourceId": "r1",
+              "metadata": {
+                "currentModelId": "openai/gpt-x"
+              }
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "no thread is null",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": null
+      }
+    },
+    {
+      "name": "thread without metadata is null",
+      "kind": "sessionModel",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "catalogUsable": []
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": null
+      }
+    }
+  ]
+}

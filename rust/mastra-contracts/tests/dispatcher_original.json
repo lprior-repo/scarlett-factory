@@ -1,0 +1,348 @@
+{
+  "source": "rules/dispatcher.js (shipped dist, node 20)",
+  "capture": "scripted store; spied setTimeout; see /tmp/decisions-capture/capture_dispatcher.mjs",
+  "scenarios": [
+    {
+      "name": "idle runOnce claims every lane at its cap",
+      "input": {},
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            false,
+            true,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 0,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": []
+    },
+    {
+      "name": "full pending-start batch fills run slots; next cycle claims only reserve and bookkeeping",
+      "input": {},
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 10
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 2,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 10,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 2,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 10,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": []
+    },
+    {
+      "name": "interactive reserve takes the first claims; overflow lands in run slots",
+      "input": {},
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 3
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 9,
+          "probeMatches": [
+            false,
+            true,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 1,
+            "cap": 10,
+            "interactive": {
+              "inUse": 2,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": []
+    },
+    {
+      "name": "start() dispatches, goes busy, and schedules POLL_MS",
+      "input": {},
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 1
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 9,
+          "probeMatches": [
+            false,
+            true,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 1,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": [
+        1000
+      ]
+    },
+    {
+      "name": "idle loop with the next claimable time far away waits the idle cap",
+      "input": {
+        "nextClaimableAtOffsetMs": 36000000
+      },
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            false,
+            true,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 0,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": [
+        3600000
+      ]
+    },
+    {
+      "name": "idle loop with a claimable time already due polls again in POLL_MS",
+      "input": {
+        "nextClaimableAtOffsetMs": -60000
+      },
+      "steps": [
+        {
+          "call": "claimPendingStarts",
+          "limit": 10,
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            true,
+            false,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 10,
+          "probeMatches": [
+            false,
+            true,
+            false
+          ],
+          "returned": 0
+        },
+        {
+          "call": "claimDeferredDecisions",
+          "limit": 4,
+          "probeMatches": [
+            false,
+            false,
+            true
+          ],
+          "returned": 0
+        },
+        {
+          "runSlots": {
+            "inUse": 0,
+            "cap": 10,
+            "interactive": {
+              "inUse": 0,
+              "cap": 2
+            }
+          }
+        }
+      ],
+      "delays": [
+        1000
+      ]
+    }
+  ]
+}

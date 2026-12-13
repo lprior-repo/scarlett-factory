@@ -1,0 +1,268 @@
+{
+  "source": "rules/dispatcher.js owed reconcile state (shipped dist, node 20)",
+  "capture": "/tmp/owed-state-capture/capture.mjs",
+  "scenarios": [
+    {
+      "name": "start then idle wake after the interval: reconcile owed clears on the first start",
+      "reconcileIntervalMs": 30000,
+      "startMs": 1796644800000,
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "nowMs": 1796644800000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 1000
+          },
+          "nowMs": 1796644801000,
+          "events": [
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 31000
+          },
+          "nowMs": 1796644831000,
+          "events": [
+            "T:3600000"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "active owed pass stays owed while a thread runs, then reconciles once it stops",
+      "reconcileIntervalMs": 30000,
+      "startMs": 1796644800000,
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "nowMs": 1796644800000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 1000,
+            "active": true
+          },
+          "nowMs": 1796644801000,
+          "events": [
+            "T:29000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 5000
+          },
+          "nowMs": 1796644805000,
+          "events": [
+            "T:25000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 6000,
+            "active": false
+          },
+          "nowMs": 1796644806000,
+          "events": [
+            "T:24000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 40000
+          },
+          "nowMs": 1796644840000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bound step arms owed and keeps the loop active for one interval",
+      "reconcileIntervalMs": 30000,
+      "startMs": 1796644800000,
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "nowMs": 1796644800000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "bound",
+            "at": 1000,
+            "active": false
+          },
+          "nowMs": 1796644801000,
+          "events": [
+            "T:29000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 31000
+          },
+          "nowMs": 1796644831000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 62000
+          },
+          "nowMs": 1796644862000,
+          "events": [
+            "T:3600000"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "repeated bound steps coalesce; throttle holds reconcile inside the interval",
+      "reconcileIntervalMs": 30000,
+      "startMs": 1796644800000,
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "nowMs": 1796644800000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "bound",
+            "at": 1000
+          },
+          "nowMs": 1796644801000,
+          "events": [
+            "T:29000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "bound",
+            "at": 2000
+          },
+          "nowMs": 1796644802000,
+          "events": []
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 29000
+          },
+          "nowMs": 1796644829000,
+          "events": [
+            "T:1000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 31000
+          },
+          "nowMs": 1796644831000,
+          "events": [
+            "R",
+            "T:30000"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "thread runs stop; owed reconcile waits for the last bound step plus interval",
+      "reconcileIntervalMs": 30000,
+      "startMs": 1796644800000,
+      "trace": [
+        {
+          "op": {
+            "kind": "start"
+          },
+          "nowMs": 1796644800000,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "bound",
+            "at": 1000,
+            "active": true
+          },
+          "nowMs": 1796644801000,
+          "events": [
+            "T:29000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 20000,
+            "active": false
+          },
+          "nowMs": 1796644820000,
+          "events": [
+            "T:10000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 31500
+          },
+          "nowMs": 1796644831500,
+          "events": [
+            "R",
+            "T:3600000"
+          ]
+        },
+        {
+          "op": {
+            "kind": "wake",
+            "at": 32000
+          },
+          "nowMs": 1796644832000,
+          "events": [
+            "T:3600000"
+          ]
+        }
+      ]
+    }
+  ]
+}

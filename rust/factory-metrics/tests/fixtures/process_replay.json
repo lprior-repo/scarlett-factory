@@ -1,0 +1,160 @@
+{
+  "cpu_limit": {
+    "parallelism_cores": 8,
+    "quota": 200000,
+    "period": 100000
+  },
+  "initial": {
+    "at_ms": 1000,
+    "cpu": { "user_us": 1000000, "system_us": 500000 }
+  },
+  "steps": [
+    {
+      "error": "scheduler unavailable",
+      "expected": []
+    },
+    {
+      "sample": {
+        "at_ms": 1500,
+        "cpu_delta": { "user_us": 250000, "system_us": 50000 },
+        "cpu": { "user_us": 1250000, "system_us": 550000 },
+        "uptime_seconds": 10,
+        "memory": { "rss_bytes": 1000000, "heap_used_bytes": 400000, "heap_limit_bytes": 800000 },
+        "event_loop": { "count": 3, "mean_ns": 35000000, "p95_ns": 27000000, "max_ns": 66000000, "utilization": 0.25 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 3],
+        ["mastra_factory_event_loop_delay_ms", 15, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 7, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 46, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 0.25],
+        ["mastra_factory_process_memory_bytes", 1000000, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 400000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 800000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.5],
+        ["mastra_factory_process_cpu_cores", 0.6],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 10000]
+      ]
+    },
+    {
+      "sample": {
+        "at_ms": 2500,
+        "cpu_delta": { "user_us": 125000, "system_us": 25000 },
+        "cpu": { "user_us": 1375000, "system_us": 575000 },
+        "uptime_seconds": 10.5,
+        "memory": { "rss_bytes": 1048576, "heap_used_bytes": 600000, "heap_limit_bytes": 1200000 },
+        "event_loop": { "count": 0, "mean_ns": 10000000, "p95_ns": 20000000, "max_ns": 0, "utilization": 0.5 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 0],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 0.5],
+        ["mastra_factory_process_memory_bytes", 1048576, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 600000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 1200000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.5],
+        ["mastra_factory_process_cpu_cores", 0.15],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 10500]
+      ]
+    },
+    {
+      "sample": {
+        "at_ms": 2500,
+        "cpu_delta": { "user_us": 25000, "system_us": 5000 },
+        "cpu": { "user_us": 1400000, "system_us": 580000 },
+        "uptime_seconds": 11,
+        "memory": { "rss_bytes": 1100000, "heap_used_bytes": 900000, "heap_limit_bytes": 1000000 },
+        "event_loop": { "count": 1, "mean_ns": 20000000, "p95_ns": 20000000, "max_ns": 20000000, "utilization": 0.75 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 1],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 0, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 0.75],
+        ["mastra_factory_process_memory_bytes", 1100000, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 900000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 1000000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.9],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 11000]
+      ]
+    },
+    {
+      "sample": {
+        "at_ms": 3500,
+        "cpu_delta": { "user_us": 100000, "system_us": 20000 },
+        "cpu": { "user_us": 1500000, "system_us": 600000 },
+        "uptime_seconds": 12,
+        "memory": { "rss_bytes": 1200000, "heap_used_bytes": 500000, "heap_limit_bytes": 1000000 },
+        "event_loop": { "count": 2, "mean_ns": 22000000, "p95_ns": 25000000, "max_ns": 30000000, "utilization": 1 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 2],
+        ["mastra_factory_event_loop_delay_ms", 2, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 5, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 10, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 1],
+        ["mastra_factory_process_memory_bytes", 1200000, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 500000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 1000000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.5],
+        ["mastra_factory_process_cpu_cores", 0.12],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 12000]
+      ]
+    },
+    {
+      "sample": {
+        "at_ms": 4500,
+        "cpu_delta": { "user_us": 160000, "system_us": 30000 },
+        "cpu": { "user_us": 1680000, "system_us": 635000 },
+        "uptime_seconds": 12.5,
+        "memory": { "rss_bytes": 1250000, "heap_used_bytes": 600000, "heap_limit_bytes": 1000000 },
+        "event_loop": { "count": 3, "mean_ns": 25000000, "p95_ns": 30000000, "max_ns": 40000000, "utilization": 0.25 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 3],
+        ["mastra_factory_event_loop_delay_ms", 5, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 10, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 20, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 0.25],
+        ["mastra_factory_process_memory_bytes", 1250000, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 600000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 1000000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.6],
+        ["mastra_factory_process_cpu_cores", 0.19],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 12500]
+      ]
+    },
+    {
+      "sample": {
+        "at_ms": 5500,
+        "cpu_delta": { "user_us": 20000, "system_us": 10000 },
+        "cpu": { "user_us": 1715000, "system_us": 650000 },
+        "uptime_seconds": 13.5,
+        "memory": { "rss_bytes": 1300000, "heap_used_bytes": 700000, "heap_limit_bytes": 1000000 },
+        "event_loop": { "count": 4, "mean_ns": 25000000, "p95_ns": 22000000, "max_ns": 55000000, "utilization": 0.5 }
+      },
+      "expected": [
+        ["mastra_factory_event_loop_delay_ms_count", 4],
+        ["mastra_factory_event_loop_delay_ms", 5, "stat", "avg"],
+        ["mastra_factory_event_loop_delay_ms", 2, "stat", "p95"],
+        ["mastra_factory_event_loop_delay_ms", 35, "stat", "max"],
+        ["mastra_factory_event_loop_utilization", 0.5],
+        ["mastra_factory_process_memory_bytes", 1300000, "kind", "rss"],
+        ["mastra_factory_process_memory_bytes", 700000, "kind", "heap_used"],
+        ["mastra_factory_process_memory_bytes", 1000000, "kind", "heap_limit"],
+        ["mastra_factory_process_heap_utilization", 0.7],
+        ["mastra_factory_process_cpu_cores", 0.03],
+        ["mastra_factory_process_cpu_limit_cores", 2],
+        ["mastra_factory_process_uptime_ms", 13500]
+      ]
+    }
+  ]
+}

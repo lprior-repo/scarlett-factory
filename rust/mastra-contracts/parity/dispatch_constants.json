@@ -1,0 +1,16 @@
+{
+  "source": "dist/rules/dispatcher.js FACTORY_DISPATCH_CONSTANTS",
+  "constants": {
+    "leaseMs": 30000,
+    "pollMs": 1000,
+    "batchSize": 10,
+    "maxAttempts": 5,
+    "maxErrorLength": 512,
+    "maxBackoffMs": 60000,
+    "skillCompletionObservationTimeoutMs": 21600000,
+    "runRegistryHeartbeatMs": 600000,
+    "openRunStaleMs": 30000,
+    "maxInFlight": 10,
+    "reviewStatusTimeoutMs": 10000
+  }
+}

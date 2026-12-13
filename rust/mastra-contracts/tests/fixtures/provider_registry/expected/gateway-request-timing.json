@@ -1,0 +1,23 @@
+{
+  "requests": [
+    {
+      "gateway": "models.dev",
+      "offset_ms": 0
+    },
+    {
+      "gateway": "models.dev",
+      "offset_ms": 1010
+    },
+    {
+      "gateway": "models.dev",
+      "offset_ms": 3012
+    },
+    {
+      "gateway": "netlify",
+      "offset_ms": 3012
+    }
+  ],
+  "failedGateways": [
+    "models.dev"
+  ]
+}

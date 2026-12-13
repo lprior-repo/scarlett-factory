@@ -10,16 +10,16 @@ description: "Deterministic planning agent that decomposes complex work into ato
 The deterministic state machine lives at:
 
 ```
-~/.agents/skills/planner/planner.nu
+skill-tools planner
 ```
 
 All commands use this absolute path:
 
 ```bash
-P="$HOME/.agents/skills/planner/planner.nu"
-nu $P plan --description-file /tmp/plan-desc.md
-nu $P validate --bead-id intent-cli-a1b2
-nu $P status
+P="skill-tools planner"
+$P plan --description-file /tmp/plan-desc.md
+$P validate --bead-id intent-cli-a1b2
+$P status
 ```
 
 **Always set `P` at the start of every session.**
@@ -33,7 +33,7 @@ The planner has a clear separation of concerns:
 | **Parse requirements** | Script (deterministic) | Extract sections from user input |
 | **Break down into tasks** | AI (creative) | Requires understanding of architecture and dependencies |
 | **Generate bead YAML** | Script (deterministic) | Template filling from structured input |
-| **Validate against schema** | CUE (deterministic) | `cue vet` ensures completeness |
+| **Validate against schema** | Script (deterministic) | `add-task` rejects tasks that miss any required field |
 | **Create beads** | `bd create` (deterministic) | Persists to bead database |
 | **Track state** | Script (deterministic) | YAML state file for idempotency |
 
@@ -46,37 +46,37 @@ The planner has a clear separation of concerns:
 PLANNER_DETERMINISTIC(user_input, planner_script):
 
   # PHASE 0: Initialize planning session
-  nu $P init --session-id <id>
+  $P init --session-id <id>
 
   # PHASE 1: Parse user input (AI + deterministic)
   # AI: Read user description, understand requirements
   # Script: Extract sections and structure
 
   requirements = AI_analyze_requirements(user_input)
-  nu $P set-requirements <session-id> <requirements.json>
+  $P set-requirements <session-id> <requirements.json>
 
   # PHASE 2: Decompose into atomic tasks (AI)
   # AI generates list of atomic beads needed
   tasks = AI_decompose_into_beads(requirements)
 
   for task in tasks:
-    nu $P add-task <session-id> <task.json>
+    $P add-task <session-id> <task.json>
 
   # PHASE 3: Generate beads (deterministic)
   # For each task, expand to full 16-section template
   for task in session.tasks:
     bead_yaml = expand_template(task)
-    nu $P generate-bead <session-id> <task-id>
+    $P generate-bead <session-id> <task-id>
 
   # PHASE 4: Validate beads (deterministic)
   for bead in session.beads:
-    # Validate against CUE schema
-    cue_result = cue vet schema/enhanced-bead.cue <bead.cue>
-    if cue_result.exit_code != 0:
+    # Validate the bead
+    result = $P validate <session-id> <bead-id>
+    if result.exit_code != 0:
       # Validation failed - report errors
-      nu $P mark-invalid <session-id> <bead-id> <error>
+      $P mark-invalid <session-id> <bead-id> <error>
     else:
-      nu $P mark-valid <session-id> <bead-id>
+      $P mark-valid <session-id> <bead-id>
 
   # PHASE 5: Create beads in database (deterministic)
   for valid_bead in session.valid_beads:
@@ -85,10 +85,10 @@ PLANNER_DETERMINISTIC(user_input, planner_script):
               --priority <bead.priority> \
               --description <bead.full_yaml>
 
-    nu $P mark-created <session-id> <bead-id> <bd-id>
+    $P mark-created <session-id> <bead-id> <bd-id>
 
   # PHASE 6: Report results
-  nu $P report <session-id>
+  $P report <session-id>
 ```
 
 ## What AI Does vs What Script Does
@@ -145,7 +145,7 @@ Every bead generated must have all 16 sections from `BEAD_TEMPLATE.md`:
 
 ## Validation Rules
 
-All beads must pass CUE validation from `schema/enhanced-bead.cue`:
+Every bead is expected to satisfy these rules:
 
 - ID matches pattern: `^intent-cli-[a-z0-9]+$`
 - Title format: `"Component: Description"`
@@ -164,53 +164,53 @@ All beads must pass CUE validation from `schema/enhanced-bead.cue`:
 
 ```bash
 # Initialize a new planning session
-nu $P init --session-id my-feature --description "Add user authentication"
+$P init --session-id my-feature --description "Add user authentication"
 
 # Set parsed requirements
-nu $P set-requirements my-feature requirements.json
+$P set-requirements my-feature requirements.json
 
 # Add atomic task to session
-nu $P add-task my-feature task.json
+$P add-task my-feature task.json
 
 # Generate bead YAML from task
-nu $P generate-bead my-feature task-001
+$P generate-bead my-feature task-001
 
-# Validate bead against CUE schema
-nu $P validate my-feature task-001
+# Validate bead
+$P validate my-feature task-001
 
 # Create bead in bd database
-nu $P create my-feature task-001
+$P create my-feature task-001
 
 # Process entire session (generate, validate, create all)
-nu $P process my-feature
+$P process my-feature
 
 # Show session status
-nu $P status my-feature
+$P status my-feature
 
 # Report session results
-nu $P report my-feature
+$P report my-feature
 
 # List all planning sessions
-nu $P list
+$P list
 
 # Reset/clear session
-nu $P reset my-feature
+$P reset my-feature
 ```
 
 ### Query Commands
 
 ```bash
 # Show all tasks in session
-nu $P show-tasks my-feature
+$P show-tasks my-feature
 
 # Show generated bead YAML
-nu $P show-bead my-feature task-001
+$P show-bead my-feature task-001
 
 # Show validation errors
-nu $P show-errors my-feature
+$P show-errors my-feature
 
 # Show created bead IDs
-nu $P show-created my-feature
+$P show-created my-feature
 ```
 
 ## Execution Protocol
@@ -218,10 +218,10 @@ nu $P show-created my-feature
 ### Step 1: Initialize Planning Session
 
 ```bash
-P="$HOME/.agents/skills/planner/planner.nu"
+P="skill-tools planner"
 
 # Create session
-nu $P init --session-id user-auth --description "$(cat <<'EOF'
+$P init --session-id user-auth --description "$(cat <<'EOF'
 Add JWT-based user authentication to the CLI.
 
 Requirements:
@@ -272,21 +272,21 @@ AI analyzes the description and generates atomic tasks:
 
 ```bash
 # Process entire session (AI provides task JSONs first)
-echo '$task_json_1' | nu $P add-task user-auth -
-echo '$task_json_2' | nu $P add-task user-auth -
+echo '$task_json_1' | $P add-task user-auth --task-json -
+echo '$task_json_2' | $P add-task user-auth --task-json -
 
 # Generate, validate, create all beads
-nu $P process user-auth
+$P process user-auth
 
 # Check results
-nu $P report user-auth
+$P report user-auth
 ```
 
 ### Step 4: Review Results
 
 ```bash
 # Show created beads
-nu $P show-created user-auth
+$P show-created user-auth
 
 # Each bead is now in bd database:
 bd list --filter "auth:"
@@ -296,7 +296,7 @@ bd list --filter "auth:"
 
 Every bead must pass:
 
-- [ ] CUE schema validation (`cue vet`)
+- [ ] Task schema validation (`add-task`)
 - [ ] Template completeness (all 16 sections present)
 - [ ] EARS coverage (ubiquitous + event-driven + unwanted requirements)
 - [ ] Test coverage (happy path + error path)
@@ -401,7 +401,7 @@ summary:
 
 1. **Atomic Tasks** - Each bead is a single, implementable unit (max 4hr)
 2. **Complete Specifications** - All 16 sections filled with real content
-3. **Deterministic Validation** - CUE schema must pass, no exceptions
+3. **Deterministic Validation** - the task schema must pass, no exceptions
 4. **Idempotency** - Re-running with same input creates same beads
 5. **Audit Trail** - Session state tracks all decisions and outcomes
 6. **Quality First** - Invalid beads are rejected, not created

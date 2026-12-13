@@ -1,0 +1,294 @@
+{
+  "manifest": {
+    "package": "@mastra/memory",
+    "packageVersion": "1.42.0-alpha.3",
+    "nodeVersion": "v26.13.1",
+    "publicExport": "@mastra/memory/processors:TokenCounter",
+    "tokenizerCall": "TokenCounter.countString(text)",
+    "annotationCall": "TokenCounter.readOrPersistPartEstimate(part, 'text', text)",
+    "annotationScope": "text",
+    "tokenEstimateVersion": 8,
+    "cacheSource": "v8:tokenx",
+    "packageJsonSha256": "c0c8075f41b2241f762db3389a31c0b183ee17a6191b93d7db1c6c80a5047714",
+    "publicProcessorEntry": "dist/processors/index.js",
+    "publicProcessorEntrySha256": "0e8c4ecd974ef2739bce4429cde6ce64245850f8ed8b61b6f4830ad9f9b3ea7e",
+    "bundledSource": "dist/src-CHDmfrJu.js",
+    "bundledSourceSha256": "859a00f1d7b4439b44e2bfc6cb466c54a9f75121271de60f604d48284c9f036e",
+    "sourceCutpoints": [
+      {
+        "name": "tokenx-default-text-estimator",
+        "start": 25882,
+        "end": 25973,
+        "sha256": "0cc074bc571ec5b47b3330d489b5dd0a9c183fde65dff8990f3315c4709f5b50"
+      },
+      {
+        "name": "token-estimate-cache-entry-contract",
+        "start": 28602,
+        "end": 28735,
+        "sha256": "8ef2ac0440c326c6ea31313d02798283309ad7e4c8ed6b5634c5be999af766c4"
+      },
+      {
+        "name": "token-counter-text-estimate-cache-path",
+        "start": 29428,
+        "end": 29517,
+        "sha256": "9b6e0e8591d68e9a4a50643fbee729e4415f26ce0ecab63f0a3f949a12193824"
+      }
+    ],
+    "nativeHttpBaseline": {
+      "path": "rust/parity/factory-live-controller-http-original.json",
+      "sha256": "140e13d890dbeebce777372bfe41bda487b50df67820e24e879849acef6ac2a1",
+      "annotatedTextPartCount": 2
+    }
+  },
+  "cases": [
+    {
+      "name": "empty",
+      "text": "",
+      "tokens": 0,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "tokens": 0
+      }
+    },
+    {
+      "name": "english_sentence",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "tokens": 10,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:ef537f25c895bfa782526529a9b63d97aa631564d5d789c2b765448c8635fb6c",
+        "tokens": 10
+      }
+    },
+    {
+      "name": "numeric_runs",
+      "text": "123456789 0042 7",
+      "tokens": 6,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:1f91ffa3f0cb5fe6762a269f8a857d1df8c796673c8506a9003b8d2f3c46d96f",
+        "tokens": 6
+      }
+    },
+    {
+      "name": "punctuation_runs",
+      "text": "Wait... yes?! -- (done)",
+      "tokens": 8,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:b2e8cfe7791bf101976cb807ab465502d4e37d159159c62de3b83e21d22f04df",
+        "tokens": 8
+      }
+    },
+    {
+      "name": "non_bmp_utf16_length",
+      "text": "𐌰𐌱𐌲𐌳",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:cad1e7bf9fcb3b9d86746ee055146e00b458ef9f4ee4e70f335f0395799aa20b",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "emoji_single_pictograph",
+      "text": "😀",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "emoji_zwj_sequence",
+      "text": "👨‍👩‍👧‍👦",
+      "tokens": 10,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:32b7d42dae221e37043eef14ee3525ad7c3c081364c26eb3652709873ee78f15",
+        "tokens": 10
+      }
+    },
+    {
+      "name": "cjk_han",
+      "text": "漢字漢字漢",
+      "tokens": 5,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:15d45e63d7df63e42aefb00827d0f7ca9fc487a059eda091d634cd49dc9f9e57",
+        "tokens": 5
+      }
+    },
+    {
+      "name": "kana",
+      "text": "カタカナ",
+      "tokens": 3,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:82c79cbaee7ce41601c1a83a0dfb78dddbc6e99b71483d2203c2d8fd0bdadc8f",
+        "tokens": 3
+      }
+    },
+    {
+      "name": "language_german_precedes_french",
+      "text": "üééééé",
+      "tokens": 3,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:03625c77aa14c196d437e5503ab7e36de011cb8e32750f13b35e2215375de5cc",
+        "tokens": 3
+      }
+    },
+    {
+      "name": "language_french_precedes_polish",
+      "text": "óóóóóó",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:cffff74588038e072cbffa37a66dda2d5722ec268c02a48bdab03d3983ada13f",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "language_russian",
+      "text": "Привет",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:dd679c0b9fd408a04148aa7d30c9df393f67b7227f65693fffe0ed6d0f0ade59",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "language_greek",
+      "text": "Καλημέρα",
+      "tokens": 3,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:2490eeca78367633c751b53a044a74c714837a8bc6704b738275a4340a694a0a",
+        "tokens": 3
+      }
+    },
+    {
+      "name": "whitespace_structured_lf",
+      "text": "one\n  two",
+      "tokens": 3,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:815a6a528495be88c270bbaee848b9605bca2675dadf376a77319ca43c2cfea4",
+        "tokens": 3
+      }
+    },
+    {
+      "name": "whitespace_unstructured",
+      "text": "one \t two",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:b7283ee3140fd05b6546ddbbf3c86049c8cb7fa639ebe5b89ad1dd60af8dae85",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "whitespace_bom",
+      "text": "a﻿b",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:47a12dcb64e9ad8dc2c0819464d72388679ea0da7811edea2acedaf2f13deda7",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "whitespace_nel_is_not_javascript_space",
+      "text": "ab",
+      "tokens": 1,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:75e7cf7e9bf896d878d3b49a7225fc0ef80d9b03356eb6d783bb276e67afe8fa",
+        "tokens": 1
+      }
+    },
+    {
+      "name": "whitespace_unicode_line_separator",
+      "text": "a b",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:fe2d3b945530c806f1ff5298f4486e3f1d2656c1bb026709f785a5f84d23af64",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "whitespace_crlf",
+      "text": "a\r\nb",
+      "tokens": 2,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:18745f36a05e29072709042d6062ce54f1b08ff36c27ba80c39f81fb010c8ce2",
+        "tokens": 2
+      }
+    },
+    {
+      "name": "native_http_assistant_0_0",
+      "text": "oracle:live controller oracle",
+      "tokens": 6,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:53ab65a0e0ee10f433c3852b36f9058338613e4d64ad5bae435d548b1a474dd7",
+        "tokens": 6
+      },
+      "nativeBaseline": {
+        "rowId": "1e84430a-56c0-4551-ac4a-0e4e34d1754f",
+        "annotation": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:53ab65a0e0ee10f433c3852b36f9058338613e4d64ad5bae435d548b1a474dd7",
+          "tokens": 6
+        }
+      }
+    },
+    {
+      "name": "native_http_signal_1_0",
+      "text": "live controller oracle",
+      "tokens": 4,
+      "annotation": {
+        "v": 8,
+        "source": "v8:tokenx",
+        "key": "text:d78cedf4d597e740053d59a502785919b68e7c5a701af7c77fb6726617321128",
+        "tokens": 4
+      },
+      "nativeBaseline": {
+        "rowId": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+        "annotation": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:d78cedf4d597e740053d59a502785919b68e7c5a701af7c77fb6726617321128",
+          "tokens": 4
+        }
+      }
+    }
+  ]
+}

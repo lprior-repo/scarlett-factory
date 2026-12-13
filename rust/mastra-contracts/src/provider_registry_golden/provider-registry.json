@@ -1,0 +1,74 @@
+{
+  "providers": {
+    "openai": {
+      "name": "OpenAI",
+      "models": [
+        "gpt-4o",
+        "gpt-4o-mini"
+      ],
+      "gateway": "models.dev",
+      "url": "https://api.openai.com/v1"
+    },
+    "my-provider": {
+      "name": "Mine",
+      "models": [
+        "a"
+      ],
+      "gateway": "netlify"
+    },
+    "moonshotai/x": {
+      "name": "X",
+      "models": [
+        "m1",
+        "m2"
+      ],
+      "gateway": "models.dev"
+    },
+    "long-provider": {
+      "name": "Long",
+      "models": [
+        "model-number-0",
+        "model-number-1",
+        "model-number-2",
+        "model-number-3",
+        "model-number-4",
+        "model-number-5",
+        "model-number-6",
+        "model-number-7",
+        "model-number-8",
+        "model-number-9",
+        "model-number-10",
+        "model-number-11"
+      ],
+      "gateway": "models.dev"
+    }
+  },
+  "models": {
+    "openai": [
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "my-provider": [
+      "a"
+    ],
+    "moonshotai/x": [
+      "m1",
+      "m2"
+    ],
+    "long-provider": [
+      "model-number-0",
+      "model-number-1",
+      "model-number-2",
+      "model-number-3",
+      "model-number-4",
+      "model-number-5",
+      "model-number-6",
+      "model-number-7",
+      "model-number-8",
+      "model-number-9",
+      "model-number-10",
+      "model-number-11"
+    ]
+  },
+  "version": "1.0.0"
+}

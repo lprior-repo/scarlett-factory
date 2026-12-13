@@ -1,0 +1,345 @@
+{
+  "requests": [
+    {
+      "name": "om_full",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "record": {
+          "id": "om-read-glm-full",
+          "scope": "thread",
+          "threadId": "om-read-glm-full",
+          "resourceId": "local",
+          "createdAt": "2026-01-01T00:00:00.001Z",
+          "updatedAt": "2026-01-02T03:04:05.678Z",
+          "lastObservedAt": "2026-01-02T03:04:05.678Z",
+          "originType": "initial",
+          "generationCount": 3,
+          "activeObservations": "Synthetic notes",
+          "bufferedObservationChunks": [
+            {
+              "tokenCount": 3,
+              "messageTokens": 8
+            }
+          ],
+          "bufferedObservations": "Synthetic pending",
+          "bufferedObservationTokens": 6,
+          "bufferedReflection": "Synthetic reflection",
+          "bufferedReflectionTokens": 4,
+          "bufferedReflectionInputTokens": 5,
+          "reflectedObservationLineCount": 2,
+          "totalTokensObserved": 31,
+          "observationTokenCount": 10,
+          "pendingMessageTokens": 24,
+          "isReflecting": false,
+          "isObserving": false,
+          "isBufferingObservation": true,
+          "isBufferingReflection": false,
+          "lastBufferedAtTokens": 7,
+          "lastBufferedAtTime": "2026-01-02T03:04:05.678Z",
+          "config": {
+            "observation": {
+              "messageTokens": 100
+            },
+            "reflection": {
+              "observationTokens": {
+                "max": 200
+              }
+            }
+          },
+          "metadata": {
+            "team": "synthetic"
+          },
+          "observedMessageIds": [
+            "m1",
+            "m2"
+          ],
+          "observedTimezone": "Europe/Berlin",
+          "supersededBy": null
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "om_plain",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "record": {
+          "id": "om-read-glm-plain",
+          "scope": "thread",
+          "threadId": "om-read-glm-plain",
+          "resourceId": "local",
+          "createdAt": "2026-01-01T00:00:00.001Z",
+          "updatedAt": "2026-01-01T00:00:00.001Z",
+          "originType": "initial",
+          "generationCount": 0,
+          "activeObservations": "",
+          "totalTokensObserved": 0,
+          "observationTokenCount": 0,
+          "pendingMessageTokens": 0,
+          "isReflecting": false,
+          "isObserving": false,
+          "isBufferingObservation": false,
+          "isBufferingReflection": false,
+          "lastBufferedAtTokens": 0,
+          "lastBufferedAtTime": null,
+          "config": {},
+          "supersededBy": null
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "om_empty-chunks",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "record": {
+          "id": "om-read-glm-empty-chunks",
+          "scope": "thread",
+          "threadId": "om-read-glm-empty-chunks",
+          "resourceId": "local",
+          "createdAt": "2026-01-01T00:00:00.001Z",
+          "updatedAt": "2026-01-01T00:00:00.001Z",
+          "originType": "initial",
+          "generationCount": 1,
+          "activeObservations": "",
+          "bufferedObservationChunks": [],
+          "totalTokensObserved": 0,
+          "observationTokenCount": 0,
+          "pendingMessageTokens": 9,
+          "isReflecting": false,
+          "isObserving": false,
+          "isBufferingObservation": false,
+          "isBufferingReflection": true,
+          "lastBufferedAtTokens": 0,
+          "lastBufferedAtTime": null,
+          "config": {},
+          "supersededBy": null
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "om_string-chunks",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "record": {
+          "id": "om-read-glm-string-chunks",
+          "scope": "thread",
+          "threadId": "om-read-glm-string-chunks",
+          "resourceId": "local",
+          "createdAt": "2026-01-01T00:00:00.001Z",
+          "updatedAt": "2026-01-01T00:00:00.001Z",
+          "originType": "initial",
+          "generationCount": 0,
+          "activeObservations": "",
+          "bufferedObservationChunks": [
+            {
+              "messageTokens": 4,
+              "tokenCount": 2
+            }
+          ],
+          "totalTokensObserved": 0,
+          "observationTokenCount": 0,
+          "pendingMessageTokens": 0,
+          "isReflecting": false,
+          "isObserving": false,
+          "isBufferingObservation": false,
+          "isBufferingReflection": false,
+          "lastBufferedAtTokens": 0,
+          "lastBufferedAtTime": null,
+          "config": {},
+          "supersededBy": null
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "om_resource",
+      "status": 500,
+      "contentType": "application/json",
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      },
+      "raw": null
+    },
+    {
+      "name": "om_foreign",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "Session not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "om_no-record",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {},
+      "raw": null
+    },
+    {
+      "name": "om_absent",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"om-read-glm-absent\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "om_retired",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {},
+      "raw": null
+    },
+    {
+      "name": "om_other_thread_record",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"om-read-glm-other\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "om_empty_session",
+      "status": 404,
+      "contentType": "text/plain; charset=UTF-8",
+      "body": "404 Not Found",
+      "raw": "404 Not Found"
+    },
+    {
+      "name": "om_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "om_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "om_no_origin",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"om-read-glm-no-origin\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    }
+  ],
+  "after": {
+    "threads": [
+      {
+        "id": "om-read-glm-empty-chunks",
+        "resourceId": "local"
+      },
+      {
+        "id": "om-read-glm-foreign",
+        "resourceId": "foreign-synthetic"
+      },
+      {
+        "id": "om-read-glm-full",
+        "resourceId": "local"
+      },
+      {
+        "id": "om-read-glm-other-thread",
+        "resourceId": "local"
+      },
+      {
+        "id": "om-read-glm-plain",
+        "resourceId": "local"
+      },
+      {
+        "id": "om-read-glm-resource",
+        "resourceId": "om-read-glm-resource"
+      },
+      {
+        "id": "om-read-glm-retired",
+        "resourceId": "local"
+      },
+      {
+        "id": "om-read-glm-string-chunks",
+        "resourceId": "local"
+      }
+    ],
+    "records": [
+      {
+        "id": "om-read-glm-empty-chunks",
+        "lookupKey": "thread:om-read-glm-empty-chunks",
+        "generationCount": 1,
+        "supersededBy": null,
+        "pendingMessageTokens": 9
+      },
+      {
+        "id": "om-read-glm-foreign",
+        "lookupKey": "thread:om-read-glm-foreign",
+        "generationCount": 1,
+        "supersededBy": null,
+        "pendingMessageTokens": 1
+      },
+      {
+        "id": "om-read-glm-full",
+        "lookupKey": "thread:om-read-glm-full",
+        "generationCount": 3,
+        "supersededBy": null,
+        "pendingMessageTokens": 24
+      },
+      {
+        "id": "om-read-glm-other-thread",
+        "lookupKey": "thread:om-read-glm-other",
+        "generationCount": 1,
+        "supersededBy": null,
+        "pendingMessageTokens": 1
+      },
+      {
+        "id": "om-read-glm-plain",
+        "lookupKey": "thread:om-read-glm-plain",
+        "generationCount": 0,
+        "supersededBy": null,
+        "pendingMessageTokens": 0
+      },
+      {
+        "id": "om-read-glm-resource",
+        "lookupKey": "resource:om-read-glm-resource",
+        "generationCount": 2,
+        "supersededBy": null,
+        "pendingMessageTokens": 30
+      },
+      {
+        "id": "om-read-glm-retired",
+        "lookupKey": "thread:om-read-glm-full",
+        "generationCount": 2,
+        "supersededBy": "om-read-glm-full",
+        "pendingMessageTokens": 11
+      },
+      {
+        "id": "om-read-glm-string-chunks",
+        "lookupKey": "thread:om-read-glm-string-chunks",
+        "generationCount": 0,
+        "supersededBy": null,
+        "pendingMessageTokens": 0
+      }
+    ]
+  }
+}

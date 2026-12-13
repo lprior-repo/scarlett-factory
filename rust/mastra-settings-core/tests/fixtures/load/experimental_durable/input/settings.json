@@ -1,0 +1,6 @@
+{
+  "experimentalAgent": "durable",
+  "preferences": {
+    "previewLines": 3
+  }
+}

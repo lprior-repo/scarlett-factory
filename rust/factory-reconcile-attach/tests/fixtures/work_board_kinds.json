@@ -1,0 +1,25 @@
+[
+ {
+  "id": "work",
+  "phases": {
+   "intake": {
+    "kind": "resting"
+   },
+   "planning": {
+    "kind": "working"
+   },
+   "execute": {
+    "kind": "working"
+   },
+   "pr-review": {
+    "kind": "working"
+   },
+   "done": {
+    "kind": "terminal"
+   },
+   "canceled": {
+    "kind": "terminal"
+   }
+  }
+ }
+]

@@ -80,7 +80,6 @@ fn invalid_account_detected_at_correct_operation_index() {
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InvalidAccount { operation: 2 }));
-    // Atomicity: all balances unchanged
     assert_eq!(*l.balances(), [100, 0, 0, 0, 0, 0, 0, 0]);
 }
 
@@ -99,7 +98,7 @@ fn insufficient_funds_detected_at_correct_operation_index() {
     let ops = vec![
         Transfer { from: 0, to: 1, amount: 30 },
         Transfer { from: 0, to: 1, amount: 40 },
-        Transfer { from: 0, to: 1, amount: 100 },  // only 30 left
+        Transfer { from: 0, to: 1, amount: 100 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InsufficientFunds { operation: 2 }));
@@ -119,8 +118,8 @@ fn balance_overflow_detected_on_credit() {
 fn balance_overflow_detected_at_correct_operation_index() {
     let l = Ledger::new([100, u64::MAX - 10, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 0, to: 1, amount: 5 },  // ok, 1 becomes u64::MAX-5
-        Transfer { from: 0, to: 1, amount: 100 },  // 5 would overflow
+        Transfer { from: 0, to: 1, amount: 5 },
+        Transfer { from: 0, to: 1, amount: 100 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::BalanceOverflow { operation: 1 }));
@@ -147,7 +146,6 @@ fn multiple_valid_transfers_in_one_batch() {
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Ok(1));
-    // 0: 200-50-75=75, 1: 50-20=30, 2: 75, 3: 20
     assert_eq!(*l.balances(), [75, 30, 75, 20, 0, 0, 0, 0]);
 }
 
@@ -203,8 +201,8 @@ fn nonempty_batch_of_only_self_transfers_increments_revision() {
 fn earlier_transfers_can_fund_later_ones() {
     let l = Ledger::new([50, 100, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 1, to: 0, amount: 100 },  // 0 now has 150
-        Transfer { from: 0, to: 2, amount: 200 },  // needs 200, has 150 → fail
+        Transfer { from: 1, to: 0, amount: 100 },
+        Transfer { from: 0, to: 2, amount: 200 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InsufficientFunds { operation: 1 }));
@@ -215,8 +213,8 @@ fn earlier_transfers_can_fund_later_ones() {
 fn earlier_transfers_fund_later_successfully() {
     let l = Ledger::new([50, 100, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 1, to: 0, amount: 100 },  // 0 now has 150
-        Transfer { from: 0, to: 2, amount: 150 },  // success
+        Transfer { from: 1, to: 0, amount: 100 },
+        Transfer { from: 0, to: 2, amount: 150 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Ok(1));
@@ -252,9 +250,9 @@ fn repeated_successful_batches_increment_revision() {
 fn rollback_preserves_balances_on_error() {
     let l = Ledger::new([100, 50, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 0, to: 1, amount: 30 },  // valid: 0→70, 1→80
-        Transfer { from: 0, to: 1, amount: 40 },  // valid: 0→30, 1→120
-        Transfer { from: 0, to: 1, amount: 100 },  // invalid: only 30 left
+        Transfer { from: 0, to: 1, amount: 30 },
+        Transfer { from: 0, to: 1, amount: 40 },
+        Transfer { from: 0, to: 1, amount: 100 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InsufficientFunds { operation: 2 }));
@@ -265,8 +263,8 @@ fn rollback_preserves_balances_on_error() {
 fn rollback_preserves_balances_on_invalid_account_error() {
     let l = Ledger::new([100, 50, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 0, to: 1, amount: 10 },  // valid
-        Transfer { from: 99, to: 1, amount: 10 },  // invalid account
+        Transfer { from: 0, to: 1, amount: 10 },
+        Transfer { from: 99, to: 1, amount: 10 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InvalidAccount { operation: 1 }));
@@ -277,7 +275,7 @@ fn rollback_preserves_balances_on_invalid_account_error() {
 fn rollback_preserves_balances_on_overflow_error() {
     let l = Ledger::new([100, u64::MAX - 5, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
-        Transfer { from: 0, to: 1, amount: 10 },  // would overflow
+        Transfer { from: 0, to: 1, amount: 10 },
     ];
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::BalanceOverflow { operation: 0 }));
@@ -315,7 +313,6 @@ fn max_amount_transfer() {
 fn error_precedence_stale_before_overflow() {
     let l = Ledger::new([0; 8], u64::MAX);
     let ops = vec![Transfer { from: 0, to: 1, amount: 0 }];
-    // Wrong expected revision should trigger StaleRevision first
     let result = l.apply(u64::MAX - 1, &ops);
     assert_eq!(result, Err(ApplyError::StaleRevision));
 }
@@ -340,20 +337,15 @@ fn error_precedence_account_validation_before_funds() {
 fn error_precedence_funds_before_overflow() {
     let l = Ledger::new([10, u64::MAX, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![Transfer { from: 0, to: 1, amount: 100 }];
-    // Source has only 10, destination would overflow if amount was 100
-    // But insufficient funds is checked first
     let result = l.apply(0, &ops);
     assert_eq!(result, Err(ApplyError::InsufficientFunds { operation: 0 }));
 }
-
-// Exhaustive state transition tests with independently calculated expected results
 
 #[test]
 fn transfer_a_to_b_decreases_a_increases_b() {
     let l = Ledger::new([100, 0, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![Transfer { from: 0, to: 1, amount: 40 }];
     l.apply(0, &ops).unwrap();
-    // Expected: a=60, b=40 (100-40=60, 0+40=40)
     assert_eq!(*l.balances(), [60, 40, 0, 0, 0, 0, 0, 0]);
 }
 
@@ -374,7 +366,6 @@ fn multiple_transfers_chain_correctly() {
         Transfer { from: 0, to: 2, amount: 500 },
     ];
     l.apply(0, &ops).unwrap();
-    // Expected: 0=1000-300-500=200, 1=300-100=200, 2=100+500=600
     assert_eq!(*l.balances(), [200, 200, 600, 0, 0, 0, 0, 0]);
 }
 
@@ -383,11 +374,10 @@ fn mixed_valid_and_self_transfer_in_same_batch() {
     let l = Ledger::new([100, 0, 0, 0, 0, 0, 0, 0], 0);
     let ops = vec![
         Transfer { from: 0, to: 1, amount: 50 },
-        Transfer { from: 0, to: 0, amount: 1000 },  // self, noop
+        Transfer { from: 0, to: 0, amount: 1000 },
         Transfer { from: 1, to: 2, amount: 25 },
     ];
     l.apply(0, &ops).unwrap();
-    // Expected: 0=100-50=50, 1=50-25=25, 2=25
     assert_eq!(*l.balances(), [50, 25, 25, 0, 0, 0, 0, 0]);
 }
 
@@ -405,7 +395,6 @@ fn batch_exercises_all_accounts() {
         Transfer { from: 7, to: 0, amount: 100 },
     ];
     l.apply(0, &ops).unwrap();
-    // Each account loses 100 then gains 100, net zero
     assert_eq!(*l.balances(), [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]);
 }
 
@@ -453,7 +442,6 @@ fn large_batch_all_valid() {
     }
     let result = l.apply(0, &ops);
     assert_eq!(result, Ok(1));
-    // 0: 10000-7000=3000, others: 1000 each
     assert_eq!(*l.balances(), [3000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]);
 }
 
@@ -471,7 +459,6 @@ fn u64_max_to_u64_max_minus_one_revision_overflow() {
     let l = Ledger::new([0; 8], u64::MAX - 1);
     let ops = vec![Transfer { from: 0, to: 1, amount: 0 }];
     assert_eq!(l.apply(u64::MAX - 1, &ops), Ok(u64::MAX));
-    // Now at u64::MAX, nonempty batch should overflow
     assert_eq!(l.apply(u64::MAX, &ops), Err(ApplyError::RevisionOverflow));
 }
 

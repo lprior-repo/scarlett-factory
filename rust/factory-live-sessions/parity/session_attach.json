@@ -1,0 +1,350 @@
+{
+  "seed": [
+    {
+      "id": "t-old",
+      "resourceId": "res-a",
+      "at": 1000,
+      "metadata": {
+        "projectPath": "/a"
+      }
+    },
+    {
+      "id": "t-new",
+      "resourceId": "res-a",
+      "at": 3000,
+      "metadata": {
+        "projectPath": "/b"
+      }
+    },
+    {
+      "id": "t-other",
+      "resourceId": "res-b",
+      "at": 5000,
+      "metadata": {}
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "fresh_binds_most_recent_resource_thread",
+      "steps": [
+        {
+          "resourceId": "res-a"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-new",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "fresh_no_threads_creates_initial",
+      "steps": [
+        {
+          "resourceId": "res-c"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "<generated>",
+          "resourceId": "res-c"
+        }
+      ]
+    },
+    {
+      "name": "fresh_no_threads_no_initial",
+      "steps": [
+        {
+          "resourceId": "res-c",
+          "createInitialThread": false
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": null,
+          "resourceId": "res-c"
+        }
+      ]
+    },
+    {
+      "name": "explicit_existing_thread",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "threadId": "t-old"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-old",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "explicit_unknown_thread_created",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "threadId": "t-fresh"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-fresh",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "explicit_thread_other_resource",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "threadId": "t-other"
+        }
+      ],
+      "expected": [
+        {
+          "ok": false,
+          "error": "Thread not found: t-other"
+        }
+      ]
+    },
+    {
+      "name": "resume_only_no_threads",
+      "steps": [
+        {
+          "resourceId": "res-c",
+          "resumeOnly": true
+        }
+      ],
+      "expected": [
+        {
+          "ok": false,
+          "error": "No session has been started for resource \"res-c\""
+        }
+      ]
+    },
+    {
+      "name": "resume_only_thread_present",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "threadId": "t-old",
+          "resumeOnly": true
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-old",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "resume_only_thread_other_resource",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "threadId": "t-other",
+          "resumeOnly": true
+        }
+      ],
+      "expected": [
+        {
+          "ok": false,
+          "error": "No session has been started for resource \"res-a\""
+        }
+      ]
+    },
+    {
+      "name": "scoped_fresh_binds_matching_scope",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "tags": {
+            "projectPath": "/a"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-old",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "scoped_fresh_no_match_creates",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "tags": {
+            "projectPath": "/zzz"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "<generated>",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "scoped_resume_only_no_match",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "tags": {
+            "projectPath": "/zzz"
+          },
+          "resumeOnly": true
+        }
+      ],
+      "expected": [
+        {
+          "ok": false,
+          "error": "No session has been started for resource \"res-a\""
+        }
+      ]
+    },
+    {
+      "name": "scoped_resume_only_match",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "tags": {
+            "projectPath": "/a"
+          },
+          "resumeOnly": true
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-old",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "existing_session_keeps_thread",
+      "steps": [
+        {
+          "resourceId": "res-a"
+        },
+        {
+          "resourceId": "res-a"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-new",
+          "resourceId": "res-a"
+        },
+        {
+          "ok": true,
+          "threadId": "t-new",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "existing_session_switches_thread",
+      "steps": [
+        {
+          "resourceId": "res-a"
+        },
+        {
+          "resourceId": "res-a",
+          "threadId": "t-old"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-new",
+          "resourceId": "res-a"
+        },
+        {
+          "ok": true,
+          "threadId": "t-old",
+          "resourceId": "res-a"
+        }
+      ]
+    },
+    {
+      "name": "existing_session_creates_thread",
+      "steps": [
+        {
+          "resourceId": "res-c"
+        },
+        {
+          "resourceId": "res-c",
+          "threadId": "t-fresh"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "<generated>",
+          "resourceId": "res-c"
+        },
+        {
+          "ok": true,
+          "threadId": "t-fresh",
+          "resourceId": "res-c"
+        }
+      ]
+    },
+    {
+      "name": "existing_session_resource_mismatch",
+      "steps": [
+        {
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "resourceId": "res-c",
+          "id": "s1"
+        }
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "t-new",
+          "resourceId": "res-a"
+        },
+        {
+          "ok": false,
+          "error": "Session s1 belongs to another resource"
+        }
+      ]
+    },
+    {
+      "name": "defaults_resource_from_config",
+      "steps": [
+        {}
+      ],
+      "expected": [
+        {
+          "ok": true,
+          "threadId": "<generated>",
+          "resourceId": "res-default"
+        }
+      ]
+    }
+  ]
+}

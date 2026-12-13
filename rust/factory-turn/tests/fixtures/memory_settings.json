@@ -1,0 +1,161 @@
+{
+ "constants": {
+  "DEFAULT_OBSERVATION_THRESHOLD": 30000,
+  "DEFAULT_REFLECTION_THRESHOLD": 40000
+ },
+ "hydrate": [
+  {
+   "name": "project-and-resolved-org-noop",
+   "input": {
+    "state": {
+     "factoryProjectId": "P",
+     "factoryOrgId": "org_1"
+    },
+    "record": {
+     "orgId": "org_9"
+    },
+    "throws": false
+   },
+   "output": {
+    "factoryProjectId": "P",
+    "factoryOrgId": "org_1"
+   },
+   "setCalls": 0
+  },
+  {
+   "name": "seed-trimmed-org",
+   "input": {
+    "state": {},
+    "record": {
+     "orgId": " org_1 "
+    },
+    "throws": false
+   },
+   "output": {
+    "factoryOrgId": "org_1"
+   },
+   "setCalls": 1
+  },
+  {
+   "name": "record-null-unresolved",
+   "input": {
+    "state": {
+     "factoryOrgId": "org_0"
+    },
+    "record": null,
+    "throws": false
+   },
+   "output": {
+    "factoryOrgId": "org_0",
+    "factoryOrgUnresolved": true
+   },
+   "setCalls": 1
+  },
+  {
+   "name": "whitespace-org-unresolved",
+   "input": {
+    "state": {},
+    "record": {
+     "orgId": "   "
+    },
+    "throws": false
+   },
+   "output": {
+    "factoryOrgUnresolved": true
+   },
+   "setCalls": 1
+  },
+  {
+   "name": "throws-no-org-unresolved",
+   "input": {
+    "state": {},
+    "record": null,
+    "throws": true
+   },
+   "output": {
+    "factoryOrgUnresolved": true
+   },
+   "setCalls": 1
+  },
+  {
+   "name": "throws-keeps-existing-org",
+   "input": {
+    "state": {
+     "factoryOrgId": "org_2"
+    },
+    "record": null,
+    "throws": true
+   },
+   "output": {
+    "factoryOrgId": "org_2"
+   },
+   "setCalls": 0
+  },
+  {
+   "name": "project-blank-org-reseeds",
+   "input": {
+    "state": {
+     "factoryProjectId": "P",
+     "factoryOrgId": "  "
+    },
+    "record": {
+     "orgId": "org_3"
+    },
+    "throws": false
+   },
+   "output": {
+    "factoryProjectId": "P",
+    "factoryOrgId": "org_3"
+   },
+   "setCalls": 1
+  },
+  {
+   "name": "clears-stale-unresolved",
+   "input": {
+    "state": {
+     "factoryOrgUnresolved": true,
+     "factoryOrgId": "org_1"
+    },
+    "record": {
+     "orgId": "org_1"
+    },
+    "throws": false
+   },
+   "output": {
+    "factoryOrgUnresolved": false,
+    "factoryOrgId": "org_1"
+   },
+   "setCalls": 1
+  }
+ ],
+ "hasResolvedOrg": [
+  {
+   "input": " ",
+   "hasResolvedOrg": false
+  },
+  {
+   "input": "",
+   "hasResolvedOrg": false
+  },
+  {
+   "input": "a",
+   "hasResolvedOrg": true
+  },
+  {
+   "input": " a ",
+   "hasResolvedOrg": true
+  },
+  {
+   "input": null,
+   "hasResolvedOrg": false
+  },
+  {
+   "input": null,
+   "hasResolvedOrg": false
+  },
+  {
+   "input": 4,
+   "hasResolvedOrg": false
+  }
+ ]
+}

@@ -13,8 +13,8 @@ The execution model is in `blender-core`. Render settings are in `blender-render
 
 ## One call: presentation scene
 ```
-scripts/turntable.py -- --objects Hero --rig studio --backdrop --frames 120 --lens 85
-scripts/turntable.py -- --objects Hero --rig both --hdri //hdri/studio_small_09_2k.exr --hdri-strength 0.8
+blender-tools-b turntable --objects Hero --rig studio --backdrop --frames 120 --lens 85
+blender-tools-b turntable --objects Hero --rig both --hdri //hdri/studio_small_09_2k.exr --hdri-strength 0.8
 ```
 This builds a camera framed to the bounding sphere (on the narrower frame axis), a key/fill/rim area-light rig scaled to the asset, an optional 18%-grey cyclorama, and a pivot that orbits camera + lights + backdrop in a seamless loop. **The asset itself isn't modified.** Everything lives in the `LD_Lookdev` collection, and re-running replaces it. Set the render resolution **before** running, because framing depends on the aspect ratio.
 
@@ -42,7 +42,7 @@ This builds a camera framed to the bounding sphere (on the narrower frame axis),
 ## Look-dev procedure (material approval)
 1. Neutral setup: `--rig studio` or a neutral HDRI, grey backdrop, Khronos PBR Neutral or AgX (pick one and keep it).
 2. Add a calibration chart object if needed (a grey 18% sphere, a chrome sphere, a Macbeth chart) next to the asset.
-3. Turntable at 24–30 fps, 120–240 frames, 85 mm. Render previews with `render_batch.py --preset preview --format MP4`.
+3. Turntable at 24–30 fps, 120–240 frames, 85 mm. Render previews with `blender-tools-b render-batch --preset preview --format MP4`.
 4. Check the materials under 2–3 different HDRIs. A good PBR material holds up in all of them (`blender-pbr-materials` sanity checks).
 
 ## Gotchas

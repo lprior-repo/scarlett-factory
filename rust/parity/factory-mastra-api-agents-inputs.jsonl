@@ -1,0 +1,189 @@
+{"name":"seed-stored-create","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-agent\",\"name\":\"Oracle Agent\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":false}"}
+{"name":"seed-stored-version-two","method":"POST","path":"/api/stored/agents/oracle-agent/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"second version\"}"}
+{"name":"seed-stored-activate-first","method":"POST","path":"/api/stored/agents/oracle-agent/versions/@first/activate"}
+{"name":"stored-list-probe","method":"GET","path":"/api/stored/agents"}
+{"name":"stored-detail-probe","method":"GET","path":"/api/stored/agents/oracle-agent"}
+{"name":"agents-list","method":"GET","path":"/api/agents"}
+{"name":"agents-list-partial","method":"GET","path":"/api/agents?partial=true"}
+{"name":"agents-providers","method":"GET","path":"/api/agents/providers"}
+{"name":"agent-detail","method":"GET","path":"/api/agents/code-agent"}
+{"name":"missing-agent","method":"GET","path":"/api/agents/unknown-agent"}
+{"name":"tools-list","method":"GET","path":"/api/tools"}
+{"name":"tool-detail","method":"GET","path":"/api/tools/view"}
+{"name":"missing-tool","method":"GET","path":"/api/tools/unknown-tool"}
+{"name":"agent-tool-detail","method":"GET","path":"/api/agents/code-agent/tools/task_write"}
+{"name":"agent-tool-missing","method":"GET","path":"/api/agents/code-agent/tools/unknown-tool"}
+{"name":"plan-file","method":"GET","path":"/api/agents/code-agent/plans/file?path=.mastracode%2Fplans%2Fexample.md"}
+{"name":"skill-missing","method":"GET","path":"/api/agents/code-agent/skills/unknown-skill"}
+{"name":"voice-speakers","method":"GET","path":"/api/agents/code-agent/voice/speakers"}
+{"name":"voice-speakers-deprecated","method":"GET","path":"/api/agents/code-agent/speakers"}
+{"name":"voice-listener","method":"GET","path":"/api/agents/code-agent/voice/listener"}
+{"name":"agents-foreign-origin","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid"}}
+{"name":"tools-foreign-host","method":"GET","path":"/api/tools","headers":{"Host":"example.invalid"}}
+{"name":"agents-malformed-query","method":"GET","path":"/api/agents?partial=%ZZ"}
+{"name":"enhance-instructions-no-model","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"enhance-instructions-missing-comment","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\"}"}
+{"name":"enhance-instructions-null","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":null,\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-list-agents","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-list-agents-missing-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-list-agents-null-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-list-agents-false-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":false}"}
+{"name":"tool-execute-list-agents-zero-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":0}"}
+{"name":"tool-execute-list-agents-no-body","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"}}
+{"name":"tool-execute-list-tools","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-list-tools-missing-data","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-list-tools-null-data","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-list-workflows","method":"POST","path":"/api/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-list-workflows-missing-data","method":"POST","path":"/api/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-list-workflows-null-data","method":"POST","path":"/api/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-list-classifiers","method":"POST","path":"/api/tools/list-available-classifiers/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-list-classifiers-missing-data","method":"POST","path":"/api/tools/list-available-classifiers/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-list-classifiers-null-data","method":"POST","path":"/api/tools/list-available-classifiers/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"agents-list-partial-duplicate","method":"GET","path":"/api/agents?partial=true&partial=true"}
+{"name":"agents-list-partial-encoded","method":"GET","path":"/api/agents?partial=%74rue"}
+{"name":"agents-list-partial-uppercase","method":"GET","path":"/api/agents?partial=TRUE"}
+{"name":"agents-list-partial-false","method":"GET","path":"/api/agents?partial=false"}
+{"name":"agents-list-partial-empty","method":"GET","path":"/api/agents?partial="}
+{"name":"agent-detail-status-draft","method":"GET","path":"/api/agents/code-agent?status=draft"}
+{"name":"agent-detail-status-published","method":"GET","path":"/api/agents/code-agent?status=published"}
+{"name":"agent-detail-status-invalid","method":"GET","path":"/api/agents/code-agent?status=bogus"}
+{"name":"agent-detail-version-missing","method":"GET","path":"/api/agents/code-agent?versionId=unknown-version"}
+{"name":"agent-detail-status-and-version","method":"GET","path":"/api/agents/code-agent?status=draft&versionId=unknown-version"}
+{"name":"agent-tool-detail-missing-agent","method":"GET","path":"/api/agents/unknown-agent/tools/view"}
+{"name":"agent-detail-encoded-id","method":"GET","path":"/api/agents/code%2Dagent"}
+{"name":"tool-detail-query-ignored","method":"GET","path":"/api/tools/view?partial=true"}
+{"name":"agents-list-partial-bracket","method":"GET","path":"/api/agents?partial%5Bx%5D=true"}
+{"name":"agents-list-partial-bare","method":"GET","path":"/api/agents?partial"}
+{"name":"agent-detail-status-bracket","method":"GET","path":"/api/agents/code-agent?status%5Bx%5D=draft"}
+{"name":"agent-detail-status-duplicate","method":"GET","path":"/api/agents/code-agent?status=draft&status=draft"}
+{"name":"agent-detail-version-duplicate","method":"GET","path":"/api/agents/code-agent?versionId=a&versionId=b"}
+{"name":"agent-detail-version-bracket","method":"GET","path":"/api/agents/code-agent?versionId%5Bx%5D=a"}
+{"name":"agent-detail-status-invalid-unknown-agent","method":"GET","path":"/api/agents/unknown-agent?status=bogus"}
+{"name":"stored-detail-default","method":"GET","path":"/api/agents/oracle-agent"}
+{"name":"stored-detail-status-draft","method":"GET","path":"/api/agents/oracle-agent?status=draft"}
+{"name":"stored-detail-status-published","method":"GET","path":"/api/agents/oracle-agent?status=published"}
+{"name":"stored-detail-version-existing","method":"GET","path":"/api/agents/oracle-agent?versionId=@latest"}
+{"name":"stored-detail-version-unknown","method":"GET","path":"/api/agents/oracle-agent?versionId=unknown-version"}
+{"name":"stored-detail-partial-list-includes","method":"GET","path":"/api/agents?partial=true"}
+{"name":"agents-post-list","method":"POST","path":"/api/agents"}
+{"name":"agents-put-list","method":"PUT","path":"/api/agents"}
+{"name":"agents-delete-list","method":"DELETE","path":"/api/agents"}
+{"name":"agents-post-providers","method":"POST","path":"/api/agents/providers"}
+{"name":"agents-post-detail","method":"POST","path":"/api/agents/code-agent"}
+{"name":"agents-put-detail","method":"PUT","path":"/api/agents/code-agent"}
+{"name":"agents-delete-detail","method":"DELETE","path":"/api/agents/code-agent"}
+{"name":"agents-post-agent-tool","method":"POST","path":"/api/agents/code-agent/tools/task_write"}
+{"name":"agents-delete-agent-skill","method":"DELETE","path":"/api/agents/code-agent/skills/unknown-skill"}
+{"name":"tools-post-list","method":"POST","path":"/api/tools"}
+{"name":"tools-put-detail","method":"PUT","path":"/api/tools/view"}
+{"name":"tools-delete-detail","method":"DELETE","path":"/api/tools/view"}
+{"name":"agents-nonlocal-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-nonlocal-bearer-detail","method":"GET","path":"/api/agents/code-agent","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-nonlocal-post","method":"POST","path":"/api/agents","headers":{"Host":"example.invalid"}}
+{"name":"agents-nonlocal-bearer-post","method":"POST","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-local-bearer-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer invalid-token"}}
+{"name":"tools-local-bearer-list","method":"GET","path":"/api/tools","headers":{"Authorization":"Bearer invalid-token"}}
+{"name":"agents-head-list","method":"HEAD","path":"/api/agents"}
+{"name":"agents-nonlocal-configured-secret-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-configured-secret-bearer-providers","method":"GET","path":"/api/agents/providers","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-configured-secret-bearer-tool","method":"GET","path":"/api/agents/code-agent/tools/task_write","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-empty-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer "}}
+{"name":"agents-nonlocal-basic-auth-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Basic b3JhY2xlOm9yYWNsZQ=="}}
+{"name":"agents-local-foreign-origin-configured-bearer","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-local-bearer-configured-secret-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer oracle-local-only"}}
+{"name":"enhance-instructions-array-body","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"tool-execute-list-agents-array-body","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"enhance-instructions-malformed-json","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":"}
+{"name":"enhance-instructions-trailing-comma","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"a\",}"}
+{"name":"tool-execute-malformed-json","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":"}
+{"name":"enhance-instructions-nonlocal-post","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-nonlocal-post","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-task-write-valid","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"Fix bug\",\"status\":\"in_progress\",\"activeForm\":\"Fixing bug\"},{\"id\":\"task_ship\",\"content\":\"Ship\",\"status\":\"pending\",\"activeForm\":\"Shipping\"}]}}"}
+{"name":"tool-execute-task-write-empty-list","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[]}}"}
+{"name":"tool-execute-task-write-bad-status","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"Fix bug\",\"status\":\"done\",\"activeForm\":\"Fixing bug\"}]}}"}
+{"name":"tool-execute-task-write-missing-data","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-task-update-valid","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\",\"status\":\"completed\"}}"}
+{"name":"tool-execute-task-update-no-fields","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\"}}"}
+{"name":"tool-execute-task-complete-valid","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\"}}"}
+{"name":"tool-execute-task-complete-empty-id","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"\"}}"}
+{"name":"tool-execute-task-check-valid","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-task-check-array","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":[]}"}
+{"name":"tool-execute-task-write-null-id","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"id\":null,\"content\":\"Ship\",\"status\":\"pending\",\"activeForm\":\"Shipping\"}]}}"}
+{"name":"tool-execute-task-write-tasks-string","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":\"[]\"}}"}
+{"name":"tool-execute-task-write-null-element","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[null]}}"}
+{"name":"tool-execute-task-write-root-null","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-task-write-root-array","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":[]}"}
+{"name":"tool-execute-task-write-int-like-key","method":"POST","path":"/api/tools/task_write/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"tasks\":[{\"content\":\"A\",\"status\":\"pending\",\"activeForm\":\"A\",\"1\":\"x\"}]}}"}
+{"name":"tool-execute-task-update-null-id","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null,\"status\":\"completed\"}}"}
+{"name":"tool-execute-task-update-null-content","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\",\"content\":null}}"}
+{"name":"tool-execute-task-complete-null-id","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null}}"}
+{"name":"subscribe-nonlocal-post","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"threadId\":\"t\"}"}
+{"name":"subscribe-malformed-json","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":"}
+{"name":"subscribe-missing-thread-id-unknown-agent","method":"POST","path":"/api/agents/unknown-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"subscribe-unknown-agent","method":"POST","path":"/api/agents/unknown-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"t\"}"}
+{"name":"subscribe-workflow-builder-missing-thread-id","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"subscribe-workflow-builder-empty-thread-id","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\"}"}
+{"name":"subscribe-code-agent-empty-thread-id","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\"}"}
+{"name":"subscribe-code-agent-empty-thread-id-history","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\",\"withInitialHistory\":true}"}
+{"name":"subscribe-code-agent-owner-mismatch","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"memory-thread-a\",\"resourceId\":\"someone-else\"}"}
+{"name":"subscribe-code-agent-owner-mismatch-history","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"memory-thread-a\",\"resourceId\":\"someone-else\",\"withInitialHistory\":true}"}
+{"name": "tool-execute-task-complete-big-integer-id", "method": "POST", "path": "/api/tools/task_complete/execute", "headers": {"Content-Type": "application/json"}, "body": "{\"data\":{\"id\":12345678901234567890}}"}
+{"name": "tool-execute-task-complete-overflow-id", "method": "POST", "path": "/api/tools/task_complete/execute", "headers": {"Content-Type": "application/json"}, "body": "{\"data\":{\"id\":1e400}}"}
+{"name": "tool-execute-task-complete-fraction-id", "method": "POST", "path": "/api/tools/task_complete/execute", "headers": {"Content-Type": "application/json"}, "body": "{\"data\":{\"id\":-258526298039682.13}}"}
+{"name": "tool-execute-task-write-bom-tasks", "method": "POST", "path": "/api/tools/task_write/execute", "headers": {"Content-Type": "application/json"}, "body": "{\"data\":{\"tasks\":\"\\ufeff[]\"}}"}
+{"name": "tool-execute-task-check-long-emoji-array", "method": "POST", "path": "/api/tools/task_check/execute", "headers": {"Content-Type": "application/json"}, "body": "{\"data\":[\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"]}"}
+{"name": "tool-execute-task-check-overflow-root", "method": "POST", "path": "/api/tools/task_check/execute", "headers": {"Content-Type": "application/json"}, "body": "1e400"}
+{"name":"voice-speakers-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/voice/speakers"}
+{"name":"voice-listener-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/voice/listener"}
+{"name":"voice-speak","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hello there\"}"}
+{"name":"voice-speak-deprecated-speaker","method":"POST","path":"/api/agents/code-agent/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hello\",\"speakerId\":\"alloy\",\"options\":{\"speaker\":\"nova\"}}"}
+{"name":"voice-speak-empty-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"\"}"}
+{"name":"voice-speak-missing-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"voice-speak-number-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":5}"}
+{"name":"voice-speak-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\"}"}
+{"name":"voice-speak-malformed-json","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":"}
+{"name":"voice-speak-no-body","method":"POST","path":"/api/agents/code-agent/voice/speak"}
+{"name":"voice-speak-array-body","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"[1]"}
+{"name":"voice-listen","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGVsbG8=\"}"}
+{"name":"voice-listen-deprecated-options","method":"POST","path":"/api/agents/code-agent/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGVsbG8=\",\"options\":{\"language\":\"en\"}}"}
+{"name":"voice-listen-missing-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"voice-listen-number-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":5}"}
+{"name":"voice-listen-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGk=\"}"}
+{"name":"voice-listen-malformed-json","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"nope"}
+{"name":"voice-speak-null-root","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"null"}
+{"name":"voice-speak-null-text","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":null}"}
+{"name":"voice-speak-speakerid-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"speakerId\":5}"}
+{"name":"voice-speak-options-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":5}"}
+{"name":"voice-speak-options-null","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":null}"}
+{"name":"voice-speak-options-speaker-number","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"hi\",\"options\":{\"speaker\":5}}"}
+{"name":"voice-speak-empty-text-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/speak","headers":{"Content-Type":"application/json"},"body":"{\"text\":\"\"}"}
+{"name":"voice-listen-null-root","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"null"}
+{"name":"voice-listen-array-body","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"[1]"}
+{"name":"voice-listen-no-body","method":"POST","path":"/api/agents/code-agent/voice/listen"}
+{"name":"voice-listen-empty-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"\"}"}
+{"name":"voice-listen-null-audio","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":null}"}
+{"name":"voice-listen-empty-audio-unknown-agent","method":"POST","path":"/api/agents/no-such-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"\"}"}
+{"name":"voice-listen-options-number","method":"POST","path":"/api/agents/code-agent/voice/listen","headers":{"Content-Type":"application/json"},"body":"{\"audio\":\"aGk=\",\"options\":5}"}
+{"name":"voice-speak-method-get","method":"GET","path":"/api/agents/code-agent/voice/speak"}
+{"name":"voice-listen-method-get","method":"GET","path":"/api/agents/code-agent/voice/listen"}
+{"name":"voice-speakers-method-post","method":"POST","path":"/api/agents/code-agent/voice/speakers"}
+{"name":"voice-listener-method-post","method":"POST","path":"/api/agents/code-agent/voice/listener"}
+{"name":"voice-speakers-method-put","method":"PUT","path":"/api/agents/code-agent/voice/speakers"}
+{"name":"voice-speak-method-delete","method":"DELETE","path":"/api/agents/code-agent/voice/speak"}
+{"name":"voice-speak-deprecated-method-get","method":"GET","path":"/api/agents/code-agent/speak"}
+{"name":"voice-listen-deprecated-method-get","method":"GET","path":"/api/agents/code-agent/listen"}
+{"name":"voice-speakers-deprecated-method-post","method":"POST","path":"/api/agents/code-agent/speakers"}
+{"name":"voice-listener-deprecated-method-post","method":"POST","path":"/api/agents/code-agent/listener"}
+{"name":"voice-speak-method-get-unknown-agent","method":"GET","path":"/api/agents/no-such-agent/voice/speak"}
+{"name":"voice-speak-method-put-remote","method":"PUT","path":"/api/agents/code-agent/voice/speak","headers":{"Host":"example.invalid"}}
+{"name":"voice-speak-remote-post","method":"POST","path":"/api/agents/code-agent/voice/speak","headers":{"Host":"example.invalid"}}
+{"name":"voice-speakers-remote-get","method":"GET","path":"/api/agents/code-agent/voice/speakers","headers":{"Host":"example.invalid"}}
+{"name":"voice-speakers-method-put-remote","method":"PUT","path":"/api/agents/code-agent/voice/speakers","headers":{"Host":"example.invalid"}}
+{"name":"voice-listen-method-get-remote","method":"GET","path":"/api/agents/code-agent/voice/listen","headers":{"Host":"example.invalid"}}
+{"name":"voice-speak-deprecated-method-put-remote","method":"PUT","path":"/api/agents/code-agent/speak","headers":{"Host":"example.invalid"}}
+{"name":"unknown-path-remote-get","method":"GET","path":"/api/does-not-exist","headers":{"Host":"example.invalid"}}
+{"name":"unknown-path-local-get","method":"GET","path":"/api/does-not-exist"}
+{"name":"execute-unknown-tool","method":"POST","path":"/api/tools/unknown-tool/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"execute-unknown-no-data","method":"POST","path":"/api/tools/unknown-tool/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"execute-missing-body","method":"POST","path":"/api/tools/unknown-tool/execute"}
+{"name":"execute-negative-overflow","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"-1e400"}

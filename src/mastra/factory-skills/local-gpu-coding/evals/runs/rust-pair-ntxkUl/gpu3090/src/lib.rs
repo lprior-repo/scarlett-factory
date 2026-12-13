@@ -1,35 +1,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-/// Error types for [`parse_selection`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParseError {
-    /// Input is empty.
     Empty,
-    /// Input exceeds 256 bytes.
     TooLong,
-    /// Invalid character or structure in a token.
     InvalidSyntax,
-    /// A value exceeds 63.
     OutOfRange,
-    /// Range start is greater than end.
     ReversedRange,
 }
 
-/// Parse a GPU selection string into a 64-bit bitmask.
-///
-/// Grammar: comma-separated list of tokens. Each token is either a single
-/// decimal number (0-63) or a range `a-b` where `a <= b`. Leading zeros are
-/// allowed. Duplicates and overlapping ranges are unioned.
-///
-/// # Errors
-///
-/// - `TooLong`: input exceeds 256 bytes (checked first).
-/// - `Empty`: input is empty.
-/// - `InvalidSyntax`: non-digit character, empty token, multiple hyphens.
-/// - `OutOfRange`: a value exceeds 63.
-/// - `ReversedRange`: range start is greater than end.
 pub fn parse_selection(input: &str) -> Result<u64, ParseError> {
     if input.len() > 256 {
         return Err(ParseError::TooLong);

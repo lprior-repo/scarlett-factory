@@ -1,0 +1,1053 @@
+[
+ {
+  "name": "untrusted_reads_every_call",
+  "steps": [
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "x"
+   },
+   {
+    "op": "await",
+    "as": "x"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "y"
+   },
+   {
+    "op": "await",
+    "as": "y"
+   },
+   {
+    "op": "identical",
+    "a": "x",
+    "b": "y"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "x",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "y",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "identical",
+    "a": "x",
+    "b": "y",
+    "same": false
+   },
+   {
+    "op": "reads",
+    "projects": 2,
+    "cards": {
+     "o1\u0000p1": 2
+    }
+   }
+  ]
+ },
+ {
+  "name": "trusted_caches_per_board",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     },
+     {
+      "id": "p2",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "items": [
+     {
+      "id": "c2"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "c"
+   },
+   {
+    "op": "await",
+    "as": "c"
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "b"
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "c"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "c",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "b",
+    "same": true
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "c",
+    "same": false
+   },
+   {
+    "op": "reads",
+    "projects": 1,
+    "cards": {
+     "o1\u0000p1": 1,
+     "o1\u0000p2": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "changed_invalidates_board_and_projects",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c2"
+     }
+    ]
+   },
+   {
+    "op": "changed",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 2,
+    "cards": {
+     "o1\u0000p1": 2
+    }
+   }
+  ]
+ },
+ {
+  "name": "projects_inflight_dedupe_then_stale_after_change",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "gate",
+    "on": true
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "call_projects",
+    "as": "a"
+   },
+   {
+    "op": "changed",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "op": "call_projects",
+    "as": "b"
+   },
+   {
+    "op": "pending"
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "b"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "pending",
+    "count": 1
+   },
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "p1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "p1"
+    ]
+   },
+   {
+    "op": "identical",
+    "a": "a",
+    "b": "b",
+    "same": true
+   },
+   {
+    "op": "reads",
+    "projects": 1,
+    "cards": {}
+   }
+  ]
+ },
+ {
+  "name": "projects_read_changed_midflight_not_cached",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "gate",
+    "on": true
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "call_projects",
+    "as": "a"
+   },
+   {
+    "op": "changed",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "gate",
+    "on": false
+   },
+   {
+    "op": "call_projects",
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "p1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "p1"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 2,
+    "cards": {}
+   }
+  ]
+ },
+ {
+  "name": "cards_inflight_dedupe",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "gate",
+    "on": true
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "x"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "y"
+   },
+   {
+    "op": "pending"
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "pending"
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "await",
+    "as": "x"
+   },
+   {
+    "op": "await",
+    "as": "y"
+   },
+   {
+    "op": "identical",
+    "a": "x",
+    "b": "y"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "pending",
+    "count": 1
+   },
+   {
+    "op": "pending",
+    "count": 1
+   },
+   {
+    "op": "await",
+    "as": "x",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "y",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "identical",
+    "a": "x",
+    "b": "y",
+    "same": true
+   },
+   {
+    "op": "reads",
+    "projects": 1,
+    "cards": {
+     "o1\u0000p1": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "cards_changed_midflight_not_cached",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "gate",
+    "on": true
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "x"
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "pending"
+   },
+   {
+    "op": "changed",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "op": "release_next"
+   },
+   {
+    "op": "await",
+    "as": "x"
+   },
+   {
+    "op": "gate",
+    "on": false
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c2"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "y"
+   },
+   {
+    "op": "await",
+    "as": "y"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "pending",
+    "count": 1
+   },
+   {
+    "op": "await",
+    "as": "x",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "y",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 2,
+    "cards": {
+     "o1\u0000p1": 2
+    }
+   }
+  ]
+ },
+ {
+  "name": "refusals_are_not_cached",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "set_projects_error",
+    "message": "db down"
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "set_projects_error",
+    "message": "db still down"
+   },
+   {
+    "op": "call_projects",
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards_error",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "message": "board unavailable"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "c"
+   },
+   {
+    "op": "await",
+    "as": "c"
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "items": [
+     {
+      "id": "c1"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    },
+    "as": "d"
+   },
+   {
+    "op": "await",
+    "as": "d"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "error": "db down"
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "error": "db still down"
+   },
+   {
+    "op": "await",
+    "as": "c",
+    "error": "board unavailable"
+   },
+   {
+    "op": "await",
+    "as": "d",
+    "ok": [
+     "c1"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 3,
+    "cards": {
+     "o1\u0000p1": 2
+    }
+   }
+  ]
+ },
+ {
+  "name": "unknown_project_never_cached",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "items": [
+     {
+      "id": "c2"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 1,
+    "cards": {
+     "o1\u0000p2": 2
+    }
+   }
+  ]
+ },
+ {
+  "name": "deleted_project_pruned_from_cache",
+  "steps": [
+   {
+    "op": "trust"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     },
+     {
+      "id": "p2",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "set_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "items": [
+     {
+      "id": "c2"
+     }
+    ]
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "a"
+   },
+   {
+    "op": "await",
+    "as": "a"
+   },
+   {
+    "op": "set_projects",
+    "projects": [
+     {
+      "id": "p1",
+      "orgId": "o1"
+     }
+    ]
+   },
+   {
+    "op": "changed",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "b"
+   },
+   {
+    "op": "await",
+    "as": "b"
+   },
+   {
+    "op": "call_cards",
+    "scope": {
+     "orgId": "o1",
+     "factoryProjectId": "p2"
+    },
+    "as": "c"
+   },
+   {
+    "op": "await",
+    "as": "c"
+   },
+   {
+    "op": "reads"
+   }
+  ],
+  "outputs": [
+   {
+    "op": "await",
+    "as": "a",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "b",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "await",
+    "as": "c",
+    "ok": [
+     "c2"
+    ]
+   },
+   {
+    "op": "reads",
+    "projects": 2,
+    "cards": {
+     "o1\u0000p2": 3
+    }
+   }
+  ]
+ }
+]

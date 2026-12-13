@@ -1,0 +1,132 @@
+{"fn":"raw_team_id","input":{"raw":{"team_id":"T1"}}}
+{"fn":"raw_team_id","input":{"raw":{"team_id":"","team":"T2"}}}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":"T3"}}}}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":""}}}}
+{"fn":"raw_team_id","input":{"raw":{"team":"T4","team_id":5}}}
+{"fn":"raw_team_id","input":{"raw":{}}}
+{"fn":"raw_team_id","input":{"raw":null}}
+{"fn":"raw_team_id","input":{"raw":"string"}}
+{"fn":"raw_team_id","input":{"raw":{"team_id":"T5","team":"T6"}}}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":7}}}}
+{"fn":"typed_text","input":{"text":"mute","raw_text":"<@U9> mute"}}
+{"fn":"mute_command","input":{"text":"mute","raw_text":"<@U9> mute"}}
+{"fn":"typed_text","input":{"text":"Mute.","raw_text":"<@U9> Mute."}}
+{"fn":"mute_command","input":{"text":"Mute.","raw_text":"<@U9> Mute."}}
+{"fn":"typed_text","input":{"text":"unmute!!","raw_text":"<@U9> unmute!!"}}
+{"fn":"mute_command","input":{"text":"unmute!!","raw_text":"<@U9> unmute!!"}}
+{"fn":"typed_text","input":{"text":"<@U123> mute","raw_text":"<@U9> <@U123> mute"}}
+{"fn":"mute_command","input":{"text":"<@U123> mute","raw_text":"<@U9> <@U123> mute"}}
+{"fn":"typed_text","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "}}
+{"fn":"mute_command","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "}}
+{"fn":"typed_text","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"}}
+{"fn":"mute_command","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"}}
+{"fn":"typed_text","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"}}
+{"fn":"mute_command","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"}}
+{"fn":"typed_text","input":{"text":"email a@b.c mute","raw_text":"<@U9> email a@b.c mute"}}
+{"fn":"mute_command","input":{"text":"email a@b.c mute","raw_text":"<@U9> email a@b.c mute"}}
+{"fn":"typed_text","input":{"text":"<!here> mute","raw_text":"<@U9> <!here> mute"}}
+{"fn":"mute_command","input":{"text":"<!here> mute","raw_text":"<@U9> <!here> mute"}}
+{"fn":"typed_text","input":{"text":"<!subteam^S1|dev> mute","raw_text":"<@U9> <!subteam^S1|dev> mute"}}
+{"fn":"mute_command","input":{"text":"<!subteam^S1|dev> mute","raw_text":"<@U9> <!subteam^S1|dev> mute"}}
+{"fn":"typed_text","input":{"text":"<!channel>","raw_text":"<@U9> <!channel>"}}
+{"fn":"mute_command","input":{"text":"<!channel>","raw_text":"<@U9> <!channel>"}}
+{"fn":"typed_text","input":{"text":"mute mute","raw_text":"<@U9> mute mute"}}
+{"fn":"mute_command","input":{"text":"mute mute","raw_text":"<@U9> mute mute"}}
+{"fn":"typed_text","input":{"text":"x<@U1>y","raw_text":"<@U9> x<@U1>y"}}
+{"fn":"mute_command","input":{"text":"x<@U1>y","raw_text":"<@U9> x<@U1>y"}}
+{"fn":"typed_text","input":{"text":"@@x mute","raw_text":"<@U9> @@x mute"}}
+{"fn":"mute_command","input":{"text":"@@x mute","raw_text":"<@U9> @@x mute"}}
+{"fn":"typed_text","input":{"text":"word@x","raw_text":"<@U9> word@x"}}
+{"fn":"mute_command","input":{"text":"word@x","raw_text":"<@U9> word@x"}}
+{"fn":"typed_text","input":{"text":"é@x mute","raw_text":"<@U9> é@x mute"}}
+{"fn":"mute_command","input":{"text":"é@x mute","raw_text":"<@U9> é@x mute"}}
+{"fn":"typed_text","input":{"text":"<@U1>@ab-cd.e","raw_text":"<@U9> <@U1>@ab-cd.e"}}
+{"fn":"mute_command","input":{"text":"<@U1>@ab-cd.e","raw_text":"<@U9> <@U1>@ab-cd.e"}}
+{"fn":"typed_text","input":{"text":"mute!.","raw_text":"<@U9> mute!."}}
+{"fn":"mute_command","input":{"text":"mute!.","raw_text":"<@U9> mute!."}}
+{"fn":"typed_text","input":{"text":"mute. ","raw_text":"<@U9> mute. "}}
+{"fn":"mute_command","input":{"text":"mute. ","raw_text":"<@U9> mute. "}}
+{"fn":"typed_text","input":{"text":"<!everyone> ?","raw_text":"<@U9> <!everyone> ?"}}
+{"fn":"mute_command","input":{"text":"<!everyone> ?","raw_text":"<@U9> <!everyone> ?"}}
+{"fn":"typed_text","input":{"text":"...","raw_text":"<@U9> ..."}}
+{"fn":"mute_command","input":{"text":"...","raw_text":"<@U9> ..."}}
+{"fn":"typed_text","input":{"text":"Mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"@Name mute","raw_text":null}}
+{"fn":"early_typing_status","input":{}}
+{"fn":"muted_key","input":{}}
+{"fn":"thread_branch","input":{"thread_id":"C1:1700.5"}}
+{"fn":"thread_branch","input":{"thread_id":"slack:C1:1700.5"}}
+{"fn":"thread_branch","input":{"thread_id":"C1:"}}
+{"fn":"thread_branch","input":{"thread_id":"C1"}}
+{"fn":"thread_branch","input":{"thread_id":""}}
+{"fn":"thread_branch","input":{"thread_id":":"}}
+{"fn":"thread_branch","input":{"thread_id":"a:b:"}}
+{"fn":"thread_branch","input":{"thread_id":"C1:1.2 3"}}
+{"fn":"thread_branch","input":{"thread_id":"C1:ümlaut"}}
+{"fn":"thread_branch","input":{"thread_id":"C1:😀x"}}
+{"fn":"thread_branch","input":{"thread_id":"x:/ok_-.z/9"}}
+{"fn":"thread_branch","input":{"thread_id":"C1:::"}}
+{"fn":"thread_branch","input":{"thread_id":"dm:D1:"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"boom"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":""}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"error","message":"inner"}}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"string","message":"plain"}}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"error","message":""}}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"string","message":"just text"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"string","message":""}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"object","message":"obj msg"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"object","message":3}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"null"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"number","message":4}}
+{"fn":"typed_text","input":{"text":"mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"@Factory mute","raw_text":"<@U123> mute"}}
+{"fn":"mute_command","input":{"text":"@Factory mute","raw_text":"<@U123> mute"}}
+{"fn":"typed_text","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U1> mute"}}
+{"fn":"mute_command","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U1> mute"}}
+{"fn":"typed_text","input":{"text":"mute","raw_text":"unmute"}}
+{"fn":"mute_command","input":{"text":"mute","raw_text":"unmute"}}
+{"fn":"typed_text","input":{"text":"mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"Unmute!","raw_text":null}}
+{"fn":"mute_command","input":{"text":"Unmute!","raw_text":null}}
+{"fn":"typed_text","input":{"text":"mute..!!","raw_text":null}}
+{"fn":"mute_command","input":{"text":"mute..!!","raw_text":null}}
+{"fn":"typed_text","input":{"text":"MUTE","raw_text":null}}
+{"fn":"mute_command","input":{"text":"MUTE","raw_text":null}}
+{"fn":"typed_text","input":{"text":"mute please","raw_text":null}}
+{"fn":"mute_command","input":{"text":"mute please","raw_text":null}}
+{"fn":"typed_text","input":{"text":"mute.","raw_text":"mute. now"}}
+{"fn":"mute_command","input":{"text":"mute.","raw_text":"mute. now"}}
+{"fn":"typed_text","input":{"text":"<!here> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<!here> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<!channel|x> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<!channel|x> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<!subteam^S1|@eng> unmute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<!subteam^S1|@eng> unmute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<!everyone> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<!everyone> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<!foo> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<!foo> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<@> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<@> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"@bob mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"@bob mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"a@bob mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"a@bob mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"@a.b-c mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"@a.b-c mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"﻿mute﻿","raw_text":null}}
+{"fn":"mute_command","input":{"text":"﻿mute﻿","raw_text":null}}
+{"fn":"typed_text","input":{"text":"mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":" mute ","raw_text":null}}
+{"fn":"mute_command","input":{"text":" mute ","raw_text":null}}
+{"fn":"typed_text","input":{"text":"<@U1\nX> mute","raw_text":null}}
+{"fn":"mute_command","input":{"text":"<@U1\nX> mute","raw_text":null}}
+{"fn":"typed_text","input":{"text":"","raw_text":null}}
+{"fn":"mute_command","input":{"text":"","raw_text":null}}
+{"fn":"typed_text","input":{"text":"...","raw_text":null}}
+{"fn":"mute_command","input":{"text":"...","raw_text":null}}
+{"fn":"typed_text","input":{"text":"MUTEİ","raw_text":null}}
+{"fn":"mute_command","input":{"text":"MUTEİ","raw_text":null}}

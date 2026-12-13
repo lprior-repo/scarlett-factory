@@ -1,0 +1,2665 @@
+{
+ "cases": [
+  {
+   "name": "not-item-url",
+   "url": "https://github.com/acme/app/actions/runs/3",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": null
+   },
+   "calls": []
+  },
+  {
+   "name": "not-github-host",
+   "url": "https://gitlab.com/acme/app/issues/3",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": null
+   },
+   "calls": []
+  },
+  {
+   "name": "issue-trimmed-case-insensitive",
+   "url": "  https://github.com/ACME/App/issues/7  ",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "www-pull-query",
+   "url": "https://www.github.com/acme/app/pull/9?x=1#c",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": {
+    "title": "Add thing",
+    "url": "https://github.com/acme/app/pull/9",
+    "state": "open",
+    "draft": true,
+    "merged": false,
+    "assignees": [],
+    "requestedReviewers": [
+     "carol"
+    ],
+    "labels": [
+     "feature"
+    ],
+    "headBranch": "feat/x",
+    "baseBranch": "main",
+    "author": "dave",
+    "createdAt": "2026-02-01T00:00:00Z",
+    "headSha": "abc",
+    "headAt": 1
+   },
+   "permission": "admin",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://github.com/acme/app/pull/9",
+     "facts": {
+      "item.labels": [
+       "feature"
+      ],
+      "item.title": "Add thing",
+      "item.author": "dave",
+      "item.key": "acme/app#9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "dave"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "trailing-newline-trimmed",
+   "url": "https://github.com/acme/app/issues/7\n",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "not-linked-other-repo",
+   "url": "https://github.com/acme/other/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "not-linked-no-connections",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_linked"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "linked-slug-case-kept",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "Acme/App",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "Acme/App",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "Acme/App",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "trusted-read-permission",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "read",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no-collaborator",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "permission-throws",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": true
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no-author-no-lookup",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    }
+   ]
+  },
+  {
+   "name": "empty-author-no-lookup",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    }
+   ]
+  },
+  {
+   "name": "issue-missing-falls-to-pr",
+   "url": "https://github.com/acme/app/issues/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": {
+    "title": "Add thing",
+    "url": "https://github.com/acme/app/pull/9",
+    "state": "open",
+    "draft": true,
+    "merged": false,
+    "assignees": [],
+    "requestedReviewers": [
+     "carol"
+    ],
+    "labels": [
+     "feature"
+    ],
+    "headBranch": "feat/x",
+    "baseBranch": "main",
+    "author": "dave",
+    "createdAt": "2026-02-01T00:00:00Z",
+    "headSha": "abc",
+    "headAt": 1
+   },
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://github.com/acme/app/pull/9",
+     "facts": {
+      "item.labels": [
+       "feature"
+      ],
+      "item.title": "Add thing",
+      "item.author": "dave",
+      "item.key": "acme/app#9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "dave"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pull-url-pr-not-found",
+   "url": "https://github.com/acme/app/pull/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_found"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    }
+   ]
+  },
+  {
+   "name": "issues-url-both-missing",
+   "url": "https://github.com/acme/app/issues/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "not_found"
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    }
+   ]
+  },
+  {
+   "name": "issue-fetch-throws",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": true,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "issue down"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    }
+   ]
+  },
+  {
+   "name": "pr-fetch-throws",
+   "url": "https://github.com/acme/app/pull/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": true,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "pr down"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    }
+   ]
+  },
+  {
+   "name": "list-throws",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": true,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "db down"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "source-control-absent",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "absent",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of undefined (reading 'connections')"
+   },
+   "calls": []
+  },
+  {
+   "name": "connection-null",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    null
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'repositories')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "repositories-missing",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "1"
+     }
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of undefined (reading 'map')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "repositories-null",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "1"
+     },
+     "repositories": null
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'map')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "repositories-not-array",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "1"
+     },
+     "repositories": {
+      "a": 1
+     }
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "connection.repositories.map is not a function"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "link-null",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "1"
+     },
+     "repositories": [
+      null
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'repository')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "slug-missing",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of undefined (reading 'toLowerCase')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "slug-null",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": null,
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'toLowerCase')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "slug-number",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": 5,
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "repository?.slug.toLowerCase is not a function"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "null-repository-skipped",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "1"
+     },
+     "repositories": [
+      {
+       "repository": null
+      },
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 1,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      1,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "installation-missing",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of undefined (reading 'externalId')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "installation-null",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": null,
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "error",
+    "message": "Cannot read properties of null (reading 'externalId')"
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "installation-hex-number",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "0x1f"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": 42
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": "admin",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 31,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      31,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "repository-external-id-missing",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "5"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 5,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      5,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pr-facts-draft-merged",
+   "url": "https://github.com/acme/app/pull/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": {
+    "title": "Add thing",
+    "url": "https://github.com/acme/app/pull/9",
+    "state": "open",
+    "draft": false,
+    "merged": true,
+    "assignees": [],
+    "requestedReviewers": [
+     "carol"
+    ],
+    "labels": [
+     "feature"
+    ],
+    "headBranch": "feat/x",
+    "baseBranch": "main",
+    "author": "dave",
+    "createdAt": "2026-02-01T00:00:00Z",
+    "headSha": "abc",
+    "headAt": 1
+   },
+   "permission": "write",
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Add thing",
+     "url": "https://github.com/acme/app/pull/9",
+     "facts": {
+      "item.labels": [
+       "feature"
+      ],
+      "item.title": "Add thing",
+      "item.author": "dave",
+      "item.key": "acme/app#9",
+      "item.state": "merged",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "dave"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pr-fields-absent",
+   "url": "https://github.com/acme/app/pull/9",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": null,
+   "pullRequest": {
+    "title": "T",
+    "url": "https://github.com/acme/app/pull/9",
+    "state": "closed"
+   },
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "T",
+     "url": "https://github.com/acme/app/pull/9",
+     "facts": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "acme/app#9",
+      "item.state": "closed",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchPullRequestState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 9
+     }
+    }
+   ]
+  },
+  {
+   "name": "issue-closed-no-url",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "",
+    "state": "closed",
+    "assignees": null,
+    "author": "alice",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "",
+     "facts": {
+      "item.labels": [],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "#7",
+      "item.state": "closed",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "issue-title-absent",
+   "url": "https://github.com/acme/app/issues/7",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "state": "open",
+    "url": "https://github.com/acme/app/issues/7",
+    "assignees": "bob"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [],
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    }
+   ]
+  },
+  {
+   "name": "issue-number-zero-padded",
+   "url": "https://github.com/acme/app/issues/0007",
+   "scope": {
+    "orgId": "org_1",
+    "factoryProjectId": "fp-1"
+   },
+   "connections": [
+    {
+     "installation": {
+      "externalId": "123"
+     },
+     "repositories": [
+      {
+       "repository": {
+        "slug": "acme/app",
+        "externalId": "42"
+       }
+      }
+     ]
+    }
+   ],
+   "issue": {
+    "title": "Fix login",
+    "url": "https://github.com/acme/app/issues/7",
+    "state": "open",
+    "assignees": [
+     "bob"
+    ],
+    "labels": [
+     "bug"
+    ],
+    "author": "alice",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "updatedAt": "2026-01-03T00:00:00Z"
+   },
+   "pullRequest": null,
+   "permission": null,
+   "flags": {
+    "listThrows": false,
+    "sourceControl": "store",
+    "issueThrows": false,
+    "prThrows": false,
+    "permissionThrows": false
+   },
+   "result": {
+    "kind": "value",
+    "value": {
+     "status": "found",
+     "title": "Fix login",
+     "url": "https://github.com/acme/app/issues/7",
+     "facts": {
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "acme/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+     }
+    }
+   },
+   "calls": [
+    {
+     "op": "listWithRepositories",
+     "args": {
+      "orgId": "org_1",
+      "factoryProjectIds": [
+       "fp-1"
+      ]
+     }
+    },
+    {
+     "op": "fetchIssueState",
+     "args": {
+      "installationId": 123,
+      "repository": "acme/app",
+      "number": 7
+     }
+    },
+    {
+     "op": "getRepositoryCollaboratorPermission",
+     "args": [
+      123,
+      "acme/app",
+      "alice"
+     ]
+    }
+   ]
+  }
+ ]
+}

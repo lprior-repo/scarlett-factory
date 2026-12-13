@@ -15,7 +15,7 @@ The execution model is in `blender-core`. Sky, sun/moon, fog and mood come from 
 ```
 scripts/precipitation.py -- --type rain --intensity heavy --ground Street Roofs --wind 2 0
 scripts/surface_weather.py -- --objects Street Car Walls --wetness 0.7 --puddles 0.4 --ripples 1 --streaks 0.5
-scripts/lightning.py -- --flashes 2 --strokes 3
+blender-tools-b lightning --flashes 2 --strokes 3
 scripts/precipitation.py -- --type snow --intensity moderate --ground Terrain
 scripts/surface_weather.py -- --objects Terrain Roofs --snow 0.8 --snow-depth 0.06
 scripts/surface_weather.py -- --objects Street Car Walls --remove     # exact restore
@@ -41,7 +41,7 @@ A rainy night: `scene_mood.py --time night --fog-visibility 250` → rain → we
 - **Snow**: up-facing coverage with a noisy edge, albedo 0.9, roughness 0.6 and a fine bump. `--snow-depth` adds real thickness with the `ENV_SnowCover` GN modifier: up-facing faces are subdivided and extruded upward by a noise height that is never zero, so there's no z-fighting. It uses the `ENV_M_Snow` material with subsurface.
 - `--vertex-mask` writes the `ENV_Weather` color attribute (R puddles, G snow, B walls) for engine shaders.
 
-## lightning.py
+## lightning
 - A strike is 3 return strokes ~50 ms apart (at least 2 frames apart, so the flicker reads at 24 fps), each a peak followed by a 2-frame decay. `--strokes`, `--flashes` or `--frames` set the timing. The flash is a cool `ENV_Storm_Flash` sun (12° soft) keyed against the scene's key light (×2.5).
 - `ENV_Storm_Bolt` is a branching emissive curve (midpoint displacement plus 4 branches), keyed with the flash. By default it is 300 m away, in frame and off-center. The world background strength flashes too (`--no-sky` to skip).
 - Keys use LINEAR interpolation (flashes must snap, not ease).

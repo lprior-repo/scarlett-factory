@@ -1,0 +1,292 @@
+[
+  {
+    "name": "committed",
+    "commit": {
+      "status": "committed",
+      "result": {
+        "status": "accepted"
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 202,
+    "response": {
+      "status": "committed",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.queued:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "replayed-matching",
+    "commit": {
+      "status": "replayed",
+      "result": {
+        "status": "accepted",
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "decisions": [
+          {
+            "type": "invokeSkill",
+            "idempotencyKey": "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+            "role": "work",
+            "skillName": "factory-build"
+          }
+        ]
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 200,
+    "response": {
+      "status": "replayed",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.queued:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "replayed-conflict",
+    "commit": {
+      "status": "replayed",
+      "result": {
+        "status": "accepted",
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "decisions": [
+          {
+            "type": "invokeSkill",
+            "idempotencyKey": "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+            "role": "work",
+            "skillName": "other"
+          }
+        ]
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 409,
+    "response": {
+      "status": "rejected",
+      "code": "request_id_conflict",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.rejected:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "stale",
+    "commit": {
+      "status": "stale"
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 409,
+    "response": {
+      "status": "rejected",
+      "code": "stale",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.rejected:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "rejected-code",
+    "commit": {
+      "status": "committed",
+      "result": {
+        "status": "rejected",
+        "code": "no_seat"
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 422,
+    "response": {
+      "status": "rejected",
+      "code": "no_seat",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.rejected:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "rejected-no-code",
+    "commit": {
+      "status": "committed",
+      "result": {
+        "status": "rejected"
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 422,
+    "response": {
+      "status": "rejected",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.rejected:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  {
+    "name": "missing-work-item",
+    "commit": {
+      "status": "missing"
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "work",
+      "skillName": "factory-build"
+    },
+    "status": 404,
+    "response": {
+      "error": "Work item not found"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ]
+    ]
+  },
+  {
+    "name": "bad-body",
+    "body": {
+      "requestId": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "invalid_automation_run_request"
+    },
+    "audits": []
+  },
+  {
+    "name": "unseated-role",
+    "commit": {
+      "status": "committed",
+      "result": {
+        "status": "accepted"
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "nobody",
+      "skillName": "factory-build"
+    },
+    "status": 400,
+    "response": {
+      "error": "invalid_automation_run_request"
+    },
+    "audits": []
+  },
+  {
+    "name": "triage-seated",
+    "commit": {
+      "status": "committed",
+      "result": {
+        "status": "accepted"
+      }
+    },
+    "body": {
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+      "expectedRevision": 2,
+      "role": "triage",
+      "skillName": "factory-build"
+    },
+    "status": 202,
+    "response": {
+      "status": "committed",
+      "requestId": "3f2a1b4c-0000-4000-8000-000000000001"
+    },
+    "audits": [
+      [
+        "commit",
+        "external-orchestrator:3f2a1b4c-0000-4000-8000-000000000001",
+        2
+      ],
+      [
+        "audit",
+        "factory.run.queued:3f2a1b4c-0000-4000-8000-000000000001"
+      ]
+    ]
+  }
+]

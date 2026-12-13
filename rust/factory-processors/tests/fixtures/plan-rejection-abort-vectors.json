@@ -1,0 +1,743 @@
+[
+  {
+    "name": "step0_rejection_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 0
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "rejection_toolinvocation_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "rejection_submittedplan_feedback_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": {
+                    "content": "Plan was not approved",
+                    "submittedPlan": {
+                      "feedback": "change x"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "rejection_userfeedback_marker_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved\n\nUser feedback: fix"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "rejection_empty_feedback_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": {
+                    "content": "Plan was not approved",
+                    "submittedPlan": {
+                      "feedback": ""
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "rejection_result_object_content_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": {
+                    "content": "Plan was not approved"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "state_call_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "call",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "other_tool_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "write",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "tool_result_part_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool_result",
+                "name": "submit_plan",
+                "result": "Plan was not approved"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "tool_result_part_feedback_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool_result",
+                "name": "submit_plan",
+                "result": "Plan was not approved\n\nUser feedback: x"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "tool_result_part_wrong_name_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool_result",
+                "name": "other",
+                "result": "Plan was not approved"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "tool_result_part_submittedplan_feedback_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool_result",
+                "name": "submit_plan",
+                "result": {
+                  "content": "Plan was not approved",
+                  "submittedPlan": {
+                    "feedback": "x"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "legacy_toolinvocations_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "toolInvocations": [
+              {
+                "state": "result",
+                "toolName": "submit_plan",
+                "result": "Plan was not approved"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "legacy_skips_null_items",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "toolInvocations": [
+              null,
+              {
+                "state": "result",
+                "toolName": "submit_plan",
+                "result": "Plan was not approved"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "legacy_userfeedback_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "toolInvocations": [
+              {
+                "state": "result",
+                "toolName": "submit_plan",
+                "result": "Plan was not approved\n\nUser feedback: x"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "content_array_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool-invocation",
+              "toolInvocation": {
+                "state": "result",
+                "toolName": "submit_plan",
+                "result": "Plan was not approved"
+              }
+            }
+          ]
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "content_array_ignores_parts_key",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ],
+          "parts": [
+            {
+              "type": "tool-invocation",
+              "toolInvocation": {
+                "state": "result",
+                "toolName": "submit_plan",
+                "result": "Plan was not approved"
+              }
+            }
+          ]
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "last_assistant_ok_earlier_rejected_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "user_after_rejection_scans_back_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "role": "user",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "no_assistant_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "empty_messages_no_abort",
+    "input": {
+      "messages": [],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "step_absent_scans_and_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "non_object_parts_ignored",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              null,
+              "text",
+              5
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "result_array_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": [
+                    "Plan was not approved"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "prefix_mismatch_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "non_string_feedback_still_aborts",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": {
+                    "content": "Plan was not approved",
+                    "submittedPlan": {
+                      "feedback": 3
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": "Plan rejected by user — no further response needed"
+    }
+  },
+  {
+    "name": "content_null_no_abort",
+    "input": {
+      "messages": [
+        {
+          "role": "assistant",
+          "content": null
+        }
+      ],
+      "stepNumber": 1
+    },
+    "output": {
+      "abort": null
+    }
+  },
+  {
+    "name": "step_nonzero_string_no_abort_on_non_assistant",
+    "input": {
+      "messages": [
+        {
+          "role": "tool",
+          "content": {
+            "parts": [
+              {
+                "type": "tool-invocation",
+                "toolInvocation": {
+                  "state": "result",
+                  "toolName": "submit_plan",
+                  "result": "Plan was not approved"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "stepNumber": 2
+    },
+    "output": {
+      "abort": null
+    }
+  }
+]

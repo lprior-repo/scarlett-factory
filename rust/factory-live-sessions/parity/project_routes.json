@@ -1,0 +1,1089 @@
+{
+  "scenarios": [
+    {
+      "name": "create ok, no existing projects",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "Alpha"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 201,
+      "body": {
+        "project": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "orgId": "org-1",
+          "name": "Alpha",
+          "description": null
+        }
+      },
+      "calls": [
+        "projects.list:org-1",
+        "projects.create:{\"orgId\":\"org-1\",\"userId\":\"user-1\",\"input\":{\"name\":\"Alpha\",\"description\":null}}",
+        "boards.seedNewProject:org-1:33333333-3333-4333-8333-333333333333"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "create ok with description and model, one existing project warns",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "Beta",
+          "description": "  d  ",
+          "defaultModelId": "anthropic/claude-opus-5.5",
+          "modelScope": "hybrid"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 1,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 201,
+      "body": {
+        "project": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "orgId": "org-1",
+          "name": "Beta",
+          "description": "d"
+        }
+      },
+      "calls": [
+        "projects.list:org-1",
+        "projects.create:{\"orgId\":\"org-1\",\"userId\":\"user-1\",\"input\":{\"name\":\"Beta\",\"description\":\"d\",\"defaultModelId\":\"anthropic/claude-opus-5.5\",\"modelScope\":\"hybrid\"}}",
+        "boards.seedNewProject:org-1:33333333-3333-4333-8333-333333333333"
+      ],
+      "warnings": [
+        "[Mastra Factory] Creating more than one Factory project in an organization is deprecated: each organization will have one Factory project. The project is still created; see the README \"One project per Factory\" section.|undefined"
+      ]
+    },
+    {
+      "name": "second additional create does not warn again",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "Gamma"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 2,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 201,
+      "body": {
+        "project": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "orgId": "org-1",
+          "name": "Gamma",
+          "description": null
+        }
+      },
+      "calls": [
+        "projects.list:org-1",
+        "projects.create:{\"orgId\":\"org-1\",\"userId\":\"user-1\",\"input\":{\"name\":\"Gamma\",\"description\":null}}",
+        "boards.seedNewProject:org-1:33333333-3333-4333-8333-333333333333"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "seed failure warns, still 201",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "Delta"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": "boards down",
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 201,
+      "body": {
+        "project": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "orgId": "org-1",
+          "name": "Delta",
+          "description": null
+        }
+      },
+      "calls": [
+        "projects.list:org-1",
+        "projects.create:{\"orgId\":\"org-1\",\"userId\":\"user-1\",\"input\":{\"name\":\"Delta\",\"description\":null}}",
+        "boards.seedNewProject:org-1:33333333-3333-4333-8333-333333333333"
+      ],
+      "warnings": [
+        "[factory] could not store the boards of a new project:|boards down"
+      ]
+    },
+    {
+      "name": "empty name is invalid_project",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "   "
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 400,
+      "body": {
+        "error": "invalid_project"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "missing body is invalid_project",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 400,
+      "body": {
+        "error": "invalid_project"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "malformed json is invalid_project",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": "malformed",
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 400,
+      "body": {
+        "error": "invalid_project"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "unsupported model scope is invalid_project",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "E",
+          "modelScope": "galaxy"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 400,
+      "body": {
+        "error": "invalid_project"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "create failure throws",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "F"
+        },
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": "unique boom",
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": "throws",
+      "body": "unique boom",
+      "calls": [
+        "projects.list:org-1",
+        "projects.create:{\"orgId\":\"org-1\",\"userId\":\"user-1\",\"input\":{\"name\":\"F\",\"description\":null}}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "no tenant is unauthorized",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "G"
+        },
+        "tenant": null,
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "tenant without org is organization_required",
+      "given": {
+        "method": "POST",
+        "path": "/web/factory/projects",
+        "body": {
+          "name": "H"
+        },
+        "tenant": {
+          "orgId": null,
+          "userId": "u"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 403,
+      "body": {
+        "error": "organization_required",
+        "message": "Factory projects require an organization."
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "delete missing project is 404",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 404,
+      "body": {
+        "error": "Project not found"
+      },
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete with non-uuid id is 404",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "not-a-uuid",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 404,
+      "body": {
+        "error": "Project not found"
+      },
+      "calls": [],
+      "warnings": []
+    },
+    {
+      "name": "delete project with no connections",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete with one connection, repo without sessions",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {
+          "github": [
+            {
+              "id": "c1000001-0000-4000-8000-000000000001",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            }
+          ]
+        },
+        "repos": {
+          "c1000001-0000-4000-8000-000000000001": [
+            {
+              "id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+            }
+          ]
+        },
+        "sessionsByRepo": {},
+        "retirement": true,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projectRepositories.list:github:c1000001-0000-4000-8000-000000000001",
+        "sessions.listByProjectRepository:github:aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "connections.delete:github:c1000001-0000-4000-8000-000000000001",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete with repo sessions retires them first",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {
+          "github": [
+            {
+              "id": "c1000001-0000-4000-8000-000000000001",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            }
+          ]
+        },
+        "repos": {
+          "c1000001-0000-4000-8000-000000000001": [
+            {
+              "id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+            }
+          ]
+        },
+        "sessionsByRepo": {
+          "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1": [
+            {
+              "id": "s1"
+            }
+          ]
+        },
+        "retirement": true,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projectRepositories.list:github:c1000001-0000-4000-8000-000000000001",
+        "sessions.listByProjectRepository:github:aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "retire:aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1:org-1",
+        "connections.delete:github:c1000001-0000-4000-8000-000000000001",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "repo sessions without retirement is 409 and keeps the project",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {
+          "github": [
+            {
+              "id": "c1000002-0000-4000-8000-000000000002",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            },
+            {
+              "id": "c1000003-0000-4000-8000-000000000003",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            }
+          ]
+        },
+        "repos": {
+          "c1000002-0000-4000-8000-000000000002": [],
+          "c1000003-0000-4000-8000-000000000003": [
+            {
+              "id": "bbbbbbb1-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+            }
+          ]
+        },
+        "sessionsByRepo": {
+          "bbbbbbb1-bbbb-4bbb-8bbb-bbbbbbbbbbb1": [
+            {
+              "id": "s2"
+            }
+          ]
+        },
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": 409,
+      "body": {
+        "error": "session_retirement_unavailable"
+      },
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projectRepositories.list:github:c1000002-0000-4000-8000-000000000002",
+        "connections.delete:github:c1000002-0000-4000-8000-000000000002",
+        "projectRepositories.list:github:c1000003-0000-4000-8000-000000000003",
+        "sessions.listByProjectRepository:github:bbbbbbb1-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete with two integrations walks each handle",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github",
+          "gitlab"
+        ],
+        "connections": {
+          "github": [
+            {
+              "id": "c1000001-0000-4000-8000-000000000001",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            }
+          ],
+          "gitlab": [
+            {
+              "id": "c1000002-0000-4000-8000-000000000002",
+              "factoryProjectId": "11111111-1111-4111-8111-111111111111"
+            }
+          ]
+        },
+        "repos": {
+          "c1000001-0000-4000-8000-000000000001": [
+            {
+              "id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+            }
+          ],
+          "c1000002-0000-4000-8000-000000000002": []
+        },
+        "sessionsByRepo": {},
+        "retirement": true,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projectRepositories.list:github:c1000001-0000-4000-8000-000000000001",
+        "sessions.listByProjectRepository:github:aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "connections.delete:github:c1000001-0000-4000-8000-000000000001",
+        "connections.list:gitlab:11111111-1111-4111-8111-111111111111",
+        "projectRepositories.list:gitlab:c1000002-0000-4000-8000-000000000002",
+        "connections.delete:gitlab:c1000002-0000-4000-8000-000000000002",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete without a schedule runner skips the drop",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "schedule not-found without MastraError warns",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": "plain-not-found"
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": [
+        "[factory] could not delete the environment build schedule of a deleted project:|gone"
+      ]
+    },
+    {
+      "name": "schedule MastraError not-found is silent",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": "mastra-not-found"
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "schedule failure warns and still 204",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": "failure"
+        }
+      },
+      "status": 204,
+      "body": null,
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true",
+        "schedules.delete:schedule_factory-environment-build-11111111-1111-4111-8111-111111111111"
+      ],
+      "warnings": [
+        "[factory] could not delete the environment build schedule of a deleted project:|cron down"
+      ]
+    },
+    {
+      "name": "project delete failure throws",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-1"
+        },
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": "db boom",
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": {
+          "available": true,
+          "kind": null
+        }
+      },
+      "status": "throws",
+      "body": "db boom",
+      "calls": [
+        "projects.get:org-1:11111111-1111-4111-8111-111111111111",
+        "connections.list:github:11111111-1111-4111-8111-111111111111",
+        "projects.delete:org-1:11111111-1111-4111-8111-111111111111:release=true"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "delete with no tenant is unauthorized",
+      "given": {
+        "method": "DELETE",
+        "path": "/web/factory/projects/:id",
+        "pathId": "11111111-1111-4111-8111-111111111111",
+        "body": null,
+        "tenant": null,
+        "projects": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "orgId": "org-1"
+          }
+        ],
+        "existingCount": 0,
+        "createError": null,
+        "seedError": null,
+        "projectDeleteError": null,
+        "integrations": [
+          "github"
+        ],
+        "connections": {},
+        "repos": {},
+        "sessionsByRepo": {},
+        "retirement": false,
+        "schedule": null
+      },
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      },
+      "calls": [],
+      "warnings": []
+    }
+  ]
+}

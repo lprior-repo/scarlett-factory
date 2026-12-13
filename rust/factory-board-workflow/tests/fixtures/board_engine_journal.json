@@ -1,0 +1,1270 @@
+{
+  "capturedWith": {
+    "node": "v20.20.2",
+    "workflowIds": [
+      "factory-board"
+    ],
+    "source": "dist/board-engine/workflow-engine.js + LibSQLStore :memory:",
+    "transitionService": "capture-local fake (transition-service.js not ported)"
+  },
+  "boardFacts": {
+    "id": "work",
+    "phases": [
+      {
+        "key": "intake",
+        "kind": "resting",
+        "role": null,
+        "probe": false
+      },
+      {
+        "key": "planning",
+        "kind": "working",
+        "role": "work",
+        "probe": true
+      },
+      {
+        "key": "execute",
+        "kind": "working",
+        "role": "work",
+        "probe": true
+      },
+      {
+        "key": "pr-review",
+        "kind": "working",
+        "role": "review",
+        "probe": false
+      },
+      {
+        "key": "done",
+        "kind": "terminal",
+        "role": null,
+        "probe": false
+      },
+      {
+        "key": "canceled",
+        "kind": "terminal",
+        "role": null,
+        "probe": false
+      }
+    ],
+    "phasesRaw": {
+      "intake": {
+        "name": "Intake",
+        "title": "Intake",
+        "kind": "resting",
+        "nextPhases": [
+          "planning",
+          "pr-review",
+          "done",
+          "canceled"
+        ]
+      },
+      "planning": {
+        "name": "Planning",
+        "title": "Planning",
+        "kind": "working",
+        "nextPhases": [
+          "execute",
+          "intake",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-plan"
+        },
+        "role": "work",
+        "exitTool": {
+          "id": "submit_plan",
+          "autoApprove": false
+        },
+        "outcomes": [
+          {
+            "key": "advance",
+            "label": "Plan approved",
+            "to": "execute"
+          },
+          {
+            "key": "rest",
+            "label": "Needs a person before planning can go on",
+            "to": "intake"
+          },
+          {
+            "key": "done",
+            "label": "Already done; nothing to build",
+            "to": "done"
+          },
+          {
+            "key": "cancel",
+            "label": "Not worth doing",
+            "to": "canceled"
+          }
+        ]
+      },
+      "execute": {
+        "name": "Building",
+        "title": "Building",
+        "kind": "working",
+        "nextPhases": [
+          "pr-review",
+          "planning",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-build",
+          "goal": {
+            "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+            "maxRuns": 20
+          }
+        },
+        "role": "work",
+        "outcomes": [
+          {
+            "key": "review",
+            "label": "Change request opened for review",
+            "to": "pr-review"
+          },
+          {
+            "key": "replan",
+            "label": "The plan proved wrong",
+            "to": "planning"
+          },
+          {
+            "key": "done",
+            "label": "Nothing left to change",
+            "to": "done"
+          },
+          {
+            "key": "cancel",
+            "label": "Not worth doing",
+            "to": "canceled"
+          }
+        ]
+      },
+      "pr-review": {
+        "name": "Review",
+        "title": "Review",
+        "kind": "working",
+        "nextPhases": [
+          "intake",
+          "planning",
+          "execute",
+          "done",
+          "canceled"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "review",
+          "skill": "factory-review"
+        },
+        "role": "review",
+        "tools": [
+          "factory_record_review_verdict",
+          "factory_review_source"
+        ]
+      },
+      "done": {
+        "name": "Done",
+        "title": "Done",
+        "kind": "terminal",
+        "nextPhases": [
+          "pr-review"
+        ]
+      },
+      "canceled": {
+        "name": "Canceled",
+        "title": "Canceled",
+        "kind": "terminal",
+        "nextPhases": [
+          "intake",
+          "pr-review"
+        ]
+      }
+    },
+    "edges": [
+      [
+        "intake",
+        "planning"
+      ],
+      [
+        "intake",
+        "pr-review"
+      ],
+      [
+        "intake",
+        "done"
+      ],
+      [
+        "intake",
+        "canceled"
+      ],
+      [
+        "planning",
+        "intake"
+      ],
+      [
+        "planning",
+        "execute"
+      ],
+      [
+        "planning",
+        "done"
+      ],
+      [
+        "planning",
+        "canceled"
+      ],
+      [
+        "execute",
+        "planning"
+      ],
+      [
+        "execute",
+        "pr-review"
+      ],
+      [
+        "execute",
+        "done"
+      ],
+      [
+        "execute",
+        "canceled"
+      ],
+      [
+        "pr-review",
+        "intake"
+      ],
+      [
+        "pr-review",
+        "planning"
+      ],
+      [
+        "pr-review",
+        "execute"
+      ],
+      [
+        "pr-review",
+        "done"
+      ],
+      [
+        "pr-review",
+        "canceled"
+      ],
+      [
+        "done",
+        "pr-review"
+      ],
+      [
+        "canceled",
+        "intake"
+      ],
+      [
+        "canceled",
+        "pr-review"
+      ]
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "human_move_into_working_phase",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "intake",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-planning-0"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "revision": 2,
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "role": "work",
+                "workItemId": "card-1",
+                "stage": "planning"
+              }
+            ]
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "describe_only",
+          "call": {
+            "method": "describe",
+            "args": [
+              {
+                "workItemId": "card-1"
+              }
+            ]
+          },
+          "result": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "refused_move_no_edge",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "intake",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove_refused",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "execute",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-execute-0"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "rejected",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "code": "invalid_transition",
+            "reason": "Cannot move from intake to execute."
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "resting",
+              "phase": "intake",
+              "board": "work",
+              "probes": 0
+            }
+          },
+          "describe": {
+            "state": "resting",
+            "phase": "intake",
+            "probes": 0
+          },
+          "stages": [
+            "intake"
+          ],
+          "revision": 1
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "execute",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "transition_throws",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "intake",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove_throws",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-planning-0"
+                }
+              }
+            ]
+          },
+          "result": {
+            "error": "hook exploded",
+            "id": null
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {}
+          },
+          "describe": null,
+          "stages": [
+            "intake"
+          ],
+          "revision": 1
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "run_end_probe_then_needs_attention",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove_seed_running",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "agent",
+                  "id": "agent-1"
+                },
+                "ingress": {
+                  "type": "agent",
+                  "identity": "agent-ingress-planning"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "revision": 2,
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "role": "work",
+                "workItemId": "card-1",
+                "stage": "planning"
+              }
+            ]
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "runEnded_first",
+          "call": {
+            "method": "runEnded",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work",
+                "runEnd": "run-a",
+                "runsAgain": true
+              }
+            ]
+          },
+          "result": false,
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "probing",
+              "phase": "planning",
+              "board": "work",
+              "probes": 1,
+              "countedRunEnds": [
+                "run-a"
+              ],
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "probing",
+            "phase": "planning",
+            "probes": 1
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "runEnded_second",
+          "call": {
+            "method": "runEnded",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work",
+                "runEnd": "run-b",
+                "runsAgain": false
+              }
+            ]
+          },
+          "result": false,
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "needs_attention",
+              "phase": "planning",
+              "board": "work",
+              "probes": 2,
+              "reason": "The agent's run ended twice without reporting how the phase ended.",
+              "countedRunEnds": [
+                "run-a",
+                "run-b"
+              ],
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "needs_attention",
+            "phase": "planning",
+            "probes": 2,
+            "reason": "The agent's run ended twice without reporting how the phase ended."
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "runEnded_replayed_end",
+          "call": {
+            "method": "runEnded",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work",
+                "runEnd": "run-b",
+                "runsAgain": false
+              }
+            ]
+          },
+          "result": false,
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "needs_attention",
+              "phase": "planning",
+              "board": "work",
+              "probes": 2,
+              "reason": "The agent's run ended twice without reporting how the phase ended.",
+              "countedRunEnds": [
+                "run-a",
+                "run-b"
+              ],
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "needs_attention",
+            "phase": "planning",
+            "probes": 2,
+            "reason": "The agent's run ended twice without reporting how the phase ended."
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "run_end_starts_missing_run",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "runEnded_no_prior_run",
+          "call": {
+            "method": "runEnded",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work",
+                "runEnd": "run-x"
+              }
+            ]
+          },
+          "result": false,
+          "run": {
+            "status": "suspended",
+            "payload": {}
+          },
+          "describe": null,
+          "stages": [
+            "planning"
+          ],
+          "revision": 1
+        }
+      ],
+      "transitions": []
+    },
+    {
+      "name": "paused_then_deleted",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove_seed",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "agent",
+                  "id": "agent-1"
+                },
+                "ingress": {
+                  "type": "agent",
+                  "identity": "agent-ingress-planning"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "revision": 2,
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "role": "work",
+                "workItemId": "card-1",
+                "stage": "planning"
+              }
+            ]
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "runPaused",
+          "call": {
+            "method": "runPaused",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work"
+              }
+            ]
+          },
+          "result": null,
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "awaiting_approval",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "awaiting_approval",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "cardDeleted",
+          "call": {
+            "method": "cardDeleted",
+            "args": [
+              {
+                "workItemId": "card-1"
+              }
+            ]
+          },
+          "result": null,
+          "run": null,
+          "describe": null,
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "describe_after_delete",
+          "call": {
+            "method": "describe",
+            "args": [
+              {
+                "workItemId": "card-1"
+              }
+            ]
+          },
+          "result": null,
+          "run": null,
+          "describe": null,
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "run_end_for_deleted_card",
+      "initial": null,
+      "journal": [
+        {
+          "op": "runEnded_missing_card",
+          "call": {
+            "method": "runEnded",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "role": "work",
+                "runEnd": "run-z",
+                "runsAgain": true
+              }
+            ]
+          },
+          "result": false,
+          "run": null,
+          "describe": null,
+          "stages": null,
+          "revision": null
+        },
+        {
+          "op": "requestMove_missing_card",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-planning-0"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "rejected",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "code": "invalid_transition",
+            "reason": "Work item not found."
+          },
+          "run": null,
+          "describe": null,
+          "stages": null,
+          "revision": null
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "move_into_resting_phase",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "planning",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "requestMove_to_intake",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "intake",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "agent",
+                  "id": "agent-1"
+                },
+                "ingress": {
+                  "type": "agent",
+                  "identity": "agent-ingress-intake"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000001001",
+            "itemId": "card-1",
+            "revision": 2,
+            "decisions": []
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "resting",
+              "phase": "intake",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000001001"
+              ]
+            }
+          },
+          "describe": {
+            "state": "resting",
+            "phase": "intake",
+            "probes": 0
+          },
+          "stages": [
+            "intake"
+          ],
+          "revision": 2
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "intake",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "name": "repeated_transition_id",
+      "initial": {
+        "orgId": "org-1",
+        "id": "card-1",
+        "factoryProjectId": "proj-1",
+        "board": "work",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "stageHistory": [
+          {
+            "stage": "intake",
+            "enteredAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "metadata": {},
+        "title": "card"
+      },
+      "journal": [
+        {
+          "op": "first",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-planning-0",
+                  "transitionId": "00000000-0000-4000-8000-000000000077"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000000077",
+            "itemId": "card-1",
+            "revision": 2,
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "role": "work",
+                "workItemId": "card-1",
+                "stage": "planning"
+              }
+            ]
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000000077"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 2
+        },
+        {
+          "op": "same_transition_again",
+          "call": {
+            "method": "requestMove",
+            "args": [
+              {
+                "orgId": "org-1",
+                "factoryProjectId": "proj-1",
+                "workItemId": "card-1",
+                "board": "work",
+                "stage": "planning",
+                "expectedRevision": 1,
+                "actor": {
+                  "type": "human",
+                  "id": "user-1"
+                },
+                "ingress": {
+                  "type": "human",
+                  "identity": "ingress-planning-0",
+                  "transitionId": "00000000-0000-4000-8000-000000000077"
+                }
+              }
+            ]
+          },
+          "result": {
+            "status": "accepted",
+            "transitionId": "00000000-0000-4000-8000-000000000077",
+            "itemId": "card-1",
+            "revision": 3,
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "role": "work",
+                "workItemId": "card-1",
+                "stage": "planning"
+              }
+            ]
+          },
+          "run": {
+            "status": "suspended",
+            "payload": {
+              "state": "running",
+              "phase": "planning",
+              "board": "work",
+              "probes": 0,
+              "appliedMoves": [
+                "00000000-0000-4000-8000-000000000077"
+              ]
+            }
+          },
+          "describe": {
+            "state": "running",
+            "phase": "planning",
+            "probes": 0
+          },
+          "stages": [
+            "planning"
+          ],
+          "revision": 3
+        }
+      ],
+      "transitions": [
+        {
+          "stage": "planning",
+          "cause": null
+        },
+        {
+          "stage": "planning",
+          "cause": null
+        }
+      ]
+    }
+  ]
+}

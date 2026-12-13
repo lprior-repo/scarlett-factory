@@ -1,0 +1,27 @@
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"field":"value","score":42,"active":true}],"ok":{"$and":[{"field":"value"},{"score":42},{"active":true}]},"post":true}
+{"fn":"translate","args":[{"age":{"$gt":25},"score":{"$lte":100}}],"ok":{"$and":[{"age":{"$gt":25}},{"score":{"$lte":100}}]},"post":true}
+{"fn":"translate","args":[{"price":{"$gte":10,"$lte":50},"quantity":{"$gt":0,"$lt":100}}],"ok":{"$and":[{"price":{"$gte":10,"$lte":50}},{"quantity":{"$gt":0,"$lt":100}}]},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"field":null}],"error":"S3 Vectors does not support null/undefined for equality","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$eq":null}}],"error":"Value for $eq must be string, number, or boolean","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$ne":false}}],"ok":{"field":{"$ne":false}},"post":true}
+{"fn":"translate","args":[{"field":{"$in":["x",1,true]}}],"ok":{"field":{"$in":["x",1,true]}},"post":true}
+{"fn":"translate","args":[{"field":{"$nin":[]}}],"error":"Value for array operator $nin must be a non-empty array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$gt":"4"}}],"error":"Value for $gt must be a number","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$exists":true}}],"ok":{"field":{"$exists":true}},"post":true}
+{"fn":"translate","args":[{"field":{"$exists":1}}],"error":"Value for $exists operator must be a boolean","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":[{"a":1},{"b":{"$lt":9}}]}],"ok":{"$and":[{"a":1},{"b":{"$lt":9}}]},"post":true}
+{"fn":"translate","args":[{"$or":[{"$and":[{"x":{"$ne":2}}]},{"z":{"$in":[3,4]}}]}],"ok":{"$or":[{"$and":[{"x":{"$ne":2}}]},{"z":{"$in":[3,4]}}]},"post":true}
+{"fn":"translate","args":[{"$and":[]}],"error":"Value for logical operator $and must be a non-empty array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"meta":{"a":1}}],"error":"Invalid equality value. Only string, number, or boolean are supported by S3 Vectors","error_type":"Error","post":true}
+{"fn":"translate","args":[{"tags":["a","b"]}],"error":"Array equality is not supported in S3 Vectors. Use $in / $nin operators.","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$foo":1}}],"error":"Unsupported operator: $foo","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$eq":2}],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":1,"$or":[{"b":2}],"c":3}],"ok":{"a":1,"$or":[{"b":2}],"c":3},"post":true}
+{"fn":"translate","args":[{"2":"two","10":"ten","b":1,"a":2}],"ok":{"$and":[{"2":"two"},{"10":"ten"},{"b":1},{"a":2}]},"post":true}
+{"fn":"translate","args":[{"x":{"$in":[1,{"nested":true}]}}],"error":"Value for $in must be string, number, or boolean","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$eq":0}}],"ok":{"x":{"$eq":0}},"post":true}
+{"fn":"translate","args":[{"x":{"$gt":0},"y":{"$exists":true}}],"ok":{"$and":[{"x":{"$gt":0}},{"y":{"$exists":true}}]},"post":true}

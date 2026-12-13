@@ -1,0 +1,80 @@
+{"fn":"resolveKnowledgeSessionScopes","args":[{},[]],"ok":{"resolved":true,"scopes":[]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"org1","factoryProjectId":"p1"},[]],"ok":{"resolved":true,"scopes":["org:org1","project:p1"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"  org1 ","factoryProjectId":" p1 "},["x:1"]],"ok":{"resolved":true,"scopes":["x:1","org:org1","project:p1"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme"},["project:other"]],"ok":{"resolved":true,"scopes":["project:other","org:acme"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme","factoryProjectId":"p1"},["project:p1","custom"]],"ok":{"resolved":true,"scopes":["project:p1","custom","org:acme"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme","factoryProjectId":"p1"},["project:p2"]],"ok":{"resolved":false,"reason":"Scope project:p2 conflicts with this Factory session's project:p1."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme"},["resource:u1"]],"ok":{"resolved":false,"reason":"Scope resource:u1 is a run's identity and can't be a host scope."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme","factoryProjectId":"p1"},["thread:t1"]],"ok":{"resolved":false,"reason":"Scope thread:t1 is a run's identity and can't be a host scope."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"   "},[]],"ok":{"resolved":true,"scopes":[]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgUnresolved":true},["org:host"]],"ok":{"resolved":false,"reason":"This Factory session has no resolved organization."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgUnresolved":true},["org:host","project:p"]],"ok":{"resolved":false,"reason":"This Factory session has no resolved organization."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme","factoryProjectId":"p1"},["org:host","custom"]],"ok":{"resolved":true,"scopes":["org:host","custom"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"acme","factoryProjectId":"p1"},["org:host","project:x"]],"ok":{"resolved":false,"reason":"Scope project:x can't be held with the host's org:host."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"a/b:c#%","factoryProjectId":"p/1"},[]],"ok":{"resolved":true,"scopes":["org:a%2Fb%3Ac%23%25","project:p%2F1"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"","factoryProjectId":""},["org:h","resource:u"]],"ok":{"resolved":true,"scopes":["org:h","resource:u"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryProjectId":"p1"},["x"]],"ok":{"resolved":false,"reason":"This Factory session has no resolved organization."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{},["resource:u1","org:h"]],"ok":{"resolved":true,"scopes":["resource:u1","org:h"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"org1"},["org:org1"]],"ok":{"resolved":true,"scopes":["org:org1"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"org1","factoryProjectId":"p1"},["org:org1","project:p1"]],"ok":{"resolved":false,"reason":"Scope project:p1 can't be held with the host's org:org1."}}
+{"fn":"resolveKnowledgeSessionScopes","args":[null,["x"]],"ok":{"resolved":true,"scopes":["x"]}}
+{"fn":"resolveKnowledgeSessionScopes","args":[{"factoryOrgId":"o"}],"ok":{"resolved":true,"scopes":["org:o"]}}
+{"fn":"encodeKnowledgeScopeId","args":["plain"],"ok":"plain"}
+{"fn":"encodeKnowledgeScopeId","args":["a%b"],"ok":"a%25b"}
+{"fn":"encodeKnowledgeScopeId","args":["a/b"],"ok":"a%2Fb"}
+{"fn":"encodeKnowledgeScopeId","args":["a#b"],"ok":"a%23b"}
+{"fn":"encodeKnowledgeScopeId","args":["a:b"],"ok":"a%3Ab"}
+{"fn":"encodeKnowledgeScopeId","args":["%2F"],"ok":"%252F"}
+{"fn":"encodeKnowledgeScopeId","args":["héllo"],"ok":"héllo"}
+{"fn":"encodeKnowledgeScopeId","args":[""],"ok":""}
+{"fn":"hasResolvedOrg","args":[null],"ok":false}
+{"fn":"hasResolvedOrg","args":[null],"ok":false}
+{"fn":"hasResolvedOrg","args":[""],"ok":false}
+{"fn":"hasResolvedOrg","args":["  "],"ok":false}
+{"fn":"hasResolvedOrg","args":[" org "],"ok":true}
+{"fn":"hasResolvedOrg","args":["  "],"ok":false}
+{"fn":"hasResolvedOrg","args":["﻿acme﻿"],"ok":true}
+{"fn":"hasResolvedOrg","args":[""],"ok":true}
+{"fn":"hasResolvedOrg","args":[5],"ok":false}
+{"fn":"readRequestContextOrgId","args":[null],"ok":{"$undefined":true}}
+{"fn":"readRequestContextOrgId","args":[{}],"ok":{"$undefined":true}}
+{"fn":"readRequestContextOrgId","args":[{"user":{"organizationId":"o1"}}],"ok":"o1"}
+{"fn":"readRequestContextOrgId","args":[{"user":{"organizationId":3}}],"ok":{"$undefined":true}}
+{"fn":"readRequestContextOrgId","args":[{"user":"str"}],"ok":{"$undefined":true}}
+{"fn":"readRequestContextOrgId","args":[{"user":{"organizationId":null}}],"ok":{"$undefined":true}}
+{"fn":"seedSessionOrg","args":[{},"org1"],"ok":{"state":{"factoryOrgId":"org1"},"sets":[{"factoryOrgId":"org1"}]}}
+{"fn":"seedSessionOrg","args":[{},"  org1  "],"ok":{"state":{"factoryOrgId":"org1"},"sets":[{"factoryOrgId":"org1"}]}}
+{"fn":"seedSessionOrg","args":[{},""],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
+{"fn":"seedSessionOrg","args":[{},"   "],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
+{"fn":"seedSessionOrg","args":[{},null],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
+{"fn":"seedSessionOrg","args":[{},7],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgId":"org1"},"org1"],"ok":{"state":{"factoryOrgId":"org1"},"sets":[]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgId":"old"},"new"],"ok":{"state":{"factoryOrgId":"new"},"sets":[{"factoryOrgId":"new"}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true},"org1"],"ok":{"state":{"factoryOrgUnresolved":false,"factoryOrgId":"org1"},"sets":[{"factoryOrgId":"org1","factoryOrgUnresolved":false}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true},null],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":true,"factoryOrgId":"x"}," "],"ok":{"state":{"factoryOrgUnresolved":true,"factoryOrgId":"x"},"sets":[]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":false},null],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgUnresolved":"yes"},"org9"],"ok":{"state":{"factoryOrgUnresolved":false,"factoryOrgId":"org9"},"sets":[{"factoryOrgId":"org9","factoryOrgUnresolved":false}]}}
+{"fn":"seedSessionOrg","args":[{"factoryOrgId":"org1","factoryOrgUnresolved":true},"org1"],"ok":{"state":{"factoryOrgId":"org1","factoryOrgUnresolved":false},"sets":[{"factoryOrgUnresolved":false}]}}
+{"fn":"seedSessionOrg","args":[{},"org1","setThrows"],"ok":{"state":{},"sets":[],"warned":["[Factory org seed] Unable to record the session organization."]}}
+{"fn":"seedSessionOrg","args":["state.get undefined"],"ok":{"no_throw":true}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryProjectId":"p1","factoryOrgId":"org1"}],"ok":{"state":{"factoryProjectId":"p1","factoryOrgId":"org1"},"sets":[],"lookups":0,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryProjectId":"p1","factoryOrgId":"   "}],"ok":{"state":{"factoryProjectId":"p1","factoryOrgId":"org2"},"sets":[{"factoryOrgId":"org2"}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryProjectId":"p1"}],"ok":{"state":{"factoryProjectId":"p1","factoryOrgId":"org2"},"sets":[{"factoryOrgId":"org2"}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryOrgId":"org1"}],"ok":{"state":{"factoryOrgId":"org3"},"sets":[{"factoryOrgId":"org3"}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{}],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{}],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{}],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryProjectId":"","factoryOrgId":"x"}],"ok":{"state":{"factoryProjectId":"","factoryOrgId":"x","factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}],"lookups":1,"warned":[]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryOrgId":"keep"}],"ok":{"state":{"factoryOrgId":"keep"},"sets":[],"lookups":1,"warned":["[Factory session hydration] Unable to resolve the session organization."]}}
+{"fn":"hydrateSessionMemorySettings","args":[{}],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[{"factoryOrgUnresolved":true}],"lookups":1,"warned":["[Factory session hydration] Unable to resolve the session organization."]}}
+{"fn":"hydrateSessionMemorySettings","args":[{"factoryOrgUnresolved":true}],"ok":{"state":{"factoryOrgUnresolved":true},"sets":[],"lookups":1,"warned":["[Factory session hydration] Unable to resolve the session organization."]}}
+{"fn":"constants","args":[],"ok":{"DEFAULT_OBSERVATION_THRESHOLD":30000,"DEFAULT_REFLECTION_THRESHOLD":40000}}
+{"fn":"resolveFactoryEmbedder","args":[{}],"ok":{"$undefined":true}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"openai/text-embedding-3-small"}],"ok":{"thrown":"MastraFactory: 'embedder' needs 'vector'. Recall vectors are stored in the vector store, so pass one (e.g. new PgVector({ connectionString }) from '@mastra/pg').","cause":null}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"x","vector":null}],"ok":{"thrown":"MastraFactory: 'embedder' needs 'vector'. Recall vectors are stored in the vector store, so pass one (e.g. new PgVector({ connectionString }) from '@mastra/pg').","cause":null}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"openai/x","vector":{}}],"ok":{"thrown":"MastraFactory: could not build the embedder 'openai/x': API key not found for provider openai. Set OPENAI_API_KEY","cause":"API key not found for provider openai. Set OPENAI_API_KEY"}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"nope","vector":{}}],"ok":{"thrown":"MastraFactory: could not build the embedder 'nope': Invalid model string format: \"nope\". Expected format: \"provider/model\"","cause":"Invalid model string format: \"nope\". Expected format: \"provider/model\""}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"","vector":{}}],"ok":{"thrown":"MastraFactory: could not build the embedder '': Invalid model string format: \"\". Expected format: \"provider/model\"","cause":"Invalid model string format: \"\". Expected format: \"provider/model\""}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":"<object>","vector":{}}],"ok":{"same_ref":true}}
+{"fn":"resolveFactoryEmbedder","args":[{"embedder":42,"vector":{}}],"ok":{"value":42}}

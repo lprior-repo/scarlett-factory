@@ -1,0 +1,273 @@
+{
+  "scenarios": [
+    {
+      "name": "local-single",
+      "memoWorkdir": "/root/wd/widget",
+      "layout": {
+        "root": "/root/wd/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/root/wd/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/root/wd/widget",
+      "commands": []
+    },
+    {
+      "name": "local-no-wd",
+      "memoWorkdir": null,
+      "layout": null,
+      "error": "Sandbox 's2' default cwd probe failed (exit 0): empty output",
+      "commands": [
+        "pwd"
+      ]
+    },
+    {
+      "name": "e2b-absolute",
+      "memoWorkdir": null,
+      "layout": null,
+      "workdir": "/home/user/work/Widget.io",
+      "commands": []
+    },
+    {
+      "name": "e2b-relative",
+      "memoWorkdir": null,
+      "layout": null,
+      "error": "Sandbox 's4' default cwd probe failed (exit 0): empty output",
+      "commands": [
+        "pwd"
+      ]
+    },
+    {
+      "name": "e2b-probe",
+      "memoWorkdir": null,
+      "layout": null,
+      "workdir": "/home/user/widget",
+      "commands": [
+        "pwd"
+      ]
+    },
+    {
+      "name": "e2b-probe-bad",
+      "memoWorkdir": null,
+      "layout": null,
+      "error": "Sandbox 's6' default cwd probe failed (exit 0): relative",
+      "commands": [
+        "pwd"
+      ]
+    },
+    {
+      "name": "multi-repo-own-second",
+      "memoWorkdir": "/srv/ws/widget/api",
+      "layout": {
+        "root": "/srv/ws/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": "widget/"
+          },
+          {
+            "slug": "acme/api",
+            "dir": "/srv/ws/widget/api",
+            "prefix": "api/"
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/api",
+      "commands": []
+    },
+    {
+      "name": "multi-repo-lower-own",
+      "memoWorkdir": "/srv/ws/Widget/widget",
+      "layout": {
+        "root": "/srv/ws/Widget",
+        "repos": [
+          {
+            "slug": "acme/api",
+            "dir": "/srv/ws/Widget/api",
+            "prefix": "api/"
+          },
+          {
+            "slug": "ACME/widget",
+            "dir": "/srv/ws/Widget/widget",
+            "prefix": "widget/"
+          }
+        ]
+      },
+      "workdir": "/srv/ws/Widget/widget",
+      "commands": []
+    },
+    {
+      "name": "single-setup-marker-missing",
+      "memoWorkdir": "/srv/ws/widget/widget",
+      "layout": {
+        "root": "/srv/ws/widget/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/widget",
+      "hookRuns": [
+        {
+          "setupDone": false,
+          "workdir": "/srv/ws/widget/widget"
+        }
+      ],
+      "hookCommands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/setup\")\" = \"sha256:234f3f3d9218c39b87a333f24cfbb2743526a0a2feded9362985fa7c585eaef7\" ]"
+      ],
+      "commands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/setup\")\" = \"sha256:234f3f3d9218c39b87a333f24cfbb2743526a0a2feded9362985fa7c585eaef7\" ]"
+      ]
+    },
+    {
+      "name": "single-setup-marker-match",
+      "memoWorkdir": "/srv/ws/widget/widget",
+      "layout": {
+        "root": "/srv/ws/widget/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/widget",
+      "hookRuns": [
+        {
+          "setupDone": true,
+          "workdir": "/srv/ws/widget/widget"
+        }
+      ],
+      "hookCommands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/setup\")\" = \"sha256:9db3f780def6105eee3cc930de4d0982607760820fddaa3facdd3813ccb40628\" ]"
+      ],
+      "commands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/setup\")\" = \"sha256:9db3f780def6105eee3cc930de4d0982607760820fddaa3facdd3813ccb40628\" ]"
+      ]
+    },
+    {
+      "name": "single-no-setup",
+      "memoWorkdir": "/srv/ws/widget/widget",
+      "layout": {
+        "root": "/srv/ws/widget/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/widget",
+      "hookRuns": [
+        {
+          "setupDone": true,
+          "workdir": "/srv/ws/widget/widget"
+        }
+      ],
+      "hookCommands": [],
+      "commands": []
+    },
+    {
+      "name": "env-two-repos",
+      "memoWorkdir": "/srv/ws/widget/widget",
+      "layout": {
+        "root": "/srv/ws/widget/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/widget",
+      "hookRuns": [
+        {
+          "root": "/srv/ws/widget",
+          "repos": [
+            {
+              "slug": "acme/widget",
+              "dir": "/srv/ws/widget/widget",
+              "setupDone": false,
+              "failedInBuild": false
+            },
+            {
+              "slug": "acme/api",
+              "dir": "/srv/ws/widget/api",
+              "setupDone": false,
+              "failedInBuild": true
+            },
+            {
+              "slug": "acme/none",
+              "dir": "/srv/ws/widget/none",
+              "setupDone": true,
+              "failedInBuild": false
+            }
+          ],
+          "workspace": {
+            "setupDone": false
+          }
+        }
+      ],
+      "hookCommands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/widget\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/widget\")\" = 'sha256:d05aa2a15fb3c40efeeb03bec445393f00074484cf01c8fb2da90ca6695a5531' ] || exit 1; if grep -qxF -- 'widget' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi",
+        "test -d \"/srv/ws/widget/api/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/api\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/api\")\" = 'sha256:471eeafc71b8d16620386f0a132facfc78168b25eaa54e05a50de4ac59e43732' ] || exit 1; if grep -qxF -- 'api' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi",
+        "test -f \"/srv/ws/widget/.mastra-sandbox/workspace-setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/workspace-setup\")\" = 'sha256:76f8b07b8bf094b53d14838305593a3b1dde84780a7dc67db1be2037ac36fcb0' ]"
+      ],
+      "commands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/widget\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/widget\")\" = 'sha256:d05aa2a15fb3c40efeeb03bec445393f00074484cf01c8fb2da90ca6695a5531' ] || exit 1; if grep -qxF -- 'widget' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi",
+        "test -d \"/srv/ws/widget/api/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/api\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/api\")\" = 'sha256:471eeafc71b8d16620386f0a132facfc78168b25eaa54e05a50de4ac59e43732' ] || exit 1; if grep -qxF -- 'api' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi",
+        "test -f \"/srv/ws/widget/.mastra-sandbox/workspace-setup\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/workspace-setup\")\" = 'sha256:76f8b07b8bf094b53d14838305593a3b1dde84780a7dc67db1be2037ac36fcb0' ]"
+      ]
+    },
+    {
+      "name": "env-markers-match",
+      "memoWorkdir": "/srv/ws/widget/widget",
+      "layout": {
+        "root": "/srv/ws/widget/widget",
+        "repos": [
+          {
+            "slug": "acme/widget",
+            "dir": "/srv/ws/widget/widget",
+            "prefix": ""
+          }
+        ]
+      },
+      "workdir": "/srv/ws/widget/widget",
+      "hookRuns": [
+        {
+          "root": "/srv/ws/widget",
+          "repos": [
+            {
+              "slug": "acme/widget",
+              "dir": "/srv/ws/widget/widget",
+              "setupDone": true,
+              "failedInBuild": false
+            }
+          ],
+          "workspace": {
+            "setupDone": true
+          }
+        }
+      ],
+      "hookCommands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/widget\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/widget\")\" = 'sha256:d05aa2a15fb3c40efeeb03bec445393f00074484cf01c8fb2da90ca6695a5531' ] || exit 1; if grep -qxF -- 'widget' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi"
+      ],
+      "commands": [
+        "test -d \"/srv/ws/widget/widget/.git\" && test -f \"/srv/ws/widget/.mastra-sandbox/repos/widget\" && [ \"$(cat \"/srv/ws/widget/.mastra-sandbox/repos/widget\")\" = 'sha256:d05aa2a15fb3c40efeeb03bec445393f00074484cf01c8fb2da90ca6695a5531' ] || exit 1; if grep -qxF -- 'widget' \"/srv/ws/widget/.mastra-sandbox/setup-failed\" 2>/dev/null; then exit 3; fi"
+      ]
+    }
+  ],
+  "failedSetup": []
+}

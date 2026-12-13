@@ -1,0 +1,1539 @@
+{
+  "source": "integrations/jira/rules.js JiraRules.ingest",
+  "scope": {
+    "orgId": "org-1",
+    "factoryProjectId": "proj-1",
+    "userId": "user-1"
+  },
+  "cases": [
+    {
+      "name": "missing_project",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": false,
+        "fresh": {}
+      },
+      "result": {
+        "status": "missing",
+        "ingested": 0
+      },
+      "calls": []
+    },
+    {
+      "name": "new_open_issue_committed",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "closed_issue_without_item_is_missing",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "completed",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "missing",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replayed_status",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [
+          "replayed"
+        ],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "replayed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "replayed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "observed_related_item_committed",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [
+          {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 3,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        ],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 3,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        },
+        {
+          "method": "syncCard",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1",
+            "userId": "factory-rule-dispatcher",
+            "patch": {
+              "metadata": {
+                "labels": [
+                  "bug"
+                ],
+                "assignees": [
+                  "ada"
+                ],
+                "assignee": "ada",
+                "observedItem": {
+                  "labels": [
+                    "bug"
+                  ],
+                  "assignees": [
+                    "ada"
+                  ],
+                  "observedAt": "2026-01-02T00:00:00.000Z"
+                }
+              }
+            },
+            "expectedRevision": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "stale_then_committed",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [
+          {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 3,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        ],
+        "commits": [
+          "stale",
+          "committed"
+        ],
+        "projectExists": true,
+        "fresh": {
+          "wi-1": {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 4,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        }
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 3,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "stale"
+          }
+        },
+        {
+          "method": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 4,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        },
+        {
+          "method": "syncCard",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1",
+            "userId": "factory-rule-dispatcher",
+            "patch": {
+              "metadata": {
+                "labels": [
+                  "bug"
+                ],
+                "assignees": [
+                  "ada"
+                ],
+                "assignee": "ada",
+                "observedItem": {
+                  "labels": [
+                    "bug"
+                  ],
+                  "assignees": [
+                    "ada"
+                  ],
+                  "observedAt": "2026-01-02T00:00:00.000Z"
+                }
+              }
+            },
+            "expectedRevision": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "stale_when_item_gone_is_missing",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [
+          {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 3,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        ],
+        "commits": [
+          "stale"
+        ],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "missing",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 3,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "stale"
+          }
+        },
+        {
+          "method": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stale_exhausted_throws",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [
+          {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 3,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        ],
+        "commits": [
+          "stale",
+          "stale",
+          "stale"
+        ],
+        "projectExists": true,
+        "fresh": {
+          "wi-1": {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 4,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        }
+      },
+      "thrown": "Factory Jira rule evaluation for jira:10001:2026-01-02T00:00:00.000Z kept losing revision races.",
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 3,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "stale"
+          }
+        },
+        {
+          "method": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 4,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "stale"
+          }
+        },
+        {
+          "method": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 4,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "stale"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_ok_decision_committed",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [
+          {
+            "id": "wi-1",
+            "parentWorkItemId": null,
+            "title": "Fix login",
+            "stages": [],
+            "workItem": {
+              "board": "board-1",
+              "metadata": {}
+            },
+            "acceptedAt": null,
+            "metadata": {},
+            "revision": 3,
+            "externalSource": {
+              "integrationId": "jira",
+              "type": "issue",
+              "externalId": "10001",
+              "url": "https://x.atlassian.net/browse/ENG-1"
+            }
+          }
+        ],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "wi-1",
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": 3,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "rule_error",
+              "reason": "Factory rule decision type is unsupported."
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_reject",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "not_allowed",
+              "reason": "no"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_error_message",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "rule_error",
+              "reason": "boom"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_error_message_truncated",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "rule_error",
+              "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_non_error_throw",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "rule_error",
+              "reason": "Factory Jira rule failed."
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rule_timeout_real_5s",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "rejected",
+              "code": "timeout",
+              "reason": "Factory rule evaluation timed out."
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mixed_committed_and_missing",
+      "input": {
+        "issues": [
+          {
+            "id": "10001",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x.atlassian.net/browse/ENG-1",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "started",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          },
+          {
+            "id": "10002",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x/2",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "completed",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [
+          "committed"
+        ],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "committed",
+        "ingested": 2
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10001"
+              },
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10002"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "method": "commitRuleEvaluation",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": null,
+            "ingress": {
+              "identity": "jira:10001:2026-01-02T00:00:00.000Z"
+            },
+            "expectedRevision": null,
+            "actor": {
+              "type": "human",
+              "id": "user-1"
+            },
+            "outcome": {
+              "status": "accepted"
+            },
+            "decisions": [],
+            "causalChain": []
+          },
+          "returns": {
+            "status": "committed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "all_missing",
+      "input": {
+        "issues": [
+          {
+            "id": "10009",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://x/9",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "state": "In Progress",
+            "stateType": "canceled",
+            "priorityLabel": "High",
+            "project": "ENG",
+            "site": "x.atlassian.net",
+            "assignee": "ada",
+            "author": "bob",
+            "labels": [
+              "bug"
+            ]
+          }
+        ],
+        "items": [],
+        "commits": [],
+        "projectExists": true,
+        "fresh": {}
+      },
+      "result": {
+        "status": "missing",
+        "ingested": 1
+      },
+      "calls": [
+        {
+          "method": "copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "sources": [
+              {
+                "integrationId": "jira",
+                "type": "issue",
+                "externalId": "10009"
+              }
+            ]
+          }
+        },
+        {
+          "method": "listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        }
+      ]
+    }
+  ]
+}

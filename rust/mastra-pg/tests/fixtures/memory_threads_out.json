@@ -1,0 +1,4567 @@
+[
+  {
+    "step": 0,
+    "op": "sql",
+    "result": null,
+    "rows": {
+      "threads": [],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 1,
+    "op": "saveThread",
+    "result": {
+      "id": "t-a",
+      "resourceId": "r-1",
+      "title": "Alpha",
+      "metadata": {
+        "n": 1,
+        "color": "red"
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha",
+          "metadata": "{\"n\": 1, \"color\": \"red\"}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "updatedAtZ": "2026-01-01T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 2,
+    "op": "saveThread",
+    "result": {
+      "id": "t-b",
+      "resourceId": "r-1",
+      "title": "Beta",
+      "createdAt": "2026-01-03T00:00:00.000Z",
+      "updatedAt": "2026-01-03T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha",
+          "metadata": "{\"n\": 1, \"color\": \"red\"}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "updatedAtZ": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 3,
+    "op": "saveThread",
+    "result": {
+      "id": "t-c",
+      "resourceId": "r-2",
+      "title": "Gamma",
+      "metadata": {
+        "color": "blue"
+      },
+      "createdAt": "2026-01-02T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha",
+          "metadata": "{\"n\": 1, \"color\": \"red\"}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "updatedAtZ": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 4,
+    "op": "saveThread",
+    "result": {
+      "id": "t-a",
+      "resourceId": "r-1",
+      "title": "Alpha 2",
+      "metadata": {
+        "n": 2
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-02-01T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 5,
+    "op": "saveThread",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_SAVE_THREAD_RESOURCE_ID_MISMATCH",
+      "category": "USER",
+      "message": "Thread t-a already exists and belongs to a different resource. Use updateThreadResourceId to move a thread and its messages to another resource."
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 6,
+    "op": "saveThread",
+    "result": {
+      "id": "t-d",
+      "resourceId": "r-1",
+      "title": "Delta",
+      "createdAt": "2026-01-04T00:00:00.000Z",
+      "updatedAt": "2026-01-04T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 7,
+    "op": "saveThread",
+    "error": {
+      "id": "STORAGE_RUN_FENCE_CONFLICT",
+      "category": "SYSTEM",
+      "message": "Rejected saveThread for run run-1: generation 4 held by owner-a is no longer the run's current claim."
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 8,
+    "op": "getThreadById",
+    "result": {
+      "id": "t-a",
+      "resourceId": "r-1",
+      "title": "Alpha 2",
+      "metadata": {
+        "n": 2
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-02-01T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 9,
+    "op": "getThreadById",
+    "result": null,
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 10,
+    "op": "getThreadById",
+    "result": null,
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 11,
+    "op": "getThreadById",
+    "result": {
+      "id": "t-c",
+      "resourceId": "r-2",
+      "title": "Gamma",
+      "metadata": {
+        "color": "blue"
+      },
+      "createdAt": "2026-01-02T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 12,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 13,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 0,
+      "perPage": 2,
+      "hasMore": true
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 14,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 1,
+      "perPage": 2,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 15,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 0,
+      "perPage": false,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 16,
+    "op": "listThreads",
+    "result": {
+      "threads": [],
+      "total": 4,
+      "page": 0,
+      "perPage": 0,
+      "hasMore": true
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 17,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 0,
+      "perPage": 10,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 18,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 3,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 19,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "total": 1,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 20,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": {
+            "n": 2
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z"
+        }
+      ],
+      "total": 1,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 21,
+    "op": "listThreads",
+    "result": {
+      "threads": [],
+      "total": 0,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 22,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "page must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 23,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "perPage must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 24,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "page must be 0 when perPage is false"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 25,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_METADATA_KEY",
+      "category": "USER",
+      "message": "Invalid metadata key: \"bad-key\". Keys must start with a letter or underscore and contain only alphanumeric characters and underscores."
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "2026-01-03T00:00:00.000Z",
+          "updatedAtZ": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 26,
+    "op": "updateThread",
+    "result": {
+      "id": "t-b",
+      "resourceId": "r-1",
+      "title": "Beta renamed",
+      "metadata": null,
+      "createdAt": "2026-01-03T00:00:00.000Z",
+      "updatedAt": "<now>"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-02-01T00:00:00.000Z",
+          "updatedAtZ": "2026-02-01T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 27,
+    "op": "updateThread",
+    "result": {
+      "id": "t-a",
+      "resourceId": "r-1",
+      "title": "Alpha 2",
+      "metadata": {
+        "n": 2,
+        "extra": true
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "<now>"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 2",
+          "metadata": "{\"n\": 2, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 28,
+    "op": "updateThread",
+    "result": {
+      "id": "t-a",
+      "resourceId": "r-1",
+      "title": "Alpha 3",
+      "metadata": {
+        "n": 3,
+        "extra": true
+      },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "<now>"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 29,
+    "op": "updateThread",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_UPDATE_THREAD_FAILED",
+      "category": "USER",
+      "message": "Thread missing not found"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 30,
+    "op": "updateThread",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_UPDATE_THREAD_FAILED",
+      "category": "USER",
+      "message": "Thread missing not found"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 31,
+    "op": "updateThread",
+    "error": {
+      "id": "STORAGE_RUN_FENCE_CONFLICT",
+      "category": "SYSTEM",
+      "message": "Rejected updateThread for run run-1: generation 4 held by owner-a is no longer the run's current claim."
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "updatedAtZ": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 32,
+    "op": "updateThread",
+    "result": {
+      "id": "t-c",
+      "resourceId": "r-2",
+      "title": "Gamma",
+      "metadata": {
+        "k": "v",
+        "color": "blue"
+      },
+      "createdAt": "2026-01-02T00:00:00.000Z",
+      "updatedAt": "<now>"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 33,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "k": "v",
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>"
+        },
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": {
+            "n": 3,
+            "extra": true
+          },
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "total": 4,
+      "page": 0,
+      "perPage": 10,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-a",
+          "resourceId": "r-1",
+          "title": "Alpha 3",
+          "metadata": "{\"n\": 3, \"extra\": true}",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "createdAtZ": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m1",
+          "thread_id": "t-a",
+          "content": "hi",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m2",
+          "thread_id": "t-a",
+          "content": "yo",
+          "role": "assistant",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:01.000Z",
+          "createdAtZ": "<now>"
+        },
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v1",
+          "metadata": "{\"thread_id\": \"t-a\"}"
+        },
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 34,
+    "op": "deleteThread",
+    "result": null,
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 35,
+    "op": "deleteThread",
+    "result": null,
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 36,
+    "op": "getThreadById",
+    "result": null,
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 37,
+    "op": "listThreads",
+    "result": {
+      "threads": [
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": {
+            "k": "v",
+            "color": "blue"
+          },
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>"
+        }
+      ],
+      "total": 3,
+      "page": 0,
+      "perPage": 100,
+      "hasMore": false
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 38,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "perPage must be false or a safe integer"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 39,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "page must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 40,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "perPage must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 41,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "page must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 42,
+    "op": "listThreads",
+    "result": {
+      "threads": [],
+      "total": 3,
+      "page": 2,
+      "perPage": 0,
+      "hasMore": true
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  },
+  {
+    "step": 43,
+    "op": "listThreads",
+    "error": {
+      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "category": "USER",
+      "message": "page must be >= 0"
+    },
+    "rows": {
+      "threads": [
+        {
+          "id": "t-b",
+          "resourceId": "r-1",
+          "title": "Beta renamed",
+          "metadata": null,
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "createdAtZ": "2026-01-03T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-c",
+          "resourceId": "r-2",
+          "title": "Gamma",
+          "metadata": "{\"k\": \"v\", \"color\": \"blue\"}",
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "createdAtZ": "2026-01-02T00:00:00.000Z",
+          "updatedAt": "<now>",
+          "updatedAtZ": "<now>"
+        },
+        {
+          "id": "t-d",
+          "resourceId": "r-1",
+          "title": "Delta",
+          "metadata": null,
+          "createdAt": "2026-01-04T00:00:00.000Z",
+          "createdAtZ": "2026-01-04T00:00:00.000Z",
+          "updatedAt": "2026-01-04T00:00:00.000Z",
+          "updatedAtZ": "2026-01-04T00:00:00.000Z"
+        }
+      ],
+      "messages": [
+        {
+          "id": "m3",
+          "thread_id": "t-b",
+          "content": "keep",
+          "role": "user",
+          "type": "text",
+          "resourceId": "r-1",
+          "createdAt": "2026-01-02T00:00:02.000Z",
+          "createdAtZ": "<now>"
+        }
+      ],
+      "fences": [
+        {
+          "runId": "run-1",
+          "generation": "5",
+          "ownerId": "owner-a",
+          "retiredAt": null
+        }
+      ],
+      "vector": [
+        {
+          "id": "v2",
+          "metadata": "{\"thread_id\": \"t-b\"}"
+        },
+        {
+          "id": "v3",
+          "metadata": "{\"other\": 1}"
+        }
+      ]
+    }
+  }
+]

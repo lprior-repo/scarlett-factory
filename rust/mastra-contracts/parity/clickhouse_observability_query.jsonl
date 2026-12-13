@@ -1,0 +1,624 @@
+{"fn":"buildPaginationClause","args":[{"$undefined":true}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42}],"ok":{"page":42,"perPage":10,"limit":10,"offset":420},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":{"$num":"-Infinity"}}],"ok":{"page":2147483648,"perPage":1,"limit":1,"offset":2147483648},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":1000}],"ok":{"page":0,"perPage":1000,"limit":1000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[["a",1]],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[[]],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":0.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[null],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":0}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":1000000}],"ok":{"page":100,"perPage":1000000,"limit":1000000,"offset":100000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":3}],"ok":{"page":1,"perPage":3,"limit":3,"offset":3},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":10}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[true],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":{"$num":"-Infinity"}}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":{"$num":"Infinity"}}],"ok":{"page":0,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":-1}],"ok":{"page":10,"perPage":1,"limit":1,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":["x"],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":{"$num":"Infinity"}}],"ok":{"page":3,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":100}],"ok":{"page":0,"perPage":100,"limit":100,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"a":{"b":"c"}}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1}],"ok":{"page":1,"perPage":10,"limit":10,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":10}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":{"$num":"Infinity"}}],"ok":{"page":2147483648,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":3}],"ok":{"page":0,"perPage":3,"limit":3,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":1}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"a":"b"}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":3}],"ok":{"page":0,"perPage":3,"limit":3,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":0}],"ok":{"page":100,"perPage":1,"limit":1,"offset":100},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5}],"ok":{"page":0.5,"perPage":10,"limit":10,"offset":5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":1000000}],"ok":{"page":{"$num":"Infinity"},"perPage":1000000,"limit":1000000,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2}],"ok":{"page":2,"perPage":10,"limit":10,"offset":20},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992}],"ok":{"page":9007199254740992,"perPage":10,"limit":10,"offset":90071992547409920},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":{"$num":"-0"}}],"ok":{"page":2,"perPage":1,"limit":1,"offset":2},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":9007199254740992}],"ok":{"page":0,"perPage":9007199254740992,"limit":9007199254740992,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":1000}],"ok":{"page":{"$num":"Infinity"},"perPage":1000,"limit":1000,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":1}],"ok":{"page":2,"perPage":1,"limit":1,"offset":2},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":2}],"ok":{"page":{"$num":"NaN"},"perPage":2,"limit":2,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":2}],"ok":{"page":0,"perPage":2,"limit":2,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":10}],"ok":{"page":1000,"perPage":10,"limit":10,"offset":10000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":1}],"ok":{"page":3,"perPage":1,"limit":1,"offset":3},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000}],"ok":{"page":1000000,"perPage":10,"limit":10,"offset":10000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":9007199254740992}],"ok":{"page":0,"perPage":9007199254740992,"limit":9007199254740992,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":-1}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":{"$num":"-Infinity"}}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":{"$num":"Infinity"}}],"ok":{"page":0,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":-2.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":9007199254740992}],"ok":{"page":0.5,"perPage":9007199254740992,"limit":9007199254740992,"offset":4503599627370496},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":-2.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10}],"ok":{"page":10,"perPage":10,"limit":10,"offset":100},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":10}],"ok":{"page":3,"perPage":10,"limit":10,"offset":30},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":1000}],"ok":{"page":9007199254740992,"perPage":1000,"limit":1000,"offset":9007199254740992000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":{"$num":"-0"}}],"ok":{"page":100,"perPage":1,"limit":1,"offset":100},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":{"$num":"Infinity"}}],"ok":{"page":2,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":0}],"ok":{"page":0.5,"perPage":1,"limit":1,"offset":0.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":100}],"ok":{"page":2,"perPage":100,"limit":100,"offset":200},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":42}],"ok":{"page":0,"perPage":42,"limit":42,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":-1}],"ok":{"page":1,"perPage":1,"limit":1,"offset":1},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":3}],"ok":{"page":42,"perPage":3,"limit":3,"offset":126},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":42}],"ok":{"page":0,"perPage":42,"limit":42,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":{"$num":"-0"}}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":1000}],"ok":{"page":42,"perPage":1000,"limit":1000,"offset":42000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":{"$num":"Infinity"}}],"ok":{"page":{"$num":"NaN"},"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":{"$num":"-0"}}],"ok":{"page":1,"perPage":1,"limit":1,"offset":1},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":-1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"}}],"ok":{"page":{"$num":"NaN"},"perPage":10,"limit":10,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":10}],"ok":{"page":0.5,"perPage":10,"limit":10,"offset":5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":-2.5}],"ok":{"page":1,"perPage":1,"limit":1,"offset":1},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":1}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[0],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":10}],"ok":{"page":{"$num":"NaN"},"perPage":10,"limit":10,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":1000000}],"ok":{"page":0,"perPage":1000000,"limit":1000000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":1}],"ok":{"page":100,"perPage":1,"limit":1,"offset":100},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":{"$num":"Infinity"}}],"ok":{"page":1000000,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":9007199254740992}],"ok":{"page":0,"perPage":9007199254740992,"limit":9007199254740992,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":3}],"ok":{"page":0,"perPage":3,"limit":3,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":2}],"ok":{"page":1,"perPage":2,"limit":2,"offset":2},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"}}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":1}],"ok":{"page":{"$num":"Infinity"},"perPage":1,"limit":1,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":1000}],"ok":{"page":10,"perPage":1000,"limit":1000,"offset":10000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":3}],"ok":{"page":{"$num":"Infinity"},"perPage":3,"limit":3,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":0.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":0}],"ok":{"page":{"$num":"Infinity"},"perPage":1,"limit":1,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":0}],"ok":{"page":1000000,"perPage":1,"limit":1,"offset":1000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":-2.5}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":42}],"ok":{"page":0,"perPage":42,"limit":42,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":{"$num":"-Infinity"}}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":2}],"ok":{"page":100,"perPage":2,"limit":2,"offset":200},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":100}],"ok":{"page":10,"perPage":100,"limit":100,"offset":1000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":{"$num":"NaN"}}],"ok":{"page":0,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":10}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":10}],"ok":{"page":1000000,"perPage":10,"limit":10,"offset":10000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":3}],"ok":{"page":0,"perPage":3,"limit":3,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":-2.5}],"ok":{"page":1000,"perPage":1,"limit":1,"offset":1000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":1}],"ok":{"page":1000000,"perPage":1,"limit":1,"offset":1000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":-2.5}],"ok":{"page":0.5,"perPage":1,"limit":1,"offset":0.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":-2.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":100}],"ok":{"page":0,"perPage":100,"limit":100,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":42}],"ok":{"page":42,"perPage":42,"limit":42,"offset":1764},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":-1}],"ok":{"page":1000000,"perPage":1,"limit":1,"offset":1000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":42}],"ok":{"page":9007199254740992,"perPage":42,"limit":42,"offset":378302368699121660},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":{"$num":"NaN"}}],"ok":{"page":{"$num":"NaN"},"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":42}],"ok":{"page":100,"perPage":42,"limit":42,"offset":4200},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":1000000}],"ok":{"page":1,"perPage":1000000,"limit":1000000,"offset":1000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":42}],"ok":{"page":2,"perPage":42,"limit":42,"offset":84},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":1}],"ok":{"page":1000,"perPage":1,"limit":1,"offset":1000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":{"$num":"-Infinity"}}],"ok":{"page":42,"perPage":1,"limit":1,"offset":42},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":-1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":3}],"ok":{"page":1000000,"perPage":3,"limit":3,"offset":3000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":-2.5}],"ok":{"page":100,"perPage":1,"limit":1,"offset":100},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":0.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":42}],"ok":{"page":0,"perPage":42,"limit":42,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":1000}],"ok":{"page":0,"perPage":1000,"limit":1000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":{"$num":"NaN"}}],"ok":{"page":1000000,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":0}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":9007199254740992}],"ok":{"page":1000,"perPage":9007199254740992,"limit":9007199254740992,"offset":9007199254740992000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":0.5}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648}],"ok":{"page":2147483648,"perPage":10,"limit":10,"offset":21474836480},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":{"$num":"NaN"}}],"ok":{"page":0,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":-2.5}],"ok":{"page":10,"perPage":1,"limit":1,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":3}],"ok":{"page":9007199254740992,"perPage":3,"limit":3,"offset":27021597764222976},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":2147483648}],"ok":{"page":0,"perPage":2147483648,"limit":2147483648,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":-1}],"ok":{"page":3,"perPage":1,"limit":1,"offset":3},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":{"$num":"NaN"}}],"ok":{"page":2147483648,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":3}],"ok":{"page":1000,"perPage":3,"limit":3,"offset":3000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":{"$num":"-0"}}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":1000000}],"ok":{"page":0.5,"perPage":1000000,"limit":1000000,"offset":500000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":-1}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":2147483648}],"ok":{"page":100,"perPage":2147483648,"limit":2147483648,"offset":214748364800},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":1}],"ok":{"page":0.5,"perPage":1,"limit":1,"offset":0.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":0.5}],"ok":{"page":42,"perPage":1,"limit":1,"offset":42},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":{"$num":"-0"}}],"ok":{"page":2147483648,"perPage":1,"limit":1,"offset":2147483648},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":{"$num":"NaN"}}],"ok":{"page":10,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":2}],"ok":{"page":2,"perPage":2,"limit":2,"offset":4},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":9007199254740992}],"ok":{"page":42,"perPage":9007199254740992,"limit":9007199254740992,"offset":378302368699121660},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":1}],"ok":{"page":2147483648,"perPage":1,"limit":1,"offset":2147483648},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000}],"ok":{"page":1000,"perPage":10,"limit":10,"offset":10000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":3}],"ok":{"page":10,"perPage":3,"limit":3,"offset":30},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"},"perPage":2}],"ok":{"page":{"$num":"Infinity"},"perPage":2,"limit":2,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":0}],"ok":{"page":10,"perPage":1,"limit":1,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2147483648,"perPage":0}],"ok":{"page":2147483648,"perPage":1,"limit":1,"offset":2147483648},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":10}],"ok":{"page":9007199254740992,"perPage":10,"limit":10,"offset":90071992547409920},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":{"$num":"-0"}}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":9007199254740992}],"ok":{"page":0,"perPage":9007199254740992,"limit":9007199254740992,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":0.5}],"ok":{"page":2,"perPage":1,"limit":1,"offset":2},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":100}],"ok":{"page":{"$num":"NaN"},"perPage":100,"limit":100,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":2147483648}],"ok":{"page":0,"perPage":2147483648,"limit":2147483648,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"}}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":2}],"ok":{"page":0,"perPage":2,"limit":2,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":-2.5}],"ok":{"page":1000000,"perPage":1,"limit":1,"offset":1000000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":{"$num":"-Infinity"}}],"ok":{"page":1,"perPage":1,"limit":1,"offset":1},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-0"},"perPage":1000000}],"ok":{"page":0,"perPage":1000000,"limit":1000000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":-2.5}],"ok":{"page":{"$num":"NaN"},"perPage":1,"limit":1,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":{"$num":"-0"}}],"ok":{"page":9007199254740992,"perPage":1,"limit":1,"offset":9007199254740992},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":1000}],"ok":{"page":0,"perPage":1000,"limit":1000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":{"$num":"Infinity"}}],"ok":{"page":0,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"NaN"},"perPage":9007199254740992}],"ok":{"page":{"$num":"NaN"},"perPage":9007199254740992,"limit":9007199254740992,"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":0.5}],"ok":{"page":10,"perPage":1,"limit":1,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":100,"perPage":9007199254740992}],"ok":{"page":100,"perPage":9007199254740992,"limit":9007199254740992,"offset":900719925474099200},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1,"perPage":{"$num":"Infinity"}}],"ok":{"page":1,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":{"$num":"NaN"}}],"ok":{"page":3,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":10}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-1,"perPage":1000000}],"ok":{"page":0,"perPage":1000000,"limit":1000000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"Infinity"}}],"ok":{"page":{"$num":"Infinity"},"perPage":10,"limit":10,"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":0.5}],"ok":{"page":3,"perPage":1,"limit":1,"offset":3},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":10}],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":3}],"ok":{"page":0.5,"perPage":3,"limit":3,"offset":1.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000000,"perPage":9007199254740992}],"ok":{"page":1000000,"perPage":9007199254740992,"limit":9007199254740992,"offset":9.007199254740992e+21},"post":true}
+{"fn":"buildPaginationClause","args":[{"perPage":{"$num":"NaN"}}],"ok":{"page":0,"perPage":{"$num":"NaN"},"limit":{"$num":"NaN"},"offset":{"$num":"NaN"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":0.5}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":1000}],"ok":{"page":0,"perPage":1000,"limit":1000,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":{"$num":"-0"}}],"ok":{"page":0.5,"perPage":1,"limit":1,"offset":0.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":2}],"ok":{"page":0,"perPage":2,"limit":2,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":42,"perPage":{"$num":"Infinity"}}],"ok":{"page":42,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3}],"ok":{"page":3,"perPage":10,"limit":10,"offset":30},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":9007199254740992,"perPage":{"$num":"Infinity"}}],"ok":{"page":9007199254740992,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":{"$num":"Infinity"}}],"ok":{"page":0.5,"perPage":{"$num":"Infinity"},"limit":{"$num":"Infinity"},"offset":{"$num":"Infinity"}},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":42}],"ok":{"page":0.5,"perPage":42,"limit":42,"offset":21},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":3,"perPage":100}],"ok":{"page":3,"perPage":100,"limit":100,"offset":300},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":9007199254740992}],"ok":{"page":10,"perPage":9007199254740992,"limit":9007199254740992,"offset":90071992547409920},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":{"$num":"-0"}}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2.5,"perPage":1}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":1000,"perPage":-1}],"ok":{"page":1000,"perPage":1,"limit":1,"offset":1000},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0.5,"perPage":-1}],"ok":{"page":0.5,"perPage":1,"limit":1,"offset":0.5},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":10,"perPage":1}],"ok":{"page":10,"perPage":1,"limit":1,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":{"$num":"-Infinity"},"perPage":2}],"ok":{"page":0,"perPage":2,"limit":2,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":3}],"ok":{"page":2,"perPage":3,"limit":3,"offset":6},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":0,"perPage":2147483648}],"ok":{"page":0,"perPage":2147483648,"limit":2147483648,"offset":0},"post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"line1\nline2ab"],"ok":"line1\nline2ab.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x"],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","src/a/b.ts"],"ok":"src/a/b.ts.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"a:b:cHELLO"],"ok":"a:b:cHELLO.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"src/a/b.ts"],"ok":"src/a/b.ts.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},".leading"],"ok":".leading.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"line1\nline2"],"ok":"line1\nline2.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"Hello World"],"ok":"Hello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","hello world"],"ok":"hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"abc"],"ok":"abc.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"line1\nline2"],"ok":"line1\nline2.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"ns:key.path"],"ok":"ns:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"İstanbul"],"ok":"İstanbul.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"straße"],"ok":"straße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"a😀b😀c"],"ok":"a😀b😀c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"  padded  "],"ok":"  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"{name} has {count} items"],"ok":"{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"😀"],"ok":"😀.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"a.b.c"],"ok":"a.b.c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"hello"],"ok":"hello.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},":  padded  "],"ok":":  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","a😀b😀c😀"],"ok":"a😀b😀c😀.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"a..b"],"ok":"a..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"ns:key.path{name} has {count} items"],"ok":"ns:key.path{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","a:b:cHELLO"],"ok":"a:b:cHELLO.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[]],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"  padded  "],"ok":"  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"  padded  "],"ok":"  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"abc"],"ok":"abc.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1]],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"a"],"ok":"a.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","X"],"ok":"X.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},""],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a😀b😀c"],"ok":"a😀b😀c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"tab\tseparated"],"ok":"tab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"ns:key.path"],"ok":"ns:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"ab"],"ok":"ab.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"src/a/b.ts"],"ok":"src/a/b.ts.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"a😀b😀c"],"ok":"a😀b😀c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"ünïcödé﻿bom"],"ok":"ünïcödé﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"a.b.c"],"ok":"a.b.c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"./x/**/*.jsonİstanbul"],"ok":"./x/**/*.jsonİstanbul.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"İstanbulabc"],"ok":"İstanbulabc.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["C","ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","İstanbul"],"ok":"İstanbul.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},""],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"a😀b😀c"],"ok":"a😀b😀c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"hello"],"ok":"hello.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"{name} has {count} items"],"ok":"{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},":"],"ok":":.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"./x/**/*.json  padded  "],"ok":"./x/**/*.json  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"Hello World"],"ok":"Hello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"src/a/b.tsünïcödé"],"ok":"src/a/b.tsünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","ab"],"ok":"ab.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["e1\nlin","line1\nline2"],"ok":"line1\nline2.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a..b"],"ok":"a..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"ns:key.path"],"ok":"ns:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"a{name} has {count} items"],"ok":"a{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","x"],"ok":"x.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"a..b日本語のテキスト"],"ok":"a..b日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"a..b"],"ok":"a..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"{name} has {count} items😀"],"ok":"{name} has {count} items😀.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"hello world"],"ok":"hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"hello world"],"ok":"hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"Hello World"],"ok":"Hello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"straße"],"ok":"straße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a:b:cstraße"],"ok":"a:b:cstraße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","﻿bomabc"],"ok":"﻿bomabc.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"İstanbula..b"],"ok":"İstanbula..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"{name} has {count} itemsHello World"],"ok":"{name} has {count} itemsHello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a"],"ok":"a.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"hello"],"ok":"hello.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"a..b"],"ok":"a..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","tab\tseparated"],"ok":"tab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"src/a/b.ts"],"ok":"src/a/b.ts.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"a"],"ok":"a.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"./x/**/*.jsona..b"],"ok":"./x/**/*.jsona..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"tab\tseparated"],"ok":"tab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"{name} has {count} items"],"ok":"{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"line1\nline2"],"ok":"line1\nline2.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],""],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","﻿bom.leading"],"ok":"﻿bom.leading.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"straße./x/**/*.json"],"ok":"straße./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"tab\tseparated"],"ok":"tab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"ab"],"ok":"ab.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"line1\nline2"],"ok":"line1\nline2.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"HELLOΣΊΣΥΦΟΣ"],"ok":"HELLOΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,":"],"ok":":.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"ünïcödé"],"ok":"ünïcödé.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"ns:key.path"],"ok":"ns:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"😀"],"ok":"😀.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"  padded  "],"ok":"  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"a"],"ok":"a.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"{name} has {count} items"],"ok":"{name} has {count} items.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"hellons:key.path"],"ok":"hellons:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"helloHELLO"],"ok":"helloHELLO.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"İstanbul"],"ok":"İstanbul.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"straße"],"ok":"straße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"emoji 👍🏽 mix  padded  "],"ok":"emoji 👍🏽 mix  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","HELLO"],"ok":"HELLO.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,".leading"],"ok":".leading.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],":"],"ok":":.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"HELLO"],"ok":"HELLO.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"trailing."],"ok":"trailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"straße"],"ok":"straße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"Hello World"],"ok":"Hello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x",{"$undefined":true}],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},".leading"],"ok":".leading.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"a.b.c"],"ok":"a.b.c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"a..b"],"ok":"a..b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"aHello World"],"ok":"aHello World.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"  padded  hello world"],"ok":"  padded  hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"{name} has {count} itemstab\tseparated"],"ok":"{name} has {count} itemstab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"😀"],"ok":"😀.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","  padded  "],"ok":"  padded  .startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"é"],"ok":"é.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"日本語のテキスト"],"ok":"日本語のテキスト.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{},"key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"ns:key.patha:b:c"],"ok":"ns:key.patha:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"ns:key.path"],"ok":"ns:key.path.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"tab\tseparated"],"ok":"tab\tseparated.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":{"b":"c"}},"key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[true,"src/a/b.ts"],"ok":"src/a/b.ts.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"a":"b"},"./x/**/*.json"],"ok":"./x/**/*.json.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"﻿bomemoji 👍🏽 mix"],"ok":"﻿bomemoji 👍🏽 mix.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},"a.b.c"],"ok":"a.b.c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"a:b:c"],"ok":"a:b:c.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,":"],"ok":":.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[["a",1],"İstanbulΣΊΣΥΦΟΣ"],"ok":"İstanbulΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":["x","key_name-1"],"ok":"key_name-1.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"hello world"],"ok":"hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"$undefined":true},":"],"ok":":.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[0,"abctrailing."],"ok":"abctrailing..startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[[],"hello world"],"ok":"hello world.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"héllo wörld"],"ok":"héllo wörld.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"👍🏽 thumbs"],"ok":"👍🏽 thumbs.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"日本語"],"ok":"日本語.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,""],"ok":"startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"İstanbul"],"ok":"İstanbul.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"straße"],"ok":"straße.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"ılık ırmak"],"ok":"ılık ırmak.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"👨‍👩‍👧 family"],"ok":"👨‍👩‍👧 family.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a b"],"ok":"a b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a😀b"],"ok":"a😀b.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"﻿bom"],"ok":"﻿bom.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a²b x½ y①"],"ok":"a²b x½ y①.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"aⅠb Ⅻ"],"ok":"aⅠb Ⅻ.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"a𐐀b 𝐀bc"],"ok":"a𐐀b 𝐀bc.startedAt DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[null,"कि ٣٤"],"ok":"कि ٣٤.startedAt DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["src/a/b.ts","ΣΊΣΥΦΟΣ"],{"$undefined":true},"atab\tseparated"],"ok":"atab\tseparated.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.path"],{"$undefined":true},"ns:key.path"],"ok":"ns:key.path.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödé","key_name-1"],{"$undefined":true},"helloΣΊΣΥΦΟΣ","hel"],"ok":"helloΣΊΣΥΦΟΣ.hel DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["{name} has {count} items"],0,{"$undefined":true},"ns:key.pathİstanbul"],"ok":"ns:key.pathİstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[":","ns:key.path"],["a",1],"ΣΊΣΥΦΟΣ","  padded  "],"ok":"ΣΊΣΥΦΟΣ.  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{},"﻿bom",{"$undefined":true}],"ok":"﻿bom.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.c"],0,"ΣΊΣΥΦΟΣ","line1\nline2"],"ok":"ΣΊΣΥΦΟΣ.line1\nline2 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.cHELLO","a.b.c"],[],{"$undefined":true},"trailing."],"ok":"trailing. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["trailing.","hello world","helloa:b:c"],{"a":"b"},"b",":a..b"],"ok":"b.:a..b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["line1\nline2","key_name-1"],"x","abca:b:c","{name} has {count} items"],"ok":"abca:b:c.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ab","","key_name-1"],true,"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["key_name-1","ab",""],{},{"$undefined":true},"a:b:c"],"ok":"a:b:c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello"],"x","a.b.c",{"$undefined":true}],"ok":"a.b.c.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc"],{"$undefined":true},"a:b:c","straßeΣΊΣΥΦΟΣ"],"ok":"a:b:c.straßeΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["src/a/b.ts","line1\nline2",":﻿bom"],true,"line1\nline2","ns:key.path"],"ok":"line1\nline2.ns:key.path DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ab","é"],[],"s","src/a/b.ts"],"ok":"s.src/a/b.ts DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é"],"x",{"$undefined":true},"a.b.ckey_name-1"],"ok":"a.b.ckey_name-1 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":"b"},"hello world",{"$undefined":true}],"ok":"hello world.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.c"],{"a":"b"},".leading","a😀b😀c"],"ok":".leading.a😀b😀c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello"],null,"a:b:c"],"ok":"a:b:c.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödé","abc","ΣΊΣΥΦΟΣ"],{"a":"b"},"a.b.c","a.b.c"],"ok":"a.b.c.a.b.c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a:b:c"],["a",1],{"$undefined":true},"abcé"],"ok":"abcé DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.c"],{"a":"b"},{"$undefined":true},"ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},{"$undefined":true},"a..b"],"ok":"a..b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],null,"ünïcödé","hello world"],"ok":"ünïcödé.hello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"ΣΊΣΥΦΟΣtrailing.",{"$undefined":true}],"ok":"ΣΊΣΥΦΟΣtrailing..timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ab",":"],0,"ünïcödé",{"$undefined":true}],"ok":"ünïcödé.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","Hello World","key_name-1hello world"],{},"İstanbul","{name} has {count} items"],"ok":"İstanbul.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[":emoji 👍🏽 mix"],{}," ","  padded  "],"ok":" .  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"abcHELLO",""],"ok":"abcHELLO. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["trailing."],{"a":{"b":"c"}},"İstanbulΣΊΣΥΦΟΣ","stan"],"ok":"İstanbulΣΊΣΥΦΟΣ.stan DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello","tab\tseparated",".leading"],{},{"$undefined":true},"straße"],"ok":"straße DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a😀b😀c","tab\tseparated"],"x","  padded  ","emoji 👍🏽 mixa😀b😀c"],"ok":"  padded  .emoji 👍🏽 mixa😀b😀c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x","a😀b😀c日本語のテキスト","abcİstanbul"],"ok":"a😀b😀c日本語のテキスト.abcİstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},"Hello World","ΣΊΣΥΦΟΣ"],"ok":"Hello World.ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a:b:c"],0,"hello world",{"$undefined":true}],"ok":"hello world.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"straße","hello﻿bom"],"ok":"straße.hello﻿bom DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["emoji 👍🏽 mix","  padded  ","{name} has {count} items"],{"$undefined":true},":","line1\nline2"],"ok":":.line1\nline2 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"{name} has {count} items","a"],"ok":"{name} has {count} items.a DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["tab\tseparated","hello world"],[],"e","tab\tseparated"],"ok":"e.tab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.pathünïcödé","hello"],["a",1],{"$undefined":true},"abc"],"ok":"abc DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"Hello World","ΣΊΣΥΦΟΣ"],"ok":"Hello World.ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],[],"ünïcödé","key_name-1"],"ok":"ünïcödé.key_name-1 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello"],"x",{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","./x/**/*.json","src/a/b.ts"],{"$undefined":true},"hello","o"],"ok":"hello.o DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödé","./x/**/*.json"],{"a":"b"},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json日本語のテキスト","  padded  ","a.b.c"],["a",1],"trailing.","trailing.﻿bom"],"ok":"trailing..trailing.﻿bom DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödéHello World","tab\tseparated","abΣΊΣΥΦΟΣ"],{},"a.b.c","hellosrc/a/b.ts"],"ok":"a.b.c.hellosrc/a/b.ts DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["😀","./x/**/*.json"],{"$undefined":true},"ΣΥΦΟ","ΣΊΣΥΦΟΣtab\tseparated"],"ok":"ΣΥΦΟ.ΣΊΣΥΦΟΣtab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"emoji 👍🏽 mixa.b.c","﻿bomstraße"],"ok":"emoji 👍🏽 mixa.b.c.﻿bomstraße DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["İstanbul"],{"a":"b"},"abc","é"],"ok":"abc.é DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[".leadinga"],true,"ame","{name} has {count} items"],"ok":"ame.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["éstraße"],[],"trailing.tab\tseparated","G.TAB\tSEPARA"],"ok":"trailing.tab\tseparated.G.TAB\tSEPARA DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"s","./x/**/*.json"],"ok":"s../x/**/*.json DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.path","a..b","Hello World"],{"$undefined":true},"a:b:c","Hello World"],"ok":"a:b:c.Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["İstanbul","straßeé"],{"$undefined":true},"😀","ΣΊΣΥΦΟΣ"],"ok":"😀.ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["emoji 👍🏽 mix","é"],{"$undefined":true},{"$undefined":true},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","tab\tseparatedab","{name} has {count} items"],{},"ünïcödé",{"$undefined":true}],"ok":"ünïcödé.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["straße",".leading","abc"],{},"a..b","B"],"ok":"a..b.B DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["﻿bomé"],0,"﻿bom.leading",".L"],"ok":"﻿bom.leading..L DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキストa.b.c","./x/**/*.json"],0,"src/a/b.ts",""],"ok":"src/a/b.ts. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"é","́"],"ok":"é.́ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","key_name-1"],{"$undefined":true},"hello","a:b:c"],"ok":"hello.a:b:c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[".leading","ΣΊΣΥΦΟΣ"],0,"line1\nline2key_name-1"],"ok":"line1\nline2key_name-1.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.c"],{"$undefined":true},"é","straße"],"ok":"é.straße DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x",{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキストé","ΣΊΣΥΦΟΣ"],"x","日本語のテキスト","abc"],"ok":"日本語のテキスト.abc DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x",".leading","line1\nline2"],"ok":".leading.line1\nline2 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["﻿bom"],{"$undefined":true},{"$undefined":true},"éstraße"],"ok":"éstraße DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["Hello World"],{"a":"b"},"src/a/b.ts","."],"ok":"src/a/b.ts.. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[".leading","a..b"],{"$undefined":true},{"$undefined":true},"abc"],"ok":"abc DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["straße","a:b:c"],[],"{name} has {count} items","count} items"],"ok":"{name} has {count} items.count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","İstanbulhello world"],["a",1],"emoji 👍🏽 mixkey_name-1","😀"],"ok":"emoji 👍🏽 mixkey_name-1.😀 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é"],["a",1],"straße",".leading"],"ok":"straße..leading DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello"],{"$undefined":true},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world","a.b.c","ns:key.path"],[],{"$undefined":true},"./x/**/*.json"],"ok":"./x/**/*.json DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],null,"trailing.","."],"ok":"trailing... DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["tab\tseparated","a..b","a..bhello"],[],"a..b","a"],"ok":"a..b.a DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],[],"ab",":src/a/b.ts"],"ok":"ab.:src/a/b.ts DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["{name} has {count} items","ΣΊΣΥΦΟΣ.leading"],["a",1],"hello","İstanbul"],"ok":"hello.İstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["😀"],{"a":"b"},"  padded  ","d"],"ok":"  padded  .d DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],0,"key_name-1","name"],"ok":"key_name-1.name DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],null,".leading"],"ok":".leading.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["","a","./x/**/*.json"],[],{"$undefined":true},"./x/**/*.json"],"ok":"./x/**/*.json DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ab","﻿bom"],{"$undefined":true},"ünïcödé","{name} has {count} items"],"ok":"ünïcödé.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["straße","日本語のテキスト"],"x",":HELLO"],"ok":":HELLO.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキスト"],["a",1],"llo Worl","Hello World"],"ok":"llo Worl.Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.cab","key_name-1"],{"$undefined":true},{"$undefined":true},"  padded  "],"ok":"  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json"],{"a":"b"},"  padded  "],"ok":"  padded  .timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a","﻿bom","emoji 👍🏽 mix"],["a",1],"","{name} has {count} items"],"ok":"{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["HELLO日本語のテキスト"],{"a":"b"},"  padded  ","key_name-1"],"ok":"  padded  .key_name-1 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"a..b","hello"],"ok":"a..b.hello DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x","line1\nline2",{"$undefined":true}],"ok":"line1\nline2.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc"],["a",1],".leading"],"ok":".leading.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ΣΊΣΥΦΟΣ","ΣΊΣΥΦΟΣline1\nline2","日本語のテキスト"],{"a":{"b":"c"}},"ünïcödé","ns:key.pathemoji 👍🏽 mix"],"ok":"ünïcödé.ns:key.pathemoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ΣΊΣΥΦΟΣ",".leadingé"],{},"ΣΊΣΥΦΟΣ","a😀b😀c"],"ok":"ΣΊΣΥΦΟΣ.a😀b😀c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["😀"],{"$undefined":true},"trailing.","ns:key.pathtab\tseparated"],"ok":"trailing..ns:key.pathtab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["﻿bom","key_name-1","./x/**/*.json"],{"$undefined":true},"a.b.cé","hello world"],"ok":"a.b.cé.hello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["emoji 👍🏽 mix"],{},{"$undefined":true},"😀"],"ok":"😀 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["HELLO","{name} has {count} items"],null,"a.b.ctab\tseparated","İstanbul.leading"],"ok":"a.b.ctab\tseparated.İstanbul.leading DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},{"$undefined":true},"﻿bom日本語のテキスト"],"ok":"﻿bom日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","./x/**/*.json"],{"$undefined":true},{"$undefined":true},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","日本語のテキスト",".leading"],null,"l","hello"],"ok":"l.hello DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"a:b:c","a:b:"],"ok":"a:b:c.a:b: DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],{"$undefined":true},".leading"],"ok":".leading DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["tab\tseparated","😀hello"],true,"İstanbul","a.b.c"],"ok":"İstanbul.a.b.c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},"ld","hello world"],"ok":"ld.hello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["trailing.","key_name-1","ns:key.path"],{"a":{"b":"c"}},"ト","日本語のテキスト"],"ok":"ト.日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},"ahello","key_name-1"],"ok":"ahello.key_name-1 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x","x","Hello World"],"ok":"x.Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","hello"],[],"日本語のテキスト./x/**/*.json","日本語のテキスト"],"ok":"日本語のテキスト./x/**/*.json.日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"ns:key.path","日本語のテキスト"],"ok":"ns:key.path.日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json","straße"],{"$undefined":true},{"$undefined":true},"日本語のテキスト"],"ok":"日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é"],null,"key_name-1","ΣΊΣΥΦΟΣ"],"ok":"key_name-1.ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world",":","hello"],{"$undefined":true},"emoji 👍🏽 mix","emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix.emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world","line1\nline2","HELLO{name} has {count} items"],null,"a😀b😀c",""],"ok":"a😀b😀c. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["line1\nline2","﻿bomünïcödé"],{"$undefined":true},"﻿bom","emoji 👍🏽 mix"],"ok":"﻿bom.emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキストHello World","﻿bom","./x/**/*.json"],{"$undefined":true},{"$undefined":true},"İstanbul"],"ok":"İstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a:b:cé","a:b:ca:b:c"],{"$undefined":true},"trailing.","ilin"],"ok":"trailing..ilin DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.path"],0,{"$undefined":true},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc","ab"],[],".leading","g"],"ok":".leading.g DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc","trailing."],0,"abc"],"ok":"abc.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödé"],[],"Hello World"],"ok":"Hello World.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é","a:b:c",".leading{name} has {count} items"],true,"ΣΊΣΥΦΟΣ","emoji 👍🏽 mix"],"ok":"ΣΊΣΥΦΟΣ.emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.jsonHELLO","ünïcödé"],{"$undefined":true},"./x/**/*.json日本語のテキスト","tab\tseparated"],"ok":"./x/**/*.json日本語のテキスト.tab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a😀b😀c","  padded  "],["a",1],"","ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["😀","😀"],["a",1],"a.b.c","hello world"],"ok":"a.b.c.hello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"line1\nline2","2"],"ok":"line1\nline2.2 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a.b.c.leading","HELLO"],{"$undefined":true},"😀","tab\tseparated"],"ok":"😀.tab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["HELLO"],{"$undefined":true},".leading","Hello World"],"ok":".leading.Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["İstanbul","straße","abc"],{"a":"b"},"a.b.c","emoji 👍🏽 mix"],"ok":"a.b.c.emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"key_name-1","{name} has {count} items"],"ok":"key_name-1.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","ünïcödétab\tseparated"],[],"hello world","a😀b😀c"],"ok":"hello world.a😀b😀c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["{name} has {count} items"],0,"a:b:c","b"],"ok":"a:b:c.b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキストstraße"],{},"bns:key.pat","a..bns:key.path"],"ok":"bns:key.pat.a..bns:key.path DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"ns:key.path","ünïcödé"],"ok":"ns:key.path.ünïcödé DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},"ab",{"$undefined":true}],"ok":"ab.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.path","trailing."],0,"","hello"],"ok":"hello DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{},"src/a/b.ts","Hello World"],"ok":"src/a/b.ts.Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[":","İstanbul","ΣΊΣΥΦΟΣünïcödé"],{"$undefined":true},{"$undefined":true},"a:b:c"],"ok":"a:b:c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["straße","  padded  "],["a",1]," padded","  padded  "],"ok":" padded.  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a","a:b:c","Hello World"],null,"é","  padded  "],"ok":"é.  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","src/a/b.ts"],"x",{"$undefined":true},"ab"],"ok":"ab DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a😀b😀c"],{"a":"b"},"  padded  emoji 👍🏽 mix",".leading"],"ok":"  padded  emoji 👍🏽 mix..leading DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["{name} has {count} items",":","line1\nline2"],{"$undefined":true},{"$undefined":true},"  padded  "],"ok":"  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"HELLO","İstanbul"],"ok":"HELLO.İstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world","hello"],{},{"$undefined":true},"line1\nline2"],"ok":"line1\nline2 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["日本語のテキスト","日本語のテキスト"],["a",1],"a😀b😀c",{"$undefined":true}],"ok":"a😀b😀c.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ","a"],["a",1],"hellohello world"],"ok":"hellohello world.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é"],{},{"$undefined":true},"Hello World"],"ok":"Hello World DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["😀"],[],"😀","./x/**/*.json"],"ok":"😀../x/**/*.json DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["key_name-1","ünïcödéabc"],["a",1],{"$undefined":true},"  padded  HELLO"],"ok":"  padded  HELLO DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello worlda:b:c"],{},"straßea","straße"],"ok":"straßea.straße DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["straße"],["a",1],"straße./x/**/*.json","ns:key.path  padded  "],"ok":"straße./x/**/*.json.ns:key.path  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ",".leading","key_name-1"],["a",1],{"$undefined":true},"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ünïcödé","ünïcödé","ünïcödé"],[],{"$undefined":true},"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json","İstanbul"],{"a":{"b":"c"}},"hello worldhello","  padded  tab\tseparated"],"ok":"hello worldhello.  padded  tab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["﻿bom","trailing.HELLO"],null,"E-","key_name-1"],"ok":"E-.key_name-1 DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["src/a/b.ts"],true,"hello"],"ok":"hello.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json"],{},"HELLO","tab\tseparatedtab\tseparated"],"ok":"HELLO.tab\tseparatedtab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],{"$undefined":true},"emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["İstanbul","{name} has {count} itemsabc"],0,"日本語のテキストstraße","e"],"ok":"日本語のテキストstraße.e DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],true,"ns:key.path","{name} has {count} items"],"ok":"ns:key.path.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],0,":","a:b:c"],"ok":":.a:b:c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a","{name} has {count} items","ΣΊΣΥΦΟΣ"],[],"Hello World","llo "],"ok":"Hello World.llo  DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["trailing.key_name-1","src/a/b.tshello"],true,{"$undefined":true},""],"ok":" DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["tab\tseparatedkey_name-1","İstanbul"],["a",1],"ΣΊΣΥΦΟΣ","éabc"],"ok":"ΣΊΣΥΦΟΣ.éabc DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["tab\tseparatedemoji 👍🏽 mix","  padded  ","İstanbul"],null,"aa..b","a😀b😀c:"],"ok":"aa..b.a😀b😀c: DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["a..b","straße.leading"],[],"trailing.",""],"ok":"trailing.. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ΣΊΣΥΦΟΣa"],["a",1],"ab","é"],"ok":"ab.é DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{},"a:b:c:","key_name-1ab"],"ok":"a:b:c:.key_name-1ab DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"",{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ns:key.path","ΣΊΣΥΦΟΣ"],true,"HELLO","abc"],"ok":"HELLO.abc DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello","﻿bom","./x/**/*.json"],[],"hello","llo"],"ok":"hello.llo DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"é","hello"],"ok":"é.hello DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[""],["a",1],"😀","a..b"],"ok":"😀.a..b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world","hello world","hello world"],"x","a.b.c","İstanbul"],"ok":"a.b.c.İstanbul DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],0,"abtab\tseparated","a..b"],"ok":"abtab\tseparated.a..b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["  padded  ﻿bom","a"],[],"emoji 👍🏽 mix{name} has {count} items","  padded  "],"ok":"emoji 👍🏽 mix{name} has {count} items.  padded   DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x","  padded  ","a..b"],"ok":"  padded  .a..b DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["Hello World","ab","a:b:c"],0,"straße","日本語のテキスト"],"ok":"straße.日本語のテキスト DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["src/a/b.ts","straße"],{"$undefined":true},"emoji 👍🏽 mix","tab\tseparated"],"ok":"emoji 👍🏽 mix.tab\tseparated DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc","a:b:c"],{"$undefined":true},"abc",{"$undefined":true}],"ok":"abc.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"$undefined":true},"😀","ahello world"],"ok":"😀.ahello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["hello world","aline1\nline2"],{},"a😀b😀c","c"],"ok":"a😀b😀c.c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],[],"Hello World","a:b:c"],"ok":"Hello World.a:b:c DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],"x","hello world","src/a/b.ts"],"ok":"hello world.src/a/b.ts DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],["a",1],"a..b:",{"$undefined":true}],"ok":"a..b:.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["trailing.","  padded  ","line1\nline2"],[],"日本語のテキスト",":trailing."],"ok":"日本語のテキスト.:trailing. DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abΣΊΣΥΦΟΣ","日本語のテキスト","😀a😀b😀c"],null,{"$undefined":true},"hello world"],"ok":"hello world DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[":"],{"$undefined":true},"hello",":"],"ok":"hello.: DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["ΣΊΣΥΦΟΣkey_name-1"],0,{"$undefined":true},{"$undefined":true}],"ok":"timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"a":{"b":"c"}},":"],"ok":":.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["é","hello worldline1\nline2","emoji 👍🏽 mix"],"x","abHELLO",{"$undefined":true}],"ok":"abHELLO.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[":trailing.","  padded  a","Hello World"],"x","a.b.c﻿bom"],"ok":"a.b.c﻿bom.timestamp DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["abc","{name} has {count} items","a😀b😀c"],"x",{"$undefined":true},"./x/**/*.json"],"ok":"./x/**/*.json DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],0,"İstanbul","emoji 👍🏽 mix"],"ok":"İstanbul.emoji 👍🏽 mix DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["src/a/b.ts",""],{"a":"b"},"İstanbul","{name} has {count} items"],"ok":"İstanbul.{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["./x/**/*.json","😀","a..b"],{"a":"b"},"key_name-1a..b","ns:key.path{name} has {count} items"],"ok":"key_name-1a..b.ns:key.path{name} has {count} items DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["İstanbul","key_name-1a","tab\tseparated"],null,"😀é"],"ok":"😀é.timestamp DESC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"field":"endedAt","direction":"ASC"},"r"],"ok":"r.endedAt ASC","post":true}
+{"fn":"buildTraceOrderByClause","args":[{"field":"injected DESC"},"r"],"ok":"r.startedAt DESC","post":true}
+{"fn":"buildSignalOrderByClause","args":[["timestamp","level"],{"field":"level","direction":"ASC"},"l","timestamp"],"ok":"l.level ASC","post":true}
+{"fn":"buildSignalOrderByClause","args":[[],{"field":"unsafe"},null,"createdAt"],"ok":"createdAt DESC","post":true}
+{"fn":"buildPaginationClause","args":[{"page":2,"perPage":25}],"ok":{"page":2,"perPage":25,"limit":25,"offset":50},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":-2,"perPage":0}],"ok":{"page":0,"perPage":1,"limit":1,"offset":0},"post":true}
+{"fn":"buildPaginationClause","args":[{"page":"2.5","perPage":"4"}],"ok":{"page":2.5,"perPage":4,"limit":4,"offset":10},"post":true}
+{"fn":"buildPaginationClause","args":[null],"ok":{"page":0,"perPage":10,"limit":10,"offset":0},"post":true}

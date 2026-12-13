@@ -1,0 +1,5 @@
+{"name":"stored-board-decisions-list","method":"GET","path":"/web/factory/projects/b2000000-0000-4000-8000-000000000001/decisions","headers":{"accept":"application/json"}}
+{"name":"stored-board-decisions-failed","method":"GET","path":"/web/factory/projects/b2000000-0000-4000-8000-000000000001/decisions?statuses=failed","headers":{"accept":"application/json"}}
+{"name":"stored-board-decision-retry-2-overtaken","method":"POST","path":"/web/factory/projects/b2000000-0000-4000-8000-000000000001/decisions/b2300000-0000-4000-8000-000000000001/retry"}
+{"name":"stored-board-decision-retry-1-requeued","method":"POST","path":"/web/factory/projects/b2000000-0000-4000-8000-000000000001/decisions/b2300000-0000-4000-8000-000000000002/retry"}
+{"name":"stored-board-decision-retry-3-already-retrying","method":"POST","path":"/web/factory/projects/b2000000-0000-4000-8000-000000000001/decisions/b2300000-0000-4000-8000-000000000002/retry"}

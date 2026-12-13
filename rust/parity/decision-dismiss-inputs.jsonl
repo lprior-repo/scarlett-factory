@@ -1,0 +1,6 @@
+{"name":"dismiss-malformed-project-before-invalid-decision","method":"POST","path":"/web/factory/projects/malformed/decisions/malformed/dismiss"}
+{"name":"dismiss-missing-project-before-invalid-decision","method":"POST","path":"/web/factory/projects/78000000-0000-4000-8000-000000009999/decisions/malformed/dismiss"}
+{"name":"dismiss-invalid-decision","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/malformed/dismiss"}
+{"name":"dismiss-decision-missing","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78000000-0000-4000-8000-000000009998/dismiss"}
+{"name":"dismiss-decision-already-failed","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78000000-0000-4000-8000-000000000004/dismiss"}
+{"name":"dismiss-foreign-tenant-decision","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78000000-0000-4000-8000-000000000005/dismiss"}

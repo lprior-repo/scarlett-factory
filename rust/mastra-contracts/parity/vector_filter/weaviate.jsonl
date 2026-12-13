@@ -1,0 +1,27 @@
+{"fn":"translate","args":[0],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"error":"Unsupported filter operator \"b\" on field \"a\"","error_type":"MastraError","post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"op":"equal","name":"a","args":["b"]},"post":true}
+{"fn":"translate","args":[["a",1]],"ok":{"operator":"And","filters":[{"op":"equal","name":"0","args":["a"]},{"op":"equal","name":"1","args":[1]}],"value":null},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["x"],"ok":{"op":"equal","name":"0","args":["x"]},"post":true}
+{"fn":"translate","args":[true],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"name":"Ada","age":{"$gt":18,"$lte":65},"tags":{"$in":["a","b"]}}],"ok":{"operator":"And","filters":[{"op":"equal","name":"name","args":["Ada"]},{"operator":"And","filters":[{"op":"greaterThan","name":"age","args":[18]},{"op":"lessOrEqual","name":"age","args":[65]}],"value":null},{"op":"containsAny","name":"tags","args":[["a","b"]]}],"value":null},"post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gte":18}},{"$or":[{"active":true},{"role":{"$eq":"admin"}}]}]}],"ok":{"operator":"And","filters":[{"op":"greaterOrEqual","name":"age","args":[18]},{"operator":"Or","filters":[{"op":"equal","name":"active","args":[true]},{"op":"equal","name":"role","args":["admin"]}],"value":null}],"value":null},"post":true}
+{"fn":"translate","args":[{"$not":{"$and":[{"age":{"$gt":10}},{"age":{"$lt":20}}]}}],"ok":{"operator":"Or","filters":[{"op":"lessOrEqual","name":"age","args":[10]},{"op":"greaterOrEqual","name":"age","args":[20]}],"value":null},"post":true}
+{"fn":"translate","args":[{"id":"x","vector":"v","_additional":"a","mastraId":"m","mastraMeta_id":"u"}],"ok":{"operator":"And","filters":[{"op":"equal","name":"mastraMeta_id","args":["x"]},{"op":"equal","name":"mastraMeta_vector","args":["v"]},{"op":"equal","name":"mastraMeta__additional","args":["a"]},{"op":"equal","name":"mastraMeta_mastraId","args":["m"]},{"op":"equal","name":"mastraMeta_mastraMeta_id","args":["u"]}],"value":null},"post":true}
+{"fn":"translate","args":[{"tags":{"$in":[]},"scope":[]}],"ok":{"operator":"And","filters":[{"operator":"And","filters":[{"op":"isNull","name":"tags","args":[true]},{"op":"isNull","name":"tags","args":[false]}],"value":null},{"operator":"And","filters":[{"op":"isNull","name":"scope","args":[true]},{"op":"isNull","name":"scope","args":[false]}],"value":null}],"value":null},"post":true}
+{"fn":"translate","args":[{"items":{"$all":[1,2]},"age":{"$nin":[3,4]},"gone":{"$exists":false}}],"ok":{"operator":"And","filters":[{"op":"containsAll","name":"items","args":[[1,2]]},{"operator":"And","filters":[{"op":"notEqual","name":"age","args":[3]},{"op":"notEqual","name":"age","args":[4]}],"value":null},{"op":"isNull","name":"gone","args":[true]}],"value":null},"post":true}
+{"fn":"translate","args":[{"age":{"$bad":1}}],"error":"Unsupported operator: $bad","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$gt":1}],"error":"Invalid top-level operator: $gt","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$not":{}}],"error":"$not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"translate","args":[{"age":{"$in":"not-an-array"}}],"error":"values.map is not a function","error_type":"TypeError","post":true}
+{"fn":"translate","args":[{"age":{"$exists":0}}],"ok":{"op":"isNull","name":"age","args":[true]},"post":true}
+{"fn":"translate","args":[{"field":{"$eq":0,"$ne":0,"$gt":null}}],"ok":{"operator":"And","filters":[{"op":"equal","name":"field","args":[0]},{"op":"notEqual","name":"field","args":[0]},{"op":"greaterThan","name":"field","args":[null]}],"value":null},"post":true}
+{"fn":"translate","args":[{"1":4,"2":3,"z":1,"a":2}],"ok":{"operator":"And","filters":[{"op":"equal","name":"1","args":[4]},{"op":"equal","name":"2","args":[3]},{"op":"equal","name":"z","args":[1]},{"op":"equal","name":"a","args":[2]}],"value":null},"post":true}

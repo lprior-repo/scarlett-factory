@@ -1,0 +1,10 @@
+{"name":"slack-connect-entry-html","method":"GET","path":"/connect/slack","headers":{"Accept":"text/html"}}
+{"name":"slack-connect-entry-json","method":"GET","path":"/connect/slack","headers":{"Accept":"application/json"}}
+{"name":"slack-oidc-start","method":"GET","path":"/connect/slack/oidc/start","headers":{"Accept":"text/html"}}
+{"name":"slack-oidc-callback","method":"GET","path":"/connect/slack/oidc/callback?code=abc123&state=st-1","headers":{"Accept":"text/html"}}
+{"name":"channel-accounts-post","method":"POST","path":"/web/channel-accounts","headers":{"Accept":"application/json","Content-Type":"application/json"},"body":"{\"platform\":\"slack\",\"externalTeamId\":\"T1\",\"externalUserId\":\"U1\"}"}
+{"name":"channel-accounts-delete","method":"DELETE","path":"/web/channel-accounts","headers":{"Accept":"application/json","Content-Type":"application/json"},"body":"{\"platform\":\"slack\",\"externalTeamId\":\"T1\",\"externalUserId\":\"U1\"}"}
+{"name":"channel-accounts-default-factory-get","method":"GET","path":"/web/channel-accounts/default-factory","headers":{"Accept":"application/json"}}
+{"name":"channel-accounts-default-factory-patch","method":"PATCH","path":"/web/channel-accounts/default-factory","headers":{"Accept":"application/json","Content-Type":"application/json"},"body":"{\"platform\":\"slack\",\"externalTeamId\":\"T1\",\"externalUserId\":\"U1\",\"factoryProjectId\":null}"}
+{"name":"channel-accounts-options","method":"OPTIONS","path":"/web/channel-accounts","headers":{"Origin":"https://foreign.example","Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"x-demo"}}
+{"name":"channel-accounts-default-factory-foreign-html","method":"GET","path":"/web/channel-accounts/default-factory","headers":{"Host":"foreign.example","Accept":"text/html"}}

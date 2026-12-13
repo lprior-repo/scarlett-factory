@@ -1,0 +1,8 @@
+{
+  "signals": {
+    "githubPollIntervalMs": 5000
+  },
+  "preferences": {
+    "previewLines": 4
+  }
+}

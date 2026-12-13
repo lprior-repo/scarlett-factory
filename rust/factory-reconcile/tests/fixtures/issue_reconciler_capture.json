@@ -1,0 +1,3752 @@
+[
+ {
+  "name": "open_updates_metadata",
+  "input": {
+   "name": "open_updates_metadata",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "title": "old"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open",
+     "title": "new"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "new"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "title": "new"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "open_unchanged_no_write",
+  "input": {
+   "name": "open_unchanged_no_write",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "title": "old"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "old"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "missing_marker_cleared_on_resolve",
+  "input": {
+   "name": "missing_marker_cleared_on_resolve",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-05T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": {
+         "$undefined": true
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "recent_missing_skips_lookup",
+  "input": {
+   "name": "recent_missing_skips_lookup",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T11:00:00.000Z"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 1,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "missing_exactly_recheck_window_relooks",
+  "input": {
+   "name": "missing_exactly_recheck_window_relooks",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-06T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": null
+   },
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 1,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "future_missing_marker_relooks",
+  "input": {
+   "name": "future_missing_marker_relooks",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T13:00:00.000Z"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": {
+         "$undefined": true
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "unparseable_missing_marker_relooks",
+  "input": {
+   "name": "unparseable_missing_marker_relooks",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "yesterday"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": {
+         "$undefined": true
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "resolve_null_marks_missing",
+  "input": {
+   "name": "resolve_null_marks_missing",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": null
+   },
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 1,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "resolve_absent_marks_missing",
+  "input": {
+   "name": "resolve_absent_marks_missing",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 1,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "issue_null_marks_missing",
+  "input": {
+   "name": "issue_null_marks_missing",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i9"
+    }
+   },
+   "issues": {
+    "i9": null
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 1,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i9"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "closed_writes_on_closed_metadata",
+  "input": {
+   "name": "closed_writes_on_closed_metadata",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "completed"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": true,
+   "onClosedMeta": {
+    "c1": {
+     "closedAt": "2026-12-01"
+    }
+   },
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 1,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "onClosed",
+      "id": "c1",
+      "issueState": "completed"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "closedAt": "2026-12-01"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "closed_matching_metadata_counts_without_write",
+  "input": {
+   "name": "closed_matching_metadata_counts_without_write",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {
+       "closedAt": "2026-12-01"
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "canceled"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": true,
+   "onClosedMeta": {
+    "c1": {
+     "closedAt": "2026-12-01"
+    }
+   },
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 1,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "onClosed",
+      "id": "c1",
+      "issueState": "canceled"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "closed_with_marker_clears_marker_even_if_matching",
+  "input": {
+   "name": "closed_with_marker_clears_marker_even_if_matching",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {
+       "closedAt": "2026-12-01"
+      },
+      "workItem": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-05T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "completed"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": true,
+   "onClosedMeta": {
+    "c1": {
+     "closedAt": "2026-12-01"
+    }
+   },
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 1,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "onClosed",
+      "id": "c1",
+      "issueState": "completed"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "closedAt": "2026-12-01",
+        "externalSourceMissingAt": {
+         "$undefined": true
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "closed_terminal_falls_through_to_metadata",
+  "input": {
+   "name": "closed_terminal_falls_through_to_metadata",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "completed"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {
+    "c1": true
+   },
+   "onClosed": true,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "done"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "completed"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "title": "done"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "closed_without_handler_uses_metadata",
+  "input": {
+   "name": "closed_without_handler_uses_metadata",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "completed"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "done"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "completed"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "title": "done"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "kept_card_gone_skips_closed_write",
+  "input": {
+   "name": "kept_card_gone_skips_closed_write",
+   "integrationId": "github",
+   "mode": "kept",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "completed"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": true,
+   "onClosedMeta": {
+    "c1": {
+     "closedAt": "2026-12-01"
+    }
+   },
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "onClosed",
+      "id": "c1",
+      "issueState": "completed"
+     },
+     {
+      "op": "get",
+      "orgId": "o1",
+      "id": "c1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "kept_card_rereads_stored_metadata",
+  "input": {
+   "name": "kept_card_rereads_stored_metadata",
+   "integrationId": "github",
+   "mode": "kept",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "title": "old"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {
+    "c1": {
+     "id": "c1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "github",
+      "type": "issue",
+      "ref": "ref-c1"
+     },
+     "metadata": {
+      "title": "newer",
+      "other": "x"
+     },
+     "workItem": {
+      "metadata": {}
+     }
+    }
+   },
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "live"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "get",
+      "orgId": "o1",
+      "id": "c1"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "title": "live",
+        "other": "x"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "storage_mode_does_not_reread",
+  "input": {
+   "name": "storage_mode_does_not_reread",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "title": "old"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {
+    "c1": {
+     "id": "c1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "github",
+      "type": "issue",
+      "ref": "ref-c1"
+     },
+     "metadata": {
+      "title": "newer"
+     },
+     "workItem": {
+      "metadata": {}
+     }
+    }
+   },
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "title": "live"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "title": "live"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "card_listing_error_counts_project_failure",
+  "input": {
+   "name": "card_listing_error_counts_project_failure",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "cardsError": {
+    "o1|p1": "list down"
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 0,
+     "checked": 0,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 1,
+     "errors": [
+      {
+       "projectId": "p1",
+       "error": "list down"
+      }
+     ]
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "project_listing_error_rejects",
+  "input": {
+   "name": "project_listing_error_rejects",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": "projects down",
+   "cards": {
+    "o1|p1": []
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": null,
+    "error": "projects down",
+    "calls": [
+     {
+      "op": "listAll"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "resolve_throw_counts_card_failure",
+  "input": {
+   "name": "resolve_throw_counts_card_failure",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "$throw": "resolve boom"
+    }
+   },
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 1,
+     "errors": [
+      {
+       "projectId": "p1",
+       "workItemId": "c1",
+       "error": "resolve boom"
+      }
+     ]
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "sync_throw_counts_card_failure",
+  "input": {
+   "name": "sync_throw_counts_card_failure",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {
+    "c1": "write down"
+   },
+   "resolve": {
+    "ref-c1": null
+   },
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 1,
+     "errors": [
+      {
+       "projectId": "p1",
+       "workItemId": "c1",
+       "error": "write down"
+      }
+     ]
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "externalSourceMissingAt": "2026-12-07T12:00:00.000Z"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "metadata_throw_counts_card_failure",
+  "input": {
+   "name": "metadata_throw_counts_card_failure",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "$throw": "meta boom"
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 1,
+     "errors": [
+      {
+       "projectId": "p1",
+       "workItemId": "c1",
+       "error": "meta boom"
+      }
+     ]
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "empty_targets_read_nothing",
+  "input": {
+   "name": "empty_targets_read_nothing",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": []
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 0,
+     "checked": 0,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": []
+   }
+  ]
+ },
+ {
+  "name": "targets_filter_cards",
+  "input": {
+   "name": "targets_filter_cards",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     {
+      "id": "c2",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c2"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c2": {
+     "issueId": "i2"
+    }
+   },
+   "issues": {
+    "i2": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c2": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": [
+      {
+       "cardId": "c2"
+      }
+     ]
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c2"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i2"
+     },
+     {
+      "op": "metadata",
+      "id": "c2",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "target_match_throw_rejects",
+  "input": {
+   "name": "target_match_throw_rejects",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": [
+      {
+       "cardId": "c9",
+       "throw": "bad target"
+      }
+     ]
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": null,
+    "error": "bad target",
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "non_issue_and_foreign_cards_skipped",
+  "input": {
+   "name": "non_issue_and_foreign_cards_skipped",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     {
+      "id": "c2",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "pr",
+       "ref": "ref-c2"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     {
+      "id": "c3",
+      "factoryProjectId": "p2",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c3"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {},
+   "issues": {},
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {},
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 0,
+     "checked": 0,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "issue_id_override_and_resolved_fallback",
+  "input": {
+   "name": "issue_id_override_and_resolved_fallback",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     {
+      "id": "c2",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c2"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i-res1"
+    },
+    "ref-c2": {
+     "issueId": "i-res2"
+    }
+   },
+   "issues": {
+    "i-override": {
+     "stateType": "open"
+    },
+    "i-res2": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {
+    "c1": "i-override"
+   },
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {},
+    "c2": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 2,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i-override"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c2"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i-res2"
+     },
+     {
+      "op": "metadata",
+      "id": "c2",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "external_source_override_resolves_alternate_ref",
+  "input": {
+   "name": "external_source_override_resolves_alternate_ref",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-alt": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {
+    "c1": {
+     "integrationId": "github",
+     "type": "issue",
+     "ref": "ref-alt"
+    }
+   },
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {}
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-alt"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "array_match_ignores_order",
+  "input": {
+   "name": "array_match_ignores_order",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "labels": [
+         "b",
+         "a"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "labels": [
+      "a",
+      "b"
+     ]
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "array_absent_matches_empty_desired",
+  "input": {
+   "name": "array_absent_matches_empty_desired",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "labels": []
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "array_non_string_entries_ignored",
+  "input": {
+   "name": "array_non_string_entries_ignored",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "labels": [
+         "a",
+         1,
+         null
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "labels": [
+      "a"
+     ]
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "array_mismatch_writes",
+  "input": {
+   "name": "array_mismatch_writes",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "labels": [
+         "a"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "labels": [
+      "a",
+      "b"
+     ]
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "labels": [
+         "a",
+         "b"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "nested_extra_key_writes",
+  "input": {
+   "name": "nested_extra_key_writes",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "nested": {
+         "x": 1
+        }
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "nested": {
+      "x": 1,
+      "y": 2
+     }
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "nested": {
+         "x": 1,
+         "y": 2
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "nested_non_object_base_writes",
+  "input": {
+   "name": "nested_non_object_base_writes",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "nested": "s"
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "nested": {
+      "x": 1
+     }
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 1,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     },
+     {
+      "op": "sync",
+      "orgId": "o1",
+      "id": "c1",
+      "userId": "factory-rule-dispatcher",
+      "patch": {
+       "metadata": {
+        "nested": {
+         "x": 1
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "null_desired_matches_null",
+  "input": {
+   "name": "null_desired_matches_null",
+   "integrationId": "github",
+   "mode": "storage",
+   "projects": [
+    {
+     "orgId": "o1",
+     "id": "p1"
+    }
+   ],
+   "projectsError": null,
+   "cards": {
+    "o1|p1": [
+     {
+      "id": "c1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      },
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "x": null
+       }
+      }
+     }
+    ]
+   },
+   "stored": {},
+   "syncError": {},
+   "resolve": {
+    "ref-c1": {
+     "issueId": "i1"
+    }
+   },
+   "issues": {
+    "i1": {
+     "stateType": "open"
+    }
+   },
+   "issueId": {},
+   "externalSource": {},
+   "terminal": {},
+   "onClosed": false,
+   "onClosedMeta": {},
+   "metadata": {
+    "c1": {
+     "x": null
+    }
+   },
+   "runs": [
+    {
+     "nowMs": 1796644800000,
+     "targets": null
+    }
+   ]
+  },
+  "runs": [
+   {
+    "summary": {
+     "projects": 1,
+     "checked": 1,
+     "updated": 0,
+     "closed": 0,
+     "missing": 0,
+     "failed": 0,
+     "errors": []
+    },
+    "error": null,
+    "calls": [
+     {
+      "op": "listAll"
+     },
+     {
+      "op": "listShared",
+      "key": "o1|p1"
+     },
+     {
+      "op": "resolve",
+      "orgId": "o1",
+      "externalSource": {
+       "integrationId": "github",
+       "type": "issue",
+       "ref": "ref-c1"
+      }
+     },
+     {
+      "op": "getIssue",
+      "issueId": "i1"
+     },
+     {
+      "op": "metadata",
+      "id": "c1",
+      "issueState": "open"
+     }
+    ]
+   }
+  ]
+ }
+]

@@ -1,0 +1,13 @@
+{"name":"01-removal-settings-before","method":"GET","path":"/web/config/custom-providers"}
+{"name":"02-removal-peer-provider-not-owned","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-peer"}
+{"name":"03-removal-org-only-does-not-match-personal","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-org?scope="}
+{"name":"04-removal-decoded-personal-id-and-first-scope","method":"DELETE","path":"/web/config/custom-providers/%72emove-oracle-shared?scope=user&scope=org","headers":{"origin":"http://127.0.0.1:4152"}}
+{"name":"05-removal-personal-repeat","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-shared"}
+{"name":"06-removal-settings-after-personal-delete","method":"GET","path":"/web/config/custom-providers"}
+{"name":"07-removal-personal-models-after-delete","method":"GET","path":"/web/config/models?scope=user"}
+{"name":"08-removal-org-models-before-delete","method":"GET","path":"/web/config/models?scope=org"}
+{"name":"09-removal-organization-delete","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-shared?scope=%6Frg&scope=user"}
+{"name":"10-removal-organization-repeat","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-shared?scope=org"}
+{"name":"11-removal-org-models-after-delete","method":"GET","path":"/web/config/models?scope=org"}
+{"name":"12-removal-unrecognized-scope-is-personal","method":"DELETE","path":"/web/config/custom-providers/remove-oracle-personal?scope=ORG"}
+{"name":"13-removal-settings-after-delete","method":"GET","path":"/web/config/custom-providers"}

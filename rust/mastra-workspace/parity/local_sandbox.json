@@ -1,0 +1,32 @@
+[
+  {
+    "label": "default-host-env",
+    "sessionId": "sess-1",
+    "provider": "local",
+    "workingDirectory": "/home/op/.mastracode/web/sandboxes/sess-1",
+    "timeout": 30000,
+    "env": {
+      "HOME": "/home/op",
+      "USER": "op",
+      "LANG": "C.UTF-8"
+    }
+  },
+  {
+    "label": "root-from-env",
+    "sessionId": "sess-2",
+    "provider": "local",
+    "workingDirectory": "/srv/sandboxes/sess-2",
+    "timeout": 30000,
+    "env": {
+      "HOME": "/home/op"
+    }
+  },
+  {
+    "label": "explicit-root",
+    "sessionId": "sess-3",
+    "provider": "local",
+    "workingDirectory": "/data/roots/sess-3",
+    "timeout": 30000,
+    "env": {}
+  }
+]

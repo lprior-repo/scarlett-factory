@@ -99,28 +99,22 @@ impl Ledger {
     }
 
     pub fn apply(&mut self, expected_revision: u64, operations: &[Transfer]) -> Result<u64, ApplyError> {
-        // Step 1: Check revision first, always
         if expected_revision != self.revision {
             return Err(ApplyError::StaleRevision);
         }
 
-        // Step 2: Empty batch - no increment
         if operations.is_empty() {
             return Ok(self.revision);
         }
 
-        // Step 3: Nonempty batch at max revision overflows
         if self.revision == u64::MAX {
             return Err(ApplyError::RevisionOverflow);
         }
 
-        // Build tentative state from original
         let mut tentative = self.balances;
 
         for (i, op) in operations.iter().enumerate() {
-            // Validate accounts
             if op.from > 7 || op.to > 7 {
-                // Negative control: leak tentative state even on error
                 #[cfg(feature = "negative-control")]
                 {
                     self.balances = tentative;
@@ -128,12 +122,10 @@ impl Ledger {
                 return Err(ApplyError::InvalidAccount { operation: i });
             }
 
-            // Self-transfer: no-op, skip balance checks
             if op.from == op.to {
                 continue;
             }
 
-            // Check sufficient funds
             if tentative[op.from] < op.amount {
                 #[cfg(feature = "negative-control")]
                 {
@@ -142,7 +134,6 @@ impl Ledger {
                 return Err(ApplyError::InsufficientFunds { operation: i });
             }
 
-            // Check destination overflow
             let new_dest = tentative[op.to].checked_add(op.amount);
             if new_dest.is_none() {
                 #[cfg(feature = "negative-control")]
@@ -152,18 +143,15 @@ impl Ledger {
                 return Err(ApplyError::BalanceOverflow { operation: i });
             }
 
-            // Apply operation to tentative state
             tentative[op.from] = tentative[op.from] - op.amount;
             tentative[op.to] = new_dest.unwrap();
 
-            // Negative control: publish tentative balance after each operation
             #[cfg(feature = "negative-control")]
             {
                 self.balances = tentative;
             }
         }
 
-        // Success: commit and increment
         self.balances = tentative;
         self.revision = self.revision + 1;
         Ok(self.revision)

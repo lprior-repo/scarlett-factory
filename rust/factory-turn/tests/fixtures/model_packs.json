@@ -1,0 +1,913 @@
+{
+ "constants": {
+  "MODEL_PACK_MODELS_MAX": 4,
+  "MODEL_PACKS_MAX": 8,
+  "MODEL_PACK_NAME_MAX": 40,
+  "FACTORY_MODEL_SELECTION_SETTING": "factoryModelSelection",
+  "LEGACY_MODEL_PACK_ID": "default",
+  "EMPTY_MODEL_PACK_SET": {
+   "modelPacks": [],
+   "defaultModelPackId": null
+  },
+  "DEFAULT_THINKING_LEVEL": "medium"
+ },
+ "parseStoredModelSelection": [
+  {
+   "input": {
+    "kind": "default"
+   },
+   "output": {
+    "kind": "default"
+   }
+  },
+  {
+   "input": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "output": {
+    "kind": "pack",
+    "packId": "p2"
+   }
+  },
+  {
+   "input": {
+    "kind": "pack",
+    "packId": ""
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model"
+   },
+   "output": {
+    "kind": "model"
+   }
+  },
+  {
+   "input": {
+    "kind": "bogus"
+   },
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "pack"
+   },
+   "output": null
+  },
+  {
+   "input": null,
+   "output": null
+  }
+ ],
+ "resolveModelSelection": [
+  {
+   "set": "base",
+   "stored": null,
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": null,
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": null,
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": null,
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": null,
+   "output": "p2"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p2"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p2"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "",
+   "output": "p2"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p1"
+  },
+  {
+   "set": "base",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "",
+   "output": "p1"
+  },
+  {
+   "set": "nodefault",
+   "stored": null,
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": null,
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": null,
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": null,
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": null,
+   "output": "p2"
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p2"
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p2"
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "",
+   "output": "p2"
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "nodefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": null,
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": null,
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": null,
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": null,
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "default"
+   },
+   "sessionModelId": "",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": null,
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "model"
+   },
+   "sessionModelId": "",
+   "output": null
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "sessionModelId": "",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": null,
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "anthropic/a-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "openai/o-1",
+   "output": "p1"
+  },
+  {
+   "set": "emptyDefault",
+   "stored": {
+    "kind": "pack",
+    "packId": "gone"
+   },
+   "sessionModelId": "",
+   "output": "p1"
+  }
+ ],
+ "legacyModelPackSet": [
+  {
+   "modelId": null,
+   "thinkingLevel": null,
+   "output": {
+    "modelPacks": [],
+    "defaultModelPackId": null
+   }
+  },
+  {
+   "modelId": "",
+   "thinkingLevel": "high",
+   "output": {
+    "modelPacks": [],
+    "defaultModelPackId": null
+   }
+  },
+  {
+   "modelId": "anthropic/a-1",
+   "thinkingLevel": null,
+   "output": {
+    "modelPacks": [
+     {
+      "id": "default",
+      "name": "Default",
+      "models": [
+       {
+        "modelId": "anthropic/a-1"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "default"
+   }
+  },
+  {
+   "modelId": "anthropic/a-1",
+   "thinkingLevel": "high",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "default",
+      "name": "Default",
+      "models": [
+       {
+        "modelId": "anthropic/a-1",
+        "thinkingLevel": "high"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "default"
+   }
+  }
+ ],
+ "withDefaultModel": [
+  {
+   "set": "base",
+   "modelId": "anthropic/a-1",
+   "thinkingLevel": "low",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "p1",
+      "name": "p1",
+      "models": [
+       {
+        "modelId": "anthropic/a-1",
+        "thinkingLevel": "high"
+       },
+       {
+        "modelId": "openai/o-1"
+       }
+      ]
+     },
+     {
+      "id": "p2",
+      "name": "p2",
+      "models": [
+       {
+        "modelId": "openai/o-2",
+        "thinkingLevel": "low"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "p1"
+   }
+  },
+  {
+   "set": "base",
+   "modelId": "openai/o-1",
+   "thinkingLevel": "low",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "p1",
+      "name": "p1",
+      "models": [
+       {
+        "modelId": "openai/o-1",
+        "thinkingLevel": "high"
+       }
+      ]
+     },
+     {
+      "id": "p2",
+      "name": "p2",
+      "models": [
+       {
+        "modelId": "openai/o-2",
+        "thinkingLevel": "low"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "p1"
+   }
+  },
+  {
+   "set": "base",
+   "modelId": "new/m",
+   "thinkingLevel": "max",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "p1",
+      "name": "p1",
+      "models": [
+       {
+        "modelId": "new/m",
+        "thinkingLevel": "high"
+       },
+       {
+        "modelId": "openai/o-1"
+       }
+      ]
+     },
+     {
+      "id": "p2",
+      "name": "p2",
+      "models": [
+       {
+        "modelId": "openai/o-2",
+        "thinkingLevel": "low"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "p1"
+   }
+  },
+  {
+   "set": "nodefault",
+   "modelId": "new/m",
+   "thinkingLevel": "xhigh",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "default",
+      "name": "Default",
+      "models": [
+       {
+        "modelId": "new/m",
+        "thinkingLevel": "xhigh"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "default"
+   }
+  },
+  {
+   "set": "emptyDefault",
+   "modelId": "new/m",
+   "thinkingLevel": "medium",
+   "output": {
+    "modelPacks": [
+     {
+      "id": "p1",
+      "name": "p1",
+      "models": [
+       {
+        "modelId": "new/m",
+        "thinkingLevel": "medium"
+       }
+      ]
+     }
+    ],
+    "defaultModelPackId": "p1"
+   }
+  }
+ ],
+ "defaultModelPack": [
+  {
+   "output": "p1"
+  },
+  {
+   "output": null
+  },
+  {
+   "output": "p1"
+  }
+ ],
+ "modelSelectionRequest": [
+  {
+   "input": {
+    "kind": "default"
+   },
+   "success": true,
+   "output": {
+    "kind": "default"
+   }
+  },
+  {
+   "input": {
+    "kind": "pack",
+    "packId": "p2"
+   },
+   "success": true,
+   "output": {
+    "kind": "pack",
+    "packId": "p2"
+   }
+  },
+  {
+   "input": {
+    "kind": "pack",
+    "packId": ""
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": " anthropic/claude-opus-5.5 ",
+    "thinkingLevel": "high"
+   },
+   "success": true,
+   "output": {
+    "kind": "model",
+    "modelId": "anthropic/claude-opus-5.5",
+    "thinkingLevel": "high"
+   }
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "noslash"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/ b"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/b c"
+   },
+   "success": true,
+   "output": {
+    "kind": "model",
+    "modelId": "a/b c"
+   }
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/b\nc"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/b "
+   },
+   "success": true,
+   "output": {
+    "kind": "model",
+    "modelId": "a/b"
+   }
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/b",
+    "thinkingLevel": "turbo"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "a/b",
+    "thinkingLevel": "max",
+    "extra": 1
+   },
+   "success": true,
+   "output": {
+    "kind": "model",
+    "modelId": "a/b",
+    "thinkingLevel": "max"
+   }
+  },
+  {
+   "input": {
+    "kind": "model",
+    "modelId": "/x"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": {
+    "kind": "bogus"
+   },
+   "success": false,
+   "output": null
+  },
+  {
+   "input": null,
+   "success": false,
+   "output": null
+  },
+  {
+   "input": "default",
+   "success": false,
+   "output": null
+  }
+ ],
+ "modelId": [
+  {
+   "input": "a/b",
+   "success": true,
+   "output": "a/b"
+  },
+  {
+   "input": " a/b ",
+   "success": true,
+   "output": "a/b"
+  },
+  {
+   "input": "a/b c",
+   "success": true,
+   "output": "a/b c"
+  }
+ ]
+}

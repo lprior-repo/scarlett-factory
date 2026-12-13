@@ -1,21 +1,3 @@
-//! GPU bit selection mask parser.
-//!
-//! Parses range-list selection syntax into a 64-bit bitmask.
-//! Grammar: comma-separated list of tokens; each token is a single
-//! non-negative decimal integer or two integers separated by a hyphen.
-//! Values must be 0..=63. Duplicates and overlapping ranges form a union.
-//!
-//! # Errors
-//!
-//! - `TooLong` — UTF-8 byte length exceeds 256
-//! - `Empty` — entirely empty input
-//! - `InvalidSyntax` — malformed token (empty, non-digit, extra separators)
-//! - `OutOfRange` — endpoint greater than 63 (any overflowing nonzero number)
-//! - `ReversedRange` — descending range
-//!
-//! Error precedence: `TooLong` → Empty → `InvalidSyntax` → `OutOfRange` → `ReversedRange`.
-//! The first error encountered wins; no partial mask is ever returned.
-
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -29,12 +11,6 @@ pub enum ParseError {
     ReversedRange,
 }
 
-/// Parse a range-list selection string into a 64-bit bitmask.
-///
-/// # Errors
-///
-/// Returns a `ParseError` variant describing the first error encountered,
-/// or `Ok(u64)` with the selection bitmask.
 pub fn parse_selection(input: &str) -> Result<u64, ParseError> {
     if input.len() > 256 {
         return Err(ParseError::TooLong);
@@ -59,7 +35,6 @@ pub fn parse_selection(input: &str) -> Result<u64, ParseError> {
 fn parse_token(token: &str, mask: &mut u64) -> Result<(), ParseError> {
     match token.split_once('-') {
         None => {
-            // Single value: must be all digits.
             validate_digits(token)?;
             let val = parse_nonneg(token)?;
             if val > 63 {
@@ -70,7 +45,6 @@ fn parse_token(token: &str, mask: &mut u64) -> Result<(), ParseError> {
             *mask |= bit;
         }
         Some((start_str, end_str)) => {
-            // Range: both endpoints must be all digits.
             if start_str.is_empty() || end_str.is_empty() {
                 return Err(ParseError::InvalidSyntax);
             }
@@ -100,7 +74,6 @@ fn parse_token(token: &str, mask: &mut u64) -> Result<(), ParseError> {
     Ok(())
 }
 
-/// Validate that a string contains only ASCII digits.
 fn validate_digits(s: &str) -> Result<(), ParseError> {
     if s.is_empty() {
         return Err(ParseError::InvalidSyntax);
@@ -113,8 +86,6 @@ fn validate_digits(s: &str) -> Result<(), ParseError> {
     Ok(())
 }
 
-/// Parse a validated string of ASCII digits as an unsigned integer.
-/// Assumes validate_digits() has already been called.
 fn parse_nonneg(s: &str) -> Result<u64, ParseError> {
     let mut result: u64 = 0;
     for &b in s.as_bytes() {

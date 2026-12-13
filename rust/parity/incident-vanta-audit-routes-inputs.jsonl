@@ -1,0 +1,18 @@
+{"name":"incidentio-status-absent-loopback","method":"GET","path":"/web/incidentio/status","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"incidentio-status-html-accept-loopback","method":"GET","path":"/web/incidentio/status","headers":{"Host":"127.0.0.1:4204","Accept":"text/html,application/xhtml+xml"}}
+{"name":"incidentio-status-bearer-delegated","method":"GET","path":"/web/incidentio/status","headers":{"Host":"127.0.0.1:4204","Authorization":"Bearer parity-synthetic","Accept":"application/json"}}
+{"name":"incidentio-status-nonloopback-host","method":"GET","path":"/web/incidentio/status","headers":{"Host":"scarlett.example","Accept":"application/json"}}
+{"name":"incidentio-status-trailing-slash","method":"GET","path":"/web/incidentio/status/","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"incidentio-status-post","method":"POST","path":"/web/incidentio/status","headers":{"Host":"127.0.0.1:4204","Content-Type":"application/json"},"body":"{}"}
+{"name":"incidentio-status-options-origin","method":"OPTIONS","path":"/web/incidentio/status","headers":{"Host":"127.0.0.1:4204","Origin":"http://localhost:3000","Access-Control-Request-Method":"GET"}}
+{"name":"incidentio-detail-absent-valid-query","method":"GET","path":"/web/incidentio/issues/detail?factoryProjectId=8f0e2d6a-1c3b-4e5f-9a7b-0c1d2e3f4a5b&issueRef=incidentio:incident:INC-1","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"incidentio-detail-absent-invalid-query","method":"GET","path":"/web/incidentio/issues/detail?factoryProjectId=not-a-uuid&issueRef=bad","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"incidentio-detail-absent-anonymous-no-query","method":"GET","path":"/web/incidentio/issues/detail","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"vanta-status-absent-loopback","method":"GET","path":"/web/vanta/status","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"vanta-status-html-accept-loopback","method":"GET","path":"/web/vanta/status","headers":{"Host":"localhost:4204","Accept":"text/html"}}
+{"name":"vanta-status-bearer-delegated","method":"GET","path":"/web/vanta/status","headers":{"Host":"127.0.0.1:4204","Authorization":"Bearer parity-synthetic"}}
+{"name":"vanta-status-post","method":"POST","path":"/web/vanta/status","headers":{"Host":"127.0.0.1:4204","Content-Type":"application/json"},"body":"{}"}
+{"name":"audit-portal-link-absent-loopback","method":"GET","path":"/web/audit/portal-link","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"audit-portal-link-html-accept-loopback","method":"GET","path":"/web/audit/portal-link","headers":{"Host":"127.0.0.1:4204","Accept":"text/html"}}
+{"name":"audit-portal-link-delete","method":"DELETE","path":"/web/audit/portal-link","headers":{"Host":"127.0.0.1:4204","Accept":"application/json"}}
+{"name":"audit-portal-link-nonloopback-host","method":"GET","path":"/web/audit/portal-link","headers":{"Host":"scarlett.example","Accept":"application/json"}}

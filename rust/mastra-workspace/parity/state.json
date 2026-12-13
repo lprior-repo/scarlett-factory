@@ -1,0 +1,87 @@
+{
+  "cases": [
+    {
+      "label": "untracked-session-emits-nothing",
+      "cacheKey": null,
+      "contents": null,
+      "attributes": null
+    },
+    {
+      "label": "single-repo",
+      "cacheKey": "environment:933d63a38de840f6",
+      "contents": "Factory environment: 1 repository, acme/web at /srv/root/sess/web, your working directory.\n1. acme/web at /srv/root/sess/web on feat/x (default main, setup ok)\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+      "attributes": {
+        "workingDirectory": "/srv/root/sess/web",
+        "repositories": 1
+      }
+    },
+    {
+      "label": "single-repo-untrusted",
+      "cacheKey": "environment:933d63a38de840f6:untrusted",
+      "contents": "Factory environment: 1 repository, acme/web at /srv/root/sess/web, your working directory.\n1. acme/web at /srv/root/sess/web on feat/x (default main, setup ok)",
+      "attributes": {
+        "workingDirectory": "/srv/root/sess/web",
+        "repositories": 1
+      }
+    },
+    {
+      "label": "multi-repo-escaped-with-note-and-cr",
+      "cacheKey": "environment:81e8060d90764439",
+      "contents": "Factory environment: 2 repositories under /srv/a&amp;b&lt;c&gt;, your working directory.\n1. acme/&lt;web&gt; at /srv/a&amp;b&lt;c&gt;/web on (detached) (default main, setup skipped)\n2. acme/api at /srv/a&amp;b&lt;c&gt;/api on dev (default trunk, setup failed), change request https://h/x?a=1&amp;b=2\nRun git and project commands inside the repository directory they belong to.\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.\nnote &lt;b&gt;&amp;&lt;/b&gt;",
+      "attributes": {
+        "workingDirectory": "/srv/a&b<c>",
+        "repositories": 2
+      }
+    },
+    {
+      "label": "patch-repo-then-clear-note",
+      "cacheKey": "environment:4c1d61bb81d3c3b4",
+      "contents": "Factory environment: 2 repositories under /srv/a&amp;b&lt;c&gt;, your working directory.\n1. acme/&lt;web&gt; at /srv/a&amp;b&lt;c&gt;/web on (detached) (default main, setup skipped)\n2. acme/api at /srv/a&amp;b&lt;c&gt;/api on feat/y (default trunk, setup failed), change request https://h/pr/9\nRun git and project commands inside the repository directory they belong to.\nA directory's AGENTS.md loads after you open a file there with view or an edit tool, not through execute_command. Before your first change in a directory, read any AGENTS.md in it or its parent directories you have not seen yet.",
+      "attributes": {
+        "workingDirectory": "/srv/a&b<c>",
+        "repositories": 2
+      }
+    }
+  ],
+  "keys": [
+    {
+      "state": {
+        "workingDirectory": "/w",
+        "repositories": []
+      },
+      "cacheKey": "environment:284e2b49948745ee"
+    },
+    {
+      "state": {
+        "workingDirectory": "/w",
+        "repositories": [
+          {
+            "slug": "a/b",
+            "dir": "/w/b",
+            "branch": null,
+            "defaultBranch": "main",
+            "setupStatus": "ok"
+          }
+        ],
+        "note": "n"
+      },
+      "cacheKey": "environment:49d54cdb2cdc116b"
+    },
+    {
+      "state": {
+        "workingDirectory": "/w \"q\\\u0001",
+        "repositories": [
+          {
+            "slug": "é😀",
+            "dir": "/w/é",
+            "branch": "x",
+            "defaultBranch": "m",
+            "setupStatus": "ok",
+            "changeRequestUrl": "u"
+          }
+        ]
+      },
+      "cacheKey": "environment:6ff057381afee685"
+    }
+  ]
+}

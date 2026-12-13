@@ -1,0 +1,576 @@
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use factory_live_sessions::live_runs::LiveRunRegistry;
+use factory_rig::RigChatProvider;
+use factory_sandbox::AllowedRoots;
+use factory_turn::FactoryError;
+use factory_turn::approval_park::{ApprovalHub, Field, GateScope, ParkingApprovalGate};
+use factory_turn::controller_turn::{
+    Clock, IdSource, ToolRunner, TurnConfig, TurnDeps, send_streaming,
+};
+use factory_turn::sandbox_tool_runner::{
+    CancelHandle, RUN_CARGO_CHECK, RUN_CARGO_TEST, SandboxToolRunner,
+};
+use factory_turn::thread_history::ThreadHistory;
+use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, load_thread_history};
+use mastra_pg::controller_turn_messages::TurnScope;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::runtime::Handle;
+use tokio::time::{Duration, timeout};
+
+use super::lifecycle::Registry;
+use super::stream;
+use super::{ProjectReads, controller_not_found, native_json, session_not_started};
+use crate::units::factory_turn_repository::{self as repository, Repository};
+use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
+
+const LOCAL: &str = "local";
+const MAX_STEPS: usize = 12;
+const TURN_TIMEOUT: Duration = Duration::from_secs(600);
+
+pub struct TurnRuntime {
+    pool: PgPool,
+    provider_url: String,
+    api_key: String,
+    model: String,
+    instructions: String,
+    sandbox: Option<AllowedRoots>,
+    live_runs: Arc<LiveRunRegistry>,
+}
+
+impl TurnRuntime {
+    pub(in crate::units) fn from_env(pool: PgPool, live_runs: Arc<LiveRunRegistry>) -> Self {
+        let provider_url = std::env::var("SCARLETT_TURN_PROVIDER_URL")
+            .map(|url| url.trim().trim_end_matches('/').to_owned())
+            .unwrap_or_default();
+        let api_key = std::env::var("SCARLETT_TURN_PROVIDER_KEY").unwrap_or_default();
+        let model = std::env::var("SCARLETT_TURN_MODEL").unwrap_or_default();
+        let instructions = std::env::var("SCARLETT_TURN_INSTRUCTIONS").unwrap_or_default();
+        let sandbox = match (
+            std::env::var("SCARLETT_SANDBOX_WORKTREE"),
+            std::env::var("SCARLETT_SANDBOX_TEMP"),
+        ) {
+            (Ok(worktree), Ok(temp)) if !worktree.is_empty() && !temp.is_empty() => {
+                Some(AllowedRoots {
+                    worktree: PathBuf::from(worktree),
+                    temp: PathBuf::from(temp),
+                })
+            }
+            _ => None,
+        };
+        Self {
+            pool,
+            provider_url,
+            api_key,
+            model,
+            instructions,
+            sandbox,
+            live_runs,
+        }
+    }
+
+    pub(in crate::units) fn enabled(&self) -> bool {
+        !self.provider_url.is_empty() && !self.model.is_empty()
+    }
+
+    pub(in crate::units) fn title_provider(&self) -> Option<(&str, &str, &str)> {
+        self.enabled()
+            .then_some((&self.provider_url, &self.api_key, &self.model))
+    }
+
+    pub(in crate::units) async fn dispatch(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        feed: (&Arc<Feed>, &str),
+        binding: &factory_run_start::session::RunBinding,
+        run_id: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        self.start(registry, storage, Some(feed), binding, run_id, text)
+            .await
+            .map_err(|error| error.to_string())?
+            .await
+    }
+
+    async fn start(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        feed: Option<(&Arc<Feed>, &str)>,
+        binding: &factory_run_start::session::RunBinding,
+        run_id: &str,
+        text: &str,
+    ) -> Result<impl Future<Output = Result<(), String>> + Send + 'static + use<>, TurnStartError>
+    {
+        if !self.enabled() {
+            return Err(TurnStartError::Failed(
+                "controller provider is disabled".to_owned(),
+            ));
+        }
+        let session_id = binding.session_id.as_str();
+        let hub = registry
+            .session_hub(storage, session_id)
+            .await
+            .map_err(|error| {
+                TurnStartError::Failed(format!("controller turn storage failed: {error}"))
+            })?
+            .ok_or(TurnStartError::MissingSession)?;
+        let events = registry
+            .open_stream(storage, session_id)
+            .await
+            .map_err(|error| {
+                TurnStartError::Failed(format!("controller turn stream failed: {error}"))
+            })?
+            .ok_or(TurnStartError::MissingSession)?;
+        let resource = registry
+            .resource_for(session_id)
+            .await
+            .unwrap_or_else(|| LOCAL.to_owned());
+        let thread = registry
+            .thread_for(session_id)
+            .await
+            .unwrap_or_else(|| session_id.to_owned());
+        if thread != binding.thread_id || resource != binding.resource_id {
+            return Err(TurnStartError::Failed(
+                "controller session binding changed before dispatch".to_owned(),
+            ));
+        }
+        let reservation = self
+            .live_runs
+            .reserve(&thread)
+            .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
+        let run_guard = self.live_runs.begin_run(&thread, run_id, true);
+        let history = load_thread_history(
+            &self.pool,
+            TurnScope {
+                thread_id: &thread,
+                resource_id: &resource,
+            },
+        )
+        .await
+        .map_err(|error| {
+            TurnStartError::Failed(format!("controller turn history failed: {error}"))
+        })?;
+        let trusted = self.sandbox.as_ref().filter(|_| match feed {
+            Some(_) => binding.resource_id != binding.session_id,
+            None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
+        });
+        let checkout = match (trusted, feed) {
+            (Some(roots), Some(_)) => factory_turn_checkout::provision(&self.pool, binding, roots)
+                .await
+                .map_err(TurnStartError::Failed)?,
+            _ => None,
+        };
+        let roots = checkout
+            .as_ref()
+            .map(|checkout| &checkout.roots)
+            .or(trusted);
+        let outcome = match feed {
+            Some((feed, _)) => factory_run_outcome::prepare(storage, binding, run_id)
+                .await
+                .map_err(TurnStartError::Failed)?
+                .map(|tool| (tool, storage.clone(), feed.clone())),
+            None => None,
+        };
+        let mut schemas = Vec::new();
+        let sandbox = if let Some(roots) = roots {
+            schemas.push(cargo_schema(RUN_CARGO_TEST));
+            schemas.push(cargo_schema(RUN_CARGO_CHECK));
+            let roots = roots.clone();
+            Some(
+                tokio::task::spawn_blocking(move || SandboxToolRunner::new(roots))
+                    .await
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        if let Some((tool, _, _)) = &outcome {
+            schemas.push(tool.schema());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let repository = checkout.map(|checkout| {
+            Repository::new(checkout, self.pool.clone(), run_id, Arc::clone(&cancel))
+        });
+        if let Some(repository) = &repository {
+            repository
+                .schemas(&mut schemas)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+        }
+        let sandbox_cancel = sandbox.as_ref().map(SandboxToolRunner::cancel_handle);
+        let tools = TurnTools {
+            sandbox,
+            outcome,
+            repository,
+        };
+        let config = TurnConfig {
+            model: self.model.clone(),
+            provider: "openai".to_owned(),
+            instructions: self.instructions.clone(),
+            thread_id: thread.clone(),
+            resource_id: resource,
+            tools: schemas,
+            max_steps: MAX_STEPS,
+            yolo: false,
+        };
+        let mut shutdown = registry.shutdown_receiver();
+        if *shutdown.borrow() {
+            return Err(TurnStartError::Failed(
+                "controller turn cancelled during shutdown".to_owned(),
+            ));
+        }
+        let provider_url = self.provider_url.clone();
+        let api_key = self.api_key.clone();
+        let pool = self.pool.clone();
+        let handle = Handle::current();
+        let run_id = run_id.to_owned();
+        let text = text.to_owned();
+        let turn_cancel = Arc::clone(&cancel);
+        let cancellation_hub = Arc::clone(&hub);
+        let cancellation_thread = thread.clone();
+        let cancellation_run = run_id.clone();
+        let feed = feed.map(|(feed, project)| (Arc::clone(feed), project.to_owned()));
+        Ok(async move {
+            let _reservation = reservation;
+            let mut cancellation = CancelOnDrop::new(
+                Arc::clone(&cancel),
+                cancellation_hub,
+                cancellation_thread,
+                cancellation_run,
+                sandbox_cancel,
+            );
+            let join = tokio::task::spawn_blocking(move || {
+                let mut run_guard = run_guard;
+                let mut failure = None;
+                let mut emit = |event: Value| {
+                    let changed = matches!(
+                        event["type"].as_str(),
+                        Some("tool_approval_required" | "tool_end" | "agent_end")
+                    );
+                    if event.get("type").and_then(Value::as_str) == Some("agent_end") {
+                        let suspended =
+                            event.get("reason").and_then(Value::as_str) == Some("suspend");
+                        run_guard.agent_end(suspended);
+                    }
+                    if event.get("type").and_then(Value::as_str) == Some("error") {
+                        failure = Some(
+                            event
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("provider turn failed")
+                                .to_owned(),
+                        );
+                    }
+                    stream::publish_model_events(&events, [event]);
+                    if changed && let Some((feed, project)) = &feed {
+                        feed.touch(project);
+                    }
+                };
+                let outcome = run_turn(
+                    &config,
+                    &text,
+                    &provider_url,
+                    &api_key,
+                    tools,
+                    &pool,
+                    handle,
+                    hub,
+                    history,
+                    &run_id,
+                    turn_cancel,
+                    &mut emit,
+                );
+                match outcome {
+                    Err(error) => {
+                        emit(json!({"type": "error", "error": error.to_string()}));
+                        emit(json!({"type": "agent_end", "reason": "error"}));
+                        Err(error.to_string())
+                    }
+                    Ok(()) => failure.map_or(Ok(()), Err),
+                }
+            });
+            drop(_reservation);
+            let result = tokio::select! {
+            result = timeout(TURN_TIMEOUT, join) => match result {
+                Ok(Ok(result)) => result,
+                Ok(Err(error)) => Err(format!("controller turn task failed: {error}")),
+                Err(_) => { cancel.store(true, Ordering::Relaxed); Err("controller turn timed out".to_owned()) }
+            },
+            changed = shutdown.changed() => {
+                cancel.store(true, Ordering::Relaxed);
+                let _ = changed;
+                Err("controller turn cancelled during shutdown".to_owned())
+            }
+            };
+            if matches!(&result, Ok(())) {
+                cancellation.disarm();
+            }
+            result
+        })
+    }
+}
+
+fn cargo_schema(name: &str) -> Value {
+    let mut properties = json!({
+        "package": {"type":"string"},
+        "directory": {"type":"string","description":"Optional repository-relative directory containing Cargo.toml and Cargo.lock. Omit for the repository root."}
+    });
+    let action = if name == RUN_CARGO_TEST {
+        properties["filter"] = json!({"type":"string"});
+        "Run tests for"
+    } else {
+        "Type-check"
+    };
+    json!({
+        "type":"function",
+        "function":{
+            "name":name,
+            "description":format!("{action} one Cargo package in the locked sandbox."),
+            "parameters":{"type":"object", "properties":properties, "required":["package"], "additionalProperties":false}
+        }
+    })
+}
+
+pub(super) async fn handle_message(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    controller: &str,
+    session: &str,
+    body: Option<&Value>,
+    headers: &HeaderMap,
+) -> Response {
+    let controller = hono_decode_component(controller);
+    if controller != "code" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            controller_not_found(&controller),
+            headers,
+        );
+    }
+    if !runtime.enabled() {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            session_not_started(&hono_decode_component(session)),
+            headers,
+        );
+    }
+    let session_id = hono_decode_component(session).into_owned();
+    let Some(text) = body
+        .and_then(|body| body.get("message"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+    else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{"field": "message", "message": "Required"}]
+            }),
+            headers,
+        );
+    };
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let resource_id = registry
+        .resource_for(&session_id)
+        .await
+        .unwrap_or_else(|| LOCAL.to_owned());
+    let thread_id = registry
+        .thread_for(&session_id)
+        .await
+        .unwrap_or_else(|| session_id.clone());
+    let binding = factory_run_start::session::RunBinding {
+        id: run_id.clone(),
+        thread_id,
+        session_id: session_id.clone(),
+        resource_id,
+    };
+    match runtime
+        .start(registry, storage, None, &binding, &run_id, text)
+        .await
+    {
+        Ok(task) => {
+            tokio::spawn(async move {
+                if let Err(error) = task.await {
+                    tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+                }
+            });
+            native_json(StatusCode::OK, json!({"ok": true}), headers)
+        }
+        Err(TurnStartError::MissingSession) => native_json(
+            StatusCode::NOT_FOUND,
+            session_not_started(&session_id),
+            headers,
+        ),
+        Err(TurnStartError::Conflict(blocking_run_id)) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error": format!("thread already has blocking run {blocking_run_id}")}),
+            headers,
+        ),
+        Err(error) => {
+            tracing::error!(%error, session = %session_id, run = %run_id, "controller turn preflight failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "error starting controller turn"}),
+                headers,
+            )
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum TurnStartError {
+    #[error("controller session not found")]
+    MissingSession,
+    #[error("thread already has blocking run {0}")]
+    Conflict(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_turn(
+    config: &TurnConfig,
+    text: &str,
+    provider_url: &str,
+    api_key: &str,
+    mut tools: TurnTools,
+    pool: &PgPool,
+    handle: Handle,
+    hub: Arc<factory_turn::approval_park::ApprovalHub>,
+    history: impl ThreadHistory,
+    run_id: &str,
+    cancel: Arc<AtomicBool>,
+    emit: &mut dyn FnMut(Value),
+) -> Result<(), FactoryError> {
+    let provider = RigChatProvider::new(provider_url, api_key)?;
+    let mut ids = UuidIds;
+    let clock = WallClock;
+    let mut approval = ParkingApprovalGate::new(hub, &config.thread_id, run_id);
+    let mut sink = PgTurnRowSink::new(
+        handle,
+        pool.clone(),
+        TurnStoreScope::new(&config.thread_id, &config.resource_id),
+    );
+    let deps = TurnDeps {
+        provider: &provider,
+        ids: &mut ids,
+        clock: &clock,
+        tools: &mut tools,
+        approval: &mut approval,
+        cancel,
+        history: &history,
+        sink: &mut sink,
+    };
+    send_streaming(config, text, deps, emit)?;
+    Ok(())
+}
+
+struct CancelOnDrop {
+    cancel: Arc<AtomicBool>,
+    hub: Arc<ApprovalHub>,
+    thread: String,
+    run: String,
+    sandbox: Option<CancelHandle>,
+    armed: bool,
+}
+
+impl CancelOnDrop {
+    fn new(
+        cancel: Arc<AtomicBool>,
+        hub: Arc<ApprovalHub>,
+        thread: String,
+        run: String,
+        sandbox: Option<CancelHandle>,
+    ) -> Self {
+        Self {
+            cancel,
+            hub,
+            thread,
+            run,
+            sandbox,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancel.store(true, Ordering::Relaxed);
+            if let Some(handle) = &self.sandbox {
+                let _ = handle.cancel();
+            }
+            let scope = GateScope {
+                thread: Field::Is(&self.thread),
+                run: Field::Is(&self.run),
+                ..GateScope::default()
+            };
+            let _ = self.hub.cancel(&scope);
+        }
+    }
+}
+
+struct UuidIds;
+
+impl IdSource for UuidIds {
+    fn next_id(&mut self) -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+}
+
+struct WallClock;
+
+impl Clock for WallClock {
+    fn now(&self) -> String {
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    }
+}
+
+struct TurnTools {
+    sandbox: Option<SandboxToolRunner>,
+    outcome: Option<(factory_run_outcome::OutcomeTool, ProjectReads, Arc<Feed>)>,
+    repository: Option<Repository>,
+}
+
+impl ToolRunner for TurnTools {
+    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+        if name == "factory_report_outcome"
+            && let Some((tool, storage, feed)) = &mut self.outcome
+        {
+            return Handle::current()
+                .block_on(tool.execute(storage, feed, args))
+                .map_err(FactoryError::new);
+        }
+        if matches!(
+            name,
+            repository::READ | repository::APPLY | repository::PUBLISH
+        ) && let Some(repository) = &mut self.repository
+        {
+            return repository.run(name, args);
+        }
+        let result = self
+            .sandbox
+            .as_mut()
+            .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
+            .run(name, args);
+        if let Some(repository) = &mut self.repository {
+            repository.record_build(&result);
+        }
+        result
+    }
+}

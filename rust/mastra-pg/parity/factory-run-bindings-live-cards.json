@@ -1,0 +1,376 @@
+{
+  "capture": "Run by executing shipped @mastra/factory WorkItemsStorage.revokeStaleRunBindings under Node 20 against PgFactoryStorage on PostgreSQL; cards created with WorkItemsStorage.upsert, terminal predicate = stage 'done'",
+  "olderThanMs": 1799996400000,
+  "nowMs": 1800000000000,
+  "cards": [
+    {
+      "orgId": "org-1",
+      "id": "28edb692-0957-4486-bc1a-63d63273db90",
+      "factoryProjectId": "proj-1",
+      "stages": [
+        "build"
+      ]
+    },
+    {
+      "orgId": "org-1",
+      "id": "8793d40f-fed7-4953-96c3-24dcce65d4e1",
+      "factoryProjectId": "proj-1",
+      "stages": [
+        "build"
+      ]
+    },
+    {
+      "orgId": "org-1",
+      "id": "a57c35e1-fefb-44c5-8017-136777db0b8f",
+      "factoryProjectId": "proj-1",
+      "stages": [
+        "done"
+      ]
+    },
+    {
+      "orgId": "org-1",
+      "id": "e8e4ae7f-dfd9-4016-bb64-2e2adf42ba26",
+      "factoryProjectId": "proj-1",
+      "stages": [
+        "build",
+        "review"
+      ]
+    },
+    {
+      "orgId": "org-1",
+      "id": "ffc2ee32-9d5f-4de5-9d96-3246c4403918",
+      "factoryProjectId": "proj-2",
+      "stages": [
+        "build"
+      ]
+    },
+    {
+      "orgId": "org-2",
+      "id": "f66f5622-2978-4805-8134-8dd1d1c8f2f7",
+      "factoryProjectId": "proj-1",
+      "stages": [
+        "build"
+      ]
+    }
+  ],
+  "input": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000001",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000001",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "8793d40f-fed7-4953-96c3-24dcce65d4e1",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000002",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000002",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "a57c35e1-fefb-44c5-8017-136777db0b8f",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000003",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000003",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "e8e4ae7f-dfd9-4016-bb64-2e2adf42ba26",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000004",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000004",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "ffc2ee32-9d5f-4de5-9d96-3246c4403918",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000005",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000005",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000006",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "e0000000-0000-4000-8000-00000000dead",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000006",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000006",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "org_id": "org-2",
+      "factory_project_id": "proj-1",
+      "work_item_id": "f66f5622-2978-4805-8134-8dd1d1c8f2f7",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000007",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000007",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799999940000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000008",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+      "role": "keep-me",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000008",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000008",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799992800000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000009",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "a57c35e1-fefb-44c5-8017-136777db0b8f",
+      "role": "keep-me",
+      "thread_id": "thread-10000000-0000-4000-8000-000000000009",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-000000000009",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799992800000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000a",
+      "org_id": "org-1",
+      "factory_project_id": "proj-1",
+      "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+      "role": "worker",
+      "thread_id": "thread-10000000-0000-4000-8000-00000000000a",
+      "resource_id": "res-1",
+      "session_id": "sess-10000000-0000-4000-8000-00000000000a",
+      "branch": "main",
+      "status": "active",
+      "created_at": 1799992800000,
+      "revoked_at": null,
+      "stop_requested_at": null
+    }
+  ],
+  "expected": {
+    "revokedCount": 6,
+    "revokedIds": [
+      "10000000-0000-4000-8000-000000000003",
+      "10000000-0000-4000-8000-000000000004",
+      "10000000-0000-4000-8000-000000000005",
+      "10000000-0000-4000-8000-000000000006",
+      "10000000-0000-4000-8000-000000000009",
+      "10000000-0000-4000-8000-00000000000a"
+    ],
+    "keepCalls": [
+      "10000000-0000-4000-8000-000000000008",
+      "10000000-0000-4000-8000-000000000009",
+      "10000000-0000-4000-8000-00000000000a"
+    ],
+    "rows": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000001",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000001",
+        "branch": "main",
+        "status": "active",
+        "created_at": 1799999940000,
+        "revoked_at": null,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "8793d40f-fed7-4953-96c3-24dcce65d4e1",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000002",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000002",
+        "branch": "main",
+        "status": "active",
+        "created_at": 1799999940000,
+        "revoked_at": null,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000003",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "a57c35e1-fefb-44c5-8017-136777db0b8f",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000003",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000003",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799999940000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000004",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "e8e4ae7f-dfd9-4016-bb64-2e2adf42ba26",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000004",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000004",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799999940000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000005",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "ffc2ee32-9d5f-4de5-9d96-3246c4403918",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000005",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000005",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799999940000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000006",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "e0000000-0000-4000-8000-00000000dead",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000006",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000006",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799999940000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000007",
+        "org_id": "org-2",
+        "factory_project_id": "proj-1",
+        "work_item_id": "f66f5622-2978-4805-8134-8dd1d1c8f2f7",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000007",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000007",
+        "branch": "main",
+        "status": "active",
+        "created_at": 1799999940000,
+        "revoked_at": null,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000008",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+        "role": "keep-me",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000008",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000008",
+        "branch": "main",
+        "status": "active",
+        "created_at": 1799992800000,
+        "revoked_at": null,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000009",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "a57c35e1-fefb-44c5-8017-136777db0b8f",
+        "role": "keep-me",
+        "thread_id": "thread-10000000-0000-4000-8000-000000000009",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-000000000009",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799992800000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-00000000000a",
+        "org_id": "org-1",
+        "factory_project_id": "proj-1",
+        "work_item_id": "28edb692-0957-4486-bc1a-63d63273db90",
+        "role": "worker",
+        "thread_id": "thread-10000000-0000-4000-8000-00000000000a",
+        "resource_id": "res-1",
+        "session_id": "sess-10000000-0000-4000-8000-00000000000a",
+        "branch": "main",
+        "status": "revoked",
+        "created_at": 1799992800000,
+        "revoked_at": 1800000000000,
+        "stop_requested_at": null
+      }
+    ]
+  }
+}

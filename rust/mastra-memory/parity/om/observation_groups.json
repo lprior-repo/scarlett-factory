@@ -1,0 +1,101 @@
+[
+ {
+  "input": "plain line\n\n\n\nnext",
+  "strip": "plain line\n\nnext",
+  "parse": []
+ },
+ {
+  "input": "<observation-group id=\"a1\" range=\"O1-O2\">\n* 🔴 one\n</observation-group>\n\n\n\nafter",
+  "strip": "* 🔴 one\n\nafter",
+  "parse": [
+   {
+    "id": "a1",
+    "range": "O1-O2",
+    "kind": null,
+    "content": "* 🔴 one"
+   }
+  ]
+ },
+ {
+  "input": "<observation-group id=\"a1\" range=\"O1-O2\" kind=\"reflection\">\nbody\n</observation-group>\n<observation-group id=\"b2\" range=\"O3-O4\">\n* 🟡 two\n</observation-group>",
+  "strip": "body\n* 🟡 two",
+  "parse": [
+   {
+    "id": "a1",
+    "range": "O1-O2",
+    "kind": "reflection",
+    "content": "body"
+   },
+   {
+    "id": "b2",
+    "range": "O3-O4",
+    "kind": null,
+    "content": "* 🟡 two"
+   }
+  ]
+ },
+ {
+  "input": "<observation-group id=\"outer\" range=\"O1-O5\">\nlead\n<observation-group id=\"inner\" range=\"O2-O3\">\nnested\n</observation-group>\n</observation-group>",
+  "strip": "lead\nnested\n</observation-group>",
+  "parse": [
+   {
+    "id": "inner",
+    "range": "O2-O3",
+    "kind": null,
+    "content": "nested"
+   }
+  ]
+ },
+ {
+  "input": "<observation-group id=\"open\" range=\"O1-O2\">\nunterminated group\n* 🟢 tail",
+  "strip": "unterminated group\n* 🟢 tail",
+  "parse": []
+ },
+ {
+  "input": "pre\n<observation-group id=\"x\" range=\"O1\">\nno close\n<observation-group id=\"y\" range=\"O2\">\nclosed\n</observation-group>",
+  "strip": "pre\n\nno close\nclosed",
+  "parse": [
+   {
+    "id": "y",
+    "range": "O2",
+    "kind": null,
+    "content": "closed"
+   }
+  ]
+ },
+ {
+  "input": "<observation-groupX id=\"a\" range=\"O1\">\nnot a tag\n</observation-group>",
+  "strip": "<observation-groupX id=\"a\" range=\"O1\">\nnot a tag\n</observation-group>",
+  "parse": []
+ },
+ {
+  "input": "<observation-group id=\"a\" range=\"O1\"\nmissing close bracket</observation-group>",
+  "strip": "",
+  "parse": []
+ },
+ {
+  "input": "<observation-group id=\"noRange\">\nno range attribute\n</observation-group>\n<observation-group id=\"ok\" range=\"O9\">\nyes\n</observation-group>",
+  "strip": "no range attribute\nyes",
+  "parse": [
+   {
+    "id": "ok",
+    "range": "O9",
+    "kind": null,
+    "content": "yes"
+   }
+  ]
+ },
+ {
+  "input": "",
+  "strip": "",
+  "parse": []
+ },
+ {
+  "input": "wrapped",
+  "wrap": "<observation-group id=\"fixedid\" range=\"O1-O2\" kind=\"reflection\">\n* 🔴 wrapped body\n</observation-group>"
+ },
+ {
+  "input": "reflector-with-groups",
+  "reflector": "## OBSERVATIONS TO REFLECT ON\n\n* 🔴 kept\n\n* 🟡 flat\n\n---\n\nPlease analyze these observations and produce a refined, condensed version that will become the assistant's entire memory going forward.\n\n## SPECIFIC GUIDANCE\n\nfocus\n\n\n## COMPRESSION REQUIRED\n\nYour previous reflection was the same size or larger than the original observations.\n\nPlease re-process with slightly more compression:\n- Towards the beginning, condense more observations into higher-level reflections\n- Closer to the end, retain more fine details (recent context matters more)\n- Memory is getting long - use a more condensed style throughout\n- Combine related items more aggressively but do not lose important specific details of names, places, events, and people\n- Combine repeated similar tool calls (e.g. multiple file views, searches, or edits in the same area) into a single summary line describing what was explored/changed and the outcome\n- Preserve ✅ completion markers — they are memory signals that tell the assistant what is already resolved and help prevent repeated work\n- Preserve the concrete resolved outcome captured by ✅ markers so the assistant knows what exactly is done\n\nAim for a 8/10 detail level.\n"
+ }
+]

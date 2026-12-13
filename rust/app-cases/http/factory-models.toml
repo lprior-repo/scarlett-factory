@@ -1,0 +1,15 @@
+[request]
+method = "GET"
+path = "/web/config/models"
+
+[request.headers]
+accept = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "application/json"
+vary = "Origin"

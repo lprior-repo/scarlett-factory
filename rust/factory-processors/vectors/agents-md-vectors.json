@@ -1,0 +1,1792 @@
+{
+	"source": "@mastra/core 1.87.0 dist: run-registry-CCh16a_c.js (AgentsMDInjector), workspace-DFqhWFet.js (estimateTokenCount), signals-CqR_iWkg.js (signalToXmlMarkup)",
+	"estimator": [
+		{
+			"text": "",
+			"tokens": 0
+		},
+		{
+			"text": "hello world",
+			"tokens": 2
+		},
+		{
+			"text": "  \n  indented",
+			"tokens": 3
+		},
+		{
+			"text": "\n\n",
+			"tokens": 1
+		},
+		{
+			"text": "a\n\tb",
+			"tokens": 3
+		},
+		{
+			"text": "line1\r\nline2",
+			"tokens": 2
+		},
+		{
+			"text": "Ärger über Straße",
+			"tokens": 7
+		},
+		{
+			"text": "ß ẞ",
+			"tokens": 2
+		},
+		{
+			"text": "éèêë łódź",
+			"tokens": 4
+		},
+		{
+			"text": "Привет мир Ж",
+			"tokens": 4
+		},
+		{
+			"text": "αβγ ς",
+			"tokens": 3
+		},
+		{
+			"text": "👍🏽🎉 🚀🚀",
+			"tokens": 7
+		},
+		{
+			"text": "日本語のテキスト🚀 中文",
+			"tokens": 10
+		},
+		{
+			"text": "ひらがなカタカナ",
+			"tokens": 6
+		},
+		{
+			"text": "12345678",
+			"tokens": 3
+		},
+		{
+			"text": "a.b.c/d-e_f",
+			"tokens": 11
+		},
+		{
+			"text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"tokens": 17
+		},
+		{
+			"text": "ＦＵＬＬ ｗｉｄｔｈ",
+			"tokens": 9
+		},
+		{
+			"text": "  x",
+			"tokens": 1
+		},
+		{
+			"text": "﻿ a",
+			"tokens": 1
+		},
+		{
+			"text": "ab",
+			"tokens": 1
+		},
+		{
+			"text": "a b",
+			"tokens": 2
+		},
+		{
+			"text": "dotless ı",
+			"tokens": 3
+		},
+		{
+			"text": "abc😀def",
+			"tokens": 2
+		}
+	],
+	"markup": [
+		{
+			"input": {
+				"tagName": "system-reminder",
+				"attributes": {
+					"type": "dynamic-agents-md",
+					"path": "/a&b/\"c\"<d>/AGENTS.md"
+				},
+				"contents": "x"
+			},
+			"markup": "<system-reminder path=\"/a&amp;b/&quot;c&quot;&lt;d&gt;/AGENTS.md\" type=\"dynamic-agents-md\">x</system-reminder>"
+		},
+		{
+			"input": {
+				"tagName": "system-reminder",
+				"attributes": {
+					"path": "/p",
+					"type": "t",
+					"skipped": null
+				},
+				"contents": ""
+			},
+			"markup": "<system-reminder path=\"/p\" type=\"t\" />"
+		},
+		{
+			"input": {
+				"tagName": "system-reminder",
+				"contents": "a </System-Reminder > b </system-reminder\n> & <x>"
+			},
+			"markup": "<system-reminder>a &lt;/System-Reminder &gt; b &lt;/system-reminder\n&gt; & <x></system-reminder>"
+		},
+		{
+			"input": {
+				"tagName": "custom.tag-1",
+				"attributes": {
+					"a.b": 1
+				},
+				"contents": "1 < 2"
+			},
+			"markup": "<custom.tag-1 a.b=\"1\">1 < 2</custom.tag-1>"
+		},
+		{
+			"input": {
+				"tagName": "1bad",
+				"attributes": {},
+				"contents": "x"
+			},
+			"threw": true
+		},
+		{
+			"input": {
+				"tagName": "ok",
+				"attributes": {
+					"bad name": "v"
+				},
+				"contents": "x"
+			},
+			"threw": true
+		}
+	],
+	"cases": [
+		{
+			"name": "reads an ancestor instruction file for a file path",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					},
+					"/proj/src/index.ts": {
+						"kind": "file",
+						"text": "x"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/index.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Use tabs.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "emits nothing when no instruction file exists",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src/index.ts": {
+						"kind": "file",
+						"text": "x"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/index.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "candidate that is itself an instruction file is used",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/CLAUDE.md": {
+						"kind": "file",
+						"text": "Claude rules."
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/CLAUDE.md"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Claude rules.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/CLAUDE.md"
+						},
+						"metadata": {
+							"path": "/proj/CLAUDE.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "instruction file name match is case-insensitive and falls back to reminderText",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/agents.md"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": "Fallback reminder.",
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Fallback reminder.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/agents.md"
+						},
+						"metadata": {
+							"path": "/proj/agents.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "AGENTS.md wins over CLAUDE.md in the same directory",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "agents"
+					},
+					"/proj/CLAUDE.md": {
+						"kind": "file",
+						"text": "claude"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "agents",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "CONTEXT.md is found when the others are absent",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/CONTEXT.md": {
+						"kind": "file",
+						"text": "context"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "context",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/CONTEXT.md"
+						},
+						"metadata": {
+							"path": "/proj/CONTEXT.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "a directory argument starts its own search",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/src/AGENTS.md": {
+						"kind": "file",
+						"text": "src"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "src",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/src/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/src/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "nearest ancestor instruction file wins",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					},
+					"/proj/a": {
+						"kind": "dir"
+					},
+					"/proj/a/AGENTS.md": {
+						"kind": "file",
+						"text": "near"
+					},
+					"/proj/a/b": {
+						"kind": "dir"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/a/b/c.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "near",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/a/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/a/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "the latest completed tool call is considered first",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/a": {
+						"kind": "dir"
+					},
+					"/proj/a/AGENTS.md": {
+						"kind": "file",
+						"text": "A"
+					},
+					"/proj/b": {
+						"kind": "dir"
+					},
+					"/proj/b/AGENTS.md": {
+						"kind": "file",
+						"text": "B"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/a/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					},
+					{
+						"id": "c2",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c2",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/b/y.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "B",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/b/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/b/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "tool calls that have not completed are ignored",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "call",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										}
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "string args are parsed as JSON",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": "{\"path\":\"/proj/src/index.ts\"}",
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "root",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "malformed string args are ignored",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": "{bad json",
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "destination is a recognised path field",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/out": {
+						"kind": "dir"
+					},
+					"/proj/out/AGENTS.md": {
+						"kind": "file",
+						"text": "out rules"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"destination": "/proj/out/new.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "out rules",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/out/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/out/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "blank and non-string path fields are skipped",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "   ",
+											"file": 5
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "a user message already carrying the reminder suppresses it",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "u0",
+						"role": "user",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "text",
+									"text": "<system-reminder path=\"/proj/AGENTS.md\" type=\"dynamic-agents-md\">Use tabs.</system-reminder>"
+								}
+							]
+						}
+					},
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "a signal message with the same metadata path suppresses it",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "s0",
+						"role": "signal",
+						"content": {
+							"format": 2,
+							"parts": [],
+							"metadata": {
+								"systemReminder": {
+									"path": "/proj/AGENTS.md",
+									"type": "dynamic-agents-md"
+								}
+							}
+						}
+					},
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "a differently spelled path to the same file is deduplicated",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "s0",
+						"role": "signal",
+						"content": {
+							"format": 2,
+							"parts": [],
+							"metadata": {
+								"systemReminder": {
+									"path": "/proj/src/../AGENTS.md",
+									"type": "dynamic-agents-md"
+								}
+							}
+						}
+					},
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "assistant messages do not suppress the reminder",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "a0",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "text",
+									"text": "<system-reminder path=\"/proj/AGENTS.md\" type=\"dynamic-agents-md\">Use tabs.</system-reminder>"
+								}
+							]
+						}
+					},
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Use tabs.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "an ignored instruction path emits nothing and does not search further",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/a": {
+						"kind": "dir"
+					},
+					"/proj/a/AGENTS.md": {
+						"kind": "file",
+						"text": "near"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/a/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": [
+					"/proj/a/AGENTS.md"
+				]
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "a long instruction file is truncated at a line break within maxTokens",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "line 0: lorem ipsum dolor sit amet consectetur\nline 1: lorem ipsum dolor sit amet consectetur\nline 2: lorem ipsum dolor sit amet consectetur\nline 3: lorem ipsum dolor sit amet consectetur\nline 4: lorem ipsum dolor sit amet consectetur\nline 5: lorem ipsum dolor sit amet consectetur\nline 6: lorem ipsum dolor sit amet consectetur\nline 7: lorem ipsum dolor sit amet consectetur\nline 8: lorem ipsum dolor sit amet consectetur\nline 9: lorem ipsum dolor sit amet consectetur\nline 10: lorem ipsum dolor sit amet consectetur\nline 11: lorem ipsum dolor sit amet consectetur\nline 12: lorem ipsum dolor sit amet consectetur\nline 13: lorem ipsum dolor sit amet consectetur\nline 14: lorem ipsum dolor sit amet consectetur\nline 15: lorem ipsum dolor sit amet consectetur\nline 16: lorem ipsum dolor sit amet consectetur\nline 17: lorem ipsum dolor sit amet consectetur\nline 18: lorem ipsum dolor sit amet consectetur\nline 19: lorem ipsum dolor sit amet consectetur\nline 20: lorem ipsum dolor sit amet consectetur\nline 21: lorem ipsum dolor sit amet consectetur\nline 22: lorem ipsum dolor sit amet consectetur\nline 23: lorem ipsum dolor sit amet consectetur\nline 24: lorem ipsum dolor sit amet consectetur\nline 25: lorem ipsum dolor sit amet consectetur\nline 26: lorem ipsum dolor sit amet consectetur\nline 27: lorem ipsum dolor sit amet consectetur\nline 28: lorem ipsum dolor sit amet consectetur\nline 29: lorem ipsum dolor sit amet consectetur\nline 30: lorem ipsum dolor sit amet consectetur\nline 31: lorem ipsum dolor sit amet consectetur\nline 32: lorem ipsum dolor sit amet consectetur\nline 33: lorem ipsum dolor sit amet consectetur\nline 34: lorem ipsum dolor sit amet consectetur\nline 35: lorem ipsum dolor sit amet consectetur\nline 36: lorem ipsum dolor sit amet consectetur\nline 37: lorem ipsum dolor sit amet consectetur\nline 38: lorem ipsum dolor sit amet consectetur\nline 39: lorem ipsum dolor sit amet consectetur\nline 40: lorem ipsum dolor sit amet consectetur\nline 41: lorem ipsum dolor sit amet consectetur\nline 42: lorem ipsum dolor sit amet consectetur\nline 43: lorem ipsum dolor sit amet consectetur\nline 44: lorem ipsum dolor sit amet consectetur\nline 45: lorem ipsum dolor sit amet consectetur\nline 46: lorem ipsum dolor sit amet consectetur\nline 47: lorem ipsum dolor sit amet consectetur\nline 48: lorem ipsum dolor sit amet consectetur\nline 49: lorem ipsum dolor sit amet consectetur\nline 50: lorem ipsum dolor sit amet consectetur\nline 51: lorem ipsum dolor sit amet consectetur\nline 52: lorem ipsum dolor sit amet consectetur\nline 53: lorem ipsum dolor sit amet consectetur\nline 54: lorem ipsum dolor sit amet consectetur\nline 55: lorem ipsum dolor sit amet consectetur\nline 56: lorem ipsum dolor sit amet consectetur\nline 57: lorem ipsum dolor sit amet consectetur\nline 58: lorem ipsum dolor sit amet consectetur\nline 59: lorem ipsum dolor sit amet consectetur\nline 60: lorem ipsum dolor sit amet consectetur\nline 61: lorem ipsum dolor sit amet consectetur\nline 62: lorem ipsum dolor sit amet consectetur\nline 63: lorem ipsum dolor sit amet consectetur\nline 64: lorem ipsum dolor sit amet consectetur\nline 65: lorem ipsum dolor sit amet consectetur\nline 66: lorem ipsum dolor sit amet consectetur\nline 67: lorem ipsum dolor sit amet consectetur\nline 68: lorem ipsum dolor sit amet consectetur\nline 69: lorem ipsum dolor sit amet consectetur\nline 70: lorem ipsum dolor sit amet consectetur\nline 71: lorem ipsum dolor sit amet consectetur\nline 72: lorem ipsum dolor sit amet consectetur\nline 73: lorem ipsum dolor sit amet consectetur\nline 74: lorem ipsum dolor sit amet consectetur\nline 75: lorem ipsum dolor sit amet consectetur\nline 76: lorem ipsum dolor sit amet consectetur\nline 77: lorem ipsum dolor sit amet consectetur\nline 78: lorem ipsum dolor sit amet consectetur\nline 79: lorem ipsum dolor sit amet consectetur\nline 80: lorem ipsum dolor sit amet consectetur\nline 81: lorem ipsum dolor sit amet consectetur\nline 82: lorem ipsum dolor sit amet consectetur\nline 83: lorem ipsum dolor sit amet consectetur\nline 84: lorem ipsum dolor sit amet consectetur\nline 85: lorem ipsum dolor sit amet consectetur\nline 86: lorem ipsum dolor sit amet consectetur\nline 87: lorem ipsum dolor sit amet consectetur\nline 88: lorem ipsum dolor sit amet consectetur\nline 89: lorem ipsum dolor sit amet consectetur\nline 90: lorem ipsum dolor sit amet consectetur\nline 91: lorem ipsum dolor sit amet consectetur\nline 92: lorem ipsum dolor sit amet consectetur\nline 93: lorem ipsum dolor sit amet consectetur\nline 94: lorem ipsum dolor sit amet consectetur\nline 95: lorem ipsum dolor sit amet consectetur\nline 96: lorem ipsum dolor sit amet consectetur\nline 97: lorem ipsum dolor sit amet consectetur\nline 98: lorem ipsum dolor sit amet consectetur\nline 99: lorem ipsum dolor sit amet consectetur\nline 100: lorem ipsum dolor sit amet consectetur\nline 101: lorem ipsum dolor sit amet consectetur\nline 102: lorem ipsum dolor sit amet consectetur\nline 103: lorem ipsum dolor sit amet consectetur\nline 104: lorem ipsum dolor sit amet consectetur\nline 105: lorem ipsum dolor sit amet consectetur\nline 106: lorem ipsum dolor sit amet consectetur\nline 107: lorem ipsum dolor sit amet consectetur\nline 108: lorem ipsum dolor sit amet consectetur\nline 109: lorem ipsum dolor sit amet consectetur\nline 110: lorem ipsum dolor sit amet consectetur\nline 111: lorem ipsum dolor sit amet consectetur\nline 112: lorem ipsum dolor sit amet consectetur\nline 113: lorem ipsum dolor sit amet consectetur\nline 114: lorem ipsum dolor sit amet consectetur\nline 115: lorem ipsum dolor sit amet consectetur\nline 116: lorem ipsum dolor sit amet consectetur\nline 117: lorem ipsum dolor sit amet consectetur\nline 118: lorem ipsum dolor sit amet consectetur\nline 119: lorem ipsum dolor sit amet consectetur\nline 120: lorem ipsum dolor sit amet consectetur\nline 121: lorem ipsum dolor sit amet consectetur\nline 122: lorem ipsum dolor sit amet consectetur\nline 123: lorem ipsum dolor sit amet consectetur\nline 124: lorem ipsum dolor sit amet consectetur\nline 125: lorem ipsum dolor sit amet consectetur\nline 126: lorem ipsum dolor sit amet consectetur\nline 127: lorem ipsum dolor sit amet consectetur\nline 128: lorem ipsum dolor sit amet consectetur\nline 129: lorem ipsum dolor sit amet consectetur\nline 130: lorem ipsum dolor sit amet consectetur\nline 131: lorem ipsum dolor sit amet consectetur\nline 132: lorem ipsum dolor sit amet consectetur\nline 133: lorem ipsum dolor sit amet consectetur\nline 134: lorem ipsum dolor sit amet consectetur\nline 135: lorem ipsum dolor sit amet consectetur\nline 136: lorem ipsum dolor sit amet consectetur\nline 137: lorem ipsum dolor sit amet consectetur\nline 138: lorem ipsum dolor sit amet consectetur\nline 139: lorem ipsum dolor sit amet consectetur\nline 140: lorem ipsum dolor sit amet consectetur\nline 141: lorem ipsum dolor sit amet consectetur\nline 142: lorem ipsum dolor sit amet consectetur\nline 143: lorem ipsum dolor sit amet consectetur\nline 144: lorem ipsum dolor sit amet consectetur\nline 145: lorem ipsum dolor sit amet consectetur\nline 146: lorem ipsum dolor sit amet consectetur\nline 147: lorem ipsum dolor sit amet consectetur\nline 148: lorem ipsum dolor sit amet consectetur\nline 149: lorem ipsum dolor sit amet consectetur\nline 150: lorem ipsum dolor sit amet consectetur\nline 151: lorem ipsum dolor sit amet consectetur\nline 152: lorem ipsum dolor sit amet consectetur\nline 153: lorem ipsum dolor sit amet consectetur\nline 154: lorem ipsum dolor sit amet consectetur\nline 155: lorem ipsum dolor sit amet consectetur\nline 156: lorem ipsum dolor sit amet consectetur\nline 157: lorem ipsum dolor sit amet consectetur\nline 158: lorem ipsum dolor sit amet consectetur\nline 159: lorem ipsum dolor sit amet consectetur\nline 160: lorem ipsum dolor sit amet consectetur\nline 161: lorem ipsum dolor sit amet consectetur\nline 162: lorem ipsum dolor sit amet consectetur\nline 163: lorem ipsum dolor sit amet consectetur\nline 164: lorem ipsum dolor sit amet consectetur\nline 165: lorem ipsum dolor sit amet consectetur\nline 166: lorem ipsum dolor sit amet consectetur\nline 167: lorem ipsum dolor sit amet consectetur\nline 168: lorem ipsum dolor sit amet consectetur\nline 169: lorem ipsum dolor sit amet consectetur\nline 170: lorem ipsum dolor sit amet consectetur\nline 171: lorem ipsum dolor sit amet consectetur\nline 172: lorem ipsum dolor sit amet consectetur\nline 173: lorem ipsum dolor sit amet consectetur\nline 174: lorem ipsum dolor sit amet consectetur\nline 175: lorem ipsum dolor sit amet consectetur\nline 176: lorem ipsum dolor sit amet consectetur\nline 177: lorem ipsum dolor sit amet consectetur\nline 178: lorem ipsum dolor sit amet consectetur\nline 179: lorem ipsum dolor sit amet consectetur\nline 180: lorem ipsum dolor sit amet consectetur\nline 181: lorem ipsum dolor sit amet consectetur\nline 182: lorem ipsum dolor sit amet consectetur\nline 183: lorem ipsum dolor sit amet consectetur\nline 184: lorem ipsum dolor sit amet consectetur\nline 185: lorem ipsum dolor sit amet consectetur\nline 186: lorem ipsum dolor sit amet consectetur\nline 187: lorem ipsum dolor sit amet consectetur\nline 188: lorem ipsum dolor sit amet consectetur\nline 189: lorem ipsum dolor sit amet consectetur\nline 190: lorem ipsum dolor sit amet consectetur\nline 191: lorem ipsum dolor sit amet consectetur\nline 192: lorem ipsum dolor sit amet consectetur\nline 193: lorem ipsum dolor sit amet consectetur\nline 194: lorem ipsum dolor sit amet consectetur\nline 195: lorem ipsum dolor sit amet consectetur\nline 196: lorem ipsum dolor sit amet consectetur\nline 197: lorem ipsum dolor sit amet consectetur\nline 198: lorem ipsum dolor sit amet consectetur\nline 199: lorem ipsum dolor sit amet consectetur"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 40,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "line 0: lorem ipsum dolor sit amet consectetur\nline 1: lorem ipsum dolor sit amet consectetur\nline 2: lorem ipsum dolor sit amet consectetur\n\n[truncated — showing first ~30 of ~2000 estimated tokens]",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "CJK and emoji content is truncated by the token estimator",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "日本語のテキスト0 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト1 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト2 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト3 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト4 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト5 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト6 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト7 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト8 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト9 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト10 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト11 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト12 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト13 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト14 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト15 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト16 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト17 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト18 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト19 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト20 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト21 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト22 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト23 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト24 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト25 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト26 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト27 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト28 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト29 🚀 中文说明 emoji 🎉 Ｆｕｌｌ"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 60,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "日本語のテキスト0 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト1 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト2 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト3 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト4 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト5 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n日本語のテキスト6 🚀 中文说明 emoji 🎉 Ｆｕｌｌ\n\n[truncated — showing first ~147 of ~650 estimated tokens]",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "a whitespace-only instruction file falls back to reminderText",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "  \n\t "
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": "Use the fallback.",
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Use the fallback.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "a whitespace-only instruction file with no reminderText emits nothing",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "  \n"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "the search does not leave basePath for a path outside the root",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/other": {
+						"kind": "dir"
+					},
+					"/other/AGENTS.md": {
+						"kind": "file",
+						"text": "other"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/other/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": "/proj",
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "the search stops at basePath and never reads ancestors above it",
+			"input": {
+				"fs": {
+					"/AGENTS.md": {
+						"kind": "file",
+						"text": "root"
+					},
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": "/proj",
+				"ignored": []
+			},
+			"expected": {
+				"emitted": []
+			}
+		},
+		{
+			"name": "a relative path resolves against basePath",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "src/x.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": "/proj",
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Use tabs.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "a Windows drive path is searched with Windows path semantics",
+			"input": {
+				"fs": {
+					"C:/proj": {
+						"kind": "dir"
+					},
+					"C:/proj/src": {
+						"kind": "dir"
+					},
+					"C:/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "win"
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "C:/proj/src/index.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "win",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "C:/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "C:/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		},
+		{
+			"name": "the same instruction file from two calls is emitted once",
+			"input": {
+				"fs": {
+					"/proj": {
+						"kind": "dir"
+					},
+					"/proj/src": {
+						"kind": "dir"
+					},
+					"/proj/AGENTS.md": {
+						"kind": "file",
+						"text": "Use tabs."
+					}
+				},
+				"messages": [
+					{
+						"id": "c1",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c1",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/a.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					},
+					{
+						"id": "c2",
+						"role": "assistant",
+						"content": {
+							"format": 2,
+							"parts": [
+								{
+									"type": "tool-invocation",
+									"toolInvocation": {
+										"state": "result",
+										"toolCallId": "c2",
+										"toolName": "view",
+										"args": {
+											"path": "/proj/src/b.ts"
+										},
+										"result": "ok"
+									}
+								}
+							]
+						}
+					}
+				],
+				"maxTokens": 1000,
+				"reminderText": null,
+				"basePath": null,
+				"ignored": []
+			},
+			"expected": {
+				"emitted": [
+					{
+						"type": "reactive",
+						"tagName": "system-reminder",
+						"contents": "Use tabs.",
+						"attributes": {
+							"type": "dynamic-agents-md",
+							"path": "/proj/AGENTS.md"
+						},
+						"metadata": {
+							"path": "/proj/AGENTS.md",
+							"type": "dynamic-agents-md"
+						}
+					}
+				]
+			}
+		}
+	]
+}

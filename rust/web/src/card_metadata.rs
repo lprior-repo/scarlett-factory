@@ -1,0 +1,365 @@
+#[path = "card_metadata_text.rs"]
+mod text;
+
+use dioxus::prelude::*;
+use gloo_net::http::Request;
+use serde::{Deserialize, Serialize};
+
+use crate::card_timeline::{CardTimeline, StageEntry};
+use crate::{
+    ErrorNotice,
+    api::{ApiError, PROJECTS, decode, encode},
+};
+
+const WORK_ITEMS: &str = "/web/factory/work-items";
+const MAX_TITLE_UNITS: usize = 500;
+const MAX_DESCRIPTION_UNITS: usize = 8000;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct Item {
+    pub id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub revision: u64,
+    #[serde(rename = "workItem")]
+    work: WorkRevision,
+    #[serde(rename = "stageHistory")]
+    pub stage_history: Vec<StageEntry>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct WorkRevision {
+    revision: u64,
+}
+
+impl Item {
+    fn version(&self) -> (u64, u64) {
+        (self.revision, self.work.revision)
+    }
+}
+
+#[derive(Deserialize)]
+struct ItemList {
+    #[serde(rename = "workItems")]
+    work_items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+struct ItemResponse {
+    #[serde(rename = "workItem")]
+    work_item: Item,
+}
+
+#[derive(Serialize)]
+struct Patch<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+}
+
+async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
+    let path = format!("{PROJECTS}/{}/work-items", encode(project_id));
+    let response = Request::get(&path)
+        .query([("workItemId", work_item_id)])
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    let list: ItemList = decode(response).await?;
+    list.work_items
+        .into_iter()
+        .find(|item| item.id == work_item_id)
+        .ok_or(ApiError::Http {
+            status: 404,
+            message: Some("Work item not found".to_string()),
+        })
+}
+
+enum Saved {
+    Stale(Item),
+    Updated(Item),
+}
+
+async fn save(
+    project_id: &str,
+    work_item_id: &str,
+    (revision, work): (u64, u64),
+    title: Option<&str>,
+    description: Option<&str>,
+) -> Result<Saved, ApiError> {
+    let path = format!("{WORK_ITEMS}/{}", encode(work_item_id));
+    let response = Request::patch(&path)
+        .header("accept", "application/json")
+        .header("x-factory-revision", &format!("{revision}:{work}"))
+        .json(&Patch { title, description })?
+        .send()
+        .await?;
+    if response.status() == 409 {
+        return load(project_id, work_item_id).await.map(Saved::Stale);
+    }
+    let saved: ItemResponse = decode(response).await?;
+    Ok(Saved::Updated(saved.work_item))
+}
+
+pub(super) fn validate(title: &str, description: &str) -> Result<(), String> {
+    if text::trim(title).is_empty() {
+        return Err("Title is required".into());
+    }
+    if title.chars().count() > MAX_TITLE_UNITS {
+        return Err(format!(
+            "Title must be at most {MAX_TITLE_UNITS} characters"
+        ));
+    }
+    if description.chars().count() > MAX_DESCRIPTION_UNITS {
+        return Err(format!(
+            "Description must be at most {MAX_DESCRIPTION_UNITS} characters"
+        ));
+    }
+    Ok(())
+}
+
+pub(super) struct PendingEdit {
+    base: Item,
+    title: String,
+    description: String,
+}
+
+pub(super) type Drafts = std::collections::HashMap<(String, String), PendingEdit>;
+
+#[derive(Clone, PartialEq)]
+enum Notice {
+    Message(String),
+    Error(String),
+}
+
+#[derive(Clone, Copy)]
+struct Draft {
+    base: Signal<Option<Item>>,
+    title: Signal<String>,
+    description: Signal<String>,
+}
+
+impl Draft {
+    fn is_dirty(self) -> bool {
+        let base = self.base.read();
+        let Some(base) = base.as_ref() else {
+            return false;
+        };
+        text::trim(&self.title.read()) != base.title
+            || text::normalize_description(&self.description.read()) != base.description
+    }
+
+    fn adopt(mut self, item: Item) {
+        self.title.set(item.title.clone());
+        self.description
+            .set(item.description.clone().unwrap_or_default());
+        self.base.set(Some(item));
+    }
+}
+
+#[component]
+pub(super) fn CardMetadataEditor(
+    project_id: String,
+    work_item_id: String,
+    refresh: u64,
+    on_saved: EventHandler<u64>,
+    on_item: EventHandler<Item>,
+) -> Element {
+    let mut draft = Draft {
+        base: use_signal(|| None),
+        title: use_signal(String::new),
+        description: use_signal(String::new),
+    };
+    let mut latest = use_signal(|| None::<Item>);
+    let stale = use_memo(move || {
+        draft.base.read().as_ref().map(Item::version) != latest.read().as_ref().map(Item::version)
+    });
+    let mut notice = use_signal(|| None::<Notice>);
+    let mut busy = use_signal(|| false);
+    let mut drafts = use_context::<Signal<Drafts>>();
+    let key = (project_id.clone(), work_item_id.clone());
+    let restore_key = key.clone();
+    use_drop(move || {
+        if draft.is_dirty()
+            && let Some(base) = draft.base.peek().as_ref()
+        {
+            drafts.write().insert(
+                key,
+                PendingEdit {
+                    base: base.clone(),
+                    title: draft.title.peek().clone(),
+                    description: draft.description.peek().clone(),
+                },
+            );
+        }
+    });
+    let loaded = use_resource(use_reactive!(
+        |project_id, work_item_id, refresh| async move {
+            let _ = refresh;
+            load(&project_id, &work_item_id).await
+        }
+    ));
+
+    use_effect(move || {
+        let item = match &*loaded.read() {
+            Some(Ok(item)) => item.clone(),
+            _ => return,
+        };
+        let current = latest.peek().as_ref().map(Item::version);
+        if current.is_some_and(|version| version >= item.version()) {
+            return;
+        }
+        latest.set(Some(item.clone()));
+        on_item.call(item.clone());
+        notice.set(None);
+        if current.is_none()
+            && let Some(saved) = drafts.write().remove(&restore_key)
+        {
+            draft.base.set(Some(saved.base));
+            draft.title.set(saved.title);
+            draft.description.set(saved.description);
+        } else if !draft.is_dirty() {
+            draft.adopt(item);
+        }
+    });
+
+    let submit = move |event: FormEvent| {
+        event.prevent_default();
+        if busy() || stale() {
+            return;
+        }
+        let Some(base) = draft.base.peek().clone() else {
+            return;
+        };
+        let raw_title = draft.title.peek().clone();
+        let raw_description = draft.description.peek().clone();
+        if let Err(message) = validate(&raw_title, &raw_description) {
+            notice.set(Some(Notice::Error(message)));
+            return;
+        }
+        let title_patch =
+            Some(text::trim(&raw_title).to_string()).filter(|title| *title != base.title);
+        let new_description = text::normalize_description(&raw_description);
+        let description_patch =
+            (new_description != base.description).then(|| new_description.unwrap_or_default());
+        if title_patch.is_none() && description_patch.is_none() {
+            notice.set(Some(Notice::Message("No changes to save".to_string())));
+            return;
+        }
+        let project_id = project_id.clone();
+        let work_item_id = work_item_id.clone();
+        busy.set(true);
+        notice.set(None);
+        spawn(async move {
+            match save(
+                &project_id,
+                &work_item_id,
+                base.version(),
+                title_patch.as_deref(),
+                description_patch.as_deref(),
+            )
+            .await
+            {
+                Ok(Saved::Stale(fresh)) => {
+                    on_item.call(fresh.clone());
+                    latest.set(Some(fresh));
+                }
+                Ok(Saved::Updated(item)) => {
+                    let revision = item.revision;
+                    on_item.call(item.clone());
+                    latest.set(Some(item.clone()));
+                    draft.adopt(item);
+                    notice.set(Some(Notice::Message("Saved".to_string())));
+                    on_saved.call(revision);
+                }
+                Err(error) => notice.set(Some(Notice::Error(error.to_string()))),
+            }
+            busy.set(false);
+        });
+    };
+
+    let mut title = draft.title;
+    let mut description = draft.description;
+    let Some(revision) = draft.base.read().as_ref().map(|item| item.revision) else {
+        return match &*loaded.read() {
+            Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+            _ => rsx! { p { role: "status", "Loading work item…" } },
+        };
+    };
+    let dirty = draft.is_dirty();
+    let stale = stale();
+    let server_revision = latest
+        .read()
+        .as_ref()
+        .map(|item| item.revision)
+        .unwrap_or(revision);
+    let reload = move |_| {
+        if let Some(item) = latest.peek().clone() {
+            draft.adopt(item);
+            notice.set(None);
+        }
+    };
+    let review = move |_| {
+        let base = draft.base.peek().clone();
+        if let (Some(base), Some(server)) = (base, latest.peek().clone()) {
+            if text::trim(&title.peek()) == base.title {
+                title.set(server.title.clone());
+            }
+            if text::normalize_description(&description.peek()) == base.description {
+                description.set(server.description.clone().unwrap_or_default());
+            }
+            draft.base.set(Some(server));
+            notice.set(None);
+        }
+    };
+    rsx! {
+        form { class: "card-metadata", "data-testid": "card-metadata", onsubmit: submit,
+            oninput: move |_| notice.set(None),
+            label { r#for: "card-title", "Title" }
+            input { id: "card-title", name: "title", r#type: "text", value: "{title}", disabled: busy(),
+                oninput: move |event| title.set(event.value()) }
+            label { r#for: "card-description", "Description" }
+            textarea { id: "card-description", name: "description", rows: 6, value: "{description}", disabled: busy(),
+                oninput: move |event| description.set(event.value()) }
+            p { class: "muted", "Revision {revision}" }
+            if dirty { span { class: "dirty", "Unsaved changes" } }
+            if stale {
+                div { class: "warning", role: "alert",
+                    p { "This work item changed on the server (now revision {server_revision}). Your edits are kept." }
+                    if let Some(server) = latest.read().as_ref() {
+                        p { "Server title: {server.title}" }
+                        p { class: "description", "Server description: ", {server.description.as_deref().unwrap_or_default()} }
+                    }
+                    button { r#type: "button", onclick: review, "Review my edits on latest version" }
+                    button { r#type: "button", onclick: reload, "Load server version (discards edits)" }
+                }
+            }
+            div { class: "card-metadata-actions",
+                button { r#type: "submit", disabled: busy() || !dirty || stale, "Save" }
+                button { r#type: "button", disabled: busy() || !dirty, onclick: reload, "Discard changes" }
+            }
+            if let Some(Notice::Message(message)) = notice() { p { role: "status", "{message}" } }
+            if let Some(Notice::Error(message)) = notice() { ErrorNotice { message } }
+        }
+        CardTimeline { latest }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+
+    #[test]
+    fn create_and_edit_share_code_point_limits() {
+        assert_eq!(validate(" \u{feff}\t", ""), Err("Title is required".into()));
+        assert_eq!(validate(&"🚀".repeat(500), &"a".repeat(8000)), Ok(()));
+        assert_eq!(
+            validate(&"🚀".repeat(501), ""),
+            Err("Title must be at most 500 characters".into())
+        );
+        assert_eq!(
+            validate("a", &"b".repeat(8001)),
+            Err("Description must be at most 8000 characters".into())
+        );
+    }
+}

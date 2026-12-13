@@ -1,0 +1,197 @@
+{
+  "providers": {
+    "10": {
+      "url": "https://ten.example",
+      "apiKeyEnvVar": "TEN_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "10",
+      "models": [
+        "t1"
+      ],
+      "gateway": "models.dev"
+    },
+    "zeta": {
+      "url": "https://zeta.example/v1",
+      "apiKeyEnvVar": "ZETA_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Zeta AI",
+      "models": [
+        "10",
+        "2",
+        "z-model-a",
+        "z-model-b"
+      ],
+      "modelReleaseDates": {
+        "z-model-b": "2025-01-02"
+      },
+      "docUrl": "https://zeta.example/docs",
+      "gateway": "models.dev",
+      "modelOverrides": {
+        "z-model-a": {
+          "api": "https://override.example",
+          "shape": "openai"
+        }
+      },
+      "deprecatedModels": [
+        "z-model-a"
+      ]
+    },
+    "openai": {
+      "apiKeyEnvVar": "OPENAI_API_KEY",
+      "name": "Openai",
+      "models": [
+        "gpt-x"
+      ],
+      "modelReleaseDates": {
+        "gpt-x": "2025-05-01"
+      },
+      "gateway": "models.dev",
+      "npm": "@ai-sdk/openai"
+    },
+    "google": {
+      "url": "https://generativelanguage.googleapis.com",
+      "apiKeyEnvVar": [
+        "GOOGLE_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY"
+      ],
+      "name": "Google",
+      "models": [
+        "g1"
+      ],
+      "gateway": "models.dev"
+    },
+    "moonshotai": {
+      "url": "https://api.moonshot.ai/anthropic/v1",
+      "apiKeyEnvVar": "MOONSHOTAI_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Moonshotai",
+      "models": [],
+      "gateway": "models.dev",
+      "npm": "@ai-sdk/anthropic"
+    },
+    "compat2": {
+      "url": "https://gw.example",
+      "apiKeyEnvVar": "COMPAT2_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Compat2",
+      "models": [
+        "m"
+      ],
+      "gateway": "models.dev"
+    },
+    "dup": {
+      "url": "https://a2.example",
+      "apiKeyEnvVar": "A_TOKEN",
+      "apiKeyHeader": "Authorization",
+      "name": "Second",
+      "models": [
+        "a",
+        "m"
+      ],
+      "gateway": "models.dev"
+    },
+    "scalar-models": {
+      "url": "https://scalar.example",
+      "apiKeyEnvVar": "SCALAR_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Scalar-models",
+      "models": [],
+      "gateway": "models.dev"
+    },
+    "wide": {
+      "url": "https://wide.example/v1",
+      "apiKeyEnvVar": "WIDE_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Wide",
+      "models": [
+        "wide-model-alpha-000001",
+        "wide-model-bravo-000002",
+        "wide-model-charlie-00003",
+        "wide-model-delta-0000004",
+        "wide-model-echo-00000005"
+      ],
+      "gateway": "models.dev"
+    },
+    "netlify": {
+      "apiKeyEnvVar": [
+        "NETLIFY_TOKEN",
+        "NETLIFY_SITE_ID"
+      ],
+      "apiKeyHeader": "Authorization",
+      "name": "Netlify",
+      "gateway": "netlify",
+      "models": [
+        "anthropic/claude-a",
+        "anthropic/claude-x",
+        "netlify/nl",
+        "openai/gpt-x",
+        "openai/gpt-y"
+      ],
+      "docUrl": "https://docs.netlify.com/build/ai-gateway/overview/"
+    },
+    "mastra": {
+      "apiKeyEnvVar": "MASTRA_GATEWAY_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Gateway",
+      "gateway": "mastra",
+      "models": [
+        "Alpha/Upper",
+        "anthropic/claude-sonnet",
+        "dup/one",
+        "dup/one",
+        "openai/gpt-4o-mini",
+        "zeta/last-model"
+      ],
+      "docUrl": "https://mastra.ai/docs/gateway"
+    }
+  },
+  "models": {
+    "10": [
+      "t1"
+    ],
+    "zeta": [
+      "10",
+      "2",
+      "z-model-a",
+      "z-model-b"
+    ],
+    "openai": [
+      "gpt-x"
+    ],
+    "google": [
+      "g1"
+    ],
+    "moonshotai": [],
+    "compat2": [
+      "m"
+    ],
+    "dup": [
+      "a",
+      "m"
+    ],
+    "scalar-models": [],
+    "wide": [
+      "wide-model-alpha-000001",
+      "wide-model-bravo-000002",
+      "wide-model-charlie-00003",
+      "wide-model-delta-0000004",
+      "wide-model-echo-00000005"
+    ],
+    "netlify": [
+      "anthropic/claude-a",
+      "anthropic/claude-x",
+      "netlify/nl",
+      "openai/gpt-x",
+      "openai/gpt-y"
+    ],
+    "mastra": [
+      "Alpha/Upper",
+      "anthropic/claude-sonnet",
+      "dup/one",
+      "dup/one",
+      "openai/gpt-4o-mini",
+      "zeta/last-model"
+    ]
+  },
+  "version": "1.0.0"
+}

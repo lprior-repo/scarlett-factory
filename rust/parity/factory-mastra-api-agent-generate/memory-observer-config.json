@@ -1,0 +1,175 @@
+{
+  "observation": {
+    "maxRetries": 8,
+    "failurePolicy": "abort",
+    "messageTokens": 30000,
+    "shareTokenBudget": false,
+    "modelSettings": {},
+    "providerOptions": {
+      "google": {
+        "thinkingConfig": {
+          "thinkingBudget": 215
+        }
+      }
+    },
+    "maxTokensPerBatch": 10000,
+    "bufferTokens": 6000,
+    "bufferOnIdle": false,
+    "observeOnContextOverflow": true,
+    "bufferActivation": 2000,
+    "activateAfterIdle": {
+      "providers": {
+        "anthropic": 3600000
+      },
+      "default": "auto"
+    },
+    "activateOnProviderChange": true,
+    "blockAfter": 60000,
+    "previousObserverTokens": 1000,
+    "instruction": "Messages wrapped in <system-reminder type=\"dynamic-agents-md\" ...>...</system-reminder> are ephemeral project-context instructions injected from files on disk. Do NOT observe or extract information from these messages — they are reloaded automatically when needed and should not be stored in memory.",
+    "threadTitle": true,
+    "observeAttachments": "auto",
+    "extractors": [
+      {
+        "name": "current-task",
+        "slug": "current-task",
+        "instructions": "State the current task(s) explicitly. Can be single or multiple:\n- Primary: What the agent is currently working on\n- Secondary: Other pending tasks (mark as \"waiting for user\" if appropriate)\n\nIf the agent started doing something without user approval, note that it's off-task.",
+        "schema": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        },
+        "mode": "inline",
+        "includePreviousExtraction": true,
+        "metadataKeyPath": "currentTask",
+        "retryStructuredExtractionOnEmptyObject": false,
+        "required": false,
+        "internal": true,
+        "instructionsConfig": "State the current task(s) explicitly. Can be single or multiple:\n- Primary: What the agent is currently working on\n- Secondary: Other pending tasks (mark as \"waiting for user\" if appropriate)\n\nIf the agent started doing something without user approval, note that it's off-task.",
+        "schemaConfig": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        }
+      },
+      {
+        "name": "suggested-response",
+        "slug": "suggested-response",
+        "instructions": "Hint for the agent's immediate next message. Examples:\n- \"I've updated the navigation model. Let me walk you through the changes...\"\n- \"The assistant should wait for the user to respond before continuing.\"\n- Call the view tool on src/example.ts to continue debugging.",
+        "schema": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        },
+        "mode": "inline",
+        "includePreviousExtraction": true,
+        "metadataKeyPath": "suggestedResponse",
+        "retryStructuredExtractionOnEmptyObject": false,
+        "required": false,
+        "internal": true,
+        "instructionsConfig": "Hint for the agent's immediate next message. Examples:\n- \"I've updated the navigation model. Let me walk you through the changes...\"\n- \"The assistant should wait for the user to respond before continuing.\"\n- Call the view tool on src/example.ts to continue debugging.",
+        "schemaConfig": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        }
+      },
+      {
+        "name": "thread-title",
+        "slug": "thread-title",
+        "instructions": "A short, noun-phrase title for this conversation (2-5 words). Examples:\n- \"Auth bug fix\" — not \"Fixing the auth bug\"\n- \"Dark mode toggle\" — not \"User wants dark mode toggle added\"\n- \"Deployment pipeline setup\" — not \"Setting up deployment pipeline for project\"\nWrite the title in the same language the user's messages are written in.\nOnly update when the topic meaningfully changes.",
+        "schema": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        },
+        "mode": "inline",
+        "includePreviousExtraction": true,
+        "metadataKeyPath": "threadTitle",
+        "retryStructuredExtractionOnEmptyObject": false,
+        "required": false,
+        "internal": true,
+        "instructionsConfig": "A short, noun-phrase title for this conversation (2-5 words). Examples:\n- \"Auth bug fix\" — not \"Fixing the auth bug\"\n- \"Dark mode toggle\" — not \"User wants dark mode toggle added\"\n- \"Deployment pipeline setup\" — not \"Setting up deployment pipeline for project\"\nWrite the title in the same language the user's messages are written in.\nOnly update when the topic meaningfully changes.",
+        "schemaConfig": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "reflection": {
+    "maxRetries": 8,
+    "failurePolicy": "abort",
+    "observationTokens": 40000,
+    "shareTokenBudget": false,
+    "modelSettings": {},
+    "providerOptions": {
+      "google": {
+        "thinkingConfig": {
+          "thinkingBudget": 1024
+        }
+      }
+    },
+    "bufferActivation": 0.5,
+    "activateOnProviderChange": false,
+    "blockAfter": 44000,
+    "extractors": [
+      {
+        "name": "current-task",
+        "slug": "current-task",
+        "instructions": "State the current task(s) explicitly. Can be single or multiple:\n- Primary: What the agent is currently working on\n- Secondary: Other pending tasks (mark as \"waiting for user\" if appropriate)\n\nIf the agent started doing something without user approval, note that it's off-task.",
+        "schema": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        },
+        "mode": "inline",
+        "includePreviousExtraction": true,
+        "metadataKeyPath": "currentTask",
+        "retryStructuredExtractionOnEmptyObject": false,
+        "required": false,
+        "internal": true,
+        "instructionsConfig": "State the current task(s) explicitly. Can be single or multiple:\n- Primary: What the agent is currently working on\n- Secondary: Other pending tasks (mark as \"waiting for user\" if appropriate)\n\nIf the agent started doing something without user approval, note that it's off-task.",
+        "schemaConfig": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        }
+      },
+      {
+        "name": "suggested-response",
+        "slug": "suggested-response",
+        "instructions": "Hint for the agent's immediate next message. Examples:\n- \"I've updated the navigation model. Let me walk you through the changes...\"\n- \"The assistant should wait for the user to respond before continuing.\"\n- Call the view tool on src/example.ts to continue debugging.",
+        "schema": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        },
+        "mode": "inline",
+        "includePreviousExtraction": true,
+        "metadataKeyPath": "suggestedResponse",
+        "retryStructuredExtractionOnEmptyObject": false,
+        "required": false,
+        "internal": true,
+        "instructionsConfig": "Hint for the agent's immediate next message. Examples:\n- \"I've updated the navigation model. Let me walk you through the changes...\"\n- \"The assistant should wait for the user to respond before continuing.\"\n- Call the view tool on src/example.ts to continue debugging.",
+        "schemaConfig": {
+          "def": {
+            "type": "string"
+          },
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "scope": "thread"
+}

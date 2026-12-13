@@ -1,0 +1,15 @@
+{
+  "attachment": [
+    "gpt-4o"
+  ],
+  "reasoning": {
+    "gpt-4o": [
+      {
+        "id": "low"
+      },
+      {
+        "id": "high"
+      }
+    ]
+  }
+}

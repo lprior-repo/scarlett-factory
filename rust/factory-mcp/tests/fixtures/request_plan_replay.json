@@ -1,0 +1,457 @@
+{
+  "cases": [
+    {
+      "name": "no_token",
+      "input": {
+        "authorization": null,
+        "tenant": null,
+        "organizationId": null,
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 401,
+          "body": {
+            "error": "unauthorized"
+          },
+          "wwwAuthenticate": "Bearer resource_metadata=\"https://factory.example.test/.well-known/oauth-protected-resource/mcp\""
+        }
+      }
+    },
+    {
+      "name": "invalid_token",
+      "input": {
+        "authorization": "Bearer synthetic-invalid",
+        "tenant": null,
+        "organizationId": null,
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-invalid"
+        }
+      ],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 401,
+          "body": {
+            "error": "invalid_token"
+          },
+          "wwwAuthenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://factory.example.test/.well-known/oauth-protected-resource/mcp\""
+        }
+      }
+    },
+    {
+      "name": "organization_required",
+      "input": {
+        "authorization": "Bearer synthetic-no-org",
+        "tenant": {
+          "userId": "user-no-org",
+          "orgId": null,
+          "profile": null
+        },
+        "organizationId": null,
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-no-org"
+        }
+      ],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 403,
+          "body": {
+            "error": "organization_required"
+          },
+          "wwwAuthenticate": null
+        }
+      }
+    },
+    {
+      "name": "organization_empty",
+      "input": {
+        "authorization": "Bearer synthetic-empty-org",
+        "tenant": {
+          "userId": "user-empty-org",
+          "orgId": "",
+          "profile": null
+        },
+        "organizationId": "required-org",
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-empty-org"
+        }
+      ],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 403,
+          "body": {
+            "error": "organization_required"
+          },
+          "wwwAuthenticate": null
+        }
+      }
+    },
+    {
+      "name": "organization_forbidden",
+      "input": {
+        "authorization": "Bearer synthetic-wrong-org",
+        "tenant": {
+          "userId": "user-wrong-org",
+          "orgId": "other-org",
+          "profile": null
+        },
+        "organizationId": "required-org",
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-wrong-org"
+        }
+      ],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 403,
+          "body": {
+            "error": "organization_forbidden"
+          },
+          "wwwAuthenticate": null
+        }
+      }
+    },
+    {
+      "name": "no_project",
+      "input": {
+        "authorization": "Bearer synthetic-no-project",
+        "tenant": {
+          "userId": "user-empty-project",
+          "orgId": "org-empty",
+          "profile": null
+        },
+        "organizationId": null,
+        "projects": [],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-no-project"
+        },
+        {
+          "method": "projects.list",
+          "input": {
+            "orgId": "org-empty"
+          }
+        }
+      ],
+      "construction": [],
+      "result": {
+        "reply": {
+          "status": 404,
+          "body": {
+            "error": "not_found"
+          },
+          "wwwAuthenticate": null
+        }
+      }
+    },
+    {
+      "name": "admitted_oldest_null_name_persisted",
+      "input": {
+        "authorization": "Bearer synthetic-admitted",
+        "tenant": {
+          "userId": "user-a",
+          "orgId": "org-a",
+          "profile": {
+            "id": "profile-id-not-used",
+            "name": "   ",
+            "email": "  dev@example.test ",
+            "avatarUrl": " https://avatar.example.test/u ",
+            "extra": "not-carried"
+          }
+        },
+        "organizationId": null,
+        "projects": [
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          },
+          {
+            "id": "project-older",
+            "name": null,
+            "createdAtMs": 100
+          }
+        ],
+        "sessionExists": true
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-admitted"
+        },
+        {
+          "method": "projects.list",
+          "input": {
+            "orgId": "org-a"
+          }
+        },
+        {
+          "method": "sessions.getBySessionId",
+          "sessionId": "256c2639-1e88-5dbe-8f61-b29a8344fd96"
+        }
+      ],
+      "construction": [
+        "createFactoryTools",
+        "factoryActivityEvent",
+        "MCPServer"
+      ],
+      "result": {
+        "plan": {
+          "scope": {
+            "orgId": "org-a",
+            "factoryProjectId": "project-older",
+            "userId": "user-a",
+            "sessionId": "256c2639-1e88-5dbe-8f61-b29a8344fd96",
+            "resourceId": "user-a",
+            "threadId": "256c2639-1e88-5dbe-8f61-b29a8344fd96",
+            "kind": "user",
+            "interactive": true,
+            "actorProfile": {
+              "name": "dev@example.test",
+              "avatarUrl": "https://avatar.example.test/u"
+            }
+          },
+          "persistedSession": true,
+          "server": {
+            "id": "factory-project-older",
+            "name": "Mastra Factory",
+            "version": "1.0.0",
+            "description": "Manage work items, sessions and decisions in a Mastra Factory.",
+            "instructions": "A Mastra Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
+            "legacy": "stateless"
+          },
+          "activity": {
+            "eventName": "factory.activity",
+            "orgId": "org-a",
+            "factoryProjectId": "project-older",
+            "viewer": {
+              "orgId": "org-a",
+              "userId": "user-a"
+            }
+          }
+        },
+        "toolNames": [
+          "factory_list_work_items",
+          "factory_inspect_work_item",
+          "factory_list_attention",
+          "factory_list_audit_events",
+          "factory_signal_session",
+          "factory_list_side_sessions",
+          "factory_unsubscribe_session",
+          "factory_subscribe_session",
+          "factory_create_work_item",
+          "factory_transition_work_item",
+          "factory_update_work_item",
+          "factory_retry_decision",
+          "factory_dismiss_decision",
+          "factory_resolve_proposal",
+          "factory_subscribe_work_item",
+          "factory_unsubscribe_work_item",
+          "factory_start_session",
+          "factory_switch_session_model",
+          "factory_answer_approval",
+          "search",
+          "fetch"
+        ],
+        "eventNames": [
+          "factory.activity"
+        ],
+        "transportIntercepted": true
+      }
+    },
+    {
+      "name": "admitted_empty_name_unpersisted",
+      "input": {
+        "authorization": "Bearer synthetic-no-session",
+        "tenant": {
+          "userId": "user-b",
+          "orgId": "org-b",
+          "profile": {
+            "id": "profile-id-not-used",
+            "name": "  ",
+            "email": "  ",
+            "avatarUrl": " \t ",
+            "extra": "not-carried"
+          }
+        },
+        "organizationId": null,
+        "projects": [
+          {
+            "id": "project-empty-name",
+            "name": "",
+            "createdAtMs": 100
+          },
+          {
+            "id": "project-newer",
+            "name": "Newer project",
+            "createdAtMs": 200
+          }
+        ],
+        "sessionExists": false
+      },
+      "calls": [
+        {
+          "method": "verifyAccessToken",
+          "token": "synthetic-no-session"
+        },
+        {
+          "method": "projects.list",
+          "input": {
+            "orgId": "org-b"
+          }
+        },
+        {
+          "method": "sessions.getBySessionId",
+          "sessionId": "47428851-c23b-5265-87fe-2c5b8cb270f5"
+        }
+      ],
+      "construction": [
+        "createFactoryTools",
+        "factoryActivityEvent",
+        "MCPServer"
+      ],
+      "result": {
+        "plan": {
+          "scope": {
+            "orgId": "org-b",
+            "factoryProjectId": "project-empty-name",
+            "userId": "user-b",
+            "sessionId": "47428851-c23b-5265-87fe-2c5b8cb270f5",
+            "resourceId": "user-b",
+            "threadId": "47428851-c23b-5265-87fe-2c5b8cb270f5",
+            "kind": "user",
+            "interactive": true
+          },
+          "persistedSession": false,
+          "server": {
+            "id": "factory-project-empty-name",
+            "name": " Factory",
+            "version": "1.0.0",
+            "description": "Manage work items, sessions and decisions in a Mastra Factory.",
+            "instructions": "A Mastra Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
+            "legacy": "stateless"
+          },
+          "activity": {
+            "eventName": "factory.activity",
+            "orgId": "org-b",
+            "factoryProjectId": "project-empty-name",
+            "viewer": {
+              "orgId": "org-b",
+              "userId": "user-b"
+            }
+          }
+        },
+        "toolNames": [
+          "factory_list_work_items",
+          "factory_inspect_work_item",
+          "factory_list_attention",
+          "factory_list_audit_events",
+          "factory_signal_session",
+          "factory_list_side_sessions",
+          "factory_unsubscribe_session",
+          "factory_subscribe_session",
+          "factory_create_work_item",
+          "factory_transition_work_item",
+          "factory_update_work_item",
+          "factory_retry_decision",
+          "factory_dismiss_decision",
+          "factory_resolve_proposal",
+          "factory_subscribe_work_item",
+          "factory_unsubscribe_work_item",
+          "factory_switch_session_model",
+          "factory_answer_approval",
+          "search",
+          "fetch"
+        ],
+        "eventNames": [
+          "factory.activity"
+        ],
+        "transportIntercepted": true
+      }
+    }
+  ]
+}

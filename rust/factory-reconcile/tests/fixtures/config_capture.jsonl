@@ -1,0 +1,52 @@
+{"op":"optional_positive_integer","input":null,"output":null}
+{"op":"optional_positive_integer","input":"","output":null}
+{"op":"optional_positive_integer","input":"   ","output":null}
+{"op":"optional_positive_integer","input":"0","output":null}
+{"op":"optional_positive_integer","input":"-1","output":null}
+{"op":"optional_positive_integer","input":"1","output":1}
+{"op":"optional_positive_integer","input":"  42  ","output":42}
+{"op":"optional_positive_integer","input":"1.5","output":null}
+{"op":"optional_positive_integer","input":"1e3","output":1000}
+{"op":"optional_positive_integer","input":"1E2","output":100}
+{"op":"optional_positive_integer","input":"0x10","output":16}
+{"op":"optional_positive_integer","input":"0X1f","output":31}
+{"op":"optional_positive_integer","input":"0o17","output":15}
+{"op":"optional_positive_integer","input":"0b101","output":5}
+{"op":"optional_positive_integer","input":"-0x10","output":null}
+{"op":"optional_positive_integer","input":"0x","output":null}
+{"op":"optional_positive_integer","input":"0b2","output":null}
+{"op":"optional_positive_integer","input":"+7","output":7}
+{"op":"optional_positive_integer","input":".5","output":null}
+{"op":"optional_positive_integer","input":"5.","output":5}
+{"op":"optional_positive_integer","input":"1e-3","output":null}
+{"op":"optional_positive_integer","input":"1e400","output":null}
+{"op":"optional_positive_integer","input":"Infinity","output":null}
+{"op":"optional_positive_integer","input":"-Infinity","output":null}
+{"op":"optional_positive_integer","input":"NaN","output":null}
+{"op":"optional_positive_integer","input":"inf","output":null}
+{"op":"optional_positive_integer","input":"9007199254740991","output":9007199254740991}
+{"op":"optional_positive_integer","input":"9007199254740992","output":null}
+{"op":"optional_positive_integer","input":"9007199254740993","output":null}
+{"op":"optional_positive_integer","input":"1_000","output":null}
+{"op":"optional_positive_integer","input":"12abc","output":null}
+{"op":"optional_positive_integer","input":"  9 ﻿","output":9}
+{"op":"optional_positive_integer","input":"  3 　","output":3}
+{"op":"optional_positive_integer","input":" 4","output":null}
+{"op":"optional_positive_integer","input":"300000","output":300000}
+{"op":"optional_positive_integer","input":"3e5","output":300000}
+{"op":"optional_positive_integer","input":"0.0","output":null}
+{"op":"optional_positive_integer","input":"-0","output":null}
+{"op":"optional_positive_integer","input":"+0","output":null}
+{"op":"optional_positive_integer","input":"00012","output":12}
+{"op":"optional_positive_integer","input":"١٢","output":null}
+{"op":"describe","integrations":[],"output":null}
+{"op":"describe","integrations":[{"id":"github","probe":false}],"output":"Intake: none connected · GitHub available"}
+{"op":"describe","integrations":[{"id":"github","probe":true}],"output":"Intake: GitHub connected"}
+{"op":"describe","integrations":[{"id":"github","probe":true},{"id":"gitlab","probe":false},{"id":"jira","probe":"reject"},{"id":"linear","probe":"absent"}],"output":"Intake: GitHub connected · GitLab available · Jira status unknown"}
+{"op":"describe","integrations":[{"id":"linear","probe":false},{"id":"vanta","probe":false}],"output":"Intake: none connected · Linear, Vanta available"}
+{"op":"describe","integrations":[{"id":"incidentio","probe":"reject"}],"output":"Intake: incident.io status unknown"}
+{"op":"describe","integrations":[{"id":"jira","probe":true},{"id":"linear","probe":true},{"id":"github","probe":false}],"output":"Intake: Jira, Linear connected · GitHub available"}
+{"op":"describe","integrations":[{"id":"custom-x","probe":false},{"id":"gitlab","probe":true}],"output":"Intake: GitLab connected · custom-x available"}
+{"op":"describe","integrations":[{"id":"github","probe":"absent"}],"output":null}
+{"op":"describe","integrations":[{"id":"github","probe":"reject"},{"id":"gitlab","probe":"reject"}],"output":"Intake: GitHub, GitLab status unknown"}
+{"op":"describe","integrations":[{"id":"incidentio","probe":true},{"id":"jira","probe":"absent"}],"output":"Intake: incident.io connected"}

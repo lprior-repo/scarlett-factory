@@ -1,0 +1,1201 @@
+{
+ "cases": [
+  {
+   "name": "no-controller",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": null,
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "unknown-session",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "ghost",
+    "resourceId": "alice",
+    "threadId": "t-ghost"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "project-missing",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": []
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "user-empty-silent-then-clear",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "user-sides-and-follows",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Fix login",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     },
+     {
+      "sessionId": "s2",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Docs <draft> & more",
+      "originMutedAt": "2026-12-08T09:00:00.000Z",
+      "updatedAt": "2026-12-08T09:30:00.000Z"
+     },
+     {
+      "sessionId": "s3",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Stale",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-05T00:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "s1",
+      "threadId": "t-s1",
+      "role": "coder",
+      "status": "active"
+     },
+     {
+      "workItemId": "w12",
+      "sessionId": "s2",
+      "threadId": "t-s2",
+      "role": "reviewer",
+      "status": "revoked"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "s1"
+     ]
+    },
+    "sessionSubscriptions": {
+     "u1": [
+      "w12",
+      "w7",
+      "w5",
+      "w6",
+      "w8"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Login bug",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     },
+     {
+      "id": "w7",
+      "title": "Old spec",
+      "board": "work",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "metadata": {
+       "cardNumber": 7
+      }
+     },
+     {
+      "id": "w5",
+      "title": "Reviewed",
+      "board": "review",
+      "stages": [
+       "merged"
+      ],
+      "updatedAt": "2026-12-08T11:30:00.000Z",
+      "metadata": {}
+     },
+     {
+      "id": "w6",
+      "title": "Triage",
+      "board": "triage",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "metadata": {}
+     },
+     {
+      "id": "w8",
+      "title": "Ancient",
+      "board": "work",
+      "stages": [
+       "done"
+      ],
+      "updatedAt": "2026-12-05T00:00:00.000Z",
+      "metadata": {}
+     }
+    ],
+    "running": [
+     "s1"
+    ],
+    "parked": [],
+    "lastActivity": {
+     "t-s1": "2026-12-08T11:40:00.000Z"
+    },
+    "notifications": {
+     "t-u1": [
+      {
+       "kind": "progress",
+       "createdAt": "2026-12-08T11:45:00.000Z",
+       "sourceId": null,
+       "attributes": {
+        "from-session": "s1"
+       }
+      },
+      {
+       "kind": "blocked",
+       "createdAt": "2026-12-08T10:30:00.000Z",
+       "sourceId": null,
+       "attributes": {
+        "from-session": "s2"
+       }
+      },
+      {
+       "kind": "stage",
+       "createdAt": "2026-12-08T11:20:00.000Z",
+       "sourceId": "w12",
+       "attributes": {}
+      }
+     ]
+    }
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       },
+       {
+        "sessionId": "s1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": "u1",
+        "originThreadId": "t-u1",
+        "visibility": "org",
+        "title": "Fix login",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "sessionSubscriptions": {},
+      "running": []
+     }
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "u1",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "main",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": "Main",
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T11:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "parked-blocked-side-and-null-notifications",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Refactor",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     },
+     {
+      "sessionId": "s2",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Other",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "notifications": null,
+    "running": [],
+    "parked": [
+     "s1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "many-side-sessions-collapse",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "u1",
+    "resourceId": "alice",
+    "threadId": "t-u1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "m01",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 01",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "m02",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 02",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:01:00.000Z"
+     },
+     {
+      "sessionId": "m03",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 03",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:02:00.000Z"
+     },
+     {
+      "sessionId": "m04",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 04",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:03:00.000Z"
+     },
+     {
+      "sessionId": "m05",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 05",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:04:00.000Z"
+     },
+     {
+      "sessionId": "m06",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 06",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:05:00.000Z"
+     },
+     {
+      "sessionId": "m07",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 07",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:06:00.000Z"
+     },
+     {
+      "sessionId": "m08",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 08",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:07:00.000Z"
+     },
+     {
+      "sessionId": "m09",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 09",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:08:00.000Z"
+     },
+     {
+      "sessionId": "m10",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 10",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:09:00.000Z"
+     },
+     {
+      "sessionId": "m11",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 11",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:10:00.000Z"
+     },
+     {
+      "sessionId": "m12",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 12",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:11:00.000Z"
+     },
+     {
+      "sessionId": "m13",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 13",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:12:00.000Z"
+     },
+     {
+      "sessionId": "m14",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 14",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:13:00.000Z"
+     },
+     {
+      "sessionId": "m15",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 15",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:14:00.000Z"
+     },
+     {
+      "sessionId": "m16",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 16",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:15:00.000Z"
+     },
+     {
+      "sessionId": "m17",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 17",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:16:00.000Z"
+     },
+     {
+      "sessionId": "m18",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 18",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:17:00.000Z"
+     },
+     {
+      "sessionId": "m19",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 19",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:18:00.000Z"
+     },
+     {
+      "sessionId": "m20",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 20",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:19:00.000Z"
+     },
+     {
+      "sessionId": "m21",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 21",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:20:00.000Z"
+     },
+     {
+      "sessionId": "m22",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Task 22",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:21:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "running": [
+     "m01",
+     "m02",
+     "m03",
+     "m04",
+     "m05",
+     "m06",
+     "m07",
+     "m08",
+     "m09",
+     "m10",
+     "m11",
+     "m12",
+     "m13",
+     "m14",
+     "m15",
+     "m16",
+     "m17",
+     "m18",
+     "m19",
+     "m20",
+     "m21",
+     "m22"
+    ],
+    "notifications": {
+     "t-u1": []
+    }
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "worker-origin",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "s1",
+    "resourceId": "alice",
+    "threadId": "t-s1"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "u1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "main",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": "Main",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T11:00:00.000Z"
+     },
+     {
+      "sessionId": "s1",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": "u1",
+      "originThreadId": "t-u1",
+      "visibility": "org",
+      "title": "Fix login",
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true
+    }
+   ]
+  },
+  {
+   "name": "worker-bound-follow-count",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sw",
+    "resourceId": "alice",
+    "threadId": "t-sw"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sw",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "sw",
+      "threadId": "t-sw",
+      "role": "coder",
+      "status": "active"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "sw",
+      "u2"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Item w12",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     }
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": false
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "u1",
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     }
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     }
+    },
+    {
+     "hasBase": true,
+     "world": {
+      "sessions": [
+       {
+        "sessionId": "sw",
+        "userId": "alice",
+        "factoryProjectId": "p1",
+        "branch": "b",
+        "originSessionId": null,
+        "originThreadId": null,
+        "visibility": "org",
+        "title": null,
+        "originMutedAt": null,
+        "updatedAt": "2026-12-08T10:00:00.000Z"
+       }
+      ],
+      "projects": [
+       "p1"
+      ],
+      "runBindings": [
+       {
+        "workItemId": "w12",
+        "sessionId": "sw",
+        "threadId": "t-sw",
+        "role": "coder",
+        "status": "active"
+       }
+      ],
+      "subscribers": {
+       "w12": [
+        "sw"
+       ]
+      },
+      "workItems": [
+       {
+        "id": "w12",
+        "title": "Item w12",
+        "board": null,
+        "stages": [
+         "doing"
+        ],
+        "updatedAt": "2026-12-08T11:00:00.000Z",
+        "workItem": {
+         "metadata": {
+          "number": 12
+         }
+        },
+        "metadata": {}
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "worker-item-missing-and-revoked",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sw",
+    "resourceId": "alice",
+    "threadId": "t-sw"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sw",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w99",
+      "sessionId": "sw",
+      "threadId": "t-sw",
+      "role": "reviewer",
+      "status": "active"
+     }
+    ],
+    "subscribers": {
+     "w99": [
+      "u1",
+      "sw"
+     ]
+    },
+    "workItems": []
+   },
+   "calls": [
+    {
+     "hasBase": false
+    }
+   ]
+  },
+  {
+   "name": "worker-revoked-only-is-still-worker-silent",
+   "now": "2026-12-08T12:00:00.000Z",
+   "controller": {
+    "sessionId": "sr",
+    "resourceId": "alice",
+    "threadId": "t-sr"
+   },
+   "world": {
+    "sessions": [
+     {
+      "sessionId": "sr",
+      "userId": "alice",
+      "factoryProjectId": "p1",
+      "branch": "b",
+      "originSessionId": null,
+      "originThreadId": null,
+      "visibility": "org",
+      "title": null,
+      "originMutedAt": null,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
+     }
+    ],
+    "projects": [
+     "p1"
+    ],
+    "runBindings": [
+     {
+      "workItemId": "w12",
+      "sessionId": "sr",
+      "threadId": "t-sr",
+      "role": "coder",
+      "status": "revoked"
+     }
+    ],
+    "subscribers": {
+     "w12": [
+      "u1",
+      "sr"
+     ]
+    },
+    "workItems": [
+     {
+      "id": "w12",
+      "title": "Item w12",
+      "board": null,
+      "stages": [
+       "doing"
+      ],
+      "updatedAt": "2026-12-08T11:00:00.000Z",
+      "workItem": {
+       "metadata": {
+        "number": 12
+       }
+      },
+      "metadata": {}
+     }
+    ]
+   },
+   "calls": [
+    {
+     "hasBase": true
+    }
+   ]
+  }
+ ]
+}

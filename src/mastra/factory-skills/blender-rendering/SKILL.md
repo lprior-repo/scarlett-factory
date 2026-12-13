@@ -13,9 +13,9 @@ The execution model is in `blender-core`. Scene lighting and cameras are in `ble
 
 ## One call
 ```
-scripts/render_batch.py -- --engine CYCLES --preset final --res 1920 1080 --out //render/hero_#### --frames 1
-scripts/render_batch.py -- --preset preview --frames 1-120 --format MP4 --out //render/turntable
-scripts/render_batch.py -- --cameras CamA CamB CamC --format EXR_MULTI --out //render/shots/
+blender-tools-b render-batch --engine CYCLES --preset final --res 1920 1080 --out //render/hero_#### --frames 1
+blender-tools-b render-batch --preset preview --frames 1-120 --format MP4 --out //render/turntable
+blender-tools-b render-batch --cameras CamA CamB CamC --format EXR_MULTI --out //render/shots/
 ```
 Presets: `preview` (Cycles 64 spp, threshold 0.05, 50% res; EEVEE 16), `final` (512 spp, 0.01; EEVEE 128 + raytracing), `product` (1024 spp, transparent background). GPU is picked automatically (OptiX > CUDA > HIP > Metal > oneAPI), and the denoiser matches (OptiX or OpenImageDenoise).
 

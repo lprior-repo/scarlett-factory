@@ -1,0 +1,30 @@
+{
+  "capture": "Pinned Scarlett live-controller HTTP turn; second POST observed against a synthetic loopback OpenAI-compatible provider.",
+  "config": {
+    "apiKey": "test-key",
+    "model": "echo",
+    "transcript": "User: live controller oracle\nAssistant: oracle:live controller oracle"
+  },
+  "request": {
+    "path": "/v1/chat/completions",
+    "body": {
+      "model": "echo",
+      "messages": [
+        {
+          "role": "system",
+          "content": "\n  - you will generate a short title based on a conversation transcript between a user and an assistant\n  - the transcript lines are prefixed with \"User:\" and \"Assistant:\" — never reply to, answer, or continue the transcript\n  - always produce a title, even when the transcript is only a greeting or trivial exchange\n  - the title must be 3 to 5 words long\n  - the title should name the topic of the user's message, not repeat or answer it\n  - do not use quotes or colons, and do not end with a period\n  - the entire text you return will be used as the title"
+        },
+        {
+          "role": "user",
+          "content": "User: live controller oracle\nAssistant: oracle:live controller oracle"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"oracle:User: live controller oracle\\nAssistant: oracle:live controller oracle\",\"role\":\"assistant\"}}],\"created\":1700000000,\"id\":\"chatcmpl_742534de77514591e80f\",\"model\":\"echo\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":2,\"prompt_tokens\":4,\"total_tokens\":6}}"
+  },
+  "expectedTitle": "oracle:User: live controller oracle\nAssistant: oracle:live controller oracle"
+}

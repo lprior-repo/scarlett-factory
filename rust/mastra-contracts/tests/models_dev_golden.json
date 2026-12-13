@@ -1,0 +1,106 @@
+{
+  "providers": {
+    "openai": {
+      "apiKeyEnvVar": "OPENAI_API_KEY",
+      "name": "OpenAI",
+      "models": [
+        "a-model",
+        "gpt-4o",
+        "gpt-4o-mini"
+      ],
+      "modelReleaseDates": {
+        "gpt-4o": "2024-05-13"
+      },
+      "docUrl": "https://platform.openai.com/docs",
+      "gateway": "models.dev",
+      "npm": "@ai-sdk/openai",
+      "deprecatedModels": [
+        "gpt-4o-mini"
+      ]
+    },
+    "moonshotai/x": {
+      "url": "https://example.test/v1",
+      "apiKeyEnvVar": "X_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Moonshotai/x",
+      "models": [
+        "m1",
+        "m2"
+      ],
+      "gateway": "models.dev",
+      "modelOverrides": {
+        "m1": {
+          "api": "https://m1.example/v1",
+          "npm": "@ai-sdk/openai-compatible"
+        }
+      }
+    },
+    "google": {
+      "apiKeyEnvVar": [
+        "GOOGLE_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY"
+      ],
+      "name": "Google",
+      "models": [
+        "gemini-2"
+      ],
+      "gateway": "models.dev"
+    },
+    "groq": {
+      "url": "https://api.groq.com/openai/v1",
+      "apiKeyEnvVar": "GROQ_API_KEY",
+      "name": "groq",
+      "models": [
+        "llama"
+      ],
+      "gateway": "models.dev"
+    },
+    "moonshotai": {
+      "url": "https://api.moonshot.ai/anthropic/v1",
+      "apiKeyEnvVar": "MOONSHOTAI_API_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "Moonshot",
+      "models": [
+        "k2"
+      ],
+      "gateway": "models.dev",
+      "npm": "@ai-sdk/anthropic"
+    },
+    "acme-env": {
+      "url": "https://acme-env.example",
+      "apiKeyEnvVar": "ACME_ENV_KEY",
+      "apiKeyHeader": "Authorization",
+      "name": "AcmeEnv",
+      "models": [
+        "a2"
+      ],
+      "gateway": "models.dev"
+    }
+  },
+  "attachment": {
+    "openai": [
+      "gpt-4o"
+    ],
+    "google": [
+      "gemini-2"
+    ]
+  },
+  "temperature": {
+    "openai": [
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "moonshotai/x": [
+      "m1"
+    ]
+  },
+  "structuredOutput": {
+    "openai": [
+      "gpt-4o"
+    ],
+    "groq": [
+      "llama"
+    ]
+  },
+  "reasoning": {}
+}

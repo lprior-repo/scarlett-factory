@@ -1,0 +1,403 @@
+{
+  "created": {
+    "controllerId": "code",
+    "sessionId": "live-http-thread",
+    "resourceId": "local",
+    "threadId": "live-http-thread"
+  },
+  "model": "live-http-oracle/echo",
+  "selected": {
+    "ok": true
+  },
+  "displayHeaders": {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    "connection": "keep-alive",
+    "x-accel-buffering": "no"
+  },
+  "displayBootstrap": [
+    ": connected",
+    {
+      "type": "display_state_changed",
+      "displayState": {
+        "isRunning": false,
+        "currentMessage": null,
+        "queuedFollowUps": 0,
+        "tokenUsage": {
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "cachedInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "activeTools": {},
+        "toolInputBuffers": {},
+        "pendingApprovals": {},
+        "pendingSuspensions": {},
+        "activeSubagents": {},
+        "omProgress": {
+          "status": "idle",
+          "pendingTokens": 0,
+          "threshold": 30000,
+          "thresholdPercent": 0,
+          "observationTokens": 0,
+          "reflectionThreshold": 40000,
+          "reflectionThresholdPercent": 0,
+          "buffered": {
+            "observations": {
+              "status": "idle",
+              "chunks": 0,
+              "messageTokens": 0,
+              "projectedMessageRemoval": 0,
+              "observationTokens": 0
+            },
+            "reflection": {
+              "status": "idle",
+              "inputObservationTokens": 0,
+              "observationTokens": 0
+            }
+          },
+          "generationCount": 0,
+          "stepNumber": 0,
+          "preReflectionTokens": 0
+        },
+        "bufferingMessages": false,
+        "bufferingObservations": false,
+        "modifiedFiles": {},
+        "tasks": [],
+        "previousTasks": []
+      }
+    }
+  ],
+  "eventHeaders": {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    "connection": "keep-alive",
+    "x-accel-buffering": "no"
+  },
+  "eventBootstrap": ": connected",
+  "command": {
+    "message": "live controller oracle"
+  },
+  "sent": {
+    "ok": true
+  },
+  "frames": [
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+        "role": "signal",
+        "content": {
+          "format": 2,
+          "parts": [
+            {
+              "type": "data-user-message",
+              "data": {
+                "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+                "type": "user",
+                "tagName": "user",
+                "contents": "live controller oracle",
+                "createdAt": "2026-12-09T07:53:12.336Z",
+                "acceptedAt": "2026-12-09T07:53:12.322Z",
+                "author": {
+                  "id": "local"
+                },
+                "providerOptions": {
+                  "mastra": {
+                    "author": {
+                      "id": "local"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "metadata": {
+            "signal": {
+              "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+              "type": "user",
+              "tagName": "user",
+              "contents": "live controller oracle",
+              "createdAt": "2026-12-09T07:53:12.336Z",
+              "acceptedAt": "2026-12-09T07:53:12.322Z",
+              "author": {
+                "id": "local"
+              },
+              "providerOptions": {
+                "mastra": {
+                  "author": {
+                    "id": "local"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "createdAt": "2026-12-09T07:53:12.336Z"
+      }
+    },
+    {
+      "type": "message_end",
+      "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c"
+    },
+    {
+      "type": "om_status",
+      "windows": {
+        "active": {
+          "messages": {
+            "tokens": 33,
+            "threshold": 30000
+          },
+          "observations": {
+            "tokens": 0,
+            "threshold": 40000
+          }
+        },
+        "buffered": {
+          "observations": {
+            "status": "idle",
+            "chunks": 0,
+            "messageTokens": 0,
+            "projectedMessageRemoval": 0,
+            "observationTokens": 0
+          },
+          "reflection": {
+            "status": "idle",
+            "inputObservationTokens": 0,
+            "observationTokens": 0
+          }
+        }
+      },
+      "recordId": "2a5f9d2c-395a-40dc-b5a2-55af715b67b6",
+      "threadId": "live-http-thread",
+      "stepNumber": 0,
+      "generationCount": 0
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "id": "1e84430a-56c0-4551-ac4a-0e4e34d1754f",
+        "threadId": "live-http-thread",
+        "role": "assistant",
+        "content": {
+          "format": 2,
+          "parts": [
+            {
+              "type": "text",
+              "text": ""
+            }
+          ],
+          "metadata": {
+            "modelId": "echo",
+            "provider": "live-http-oracle"
+          }
+        },
+        "createdAt": "2026-12-09T07:53:12.359Z"
+      }
+    },
+    {
+      "type": "message_update",
+      "id": "1e84430a-56c0-4551-ac4a-0e4e34d1754f",
+      "event": {
+        "type": "text-delta",
+        "delta": "oracle:live controller oracle"
+      }
+    },
+    {
+      "type": "message_end",
+      "id": "1e84430a-56c0-4551-ac4a-0e4e34d1754f"
+    },
+    {
+      "type": "agent_end",
+      "reason": "complete"
+    }
+  ],
+  "inactiveAbort": {
+    "ok": true
+  },
+  "transcript": {
+    "messages": [
+      {
+        "id": "1e84430a-56c0-4551-ac4a-0e4e34d1754f",
+        "role": "assistant",
+        "content": {
+          "format": 2,
+          "parts": [
+            {
+              "type": "text",
+              "text": "oracle:live controller oracle",
+              "createdAt": 1796802792412,
+              "providerMetadata": {
+                "mastra": {
+                  "tokenEstimate": {
+                    "v": 8,
+                    "source": "v8:tokenx",
+                    "key": "text:53ab65a0e0ee10f433c3852b36f9058338613e4d64ad5bae435d548b1a474dd7",
+                    "tokens": 6
+                  }
+                }
+              }
+            }
+          ],
+          "content": "oracle:live controller oracle",
+          "metadata": {
+            "modelId": "echo",
+            "provider": "live-http-oracle"
+          }
+        },
+        "createdAt": "2026-12-09T07:53:12.412Z",
+        "threadId": "live-http-thread",
+        "resourceId": "local"
+      },
+      {
+        "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+        "role": "signal",
+        "content": {
+          "format": 2,
+          "parts": [
+            {
+              "type": "text",
+              "text": "live controller oracle",
+              "createdAt": 1796802792336,
+              "providerMetadata": {
+                "mastra": {
+                  "tokenEstimate": {
+                    "v": 8,
+                    "source": "v8:tokenx",
+                    "key": "text:d78cedf4d597e740053d59a502785919b68e7c5a701af7c77fb6726617321128",
+                    "tokens": 4
+                  }
+                }
+              }
+            }
+          ],
+          "providerMetadata": {
+            "mastra": {
+              "author": {
+                "id": "local"
+              }
+            }
+          },
+          "metadata": {
+            "signal": {
+              "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+              "type": "user",
+              "tagName": "user",
+              "createdAt": "2026-12-09T07:53:12.336Z",
+              "acceptedAt": "2026-12-09T07:53:12.322Z",
+              "author": {
+                "id": "local"
+              }
+            }
+          }
+        },
+        "createdAt": "2026-12-09T07:53:12.336Z",
+        "threadId": "live-http-thread",
+        "resourceId": "local",
+        "type": "user"
+      }
+    ],
+    "total": 2,
+    "page": 0,
+    "perPage": 40,
+    "hasMore": false
+  },
+  "storedRows": [
+    {
+      "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+      "role": "signal",
+      "type": "user",
+      "content": {
+        "format": 2,
+        "parts": [
+          {
+            "type": "text",
+            "text": "live controller oracle",
+            "createdAt": 1796802792336,
+            "providerMetadata": {
+              "mastra": {
+                "tokenEstimate": {
+                  "v": 8,
+                  "source": "v8:tokenx",
+                  "key": "text:d78cedf4d597e740053d59a502785919b68e7c5a701af7c77fb6726617321128",
+                  "tokens": 4
+                }
+              }
+            }
+          }
+        ],
+        "providerMetadata": {
+          "mastra": {
+            "author": {
+              "id": "local"
+            }
+          }
+        },
+        "metadata": {
+          "signal": {
+            "id": "10b31b9d-fc82-49c6-ab9a-215ba56bc22c",
+            "type": "user",
+            "tagName": "user",
+            "createdAt": "2026-12-09T07:53:12.336Z",
+            "acceptedAt": "2026-12-09T07:53:12.322Z",
+            "author": {
+              "id": "local"
+            }
+          }
+        }
+      },
+      "resourceId": "local",
+      "threadId": "live-http-thread"
+    },
+    {
+      "id": "1e84430a-56c0-4551-ac4a-0e4e34d1754f",
+      "role": "assistant",
+      "type": "v2",
+      "content": {
+        "format": 2,
+        "parts": [
+          {
+            "type": "text",
+            "text": "oracle:live controller oracle",
+            "createdAt": 1796802792412,
+            "providerMetadata": {
+              "mastra": {
+                "tokenEstimate": {
+                  "v": 8,
+                  "source": "v8:tokenx",
+                  "key": "text:53ab65a0e0ee10f433c3852b36f9058338613e4d64ad5bae435d548b1a474dd7",
+                  "tokens": 6
+                }
+              }
+            }
+          }
+        ],
+        "content": "oracle:live controller oracle",
+        "metadata": {
+          "modelId": "echo",
+          "provider": "live-http-oracle"
+        }
+      },
+      "resourceId": "local",
+      "threadId": "live-http-thread"
+    }
+  ],
+  "providerRequests": [
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "model": "echo",
+      "stream": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "model": "echo",
+      "stream": false
+    }
+  ]
+}

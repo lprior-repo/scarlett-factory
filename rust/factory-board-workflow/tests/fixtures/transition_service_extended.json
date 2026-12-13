@@ -1,0 +1,184 @@
+{
+  "scenarios": [
+    {
+      "name": "auto_approve_false_requires_completed_tool",
+      "item": {
+        "id": "w1",
+        "board": "work",
+        "title": "item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1
+      },
+      "request": {
+        "board": "work",
+        "stage": "execute",
+        "toBoard": null,
+        "actor": {
+          "type": "agent",
+          "id": "undefined"
+        },
+        "ingress": {
+          "identity": "agent:undefined",
+          "type": "agent"
+        },
+        "expectedRevision": 1
+      },
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "proj",
+        "workItemId": "w1",
+        "planApproved": false,
+        "completedTool": null,
+        "plansAutoApproved": false
+      },
+      "result": {},
+      "expectAccepted": false
+    },
+    {
+      "name": "auto_approve_false_succeeds_with_completed_tool",
+      "item": {
+        "id": "w2",
+        "board": "work",
+        "title": "item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1
+      },
+      "request": {
+        "board": "work",
+        "stage": "execute",
+        "toBoard": null,
+        "actor": {
+          "type": "agent",
+          "id": "undefined"
+        },
+        "ingress": {
+          "identity": "agent:undefined",
+          "type": "agent"
+        },
+        "expectedRevision": 1
+      },
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "proj",
+        "workItemId": "w2",
+        "planApproved": false,
+        "completedTool": "submit_plan",
+        "plansAutoApproved": false
+      },
+      "result": {},
+      "expectAccepted": true
+    },
+    {
+      "name": "human_can_move_past_exit_tool",
+      "item": {
+        "id": "w3",
+        "board": "work",
+        "title": "item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1
+      },
+      "request": {
+        "board": "work",
+        "stage": "execute",
+        "toBoard": null,
+        "actor": {
+          "type": "human",
+          "id": "h1"
+        },
+        "ingress": {
+          "identity": "h1",
+          "type": "human"
+        },
+        "expectedRevision": 1
+      },
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "proj",
+        "workItemId": "w3",
+        "planApproved": false,
+        "completedTool": null,
+        "plansAutoApproved": false
+      },
+      "result": {},
+      "expectAccepted": true
+    },
+    {
+      "name": "plans_auto_approved_allows_transition",
+      "item": {
+        "id": "w4",
+        "board": "work",
+        "title": "item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 1
+      },
+      "request": {
+        "board": "work",
+        "stage": "execute",
+        "toBoard": null,
+        "actor": {
+          "type": "agent",
+          "id": "undefined"
+        },
+        "ingress": {
+          "identity": "agent:undefined",
+          "type": "agent"
+        },
+        "expectedRevision": 1
+      },
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "proj",
+        "workItemId": "w4",
+        "planApproved": false,
+        "completedTool": null,
+        "plansAutoApproved": true
+      },
+      "result": {},
+      "expectAccepted": true
+    },
+    {
+      "name": "resting_phase_no_exit_tool_required",
+      "item": {
+        "id": "w5",
+        "board": "work",
+        "title": "item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1
+      },
+      "request": {
+        "board": "work",
+        "stage": "planning",
+        "toBoard": null,
+        "actor": {
+          "type": "agent",
+          "id": "undefined"
+        },
+        "ingress": {
+          "identity": "agent:undefined",
+          "type": "agent"
+        },
+        "expectedRevision": 1
+      },
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "proj",
+        "workItemId": "w5",
+        "planApproved": false,
+        "completedTool": null,
+        "plansAutoApproved": false
+      },
+      "result": {},
+      "expectAccepted": true
+    }
+  ]
+}

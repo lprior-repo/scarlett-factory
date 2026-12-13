@@ -1,0 +1,81 @@
+[
+  {
+    "label": "ordered-with-branch-override",
+    "environment": {
+      "factoryName": "Demo",
+      "repos": [
+        {
+          "projectRepositoryId": "l1",
+          "repositoryId": "r1",
+          "slug": "acme/web",
+          "defaultBranch": "dev",
+          "templateBranch": "main",
+          "position": 0,
+          "setupCommand": "make",
+          "teardownCommand": ""
+        },
+        {
+          "projectRepositoryId": "l2",
+          "repositoryId": "r2",
+          "slug": "acme/api",
+          "defaultBranch": "trunk",
+          "templateBranch": "trunk",
+          "position": 1
+        }
+      ],
+      "workspaceSetupCommand": "npm ci",
+      "workingDirectory": "/srv/work",
+      "settings": {}
+    }
+  },
+  {
+    "label": "dedupe-directory-and-missing-repo",
+    "environment": {
+      "factoryName": "Demo",
+      "repos": [
+        {
+          "projectRepositoryId": "a",
+          "repositoryId": "r1",
+          "slug": "acme/web",
+          "defaultBranch": "main",
+          "templateBranch": "main",
+          "position": 0
+        },
+        {
+          "projectRepositoryId": "d",
+          "repositoryId": "r3",
+          "slug": "acme/tools",
+          "defaultBranch": "dev",
+          "templateBranch": "dev",
+          "position": 3
+        }
+      ],
+      "settings": {}
+    }
+  },
+  {
+    "label": "tie-break-by-created-at",
+    "environment": {
+      "factoryName": "Demo",
+      "repos": [
+        {
+          "projectRepositoryId": "early",
+          "repositoryId": "r2",
+          "slug": "acme/two",
+          "defaultBranch": "main",
+          "templateBranch": "main",
+          "position": 0
+        },
+        {
+          "projectRepositoryId": "late",
+          "repositoryId": "r1",
+          "slug": "acme/one",
+          "defaultBranch": "main",
+          "templateBranch": "main",
+          "position": 0
+        }
+      ],
+      "settings": {}
+    }
+  }
+]

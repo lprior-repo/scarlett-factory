@@ -1,0 +1,241 @@
+{
+  "observed": [
+    {
+      "name": "new_issue_with_intake",
+      "out": {
+        "type": "upsertLinkedWorkItem",
+        "idempotencyKey": "jira:10001:2026-01-02T00:00:00.000Z:issue-triage",
+        "board": "board-1",
+        "source": "jira-issue",
+        "sourceKey": "10001",
+        "title": "Fix login",
+        "url": "https://x.atlassian.net/browse/ENG-1",
+        "stage": "todo",
+        "metadata": {
+          "identifier": "ENG-1",
+          "issueRef": "10001",
+          "sourceCreatedAt": "2026-01-01T00:00:00.000Z",
+          "state": "In Progress",
+          "stateType": "started",
+          "priority": "High",
+          "project": "ENG",
+          "site": "x.atlassian.net",
+          "assignee": "ada",
+          "assignees": [
+            "ada"
+          ],
+          "creator": "bob",
+          "author": "bob",
+          "labels": [
+            "bug",
+            "p1"
+          ],
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "new_issue_no_assignee",
+      "out": {
+        "type": "upsertLinkedWorkItem",
+        "idempotencyKey": "jira:10001:2026-01-02T00:00:00.000Z:issue-triage",
+        "board": "board-1",
+        "source": "jira-issue",
+        "sourceKey": "10001",
+        "title": "Fix login",
+        "url": "https://x.atlassian.net/browse/ENG-1",
+        "stage": "todo",
+        "metadata": {
+          "identifier": "ENG-1",
+          "issueRef": "10001",
+          "sourceCreatedAt": "2026-01-01T00:00:00.000Z",
+          "state": "In Progress",
+          "stateType": "started",
+          "priority": "High",
+          "project": "ENG",
+          "site": "x.atlassian.net",
+          "assignee": null,
+          "assignees": [],
+          "creator": "bob",
+          "author": "bob",
+          "labels": [],
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "existing_item_no_triage",
+      "out": null
+    },
+    {
+      "name": "no_intake_target",
+      "out": null
+    }
+  ],
+  "closed": [
+    {
+      "name": "completed_closes_done",
+      "out": {
+        "type": "transition",
+        "idempotencyKey": "jira:10001:2026-01-02T00:00:00.000Z:issue-closed",
+        "board": {
+          "id": "board-1",
+          "title": "Eng"
+        },
+        "stage": "done",
+        "message": {
+          "text": "Jira issue ENG-1 was completed; this Eng board card was moved to Done."
+        },
+        "event": {
+          "type": "work_item.closed",
+          "reason": "completed"
+        }
+      }
+    },
+    {
+      "name": "canceled_closes_dropped",
+      "out": {
+        "type": "transition",
+        "idempotencyKey": "jira:10001:2026-01-02T00:00:00.000Z:issue-closed",
+        "board": {
+          "id": "board-1",
+          "title": "Eng"
+        },
+        "stage": "dropped",
+        "message": {
+          "text": "Jira issue ENG-1 was canceled; this Eng board card was moved to Dropped."
+        },
+        "event": {
+          "type": "work_item.closed",
+          "reason": "canceled"
+        }
+      }
+    },
+    {
+      "name": "open_issue_no_close",
+      "out": null
+    },
+    {
+      "name": "item_terminal_no_close",
+      "out": null
+    },
+    {
+      "name": "non_jira_item_no_close",
+      "out": null
+    },
+    {
+      "name": "no_board_no_close",
+      "out": null
+    },
+    {
+      "name": "no_item_no_close",
+      "out": null
+    }
+  ],
+  "events": [
+    {
+      "name": "closed_canceled",
+      "out": {
+        "type": "work_item.closed",
+        "reason": "canceled"
+      }
+    },
+    {
+      "name": "closed_completed_new",
+      "out": {
+        "type": "work_item.closed",
+        "reason": "completed"
+      }
+    },
+    {
+      "name": "observed_new_item",
+      "out": {
+        "type": "work_item.opened"
+      }
+    },
+    {
+      "name": "observed_existing_item",
+      "out": null
+    }
+  ],
+  "intervals": [
+    {
+      "input": "5",
+      "out": 5,
+      "warned": false
+    },
+    {
+      "input": " 12 ",
+      "out": 12,
+      "warned": false
+    },
+    {
+      "input": "0",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "-1",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "1.5",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "",
+      "out": null,
+      "warned": false
+    },
+    {
+      "input": "   ",
+      "out": null,
+      "warned": false
+    },
+    {
+      "input": "abc",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "1e3",
+      "out": 1000,
+      "warned": false
+    },
+    {
+      "input": "0x10",
+      "out": 16,
+      "warned": false
+    },
+    {
+      "input": "+7",
+      "out": 7,
+      "warned": false
+    },
+    {
+      "input": "Infinity",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "9007199254740993",
+      "out": null,
+      "warned": true
+    },
+    {
+      "input": "9007199254740991",
+      "out": 9007199254740991,
+      "warned": false
+    },
+    {
+      "input": "NaN",
+      "out": null,
+      "warned": true
+    }
+  ],
+  "unset": null
+}

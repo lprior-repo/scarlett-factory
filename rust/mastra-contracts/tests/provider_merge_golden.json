@@ -1,0 +1,91 @@
+{
+  "result": {
+    "providers": {
+      "openai": {
+        "name": "OpenAI",
+        "models": [
+          "a-model",
+          "gpt-4o",
+          "gpt-4o-mini"
+        ]
+      },
+      "moonshotai/x": {
+        "name": "X",
+        "models": [
+          "m1",
+          "m2"
+        ]
+      },
+      "netlify": {
+        "name": "Netlify",
+        "models": [
+          "Z",
+          "e",
+          "z",
+          "é"
+        ]
+      },
+      "netlify/anthropic": {
+        "name": "Anthropic",
+        "models": [
+          "claude-a",
+          "claude-b"
+        ]
+      },
+      "no-caps/plain": {
+        "name": "Plain",
+        "models": [
+          "p"
+        ]
+      }
+    },
+    "models": {
+      "openai": [
+        "a-model",
+        "gpt-4o",
+        "gpt-4o-mini"
+      ],
+      "moonshotai/x": [
+        "m1",
+        "m2"
+      ],
+      "netlify": [
+        "Z",
+        "e",
+        "z",
+        "é"
+      ],
+      "netlify/anthropic": [
+        "claude-a",
+        "claude-b"
+      ],
+      "no-caps/plain": [
+        "p"
+      ]
+    },
+    "attachmentCapabilities": {
+      "openai": [
+        "gpt-4o"
+      ],
+      "netlify/anthropic": []
+    },
+    "temperatureCapabilities": {
+      "moonshotai/x": {
+        "m1": true
+      }
+    },
+    "structuredOutputCapabilities": {},
+    "reasoningCapabilities": {
+      "openai": {
+        "gpt-4o": [
+          {
+            "id": "low"
+          }
+        ]
+      }
+    },
+    "failedGateways": [
+      "broken"
+    ]
+  }
+}

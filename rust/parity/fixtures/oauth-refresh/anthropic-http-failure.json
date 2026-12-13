@@ -1,0 +1,32 @@
+{
+  "name": "anthropic-http-failure",
+  "provider": "anthropic",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "ant_rt_old",
+    "expires": 1799999999999
+  },
+  "upstream": {
+    "url": "https://console.anthropic.com/v1/oauth/token",
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"grant_type\":\"refresh_token\",\"client_id\":\"9d1c250a-e61b-44d9-88ed-5944d1962f5e\",\"refresh_token\":\"ant_rt_old\"}"
+  },
+  "response": {
+    "status": 401,
+    "statusText": "",
+    "body": {
+      "error": "unauthorized"
+    },
+    "raw": null
+  },
+  "timeoutMs": 15000,
+  "outcome": {
+    "ok": false,
+    "error": "Anthropic token refresh failed: 401"
+  }
+}

@@ -1,9 +1,3 @@
-//! Proof-planner validator library.
-//!
-//! Pure core: load → parse → check → emit. IO shell: main.rs.
-//! No unwrap, no panic, no expect in this module. All fallible ops return
-//! `Result<T, ValidatorError>` per holzman-rust doctrine.
-
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
@@ -80,15 +74,6 @@ pub const TOOL_MARKERS: &[&str] = &[
     "verified safe",
 ];
 
-/// Default Rust-behavior risk profile. Each risk class names the minimum
-/// verifier lanes that must appear as `applicability: required` for a
-/// behavior-affecting obligation. Planner rows that omit a default-profile
-/// verifier without a waiver trigger E_LANE_DECISION_MISSING, unless the
-/// verifier is covered by an accepted `not_applicable` lane decision: a
-/// `verifier-lane-decision/v1` row with concrete SHA-256 evidence refs, a
-/// typed `limitation_kind`, a concrete reason, and a matching
-/// `verifier-lane-review/v1` row with `reviewer_disposition: accepted` from
-/// an independent reviewer invocation (see `accepted_na_lanes`).
 pub const DEFAULT_RISK_PROFILE: &[(&str, &[&str])] = &[
     ("arithmetic_overflow", &["verus", "kani", "proptest"]),
     ("index_safety", &["verus", "kani", "proptest"]),
@@ -256,7 +241,6 @@ pub fn emit(
     });
 }
 
-/// Check that an obligation's `target` names a production symbol, not just a file path.
 pub fn check_target_shape(target: &str) -> bool {
     if target.is_empty() {
         return false;
@@ -267,7 +251,6 @@ pub fn check_target_shape(target: &str) -> bool {
     target.contains("::")
 }
 
-/// Detect generic command patterns that fail the evidence-specificity bar.
 pub fn check_command_specificity(cmd: &str) -> bool {
     if cmd.is_empty() {
         return false;
@@ -298,7 +281,6 @@ pub fn check_command_specificity(cmd: &str) -> bool {
     true
 }
 
-/// Verify that `expected_evidence` cites a concrete tool success marker.
 pub fn check_tool_marker(ev: &str) -> bool {
     if ev.is_empty() {
         return false;
@@ -307,7 +289,6 @@ pub fn check_tool_marker(ev: &str) -> bool {
     TOOL_MARKERS.iter().any(|m| lower.contains(&m.to_lowercase()))
 }
 
-/// Lazy regex compilation. Patterns are verified once and reused.
 pub struct Patterns {
     pub verus_launder: [Regex; 3],
     pub kani_cover: Regex,
@@ -332,13 +313,6 @@ impl Default for Patterns {
 }
 
 impl Patterns {
-    /// Compile every regex literal. Every pattern is a static literal in this
-    /// function; compilation cannot fail at runtime unless the `regex` crate
-    /// changes its syntax. The unit test `patterns_new_compiles_all_regexes`
-    /// asserts the same patterns compile. We allow `expect_used` here
-    /// because (a) the patterns are static, (b) the call is module-init only,
-    /// and (c) a regex-syntax regression should crash the process, not be
-    /// silently swallowed.
     #[allow(clippy::expect_used)]
     pub fn new() -> Self {
         Self {
@@ -529,8 +503,6 @@ fn check_one_obligation(
     check_artifact_source(row, verifier, patterns, &artifact, findings);
 }
 
-/// Per-verifier check context. Bundles the 8 fields that previously made
-/// `check_verifier_specific` exceed clippy's 7-argument ceiling.
 struct VerifierCtx<'a> {
     row: &'a Value,
     verifier: &'a str,
@@ -936,10 +908,6 @@ fn check_waivers(waivers: &[Value], findings: &mut Vec<Finding>) {
     }
 }
 
-/// A lane-review row counts as reviewer acceptance only when an independent
-/// reviewer invocation accepted the exact lane decision. Self-stamped rows
-/// (planner and reviewer invocation ids equal, or either missing) never
-/// count: planner artifacts must not self-stamp reviewer disposition.
 fn lane_review_accepts(lane_reviews: &[Value], lane_decision_id: &str) -> bool {
     lane_reviews.iter().any(|r| {
         if r.get("_parse_error").is_some() {
@@ -960,8 +928,6 @@ fn lane_review_accepts(lane_reviews: &[Value], lane_decision_id: &str) -> bool {
     })
 }
 
-/// True when `s` carries a concrete SHA-256 artifact hash: 64 consecutive
-/// hexadecimal characters, optionally prefixed (e.g. `SHA-256:<hex>`).
 fn contains_sha256_hex(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut run = 0usize;
@@ -978,13 +944,6 @@ fn contains_sha256_hex(s: &str) -> bool {
     false
 }
 
-/// Index of `(requirement_id, contract_clause, verifier)` tuples whose
-/// default-profile obligation is excused by canonical lane policy: a
-/// `not_applicable` lane decision with concrete hashed evidence, a typed
-/// `limitation_kind`, a concrete reason, and independent reviewer
-/// acceptance. Anything weaker (missing refs, unhashed refs, weak reason,
-/// missing/typed-wrong limitation, no accepted review) is absent from the
-/// index, so the coverage check keeps flagging it.
 fn accepted_na_lanes(
     lane_decisions: &[Value],
     lane_reviews: &[Value],
@@ -1095,8 +1054,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // ---- check_target_shape ----
-
     #[test]
     fn target_shape_accepts_crate_path_symbol() {
         assert!(check_target_shape("crate::counter::Counter::tick"));
@@ -1117,8 +1074,6 @@ mod tests {
     fn target_shape_rejects_empty_string() {
         assert!(!check_target_shape(""));
     }
-
-    // ---- check_command_specificity ----
 
     #[test]
     fn command_specificity_accepts_named_harness() {
@@ -1146,8 +1101,6 @@ mod tests {
     fn command_specificity_rejects_empty() {
         assert!(!check_command_specificity(""));
     }
-
-    // ---- check_tool_marker ----
 
     #[test]
     fn tool_marker_accepts_kani_success() {
@@ -1180,8 +1133,6 @@ mod tests {
         assert!(!check_tool_marker("it works"));
         assert!(!check_tool_marker(""));
     }
-
-    // ---- ALLOWED_VERIFIERS and constants ----
 
     #[test]
     fn allowed_verifiers_excludes_tla_plus() {
@@ -1237,8 +1188,6 @@ mod tests {
         assert_eq!(*lanes, ["verus", "loom"]);
     }
 
-    // ---- load_jsonl ----
-
     #[test]
     fn load_jsonl_reads_one_object_per_line() {
         let dir = tempdir();
@@ -1279,12 +1228,9 @@ mod tests {
         assert!(rows.is_empty());
     }
 
-    // ---- Patterns ----
-
     #[test]
     fn patterns_new_compiles_all_regexes() {
         let _p = Patterns::new();
-        // No assertion needed; if a regex fails to compile, the test fails.
     }
 
     #[test]
@@ -1295,8 +1241,6 @@ mod tests {
         let rb = b.kani_disabled.as_str();
         assert_eq!(ra, rb);
     }
-
-    // ---- run_all_checks: happy path on minimal plan ----
 
     #[test]
     fn run_all_checks_produces_zero_findings_on_empty_plan() {
@@ -1814,13 +1758,6 @@ mod tests {
         assert!(codes.contains(&"E_LANE_DECISION_DUPLICATE"));
     }
 
-    // ---- check_risk_profile_coverage vs accepted not_applicable lanes ----
-    //
-    // vb-3s3x9: the coverage check must honor concrete hashed
-    // not_applicable lane decisions with independent reviewer acceptance,
-    // while keeping every negative case (missing/unjustified N/A,
-    // changed-behavior lanes).
-
     const TEST_HASH: &str =
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -2104,8 +2041,6 @@ mod tests {
     }
 
     fn tempdir() -> PathBuf {
-        // Use CARGO_MANIFEST_DIR/.tmp-tests/<nano> rather than std::env::temp_dir()
-        // because the system /tmp may have inode or quota limits on shared hosts.
         let manifest = std::env::var("CARGO_MANIFEST_DIR")
             .expect("CARGO_MANIFEST_DIR must be set in tests");
         let nanos = std::time::SystemTime::now()

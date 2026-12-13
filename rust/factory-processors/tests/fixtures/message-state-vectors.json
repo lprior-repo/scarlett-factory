@@ -1,0 +1,498 @@
+{
+  "caseA": {
+    "steps": [
+      {
+        "label": "memory m1",
+        "tracking": {
+          "memoryMessages": [
+            "m1"
+          ],
+          "newUserMessages": [],
+          "newResponseMessages": [],
+          "userContextMessages": [],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [],
+          "newResponseMessagesPersisted": [],
+          "userContextMessagesPersisted": []
+        }
+      },
+      {
+        "label": "input m2",
+        "tracking": {
+          "memoryMessages": [
+            "m1"
+          ],
+          "newUserMessages": [
+            "m2"
+          ],
+          "newResponseMessages": [],
+          "userContextMessages": [],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2"
+          ],
+          "newResponseMessagesPersisted": [],
+          "userContextMessagesPersisted": []
+        }
+      },
+      {
+        "label": "response m3",
+        "tracking": {
+          "memoryMessages": [
+            "m1"
+          ],
+          "newUserMessages": [
+            "m2"
+          ],
+          "newResponseMessages": [
+            "m3"
+          ],
+          "userContextMessages": [],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3"
+          ],
+          "userContextMessagesPersisted": []
+        }
+      },
+      {
+        "label": "context m4",
+        "tracking": {
+          "memoryMessages": [
+            "m1"
+          ],
+          "newUserMessages": [
+            "m2"
+          ],
+          "newResponseMessages": [
+            "m3"
+          ],
+          "userContextMessages": [
+            "m4"
+          ],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      },
+      {
+        "label": "user m5",
+        "tracking": {
+          "memoryMessages": [
+            "m1"
+          ],
+          "newUserMessages": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessages": [
+            "m3"
+          ],
+          "userContextMessages": [
+            "m4"
+          ],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      },
+      {
+        "label": "response m1 (moves from memory)",
+        "tracking": {
+          "memoryMessages": [],
+          "newUserMessages": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessages": [
+            "m3",
+            "m1"
+          ],
+          "userContextMessages": [
+            "m4"
+          ],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3",
+            "m1"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      },
+      {
+        "label": "response m2 (moves from input)",
+        "tracking": {
+          "memoryMessages": [],
+          "newUserMessages": [
+            "m5"
+          ],
+          "newResponseMessages": [
+            "m3",
+            "m1",
+            "m2"
+          ],
+          "userContextMessages": [
+            "m4"
+          ],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3",
+            "m1",
+            "m2"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      },
+      {
+        "label": "removeMessage m3",
+        "tracking": {
+          "memoryMessages": [],
+          "newUserMessages": [
+            "m5"
+          ],
+          "newResponseMessages": [
+            "m1",
+            "m2"
+          ],
+          "userContextMessages": [
+            "m4"
+          ],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3",
+            "m1",
+            "m2"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      },
+      {
+        "label": "clearContextMessages",
+        "tracking": {
+          "memoryMessages": [],
+          "newUserMessages": [
+            "m5"
+          ],
+          "newResponseMessages": [
+            "m1",
+            "m2"
+          ],
+          "userContextMessages": [],
+          "memoryMessagesPersisted": [
+            "m1"
+          ],
+          "newUserMessagesPersisted": [
+            "m2",
+            "m5"
+          ],
+          "newResponseMessagesPersisted": [
+            "m3",
+            "m1",
+            "m2"
+          ],
+          "userContextMessagesPersisted": [
+            "m4"
+          ]
+        }
+      }
+    ],
+    "finalGetSource": [
+      [
+        "m1",
+        "response"
+      ],
+      [
+        "m2",
+        "response"
+      ],
+      [
+        "m3",
+        null
+      ],
+      [
+        "m4",
+        null
+      ],
+      [
+        "m5",
+        "input"
+      ],
+      [
+        "zz",
+        null
+      ]
+    ]
+  },
+  "caseB": {
+    "serialized": {
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": "2026-01-01T00:00:01.000Z",
+          "content": {
+            "format": 2,
+            "parts": []
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": "2026-01-01T00:00:02.000Z",
+          "content": {
+            "format": 2,
+            "parts": []
+          }
+        },
+        {
+          "id": "m3",
+          "role": "user",
+          "createdAt": "2026-01-01T00:00:03.000Z",
+          "content": {
+            "format": 2,
+            "parts": []
+          }
+        }
+      ],
+      "systemMessages": [
+        {
+          "role": "system",
+          "content": "sys"
+        }
+      ],
+      "taggedSystemMessages": {
+        "tag-a": [
+          {
+            "role": "system",
+            "content": "t"
+          }
+        ]
+      },
+      "memoryInfo": {
+        "threadId": "thread-1",
+        "resourceId": "res-1"
+      },
+      "memoryMessages": [
+        "m1"
+      ],
+      "newUserMessages": [
+        "m2"
+      ],
+      "newResponseMessages": [
+        "m3"
+      ],
+      "userContextMessages": [
+        "m4"
+      ],
+      "memoryMessagesPersisted": [
+        "m1"
+      ],
+      "newUserMessagesPersisted": [
+        "m2"
+      ],
+      "newResponseMessagesPersisted": [
+        "m3"
+      ],
+      "userContextMessagesPersisted": [
+        "m4"
+      ]
+    },
+    "restoredMessageIds": [
+      "m1",
+      "m2",
+      "m3"
+    ],
+    "restoredCreatedAt": [
+      "2026-01-01T00:00:01.000Z",
+      "2026-01-01T00:00:02.000Z",
+      "2026-01-01T00:00:03.000Z"
+    ],
+    "restoredSystem": [
+      {
+        "role": "system",
+        "content": "sys"
+      }
+    ],
+    "restoredTagged": {
+      "tag-a": [
+        {
+          "role": "system",
+          "content": "t"
+        }
+      ]
+    },
+    "restoredMemoryInfo": {
+      "threadId": "thread-1",
+      "resourceId": "res-1"
+    },
+    "restoredTracking": {
+      "memoryMessages": [
+        "m1"
+      ],
+      "newUserMessages": [
+        "m2"
+      ],
+      "newResponseMessages": [
+        "m3"
+      ],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [
+        "m1"
+      ],
+      "newUserMessagesPersisted": [
+        "m2"
+      ],
+      "newResponseMessagesPersisted": [
+        "m3"
+      ],
+      "userContextMessagesPersisted": []
+    },
+    "restoredChecker": "memory"
+  },
+  "caseC": {
+    "newMessageM1": true,
+    "newMessageM2": false,
+    "newMessageUnknown": false,
+    "tracking": {
+      "memoryMessages": [
+        "m2"
+      ],
+      "newUserMessages": [],
+      "newResponseMessages": [
+        "m1"
+      ],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [
+        "m2"
+      ],
+      "newUserMessagesPersisted": [
+        "m1"
+      ],
+      "newResponseMessagesPersisted": [
+        "m1"
+      ],
+      "userContextMessagesPersisted": []
+    }
+  },
+  "caseD": {
+    "systemSourceThrows": true,
+    "systemErrorText": "Missing message source for message [object Object]"
+  },
+  "caseE": {
+    "dupInput": {
+      "memoryMessages": [],
+      "newUserMessages": [
+        "m1",
+        "m1"
+      ],
+      "newResponseMessages": [],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [],
+      "newUserMessagesPersisted": [
+        "m1",
+        "m1"
+      ],
+      "newResponseMessagesPersisted": [],
+      "userContextMessagesPersisted": []
+    },
+    "dupInputAfterRemoveB": {
+      "memoryMessages": [],
+      "newUserMessages": [
+        "m1"
+      ],
+      "newResponseMessages": [],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [],
+      "newUserMessagesPersisted": [
+        "m1",
+        "m1"
+      ],
+      "newResponseMessagesPersisted": [],
+      "userContextMessagesPersisted": []
+    },
+    "sameObjTwice": {
+      "memoryMessages": [],
+      "newUserMessages": [
+        "m1"
+      ],
+      "newResponseMessages": [],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [],
+      "newUserMessagesPersisted": [
+        "m1"
+      ],
+      "newResponseMessagesPersisted": [],
+      "userContextMessagesPersisted": []
+    },
+    "responseOtherObj": {
+      "memoryMessages": [],
+      "newUserMessages": [
+        "m1"
+      ],
+      "newResponseMessages": [
+        "m1"
+      ],
+      "userContextMessages": [],
+      "memoryMessagesPersisted": [],
+      "newUserMessagesPersisted": [
+        "m1"
+      ],
+      "newResponseMessagesPersisted": [
+        "m1"
+      ],
+      "userContextMessagesPersisted": []
+    }
+  }
+}

@@ -1,0 +1,123 @@
+[
+  {
+    "name": "unfiltered_two_projects",
+    "scopes": [
+      {
+        "projectId": "10001",
+        "include": null,
+        "exclude": []
+      },
+      {
+        "projectId": "ENG",
+        "include": null,
+        "exclude": []
+      }
+    ],
+    "labels": null,
+    "jql": "project IN (10001, \"ENG\") AND statusCategory != Done ORDER BY updated DESC"
+  },
+  {
+    "name": "label_include_with_older_exclude",
+    "scopes": [
+      {
+        "projectId": "ENG",
+        "include": [
+          "ops",
+          " ops "
+        ],
+        "exclude": [
+          "legacy"
+        ]
+      }
+    ],
+    "labels": null,
+    "jql": "(project = \"ENG\" AND labels IN (\"ops\") AND labels NOT IN (\"legacy\")) AND statusCategory != Done ORDER BY updated DESC"
+  },
+  {
+    "name": "unlabelled_with_exclude_and_filtered_mix",
+    "scopes": [
+      {
+        "projectId": "PLAT",
+        "include": null,
+        "exclude": [
+          "x\"y",
+          "z"
+        ]
+      },
+      {
+        "projectId": "OPS",
+        "include": [
+          "a"
+        ],
+        "exclude": []
+      },
+      {
+        "projectId": "ENG",
+        "include": null,
+        "exclude": []
+      }
+    ],
+    "labels": [
+      "urgent",
+      "bad\\\"q"
+    ],
+    "jql": "(project IN (\"ENG\") OR (project = \"PLAT\" AND (labels IS EMPTY OR labels NOT IN (\"xy\", \"z\"))) OR (project = \"OPS\" AND labels IN (\"a\"))) AND statusCategory != Done AND labels IN (\"urgent\", \"badq\") ORDER BY updated DESC"
+  },
+  {
+    "name": "unsafe_project_dropped_all",
+    "scopes": [
+      {
+        "projectId": "bad id;",
+        "include": null,
+        "exclude": []
+      }
+    ],
+    "labels": null,
+    "jql": null
+  },
+  {
+    "name": "empty_include_skipped",
+    "scopes": [
+      {
+        "projectId": "ENG",
+        "include": [
+          " "
+        ],
+        "exclude": []
+      }
+    ],
+    "labels": null,
+    "jql": null
+  },
+  {
+    "name": "no_scopes_reads_site",
+    "scopes": null,
+    "labels": [
+      "triage"
+    ],
+    "jql": "statusCategory != Done AND labels IN (\"triage\") ORDER BY updated DESC"
+  },
+  {
+    "name": "empty_scopes_null",
+    "scopes": [],
+    "labels": null,
+    "jql": null
+  },
+  {
+    "name": "numeric_and_key_quoted",
+    "scopes": [
+      {
+        "projectId": " 10010 ",
+        "include": null,
+        "exclude": []
+      },
+      {
+        "projectId": "ENG_2",
+        "include": null,
+        "exclude": []
+      }
+    ],
+    "labels": [],
+    "jql": "project IN (10010, \"ENG_2\") AND statusCategory != Done ORDER BY updated DESC"
+  }
+]

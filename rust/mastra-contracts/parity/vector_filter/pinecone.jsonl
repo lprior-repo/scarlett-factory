@@ -1,0 +1,25 @@
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{"score":{"$gt":0.5,"$lte":1}}],"ok":{"score":{"$gt":0.5,"$lte":1}},"post":true}
+{"fn":"translate","args":[{"createdAt":{"$gte":"2024-01-01T00:00:00.000Z","$lt":"2025-01-01T00:00:00.000Z"}}],"ok":{"createdAt":{"$gte":"2024-01-01T00:00:00.000Z","$lt":"2025-01-01T00:00:00.000Z"}},"post":true}
+{"fn":"translate","args":[{"tags":{"$all":["red","blue"]}}],"ok":{"$and":[{"tags":{"$in":["red"]}},{"tags":{"$in":["blue"]}}]},"post":true}
+{"fn":"translate","args":[{"tags":{"$all":["red","blue"]},"active":true}],"ok":{"$and":[{"active":true},{"tags":{"$in":["red"]}},{"tags":{"$in":["blue"]}}]},"post":true}
+{"fn":"translate","args":[{"profile":{"name":"Ada","address":{"city":"London"}}}],"ok":{"profile.name":"Ada","profile.address.city":"London"},"post":true}
+{"fn":"translate","args":[{"$and":[{"score":{"$gte":0.7}},{"active":true}]}],"ok":{"$and":[{"score":{"$gte":0.7}},{"active":true}]},"post":true}
+{"fn":"translate","args":[{"$or":[{"kind":"a"},{"kind":"b"}]}],"ok":{"$or":[{"kind":"a"},{"kind":"b"}]},"post":true}
+{"fn":"translate","args":[{"tags":{"$in":["x","y"]},"skip":{"$nin":[]}}],"ok":{"tags":{"$in":["x","y"]},"skip":{"$nin":[]}},"post":true}
+{"fn":"translate","args":[{"tags":{"$all":[]}}],"error":"A non-empty array is required for the $all operator","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$regex":"foo"}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$not":{"age":{"$gt":5}}}],"error":"Unsupported operator: $not","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$nor":[{"kind":"x"}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}
+{"fn":"translate","args":[{"nested":{"$regex":"x"}}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"meta":{}}],"ok":{"meta":{}},"post":true}
+{"fn":"translate","args":[{"meta":null,"values":[1,2]}],"ok":{"meta":null,"values":{"$in":[1,2]}},"post":true}
+{"fn":"translate","args":[{"nested":{"tags":{"$all":[1,2]},"flag":false}}],"ok":{"$and":[{"nested.flag":false},{"nested.tags":{"$in":[1]}},{"nested.tags":{"$in":[2]}}]},"post":true}
+{"fn":"translate","args":[{"key":{"$eq":0}}],"ok":{"key":{"$eq":0}},"post":true}
+{"fn":"translate","args":[{"$and":{"score":{"$gt":2}}}],"ok":{"$and":{"score":{"$gt":2}}},"post":true}
+{"fn":"translate","args":[{"field":{"$exists":true,"$eq":"x"}}],"ok":{"field":{"$exists":true,"$eq":"x"}},"post":true}
+{"fn":"translate","args":[{"a":{"b":{"c":1}},"d":2}],"ok":{"a.b.c":1,"d":2},"post":true}
+{"fn":"translate","args":[{"fields":{"$contains":"x"}}],"error":"Unsupported operator: $contains","error_type":"Error","post":true}
+{"fn":"translate","args":[{"1":"first-number","2":"second-number","z":"last","a":"after-numbers"}],"ok":{"1":"first-number","2":"second-number","z":"last","a":"after-numbers"},"post":true}

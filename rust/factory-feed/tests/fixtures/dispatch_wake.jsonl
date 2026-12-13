@@ -1,0 +1,4 @@
+{"kind":"dispatch","name":"wake from another replica","origin":"B","input":{"via":"publishDispatchWake","origin":"A"},"expected":{"wakes":1,"warnings":[]}}
+{"kind":"dispatch","name":"own wake is skipped","origin":"A","input":{"via":"publishDispatchWake","origin":"A"},"expected":{"wakes":0,"warnings":[]}}
+{"kind":"dispatch","name":"raw event of any type wakes when runId differs","origin":"B","input":{"topic":"factory.dispatch","raw":{"type":"factory.something","runId":"A","data":null}},"expected":{"wakes":1,"warnings":[]}}
+{"kind":"dispatch","name":"raw event without runId wakes","origin":"B","input":{"topic":"factory.dispatch","raw":{"type":"factory.dispatch.wake"}},"expected":{"wakes":1,"warnings":[]}}

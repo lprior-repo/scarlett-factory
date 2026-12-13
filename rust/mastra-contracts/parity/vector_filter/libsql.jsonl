@@ -1,0 +1,33 @@
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["null"],"ok":null,"post":true}
+{"fn":"translate","args":["{}"],"ok":{},"post":true}
+{"fn":"translate","args":["[]"],"ok":[],"post":true}
+{"fn":"translate","args":["[1,\"two\",null]"],"ok":{"$in":[1,"two",null]},"post":true}
+{"fn":"translate","args":["\"scalar\""],"ok":{"$eq":"scalar"},"post":true}
+{"fn":"translate","args":["42"],"ok":{"$eq":42},"post":true}
+{"fn":"translate","args":["true"],"ok":{"$eq":true},"post":true}
+{"fn":"translate","args":["{\"age\":27,\"active\":true,\"deleted\":null}"],"ok":{"age":{"$eq":27},"active":{"$eq":true},"deleted":{"$eq":null}},"post":true}
+{"fn":"translate","args":["{\"age\":{\"$gte\":18,\"$lt\":65},\"name\":{\"$ne\":\"Ada\"}}"],"ok":{"age":{"$gte":18,"$lt":65},"name":{"$ne":"Ada"}},"post":true}
+{"fn":"translate","args":["{\"tags\":{\"$in\":[\"rust\",\"db\"]},\"blocked\":{\"$nin\":\"x\"},\"all\":{\"$all\":\"a\"}}"],"ok":{"tags":{"$in":["rust","db"]},"blocked":{"$nin":["x"]},"all":{"$all":["a"]}},"post":true}
+{"fn":"translate","args":["{\"profile\":{\"name\":\"Ada\",\"meta\":{\"score\":2}},\"settings\":{\"$contains\":{\"enabled\":true}},\"items\":{\"$size\":3}}"],"ok":{"profile.name":{"$eq":"Ada"},"profile.meta.score":{"$eq":2},"settings":{"$contains":{"enabled":true}},"items":{"$size":3}},"post":true}
+{"fn":"translate","args":["{\"$and\":[{\"age\":{\"$gt\":10}},{\"role\":\"admin\"}],\"$or\":{\"active\":true}}"],"ok":{"$and":[{"age":{"$gt":10}},{"role":{"$eq":"admin"}}],"$or":{"active":{"$eq":true}}},"post":true}
+{"fn":"translate","args":["{\"$not\":{\"age\":{\"$lt\":18}}}"],"ok":{"$not":{"age":{"$lt":18}}},"post":true}
+{"fn":"translate","args":["{\"$or\":[{\"$and\":[{\"x\":1},{\"y\":2}]},{\"z\":3}]}"],"ok":{"$or":[{"$and":[{"x":{"$eq":1}},{"y":{"$eq":2}}]},{"z":{"$eq":3}}]},"post":true}
+{"fn":"translate","args":["{\"$and\":{\"x\":{\"$eq\":1}}}"],"ok":{"$and":{"x":{"$eq":1}}},"post":true}
+{"fn":"translate","args":["{\"x\":{\"$elemMatch\":{\"$gt\":1}}}"],"ok":{"x":{"$elemMatch":{"$gt":1}}},"post":true}
+{"fn":"translate","args":["{\"x\":{\"$regex\":\"^a\"}}"],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$options\":\"i\"}}"],"error":"Unsupported operator: $options","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$unknown\":1}}"],"error":"Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$eq\":1}"],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$contains\":[1,2],\"$size\":2}}"],"ok":{"x":{"$contains":[1,2],"$size":2}},"post":true}
+{"fn":"translate","args":["{\"$size\":2}"],"error":"Invalid top-level operator: $size","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":[1,2,null]}"],"ok":{"x":{"$in":[1,2,null]}},"post":true}
+{"fn":"translate","args":["{\"outer\":{\"$and\":[{\"a\":1},{\"b\":2}]}}"],"error":"Logical operator $and cannot be used at field level: outer.$and","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"z\":1,\"2\":\"two\",\"a\":{\"c\":3,\"d\":{\"$eq\":4}},\"b\":false}"],"ok":{"2":{"$eq":"two"},"z":{"$eq":1},"a.c":{"$eq":3},"a.d":{"$eq":4},"b":{"$eq":false}},"post":true}
+{"fn":"translate","args":["{\"$not\":{}}"],"error":"$not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$not\":[]}"],"error":"$not operator requires an object","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$or\":[{\"$eq\":1}]}"],"error":"Logical operators must contain field conditions, not direct operators: $or","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$eq\":[-0]}}"],"ok":{"x":{"$eq":"[0]"}},"post":true}
+{"fn":"translate","args":["{\"x\":[-0]}"],"ok":{"x":{"$in":[0]}},"post":true}
+{"fn":"translate","args":["{\"x\":{\"$in\":[-0.0]}}"],"ok":{"x":{"$in":[{"$num":"-0"}]}},"post":true}
+{"fn":"translate","args":["{\"x\":{\"$eq\":[1.0]}}"],"ok":{"x":{"$eq":"[1]"}},"post":true}

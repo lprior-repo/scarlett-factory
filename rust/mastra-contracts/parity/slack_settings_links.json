@@ -1,0 +1,113 @@
+{
+  "absent": {
+    "fp-2": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "fp-only": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "fp-gone": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "T0ABC123": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "tenant/with space": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "tenant?x=1#frag": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "équipe": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    }
+  },
+  "blank": {
+    "fp-2": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "fp-only": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "fp-gone": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "T0ABC123": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "tenant/with space": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "tenant?x=1#frag": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    },
+    "équipe": {
+      "model": null,
+      "memory": null,
+      "voice": null
+    }
+  },
+  "origin": {
+    "fp-2": {
+      "model": "https://factory.example/base/factories/fp-2/settings/models",
+      "memory": "https://factory.example/base/factories/fp-2/settings/memory",
+      "voice": "https://factory.example/base/factories/fp-2/settings/models#voice-input"
+    },
+    "fp-only": {
+      "model": "https://factory.example/base/factories/fp-only/settings/models",
+      "memory": "https://factory.example/base/factories/fp-only/settings/memory",
+      "voice": "https://factory.example/base/factories/fp-only/settings/models#voice-input"
+    },
+    "fp-gone": {
+      "model": "https://factory.example/base/factories/fp-gone/settings/models",
+      "memory": "https://factory.example/base/factories/fp-gone/settings/memory",
+      "voice": "https://factory.example/base/factories/fp-gone/settings/models#voice-input"
+    },
+    "T0ABC123": {
+      "model": "https://factory.example/base/factories/T0ABC123/settings/models",
+      "memory": "https://factory.example/base/factories/T0ABC123/settings/memory",
+      "voice": "https://factory.example/base/factories/T0ABC123/settings/models#voice-input"
+    },
+    "tenant/with space": {
+      "model": "https://factory.example/base/factories/tenant%2Fwith%20space/settings/models",
+      "memory": "https://factory.example/base/factories/tenant%2Fwith%20space/settings/memory",
+      "voice": "https://factory.example/base/factories/tenant%2Fwith%20space/settings/models#voice-input"
+    },
+    "tenant?x=1#frag": {
+      "model": "https://factory.example/base/factories/tenant%3Fx%3D1%23frag/settings/models",
+      "memory": "https://factory.example/base/factories/tenant%3Fx%3D1%23frag/settings/memory",
+      "voice": "https://factory.example/base/factories/tenant%3Fx%3D1%23frag/settings/models#voice-input"
+    },
+    "équipe": {
+      "model": "https://factory.example/base/factories/%C3%A9quipe/settings/models",
+      "memory": "https://factory.example/base/factories/%C3%A9quipe/settings/memory",
+      "voice": "https://factory.example/base/factories/%C3%A9quipe/settings/models#voice-input"
+    }
+  }
+}

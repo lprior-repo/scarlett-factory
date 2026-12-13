@@ -1,0 +1,2 @@
+{"fn":"apply_subagent_model","name":"subagent model applied","input":{"fails":false,"message":null,"agentType":"explore","modelId":"openai/gpt-x"},"expected":{"result":true,"sets":[{"modelId":"openai/gpt-x","agentType":"explore"}]}}
+{"fn":"apply_subagent_model","name":"subagent model rejected is best-effort","input":{"fails":true,"message":"unknown model","agentType":"explore","modelId":"openai/gpt-x"},"expected":{"result":false,"sets":[{"modelId":"openai/gpt-x","agentType":"explore"}]}}

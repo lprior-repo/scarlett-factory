@@ -1,0 +1,743 @@
+[
+  {
+    "name": "github issue url",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "github",
+        "url": "https://github.com/acme/app/issues/12",
+        "externalId": "1"
+      },
+      "metadata": {
+        "labels": [
+          "bug",
+          {
+            "name": "p1"
+          }
+        ],
+        "state": "open",
+        "author": "ann",
+        "githubIssueNumber": 12
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [
+        "bug",
+        "p1"
+      ],
+      "item.title": "T",
+      "item.author": "ann",
+      "item.key": "acme/app#12",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+    }
+  },
+  {
+    "name": "github pr merged",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "github",
+        "url": "https://github.com/acme/app/pull/7",
+        "externalId": "1"
+      },
+      "metadata": {
+        "merged": true,
+        "state": "closed",
+        "githubPullRequestNumber": 7,
+        "headBranch": "x",
+        "draft": false
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "acme/app#7",
+      "item.state": "merged",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "acme/app"
+    }
+  },
+  {
+    "name": "github pr number only",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "github",
+        "externalId": "1"
+      },
+      "metadata": {
+        "githubPullRequestNumber": 9,
+        "state": "open"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "#9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github"
+    }
+  },
+  {
+    "name": "github issue number only",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "github",
+        "url": "",
+        "externalId": "1"
+      },
+      "metadata": {
+        "number": 3,
+        "state": "open"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "#3",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github"
+    }
+  },
+  {
+    "name": "github pr no key",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "github",
+        "url": "https://example.com/x",
+        "externalId": "1"
+      },
+      "metadata": {
+        "githubIssueNumber": "bad",
+        "state": null
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github"
+    }
+  },
+  {
+    "name": "github pr, null pr number falls back",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "github",
+        "externalId": "1"
+      },
+      "metadata": {
+        "githubPullRequestNumber": null,
+        "number": 5
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "#5",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github"
+    }
+  },
+  {
+    "name": "gitlab mr",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "gitlab",
+        "url": "https://gitlab.com/group/sub/proj/-/merge_requests/7",
+        "externalId": "2"
+      },
+      "metadata": {
+        "gitlabMergeRequestIid": 7,
+        "merged": true,
+        "state": "merged"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "group/sub/proj!7",
+      "item.state": "merged",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "group/sub/proj"
+    }
+  },
+  {
+    "name": "gitlab mr number only",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "gitlab",
+        "externalId": "2"
+      },
+      "metadata": {
+        "gitlabMergeRequestIid": 4,
+        "author": "z"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.author": "z",
+      "item.key": "!4",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab"
+    }
+  },
+  {
+    "name": "gitlab issue identifier",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "gitlab",
+        "url": "https://gitlab.com/grp/proj/-/issues/3",
+        "externalId": "2"
+      },
+      "metadata": {
+        "identifier": "grp/proj#3",
+        "state": "opened"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "grp/proj#3",
+      "item.state": "opened",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/proj"
+    }
+  },
+  {
+    "name": "gitlab issue url",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "gitlab",
+        "url": "https://gitlab.com/grp/proj/-/work_items/3",
+        "externalId": "2"
+      },
+      "metadata": {
+        "state": "opened"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "grp/proj#3",
+      "item.state": "opened",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/proj"
+    }
+  },
+  {
+    "name": "gitlab issue iid",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "gitlab",
+        "externalId": "2"
+      },
+      "metadata": {
+        "gitlabIssueIid": 3
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "#3",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab"
+    }
+  },
+  {
+    "name": "jira key project",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "jira",
+        "externalId": "10"
+      },
+      "metadata": {
+        "identifier": "ENG-42",
+        "author": "bob",
+        "creator": "c",
+        "project": "PROJ",
+        "state": "To Do"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.author": "bob",
+      "item.key": "ENG-42",
+      "item.state": "To Do",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "jira",
+      "source.provider": "jira",
+      "source.repository": "PROJ"
+    }
+  },
+  {
+    "name": "jira key from key field",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "jira",
+        "externalId": "11"
+      },
+      "metadata": {
+        "key": "OPS-4",
+        "creator": "c"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.author": "c",
+      "item.key": "OPS-4",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "jira",
+      "source.provider": "jira",
+      "source.repository": "OPS"
+    }
+  },
+  {
+    "name": "linear",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "linear",
+        "externalId": "12"
+      },
+      "metadata": {
+        "identifier": "ENG-7",
+        "linearState": "In Progress",
+        "state": "x",
+        "linearTeam": "TEAM",
+        "linearCreator": "lc",
+        "labels": [
+          "a"
+        ]
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [
+        "a"
+      ],
+      "item.title": "T",
+      "item.author": "lc",
+      "item.key": "ENG-7",
+      "item.state": "In Progress",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "linear",
+      "source.provider": "linear",
+      "source.repository": "TEAM"
+    }
+  },
+  {
+    "name": "linear team key",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "linear",
+        "externalId": "13"
+      },
+      "metadata": {
+        "identifier": "ENG-8",
+        "teamKey": "TK",
+        "state": "Todo"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "ENG-8",
+      "item.state": "Todo",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "linear",
+      "source.provider": "linear",
+      "source.repository": "TK"
+    }
+  },
+  {
+    "name": "slack thread",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "slack-thread",
+        "integrationId": "slack",
+        "externalId": "1.2"
+      },
+      "metadata": {
+        "state": "x",
+        "labels": [
+          "q"
+        ]
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [
+        "q"
+      ],
+      "item.title": "T",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "slack-thread",
+      "source.integration": "slack",
+      "source.provider": "slack"
+    }
+  },
+  {
+    "name": "custom integration",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "acme-tracker",
+        "externalId": "x",
+        "url": "https://t.example/1"
+      },
+      "metadata": {
+        "identifier": "AT-1",
+        "state": "open",
+        "site": "s"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "AT-1",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "acme-tracker",
+      "source.provider": "acme-tracker"
+    }
+  },
+  {
+    "name": "incidentio",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "incident",
+        "integrationId": "incidentio",
+        "externalId": "i1"
+      },
+      "metadata": {
+        "identifier": "INC-7",
+        "incidentioState": "active",
+        "state": "s",
+        "creator": "cr"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.author": "cr",
+      "item.key": "INC-7",
+      "item.state": "active",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "incident",
+      "source.integration": "incidentio",
+      "source.provider": "incidentio"
+    }
+  },
+  {
+    "name": "native factory card",
+    "item": {
+      "title": "T",
+      "metadata": {
+        "labels": [
+          "x"
+        ],
+        "state": "open",
+        "author": "me"
+      },
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [
+        "x"
+      ],
+      "item.title": "T",
+      "item.author": "me",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false
+    }
+  },
+  {
+    "name": "no metadata",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "github",
+        "url": "https://github.com/a/b/issues/1",
+        "externalId": "5"
+      },
+      "metadata": null,
+      "workItem": null
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "a/b#1",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "a/b"
+    }
+  },
+  {
+    "name": "stored work item key and provider",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "issue",
+        "integrationId": "jira",
+        "externalId": "20"
+      },
+      "metadata": {
+        "identifier": "ENG-9"
+      },
+      "workItem": {
+        "key": "STORED-1",
+        "provider": "custom-p",
+        "sources": []
+      }
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "STORED-1",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "jira",
+      "source.provider": "custom-p",
+      "source.repository": "STORED"
+    }
+  },
+  {
+    "name": "stored sources",
+    "item": {
+      "title": "T",
+      "externalSource": {
+        "type": "pull-request",
+        "integrationId": "github",
+        "url": "https://github.com/a/b/pull/3",
+        "externalId": "6"
+      },
+      "metadata": {
+        "githubPullRequestNumber": 3,
+        "state": "open"
+      },
+      "workItem": {
+        "sources": [
+          {
+            "type": "pull-request",
+            "url": "https://github.com/a/b/pull/3",
+            "state": "open",
+            "number": 3
+          },
+          {
+            "type": "issue",
+            "externalId": "e"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.key": "a/b#3",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": false,
+      "pullRequest.trusted": false,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "github",
+      "source.provider": "github",
+      "source.repository": "a/b"
+    }
+  },
+  {
+    "name": "throws on non-object source entry",
+    "item": {
+      "title": "T",
+      "metadata": {},
+      "workItem": {
+        "sources": [
+          "bad"
+        ]
+      }
+    },
+    "expect": {
+      "item.labels": [],
+      "item.title": "T",
+      "item.assignees": [],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false
+    }
+  },
+  {
+    "name": "throws on non-list sources",
+    "item": {
+      "title": "T",
+      "metadata": {},
+      "workItem": {
+        "sources": "nope"
+      }
+    },
+    "throws": true
+  }
+]

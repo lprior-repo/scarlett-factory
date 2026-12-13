@@ -1,0 +1,798 @@
+{
+ "boards": {
+  "work": {
+   "initialPhase": "inbox",
+   "phases": {
+    "inbox": {
+     "kind": "resting"
+    },
+    "planning": {
+     "kind": "working",
+     "runner": {
+      "context": "plan"
+     }
+    },
+    "building": {
+     "kind": "working",
+     "runner": {
+      "context": "work"
+     }
+    },
+    "review": {
+     "kind": "working",
+     "runner": {
+      "context": "review"
+     }
+    },
+    "done": {
+     "kind": "terminal"
+    }
+   }
+  },
+  "triage": {
+   "initialPhase": "inbox",
+   "phases": {
+    "inbox": {
+     "kind": "resting"
+    },
+    "triage": {
+     "kind": "working",
+     "runner": {
+      "context": "triage"
+     }
+    },
+    "closed": {
+     "kind": "terminal"
+    }
+   }
+  }
+ },
+ "rows": [
+  {
+   "name": "unknown target board",
+   "input": {
+    "targetBoard": "nope",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "unchanged"
+   },
+   "calls": []
+  },
+  {
+   "name": "target stage not defined",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": "missing",
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "unchanged"
+   },
+   "calls": []
+  },
+  {
+   "name": "same board, no stage named",
+   "input": {
+    "targetBoard": "work",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "unchanged"
+   },
+   "calls": []
+  },
+  {
+   "name": "same board, named stage already holds card",
+   "input": {
+    "targetBoard": "work",
+    "targetStage": "building",
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "unchanged"
+   },
+   "calls": []
+  },
+  {
+   "name": "same board, named stage differs",
+   "input": {
+    "targetBoard": "work",
+    "targetStage": "review",
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "work",
+       "stages": [
+        "review"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "same board, several stages",
+   "input": {
+    "targetBoard": "work",
+    "targetStage": "building",
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox",
+      "building"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "work",
+       "stages": [
+        "building"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "current board not installed",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "gone",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "current stage terminal",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "done"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "one of several stages terminal",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox",
+      "done"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "role session attached",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {
+      "work": {
+       "id": "s1"
+      }
+     }
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "role session key holds null",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {
+      "work": null
+     }
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "legacy planner holds planning",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "planning"
+     ],
+     "sessions": {
+      "plan": {
+       "id": "p1"
+      }
+     }
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "legacy planner key null",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "planning"
+     ],
+     "sessions": {
+      "plan": null
+     }
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": []
+  },
+  {
+   "name": "legacy planner not in planning",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "building"
+     ],
+     "sessions": {
+      "plan": {
+       "id": "p1"
+      }
+     }
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "board null reads as work",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": null,
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": null
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "resting stage moves to initial phase",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "named stage on other board",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": "triage",
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "triage"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  },
+  {
+   "name": "update refused",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "false"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "update conflicts",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "conflict"
+   },
+   "output": {
+    "returned": "skipped"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "update throws unexpected error",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [
+      "inbox"
+     ],
+     "sessions": {}
+    },
+    "store": "throw"
+   },
+   "output": {
+    "threw": "db down"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    }
+   ]
+  },
+  {
+   "name": "no stages on card",
+   "input": {
+    "targetBoard": "triage",
+    "targetStage": null,
+    "userId": "user1",
+    "item": {
+     "orgId": "org1",
+     "id": "wi1",
+     "factoryProjectId": "fp1",
+     "revision": 7,
+     "board": "work",
+     "stages": [],
+     "sessions": {}
+    },
+    "store": "true"
+   },
+   "output": {
+    "returned": "moved"
+   },
+   "calls": [
+    {
+     "op": "update",
+     "args": {
+      "orgId": "org1",
+      "id": "wi1",
+      "userId": "user1",
+      "patch": {
+       "board": "triage",
+       "stages": [
+        "inbox"
+       ]
+      },
+      "expectedRevision": 7,
+      "expectedBoard": "work"
+     }
+    },
+    {
+     "op": "supersede",
+     "args": {
+      "orgId": "org1",
+      "factoryProjectId": "fp1",
+      "workItemId": "wi1"
+     }
+    }
+   ]
+  }
+ ]
+}

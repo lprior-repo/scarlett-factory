@@ -1,0 +1,11 @@
+{"input":{"kind":"undefined"},"output":false}
+{"input":{"kind":"null"},"output":false}
+{"input":{"kind":"string"},"output":false}
+{"input":{"kind":"number"},"output":false}
+{"input":{"kind":"boolean"},"output":false}
+{"input":{"kind":"array"},"output":false}
+{"input":{"kind":"function"},"output":false}
+{"input":{"kind":"object","connectEventRoute":"absent"},"output":false}
+{"input":{"kind":"object","connectEventRoute":"function"},"output":true}
+{"input":{"kind":"object","connectEventRoute":"string"},"output":false}
+{"input":{"kind":"object","connectEventRoute":"null"},"output":false}

@@ -13,10 +13,10 @@ The execution model is in `blender-core`. The rig and weights are in `blender-ch
 
 ## One call each
 ```
-scripts/garment.py -- --body Body --group Torso --name Shirt --hide-body
-scripts/garment.py -- --body Body --zmin 0.45 --zmax 1.05 --name Pants --offset 0.01 --drape 40 --morphs
-scripts/garment.py -- --body Body --group Torso --name Armor --offset 0.02 --thickness 0.008
-scripts/garment.py -- --check Shirt --body Body          # pose the rig first: checks the current pose
+blender-tools --blend in.blend garment --body Body --group Torso --name Shirt --hide-body
+blender-tools --blend in.blend garment --body Body --zmin 0.45 --zmax 1.05 --name Pants --offset 0.01 --drape 40 --morphs
+blender-tools --blend in.blend garment --body Body --group Torso --name Armor --offset 0.02 --thickness 0.008
+blender-tools --blend in.blend garment --check Shirt --body Body          # pose the rig first: checks the current pose
 ```
 
 ## How pros build game clothing
@@ -24,9 +24,9 @@ scripts/garment.py -- --check Shirt --body Body          # pose the rig first: c
 2. **Game mesh**: retopo the high/sim result to clean, even quads with loops at the joints (elbows, knees, shoulders get 3 loops), then UV it. Bake folds into normal maps (`blender-texture-baking`) so the low mesh stays light.
 3. **Skin**: copy weights from the body (same bones, same influences), clean them (limit 4, normalize, drop < 0.001), then blend toward smoother weights only on loose parts (skirts, coats) and add extra bones for those.
 4. **Hide what's covered**: delete body faces under the garment (save tris, stop poke-through) or mask them per outfit. Keep one ring of skin under cuffs and collars.
-5. **Verify in motion**: stress poses (`blender-character-rigging` `stress_poses.py`), then `--check` in each. Fix by easing (offset), smoothing the body there, weight tweaks, or hiding.
+5. **Verify in motion**: stress poses (`blender-character-rigging` `stress-poses`), then `--check` in each. Fix by easing (offset), smoothing the body there, weight tweaks, or hiding.
 
-## garment.py
+## garment
 - Region: `--group` (body vertex group, weight > 0.5) or a world `--zmin/--zmax` band. The faces are copied in world space and pushed out along the vertex normals by `--offset` (ease: 5–10 mm fitted cotton, 10–20 mm jackets, 15–30 mm armor). Then `Solidify` adds `--thickness` (2–4 mm fabric, 5–10 mm leather/armor), growing outward. UVs carry over from the body.
 - Weights: Data Transfer (`POLYINTERP_NEAREST`, all groups by name), applied, limited to `--max-influences`, normalized and cleaned. The body's Armature modifier is added and parented to the rig.
 - `--hide-body`: `Hidden_<name>` vertex group (the region shrunk by one ring) + an inverted Mask modifier on the body. Swappable outfits toggle masks. For export, delete those faces on a body copy instead.
@@ -35,7 +35,7 @@ scripts/garment.py -- --check Shirt --body Body          # pose the rig first: c
 - **Poke check** (also run at the end of every build): casts along each body vertex normal. If the garment is hit inward before outward (or sits < 0.5 mm away), it's poke-through. Verts that hit no garment within 0.1 m aren't covered and are ignored. It reports `covered_verts`, `poke_verts` and `poke_max_m`, uses the **evaluated** pose, and respects the body masks.
 
 ## Layered clothing
-- Order from the skin out: underwear/base → shirt → vest → jacket → armor. Each layer offsets from the one below (run `garment.py --body Shirt` for a vest over the shirt) and copies weights from the body, not from the layer below.
+- Order from the skin out: underwear/base → shirt → vest → jacket → armor. Each layer offsets from the one below (run `blender-tools --blend in.blend garment --body Shirt` for a vest over the shirt) and copies weights from the body, not from the layer below.
 - Interpenetration between layers in motion usually comes from mismatched weights. Copying all layers from the same body keeps them moving together.
 - Roblox layered clothing needs `<Name>_InnerCage` + `<Name>_OuterCage` built from Roblox's template cages (same vert order/UVs). Other engines (UE Mutable/Unity) blend shape keys or use body-hiding masks. Same principle.
 

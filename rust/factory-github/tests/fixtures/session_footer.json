@@ -1,0 +1,116 @@
+[
+  {
+    "name": "no_existing_footer",
+    "body": "Some comment text",
+    "url": "https://factory.example.com/session/123",
+    "result": "Some comment text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.com/session/123)</sub>\n"
+  },
+  {
+    "name": "replace_existing_footer",
+    "body": "Some comment text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.com)</sub>\n",
+    "url": "https://new.example.com",
+    "result": "Some comment text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "no_url",
+    "body": "Some comment text",
+    "url": "",
+    "result": "Some comment text"
+  },
+  {
+    "name": "trailing_whitespace",
+    "body": "Some comment text   \n\n  ",
+    "url": "https://example.com",
+    "result": "Some comment text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://example.com)</sub>\n"
+  },
+  {
+    "name": "bom_and_nbsp",
+    "body": "Some text﻿  ",
+    "url": "https://example.com",
+    "result": "Some text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://example.com)</sub>\n"
+  },
+  {
+    "name": "mid_body_marker",
+    "body": "Text with <!-- mastra-factory-session --> in middle",
+    "url": "https://example.com",
+    "result": "Text with <!-- mastra-factory-session --> in middle\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://example.com)</sub>\n"
+  },
+  {
+    "name": "empty_body",
+    "body": "",
+    "url": "https://example.com",
+    "result": "\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://example.com)</sub>\n"
+  },
+  {
+    "name": "empty_body_no_url",
+    "body": "",
+    "url": "",
+    "result": ""
+  },
+  {
+    "name": "footer_extra_whitespace",
+    "body": "Some text\n\n  <!-- mastra-factory-session -->  <sub>  [Factory session](https://old.example.com)  </sub>  \n\n",
+    "url": "https://new.example.com",
+    "result": "Some text\n\n  <!-- mastra-factory-session -->  <sub>  [Factory session](https://old.example.com)  </sub>\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "footer_no_leading_newline",
+    "body": "Some text<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.com)</sub>",
+    "url": "https://new.example.com",
+    "result": "Some text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "multiple_footers",
+    "body": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://first.example.com)</sub>\n\nMore text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://second.example.com)</sub>\n",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://first.example.com)</sub>\n\nMore text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "malformed_footer",
+    "body": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.com)</sub",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://old.example.com)</sub\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "footer_tab_whitespace",
+    "body": "Some text\n\n<!-- mastra-factory-session -->\t<sub>[Factory session](https://old.example.com)</sub>\t",
+    "url": "https://new.example.com",
+    "result": "Some text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "url_with_special_chars",
+    "body": "Some text",
+    "url": "https://factory.example.com/session/abc-123?foo=bar",
+    "result": "Some text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://factory.example.com/session/abc-123?foo=bar)</sub>\n"
+  },
+  {
+    "name": "body_only_whitespace",
+    "body": "   \n\n   ",
+    "url": "https://example.com",
+    "result": "\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://example.com)</sub>\n"
+  },
+  {
+    "name": "invalid_url_whitespace",
+    "body": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session](https://x/a b)</sub>﻿",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session](https://x/a b)</sub>\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "invalid_url_parenthesis",
+    "body": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session](https://x/a)b)</sub>﻿",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session](https://x/a)b)</sub>\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "valid_empty_old_url",
+    "body": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session]()</sub>﻿",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  },
+  {
+    "name": "valid_js_non_whitespace",
+    "body": "Text\n\n<!-- mastra-factory-session --> <sub>[Factory session](https://x/ab)</sub>﻿",
+    "url": "https://new.example.com",
+    "result": "Text\n\n<!-- mastra-factory-session -->\n<sub>[Factory session](https://new.example.com)</sub>\n"
+  }
+]

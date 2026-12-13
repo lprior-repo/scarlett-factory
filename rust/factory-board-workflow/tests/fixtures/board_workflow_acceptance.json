@@ -1,0 +1,381 @@
+{
+  "capturedWith": {
+    "node": "v26.15.0",
+    "source": "dist/board-engine/workflow-engine.js + rules/transition-service.js + Mastra/LibSQLStore",
+    "proxy": "none",
+    "dbUrl": "file:/home/lewis/.cache/tmp/tmp.ECjnMwVkBF/scarlett-acceptance-2807050.db"
+  },
+  "boardFacts": {
+    "id": "acceptance-board",
+    "name": "Acceptance board",
+    "initialPhase": "intake",
+    "sourceClosed": {
+      "completed": "done",
+      "canceled": "canceled"
+    },
+    "phases": {
+      "intake": {
+        "name": "Intake",
+        "title": "Intake",
+        "kind": "resting",
+        "nextPhases": [
+          "planning"
+        ]
+      },
+      "planning": {
+        "name": "Planning",
+        "title": "Planning",
+        "kind": "working",
+        "nextPhases": [
+          "execute"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-plan"
+        },
+        "role": "work",
+        "exitTool": {
+          "id": "submit_plan",
+          "autoApprove": false
+        }
+      },
+      "execute": {
+        "name": "Execute",
+        "title": "Execute",
+        "kind": "working",
+        "nextPhases": [
+          "done"
+        ],
+        "runner": {
+          "agentId": "code-agent",
+          "context": "work",
+          "skill": "factory-execute",
+          "goal": {
+            "objective": "Build the plan approved in Planning.",
+            "maxRuns": 20
+          }
+        },
+        "role": "work"
+      },
+      "done": {
+        "name": "Done",
+        "title": "Done",
+        "kind": "terminal",
+        "nextPhases": []
+      },
+      "canceled": {
+        "name": "Canceled",
+        "title": "Canceled",
+        "kind": "terminal",
+        "nextPhases": []
+      }
+    },
+    "transitions": {
+      "intake": [
+        {
+          "outcome": null,
+          "to": "planning"
+        }
+      ],
+      "planning": [
+        {
+          "outcome": null,
+          "to": "execute"
+        }
+      ],
+      "execute": [
+        {
+          "outcome": null,
+          "to": "done"
+        }
+      ],
+      "done": [],
+      "canceled": []
+    }
+  },
+  "seededItem": {
+    "id": "card-1",
+    "orgId": "org-1",
+    "factoryProjectId": "proj-1",
+    "title": "Acceptance card",
+    "description": null,
+    "stages": [
+      "intake"
+    ],
+    "stageHistory": [],
+    "sessions": [],
+    "revision": 0,
+    "board": "acceptance-board",
+    "externalSource": {
+      "integrationId": "github",
+      "type": "issue",
+      "externalId": "1",
+      "url": "https://github.com/o/r/issues/1"
+    },
+    "parentWorkItemId": null,
+    "metadata": null,
+    "triageType": null,
+    "autonomyArmedAt": null,
+    "acceptedAt": null,
+    "createdBy": "alice",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "workItem": {
+      "sources": [],
+      "id": "card-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "provider": "factory",
+      "externalId": "1",
+      "key": null,
+      "url": "https://github.com/o/r/issues/1",
+      "title": "Acceptance card",
+      "state": null,
+      "labels": [],
+      "author": null,
+      "parentWorkItemId": null,
+      "metadata": null,
+      "revision": 0,
+      "syncedAt": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  "journal": {
+    "steps": [
+      {
+        "name": "move",
+        "stage": "planning",
+        "ingress": {
+          "type": "human",
+          "identity": "alice:intake->planning:1"
+        },
+        "result": {
+          "status": "accepted",
+          "transitionId": "6d40ad09-5ebb-47c0-8141-e0bfcec7fed2",
+          "itemId": "card-1",
+          "revision": 1,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "alice:intake->planning:1:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Work item (https://github.com/o/r/issues/1)",
+              "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        },
+        "error": null,
+        "revision": 1,
+        "stages": [
+          "planning"
+        ]
+      },
+      {
+        "name": "describe",
+        "label": "after-intake->planning",
+        "state": {
+          "state": "running",
+          "phase": "planning",
+          "probes": 0
+        }
+      },
+      {
+        "name": "move",
+        "stage": "execute",
+        "ingress": {
+          "type": "human",
+          "identity": "alice:planning->execute:1"
+        },
+        "result": {
+          "status": "accepted",
+          "transitionId": "45d51424-04f9-4b79-ac62-0305cbbfc160",
+          "itemId": "card-1",
+          "revision": 2,
+          "stage": "execute",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "alice:planning->execute:1:execute:factory-execute",
+              "role": "work",
+              "skillName": "factory-execute",
+              "arguments": "Work item (https://github.com/o/r/issues/1)",
+              "precedingMessage": "This work was moved from the planning stage to the execute stage.",
+              "startsAfterOwnMove": true,
+              "goal": {
+                "objective": "Build the plan approved in Planning.",
+                "maxRuns": 20
+              }
+            }
+          ]
+        },
+        "error": null,
+        "revision": 2,
+        "stages": [
+          "execute"
+        ]
+      },
+      {
+        "name": "describe",
+        "label": "after-planning->execute",
+        "state": {
+          "state": "running",
+          "phase": "execute",
+          "probes": 0
+        }
+      },
+      {
+        "name": "runEnded",
+        "binding": {
+          "orgId": "org-1",
+          "factoryProjectId": "proj-1",
+          "workItemId": "card-1",
+          "bindingId": "b-1",
+          "role": "work",
+          "runEnd": "run-1",
+          "runsAgain": false
+        },
+        "result": false
+      },
+      {
+        "name": "describe",
+        "label": "after-runEnded",
+        "state": {
+          "state": "needs_attention",
+          "phase": "execute",
+          "probes": 1,
+          "reason": "The agent's run ended without reporting how the phase ended, and it will not be run again."
+        }
+      },
+      {
+        "name": "move",
+        "stage": "done",
+        "ingress": {
+          "type": "human",
+          "identity": "alice:execute->done:1"
+        },
+        "result": {
+          "status": "accepted",
+          "transitionId": "7eed9a99-70dd-4f66-9f09-ed1adc22ca32",
+          "itemId": "card-1",
+          "revision": 3,
+          "stage": "done",
+          "decisions": [
+            {
+              "type": "sendMessage",
+              "idempotencyKey": "factory-stage:7eed9a99-70dd-4f66-9f09-ed1adc22ca32",
+              "message": "This work was moved from the execute stage to the done stage.",
+              "priority": "urgent",
+              "idleBehavior": "wake"
+            }
+          ]
+        },
+        "error": null,
+        "revision": 3,
+        "stages": [
+          "done"
+        ]
+      },
+      {
+        "name": "describe",
+        "label": "after-execute->done",
+        "state": {
+          "state": "terminal",
+          "phase": "done",
+          "probes": 0
+        }
+      },
+      {
+        "name": "move",
+        "stage": "planning",
+        "ingress": {
+          "type": "human",
+          "identity": "alice:done->planning:1"
+        },
+        "result": {
+          "status": "rejected",
+          "transitionId": "cd589561-66fb-45ac-a228-9c68a05d79de",
+          "itemId": "card-1",
+          "code": "invalid_transition",
+          "reason": "The Acceptance board board does not allow moving from done to planning. No next stage is declared from done."
+        },
+        "error": null,
+        "revision": 3,
+        "stages": [
+          "done"
+        ]
+      },
+      {
+        "name": "describe",
+        "label": "after-done->planning",
+        "state": {
+          "state": "terminal",
+          "phase": "done",
+          "probes": 0
+        }
+      },
+      {
+        "name": "restart"
+      },
+      {
+        "name": "move",
+        "stage": "planning",
+        "ingress": {
+          "type": "human",
+          "identity": "alice:done->planning:2"
+        },
+        "result": {
+          "status": "rejected",
+          "transitionId": "791be459-91b9-4f76-95f8-729ce25e2e6a",
+          "itemId": "card-1",
+          "code": "invalid_transition",
+          "reason": "The Acceptance board board does not allow moving from done to planning. No next stage is declared from done."
+        },
+        "error": null,
+        "revision": 3,
+        "stages": [
+          "done"
+        ]
+      },
+      {
+        "name": "describe",
+        "label": "after-restart-retry",
+        "state": {
+          "state": "terminal",
+          "phase": "done",
+          "probes": 0
+        }
+      },
+      {
+        "name": "runPaused",
+        "binding": {
+          "orgId": "org-1",
+          "factoryProjectId": "proj-1",
+          "workItemId": "card-1",
+          "role": "work"
+        }
+      },
+      {
+        "name": "describe",
+        "label": "after-runPaused",
+        "state": {
+          "state": "terminal",
+          "phase": "done",
+          "probes": 0
+        }
+      },
+      {
+        "name": "cardDeleted"
+      },
+      {
+        "name": "describe",
+        "label": "after-cardDeleted",
+        "state": null
+      }
+    ]
+  }
+}

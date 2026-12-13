@@ -1,0 +1,19 @@
+{"provenance":{"sdk":"@mastra/factory pinned dist/integrations/gitlab/integration.js:551-557,586-609","capture":"Original GitLabIntegration diagnostics().accessTokenType and authFailureMessage() with synthetic accessToken; constructor only, no HTTP.","stage":"src/mastra/index.ts:74-80; projection captured from source because sourceControlIntegrations is not exported. Exact expression: process.env.GITLAB_ACCESS_TOKEN_TYPE === 'group' ? 'group' : 'personal'."}}
+{"kind":"sdk","name":"explicit-group","explicit":"group","environment":null,"ok":"group","authFailureMessage":"GitLab rejected the configured group access token. Check the token and its scopes."}
+{"kind":"sdk","name":"explicit-personal","explicit":"personal","environment":null,"ok":"personal","authFailureMessage":"GitLab rejected the configured personal access token. Check the token and its scopes."}
+{"kind":"sdk","name":"explicit-surrounded-uppercase","explicit":"  GROUP ","environment":"personal","ok":"group","authFailureMessage":"GitLab rejected the configured group access token. Check the token and its scopes."}
+{"kind":"sdk","name":"explicit-empty-overrides-group","explicit":"","environment":"group","ok":"personal","authFailureMessage":"GitLab rejected the configured personal access token. Check the token and its scopes."}
+{"kind":"sdk","name":"environment-group","explicit":null,"environment":"group","ok":"group","authFailureMessage":"GitLab rejected the configured group access token. Check the token and its scopes."}
+{"kind":"sdk","name":"environment-surrounded-uppercase","explicit":null,"environment":" GROUP ","ok":"group","authFailureMessage":"GitLab rejected the configured group access token. Check the token and its scopes."}
+{"kind":"sdk","name":"environment-empty","explicit":null,"environment":"","ok":"personal","authFailureMessage":"GitLab rejected the configured personal access token. Check the token and its scopes."}
+{"kind":"sdk","name":"environment-whitespace","explicit":null,"environment":" \t  ","ok":"personal","authFailureMessage":"GitLab rejected the configured personal access token. Check the token and its scopes."}
+{"kind":"sdk","name":"environment-invalid","explicit":null,"environment":"team","error":"GitLabIntegration: GITLAB_ACCESS_TOKEN_TYPE must be 'personal' or 'group'."}
+{"kind":"stage","name":"exact-group","value":"group","ok":"group"}
+{"kind":"stage","name":"exact-personal","value":"personal","ok":"personal"}
+{"kind":"stage","name":"absent","value":null,"ok":"personal"}
+{"kind":"stage","name":"empty","value":"","ok":"personal"}
+{"kind":"stage","name":"surrounded-group","value":" group ","ok":"personal"}
+{"kind":"stage","name":"uppercase-group","value":"GROUP","ok":"personal"}
+{"kind":"stage","name":"leading-case-mismatch","value":"Group","ok":"personal"}
+{"kind":"stage","name":"whitespace-only","value":" \t ","ok":"personal"}
+{"kind":"stage","name":"invalid","value":"team","ok":"personal"}

@@ -1,0 +1,1543 @@
+[
+ {
+  "name": "text_success",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi there",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "hello back"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi there"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "hello back",
+   "finishReason": "stop",
+   "steps": 1,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "hello back",
+       "providerOptions": {
+        "mastra": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "tool_loop_success",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [
+    {
+     "name": "echo",
+     "description": "echo"
+    }
+   ],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "tu_1",
+       "name": "echo",
+       "input": {
+        "text": "a"
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "tu_2",
+       "name": "echo",
+       "input": {
+        "text": "b"
+       }
+      }
+     ],
+     "stop": "tool_use"
+    },
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "done"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_1",
+         "name": "echo",
+         "input": {
+          "text": "a"
+         }
+        },
+        {
+         "type": "tool_use",
+         "id": "tu_2",
+         "name": "echo",
+         "input": {
+          "text": "b"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_1",
+         "content": "{\"echoed\":\"a\"}"
+        },
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_2",
+         "content": "{\"echoed\":\"b\"}"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "done",
+   "finishReason": "stop",
+   "steps": 2,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_1",
+       "toolName": "echo",
+       "input": {
+        "text": "a"
+       }
+      },
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_2",
+       "toolName": "echo",
+       "input": {
+        "text": "b"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_1",
+       "toolName": "echo",
+       "output": {
+        "type": "json",
+        "value": {
+         "echoed": "a"
+        }
+       },
+       "input": {
+        "text": "a"
+       }
+      },
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_2",
+       "toolName": "echo",
+       "output": {
+        "type": "json",
+        "value": {
+         "echoed": "b"
+        }
+       },
+       "input": {
+        "text": "b"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "done",
+       "providerOptions": {
+        "mastra": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "provider_401",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [],
+   "script": [
+    {
+     "status": 401,
+     "body": {
+      "type": "error",
+      "error": {
+       "type": "authentication_error",
+       "message": "invalid x-api-key"
+      }
+     }
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "outcome": {
+   "ok": false,
+   "name": "AI_APICallError",
+   "message": "invalid x-api-key",
+   "statusCode": 401
+  }
+ },
+ {
+  "name": "missing_key",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": true,
+   "tools": [],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "never"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [],
+  "outcome": {
+   "ok": false,
+   "name": "AI_LoadAPIKeyError",
+   "message": "Anthropic API key is missing. Pass it using the 'apiKey' parameter or the ANTHROPIC_API_KEY environment variable.",
+   "statusCode": null
+  }
+ },
+ {
+  "name": "tool_throws",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [
+    {
+     "name": "boom",
+     "description": "boom"
+    }
+   ],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "tu_b",
+       "name": "boom",
+       "input": {
+        "text": "x"
+       }
+      }
+     ],
+     "stop": "tool_use"
+    },
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "boom",
+       "description": "boom",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_b",
+         "name": "boom",
+         "input": {
+          "text": "x"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_b",
+         "content": "kaboom",
+         "is_error": true
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "boom",
+       "description": "boom",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "after",
+   "finishReason": "stop",
+   "steps": 2,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_b",
+       "toolName": "boom",
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_b",
+       "toolName": "boom",
+       "output": {
+        "type": "error-text",
+        "value": "kaboom"
+       },
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "after",
+       "providerOptions": {
+        "mastra": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown_tool",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [
+    {
+     "name": "echo",
+     "description": "echo"
+    }
+   ],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "tu_n",
+       "name": "nope",
+       "input": {
+        "text": "x"
+       }
+      }
+     ],
+     "stop": "tool_use"
+    },
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_n",
+         "name": "nope",
+         "input": {
+          "text": "x"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_n",
+         "content": "Tool \"nope\" not found. Available tools: echo. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+         "is_error": true
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "after",
+   "finishReason": "stop",
+   "steps": 2,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_n",
+       "toolName": "nope",
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_n",
+       "toolName": "nope",
+       "output": {
+        "type": "error-text",
+        "value": "Tool \"nope\" not found. Available tools: echo. Call tools by their exact name only — never add prefixes, namespaces, or colons."
+       },
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "after",
+       "providerOptions": {
+        "mastra": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "unknown_tool_multi",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [
+    {
+     "name": "echo",
+     "description": "echo"
+    },
+    {
+     "name": "other",
+     "description": "other"
+    }
+   ],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "tu_m",
+       "name": "nope",
+       "input": {
+        "text": "x"
+       }
+      }
+     ],
+     "stop": "tool_use"
+    },
+    {
+     "content": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ],
+     "stop": "end_turn"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "other",
+       "description": "other",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_m",
+         "name": "nope",
+         "input": {
+          "text": "x"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_m",
+         "content": "Tool \"nope\" not found. Available tools: echo, other. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+         "is_error": true
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "other",
+       "description": "other",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "after",
+   "finishReason": "stop",
+   "steps": 2,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_m",
+       "toolName": "nope",
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_m",
+       "toolName": "nope",
+       "output": {
+        "type": "error-text",
+        "value": "Tool \"nope\" not found. Available tools: echo, other. Call tools by their exact name only — never add prefixes, namespaces, or colons."
+       },
+       "input": {
+        "text": "x"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "after",
+       "providerOptions": {
+        "mastra": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "step_limit",
+  "input": {
+   "instructions": "Be brief.",
+   "prompt": "hi",
+   "model": "claude-test",
+   "missingKey": false,
+   "tools": [
+    {
+     "name": "echo",
+     "description": "echo"
+    }
+   ],
+   "script": [
+    {
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "tu_s",
+       "name": "echo",
+       "input": {
+        "text": "s"
+       }
+      }
+     ],
+     "stop": "tool_use"
+    }
+   ]
+  },
+  "requests": [
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_s",
+         "name": "echo",
+         "input": {
+          "text": "s"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_s",
+         "content": "{\"echoed\":\"s\"}"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_s",
+         "name": "echo",
+         "input": {
+          "text": "s"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_s",
+         "content": "{\"echoed\":\"s\"}"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_s",
+         "name": "echo",
+         "input": {
+          "text": "s"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_s",
+         "content": "{\"echoed\":\"s\"}"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "headers": {
+     "anthropic-beta": "structured-outputs-2025-11-13",
+     "anthropic-version": "2023-06-01",
+     "content-type": "application/json",
+     "x-api-key": "test-key"
+    },
+    "body": {
+     "model": "claude-test",
+     "max_tokens": 128000,
+     "system": [
+      {
+       "type": "text",
+       "text": "Be brief."
+      }
+     ],
+     "messages": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "hi"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "tool_use",
+         "id": "tu_s",
+         "name": "echo",
+         "input": {
+          "text": "s"
+         }
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "tool_result",
+         "tool_use_id": "tu_s",
+         "content": "{\"echoed\":\"s\"}"
+        }
+       ]
+      }
+     ],
+     "tools": [
+      {
+       "name": "echo",
+       "description": "echo",
+       "input_schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      }
+     ],
+     "tool_choice": {
+      "type": "auto"
+     }
+    }
+   }
+  ],
+  "outcome": {
+   "ok": true,
+   "text": "",
+   "finishReason": "tool-calls",
+   "steps": 5,
+   "responseMessages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool-call",
+       "toolCallId": "tu_s",
+       "toolName": "echo",
+       "input": {
+        "text": "s"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool-result",
+       "toolCallId": "tu_s",
+       "toolName": "echo",
+       "output": {
+        "type": "json",
+        "value": {
+         "echoed": "s"
+        }
+       },
+       "input": {
+        "text": "s"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

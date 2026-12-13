@@ -1,0 +1,476 @@
+{
+  "source": "routes/source-control-sessions.js POST /web/user-sessions/:sessionId/sandbox/recreate (abortActiveRun inline)",
+  "scenarios": [
+    {
+      "name": "tenant_missing",
+      "setup": {
+        "tenant": null
+      },
+      "calls": [
+        "ensureUser",
+        "tenant"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "reason": "auth_required"
+        }
+      }
+    },
+    {
+      "name": "tenant_without_org",
+      "setup": {
+        "tenant": {
+          "userId": "user-1"
+        }
+      },
+      "calls": [
+        "ensureUser",
+        "tenant"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 403,
+        "body": {
+          "error": "organization_required",
+          "message": "Source-control sessions require an organization."
+        }
+      }
+    },
+    {
+      "name": "session_missing",
+      "setup": {
+        "sessionMissing": true
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "private_non_owner_not_found",
+      "setup": {
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-2"
+        }
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "other_org_not_found",
+      "setup": {
+        "tenant": {
+          "orgId": "org-9",
+          "userId": "user-1"
+        }
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "org_non_owner_non_admin_forbidden",
+      "setup": {
+        "session": {
+          "visibility": "org",
+          "userId": "user-7"
+        },
+        "admin": false,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "isOrganizationAdmin:org-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 403,
+        "body": {
+          "error": "Only the session's owner or an organization admin can recreate its sandbox."
+        }
+      }
+    },
+    {
+      "name": "org_non_owner_admin_allowed",
+      "setup": {
+        "session": {
+          "visibility": "org",
+          "userId": "user-7"
+        },
+        "admin": true,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "isOrganizationAdmin:org-1",
+        "getSession:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": false
+        }
+      }
+    },
+    {
+      "name": "permission_before_availability",
+      "setup": {
+        "tenant": {
+          "orgId": "org-1",
+          "userId": "user-2"
+        },
+        "retirementMissing": true,
+        "supported": false
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "retirement_missing_503",
+      "setup": {
+        "retirementMissing": true,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 503,
+        "body": {
+          "error": "Recreating sandboxes is not available on this server."
+        }
+      }
+    },
+    {
+      "name": "unsupported_503",
+      "setup": {
+        "supported": false,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 503,
+        "body": {
+          "error": "Recreating sandboxes is not available on this server."
+        }
+      }
+    },
+    {
+      "name": "controller_missing_still_recreates",
+      "setup": {
+        "controllerMissing": true,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": false
+        }
+      }
+    },
+    {
+      "name": "no_live_session_not_aborted",
+      "setup": {
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": false
+        }
+      }
+    },
+    {
+      "name": "idle_live_not_aborted",
+      "setup": {
+        "live": {
+          "active": false
+        },
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "stream.isActive",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": false
+        }
+      }
+    },
+    {
+      "name": "active_live_aborted_settles",
+      "setup": {
+        "live": {
+          "active": true,
+          "abortSettles": true
+        },
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "stream.isActive",
+        "live.abort",
+        "stream.isActive",
+        "stream.isActive",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": true
+        }
+      }
+    },
+    {
+      "name": "active_live_abort_no_settle_warns",
+      "setup": {
+        "live": {
+          "active": true,
+          "abortSettles": false
+        },
+        "settleMs": 120,
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "stream.isActive",
+        "live.abort",
+        "stream.isActive",
+        "stream.isActive",
+        "stream.isActive",
+        "stream.isActive",
+        "stream.isActive",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [
+        "[Factory Sessions] Aborted run did not settle in time|sess-1"
+      ],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": true
+        }
+      }
+    },
+    {
+      "name": "get_session_error_not_aborted",
+      "setup": {
+        "live": {
+          "active": true,
+          "getError": "store down"
+        },
+        "recreate": "recreated"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [
+        "[Factory Sessions] Failed to abort the active run|store down"
+      ],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "recreated": true,
+          "aborted": false
+        }
+      }
+    },
+    {
+      "name": "recreate_not_found_404",
+      "setup": {
+        "live": {
+          "active": true,
+          "abortSettles": true
+        },
+        "recreate": "not-found"
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "stream.isActive",
+        "live.abort",
+        "stream.isActive",
+        "stream.isActive",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 404,
+        "body": {
+          "error": "Session not found"
+        }
+      }
+    },
+    {
+      "name": "recreate_throws_error_500",
+      "setup": {
+        "recreate": {
+          "throws": "volume locked"
+        }
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to recreate session sandbox",
+          "sessionId": "sess-1",
+          "error": "volume locked"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "volume locked"
+        }
+      }
+    },
+    {
+      "name": "recreate_throws_string_500",
+      "setup": {
+        "recreate": {
+          "throwsString": "plain failure"
+        }
+      },
+      "calls": [
+        "ensureUser",
+        "tenant",
+        "getBySessionId:sess-1",
+        "getSession:sess-1",
+        "recreateSessionSandbox:{\"orgId\":\"org-1\",\"sessionId\":\"sess-1\",\"sourceControl\":\"gitlab\"}"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to recreate session sandbox",
+          "sessionId": "sess-1",
+          "error": "plain failure"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "plain failure"
+        }
+      }
+    }
+  ]
+}

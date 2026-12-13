@@ -1,0 +1,783 @@
+{
+  "capture": {
+    "source": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/storage/domains/open-runs/base.js",
+    "node": "v24.14.0",
+    "scenarios": 13,
+    "boundaryCalls": 13
+  },
+  "input": {
+    "runs": [
+      {
+        "kickoff_id": "k-open",
+        "binding_id": "binding-k-open",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-open",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-open-z",
+        "binding_id": "binding-k-open-z",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-open-z",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-open-a",
+        "binding_id": "binding-k-open-a",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-open-a",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-ended-z",
+        "binding_id": "binding-k-ended-z",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-ended-z",
+        "work_item_name": "owned item",
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": "owner-3",
+        "heartbeat_at": 1700000000030,
+        "started_at": 1700000000000,
+        "end_reason": "completed",
+        "ended_at": 1700000000999,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:02.000Z"
+      },
+      {
+        "kickoff_id": "k-ended-a",
+        "binding_id": "binding-k-ended-a",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-ended-a",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "aborted",
+        "ended_at": 1700000000100,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:02.000Z"
+      },
+      {
+        "kickoff_id": "k-closed",
+        "binding_id": "binding-k-closed",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-closed",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 1700000000200,
+        "closed_at": 1700000000300,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-partial-end",
+        "binding_id": "binding-k-partial-end",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-partial-end",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "partial-without-time",
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:03.000Z"
+      },
+      {
+        "kickoff_id": "k-partial-reason",
+        "binding_id": "binding-k-partial-reason",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-partial-reason",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-a",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": 1700000000400,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:04.000Z"
+      },
+      {
+        "kickoff_id": "k-other-thread",
+        "binding_id": "binding-k-other-thread",
+        "role": "builder",
+        "started_by": "actor-1",
+        "org_id": "org-1",
+        "factory_project_id": "project-1",
+        "work_item_id": "work-k-other-thread",
+        "work_item_name": null,
+        "session_id": "session-1",
+        "thread_id": "thread-b",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      }
+    ],
+    "imports": [
+      {
+        "kickoff_id": "k-imported",
+        "imported_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-ended-a",
+        "imported_at": "2024-01-01T00:00:00.000Z"
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "known_empty",
+      "op": "known",
+      "args": {
+        "kickoffIds": []
+      },
+      "outcome": {
+        "result": {
+          "$set": []
+        }
+      },
+      "calls": []
+    },
+    {
+      "name": "known_includes_runs_and_imports_once",
+      "op": "known",
+      "args": {
+        "kickoffIds": [
+          "k-imported",
+          "k-closed",
+          "k-missing",
+          "k-open",
+          "k-imported",
+          "k-ended-a"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "$set": [
+            "k-open",
+            "k-ended-a",
+            "k-closed",
+            "k-imported"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": {
+                "in": [
+                  "k-imported",
+                  "k-closed",
+                  "k-missing",
+                  "k-open",
+                  "k-imported",
+                  "k-ended-a"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": {
+                "in": [
+                  "k-imported",
+                  "k-closed",
+                  "k-missing",
+                  "k-open",
+                  "k-imported",
+                  "k-ended-a"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_missing",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-missing"
+      },
+      "outcome": {
+        "result": {
+          "$undefined": true
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-missing"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_import_only",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-imported"
+      },
+      "outcome": {
+        "result": {
+          "$undefined": true
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-imported"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_open_omits_nullable_fields",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-open"
+      },
+      "outcome": {
+        "result": {
+          "run": {
+            "kickoffId": "k-open",
+            "bindingId": "binding-k-open",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_ended_includes_end_and_owner",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-ended-z"
+      },
+      "outcome": {
+        "result": {
+          "run": {
+            "kickoffId": "k-ended-z",
+            "bindingId": "binding-k-ended-z",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-ended-z",
+            "workItemName": "owned item",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main",
+            "ownerId": "owner-3",
+            "heartbeatAt": 1700000000030,
+            "startedAt": 1700000000000
+          },
+          "end": {
+            "reason": "completed",
+            "endedAt": 1700000000999
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-ended-z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_closed_row_remains_readable",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-closed"
+      },
+      "outcome": {
+        "result": {
+          "run": {
+            "kickoffId": "k-closed",
+            "bindingId": "binding-k-closed",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-closed",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          "end": {
+            "reason": "completed",
+            "endedAt": 1700000000200
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-closed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_omits_partial_end_without_time",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-partial-end"
+      },
+      "outcome": {
+        "result": {
+          "run": {
+            "kickoffId": "k-partial-end",
+            "bindingId": "binding-k-partial-end",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-partial-end",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-partial-end"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "get_omits_partial_end_without_reason",
+      "op": "get",
+      "args": {
+        "kickoffId": "k-partial-reason"
+      },
+      "outcome": {
+        "result": {
+          "run": {
+            "kickoffId": "k-partial-reason",
+            "bindingId": "binding-k-partial-reason",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-partial-reason",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-partial-reason"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_thread_includes_ended_excludes_closed_and_sorts",
+      "op": "listByThread",
+      "args": {
+        "threadId": "thread-a"
+      },
+      "outcome": {
+        "result": [
+          {
+            "kickoffId": "k-open",
+            "bindingId": "binding-k-open",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-open-a",
+            "bindingId": "binding-k-open-a",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open-a",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-open-z",
+            "bindingId": "binding-k-open-z",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open-z",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-ended-a",
+            "bindingId": "binding-k-ended-a",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-ended-a",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-ended-z",
+            "bindingId": "binding-k-ended-z",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-ended-z",
+            "workItemName": "owned item",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main",
+            "ownerId": "owner-3",
+            "heartbeatAt": 1700000000030,
+            "startedAt": 1700000000000
+          },
+          {
+            "kickoffId": "k-partial-end",
+            "bindingId": "binding-k-partial-end",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-partial-end",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-partial-reason",
+            "bindingId": "binding-k-partial-reason",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-partial-reason",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-a",
+              "closed_at": null
+            },
+            {
+              "orderBy": [
+                [
+                  "created_at",
+                  "asc"
+                ],
+                [
+                  "kickoff_id",
+                  "asc"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_empty_thread",
+      "op": "listByThread",
+      "args": {
+        "threadId": "thread-empty"
+      },
+      "outcome": {
+        "result": []
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-empty",
+              "closed_at": null
+            },
+            {
+              "orderBy": [
+                [
+                  "created_at",
+                  "asc"
+                ],
+                [
+                  "kickoff_id",
+                  "asc"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_running_thread_excludes_ended_closed_and_other_threads_and_sorts",
+      "op": "listRunning",
+      "args": {
+        "threadId": "thread-a"
+      },
+      "outcome": {
+        "result": [
+          {
+            "kickoffId": "k-open",
+            "bindingId": "binding-k-open",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-open-a",
+            "bindingId": "binding-k-open-a",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open-a",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-open-z",
+            "bindingId": "binding-k-open-z",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-open-z",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          },
+          {
+            "kickoffId": "k-partial-end",
+            "bindingId": "binding-k-partial-end",
+            "role": "builder",
+            "startedBy": "actor-1",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "work-k-partial-end",
+            "sessionId": "session-1",
+            "threadId": "thread-a",
+            "branch": "main"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-a",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "orderBy": [
+                [
+                  "created_at",
+                  "asc"
+                ],
+                [
+                  "kickoff_id",
+                  "asc"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_running_empty_thread",
+      "op": "listRunning",
+      "args": {
+        "threadId": "thread-empty"
+      },
+      "outcome": {
+        "result": []
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-empty",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "orderBy": [
+                [
+                  "created_at",
+                  "asc"
+                ],
+                [
+                  "kickoff_id",
+                  "asc"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

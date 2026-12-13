@@ -20,11 +20,9 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _bpyx as bx  # noqa: E402
+import _bpyx as bx
 
 PREFIX = "ENV_Weather_"
-# per type: fall speed m/s (terminal velocity), particle size m, sway m, gravity sign,
-# target lifetime s, visible density per m3 by intensity (light, moderate, heavy, storm)
 TYPES = {
     "rain": dict(speed=7.0, size=0.0012, sway=0.0, sign=-1, life=1.0, density=(5, 15, 40, 80)),
     "snow": dict(speed=1.0, size=0.006, sway=0.25, sign=-1, life=4.0, density=(10, 30, 80, 160)),
@@ -121,12 +119,10 @@ def build_tree(name, kind):
     t = _T(nt)
     gi = t.n("NodeGroupInput")
     go = t.n("NodeGroupOutput")
-    I = lambda k: t.out(gi, k)  # noqa: E731
+    I = lambda k: t.out(gi, k)
     idx = t.out(t.n("GeometryNodeInputIndex"))
     two_pi = 2 * math.pi
 
-    # Lifetime loop: each particle lives `Lives` times per loop. Life k of a loop always reuses the
-    # same random start, so frame Start+Loop == frame Start exactly, at the true speed.
     tm = t.n("GeometryNodeInputSceneTime")
     loop_t = t.math("DIVIDE", t.math("SUBTRACT", t.out(tm, "Frame"), I("Start Frame")), I("Loop Frames"))
     phase0 = t.out(t.n("FunctionNodeRandomValue", {"Min": 0.0, "Max": 1.0, "ID": idx, "Seed": I("Seed")},
@@ -134,7 +130,7 @@ def build_tree(name, kind):
     tl = t.math("MULTIPLY_ADD", loop_t, I("Lives"), phase0)
     life = t.math("FLOORED_MODULO", t.math("FLOOR", tl), I("Lives"))
     f = t.math("FRACT", tl)
-    lid = t.math("MULTIPLY_ADD", idx, 64.0, life)  # per-life random stream
+    lid = t.math("MULTIPLY_ADD", idx, 64.0, life)
 
     def rnd(off, lo=0.0, hi=1.0):
         seed = t.math("ADD", I("Seed"), float(off))
@@ -144,17 +140,15 @@ def build_tree(name, kind):
     size = t.n("ShaderNodeSeparateXYZ", {0: I("Size")})
     sx, sy, sz = t.out(size, "X"), t.out(size, "Y"), t.out(size, "Z")
     sign = I("Gravity Sign")
-    # direction of travel: wind/speed horizontally, gravity sign vertically
     wdir = t.vmath("SCALE", I("Wind"), scale=t.math("DIVIDE", 1.0, I("Speed")))
     direc = t.vmath("NORMALIZE", t.vmath("ADD", wdir, t.out(t.n("ShaderNodeCombineXYZ", {"Z": sign}))))
     speed = t.vmath("LENGTH", t.vmath("ADD", I("Wind"), t.out(t.n("ShaderNodeCombineXYZ", {"Z": I("Speed")}))))
     life_s = t.math("DIVIDE", t.math("DIVIDE", I("Loop Frames"), I("FPS")), I("Lives"))
-    length = t.math("MULTIPLY", speed, life_s)  # distance covered in one life
+    length = t.math("MULTIPLY", speed, life_s)
     start = t.out(t.n("ShaderNodeCombineXYZ", {
         "X": t.math("MULTIPLY", t.math("SUBTRACT", rnd(1), 0.5), sx),
         "Y": t.math("MULTIPLY", t.math("SUBTRACT", rnd(2), 0.5), sy),
         "Z": t.math("MULTIPLY", rnd(3), sz)}))
-    # ground: first hit along this life's path (collection geometry relative to this object)
     coll = t.n("GeometryNodeCollectionInfo", {"Collection": I("Ground")}, transform_space="RELATIVE")
     real = t.n("GeometryNodeRealizeInstances", {"Geometry": t.out(coll)})
     ray = t.n("GeometryNodeRaycast", {"Target Geometry": t.out(real), "Source Position": start,
@@ -165,26 +159,21 @@ def build_tree(name, kind):
                       input_type="FLOAT"))
     travel = t.math("MULTIPLY", f, length)
     pos = t.vmath("ADD", start, t.vmath("SCALE", direc, scale=travel))
-    # sway (snow/dust/ash/embers): two sines per life
     swx = t.math("SINE", t.math("MULTIPLY", t.math("MULTIPLY_ADD", f, 2.0, rnd(5)), two_pi))
     swy = t.math("COSINE", t.math("MULTIPLY", t.math("MULTIPLY_ADD", f, 1.5, rnd(6)), two_pi))
     sway = t.vmath("SCALE", t.out(t.n("ShaderNodeCombineXYZ", {"X": swx, "Y": swy})), scale=I("Sway"))
     pos = t.vmath("ADD", pos, sway)
     alive = t.math("LESS_THAN", travel, hit_d)
-    # keep a clear zone around the camera: particles closer than ~1.5 m render as huge blobs
     cam = t.n("GeometryNodeObjectInfo", {"Object": I("Camera")}, transform_space="RELATIVE")
     near = t.math("GREATER_THAN", t.vmath("DISTANCE", pos, t.out(cam, "Location")), I("Near Clear"))
     alive = t.math("MULTIPLY", alive, near)
-    # fade in/out over the first/last 10% of a life: no popping
     fade = t.math("MINIMUM", t.math("MINIMUM", t.math("MULTIPLY", f, 10.0),
                                     t.math("MULTIPLY", t.math("SUBTRACT", 1.0, f), 10.0)), 1.0)
 
-    # full count in renders, a fraction in the viewport (keeps scenes interactive)
     vp_count = t.math("MULTIPLY", I("Count"), I("Viewport Fraction"))
     count = t.out(t.n("GeometryNodeSwitch", {"Switch": t.out(t.n("GeometryNodeIsViewport")),
                                              "False": I("Count"), "True": vp_count}, input_type="INT"))
     pts = t.n("GeometryNodePoints", {"Count": count, "Position": pos})
-    # particle mesh: rain = thin 3-sided streak along travel, others = small blobs/flakes
     if kind == "rain":
         drop = t.n("GeometryNodeMeshCone", {"Vertices": 3, "Radius Top": 0.0,
                                             "Radius Bottom": I("Particle Size"), "Depth": I("Streak Length")},
@@ -206,8 +195,8 @@ def build_tree(name, kind):
     inst = t.n("GeometryNodeInstanceOnPoints", {"Points": t.out(pts), "Selection": alive,
                                                 "Instance": t.out(mat_drop), "Rotation": rot, "Scale": scale})
     result = t.out(inst)
-    if kind == "rain":  # splash crown at the impact point right after the hit
-        win = t.math("DIVIDE", I("Splash Time"), life_s)  # splash duration as a fraction of a life
+    if kind == "rain":
+        win = t.math("DIVIDE", I("Splash Time"), life_s)
         since = t.math("SUBTRACT", f, t.math("DIVIDE", hit_d, length))
         on = t.math("MULTIPLY", t.math("MULTIPLY", hit, t.math("LESS_THAN", since, win)),
                     t.math("MULTIPLY", t.math("GREATER_THAN", since, 0.0), I("Splash")))
@@ -254,7 +243,7 @@ def _camera_box(cam, distance, lo_z, frames):
     keep = sc.frame_current
     pts = []
     step = max(1, (frames[1] - frames[0]) // 8)
-    half = math.atan(cam.data.sensor_width / 2 / cam.data.lens)  # sensor fit AUTO: larger axis
+    half = math.atan(cam.data.sensor_width / 2 / cam.data.lens)
     for fr in range(frames[0], frames[1] + 1, step):
         sc.frame_set(fr)
         m = cam.matrix_world
@@ -265,12 +254,12 @@ def _camera_box(cam, distance, lo_z, frames):
                     pts.append(m @ Vector((sx * w, sy * w, -d)))
     sc.frame_set(keep)
     a = Vector((min(p.x for p in pts), min(p.y for p in pts), lo_z))
-    top = min(max(max(p.z for p in pts) + 2.0, lo_z + 6), lo_z + 15)  # rain above ~15 m reads as haze
+    top = min(max(max(p.z for p in pts) + 2.0, lo_z + 6), lo_z + 15)
     b = Vector((max(p.x for p in pts), max(p.y for p in pts), top))
     return a, b
 
 
-def run(type="rain", intensity="moderate", density=None, wind=(0.0, 0.0), ground=None, distance=18.0,  # noqa: A002
+def run(type="rain", intensity="moderate", density=None, wind=(0.0, 0.0), ground=None, distance=18.0,
         loop_frames=None, seed=0, splash=True, max_count=400000, **_):
     if type not in TYPES:
         raise ValueError(f"type must be one of {sorted(TYPES)}")
@@ -281,7 +270,6 @@ def run(type="rain", intensity="moderate", density=None, wind=(0.0, 0.0), ground
     frames = (sc.frame_start, sc.frame_end)
     loop = int(loop_frames or (frames[1] - frames[0] + 1))
     grounds = bx.objects(ground) if ground else []
-    # box floor = the lowest ground *top*, so particles missing the ground stop at its level
     lo_z = min((max((o.matrix_world @ Vector(c)).z for c in o.bound_box) for o in grounds), default=0.0)
     cam = sc.camera
     if cam:
@@ -299,7 +287,7 @@ def run(type="rain", intensity="moderate", density=None, wind=(0.0, 0.0), ground
     w = Vector((*wind, 0.0))
     lives = max(1, min(64, round(loop / fps / spec["life"])))
     eff_speed = math.hypot(speed, w.length)
-    shutter = 0.5 / fps  # 180-degree shutter: what a camera smears a drop into
+    shutter = 0.5 / fps
     name = PREFIX + type.capitalize()
     nt = build_tree(name, "rain" if type == "rain" else type)
     ob = bpy.data.objects.get(name)

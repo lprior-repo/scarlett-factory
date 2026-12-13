@@ -1,0 +1,27 @@
+gl-push-noop|push|Push Hook|valid|0|octocat||
+gl-note-commit-noop|note-commit|Note Hook|valid|0|octocat||looks good to me
+gl-note-commit-mention|note-commit|Note Hook|valid|0|octocat||please @octo-bot look
+gl-note-mr-linked-unfinished|note|Note Hook|valid|1|octocat||looks good to me
+gl-note-issue-linked-unfinished|note-issue|Note Hook|valid|1|octocat||please look
+gl-mr-hook-linked-unfinished|merge_request|Merge Request Hook|valid|1|octocat|open|
+gl-push-bad-token|push|Push Hook|bad|0|octocat||
+gl-push-no-token|push|Push Hook|none|0|octocat||
+gl-push-no-event|push|-|valid|0|octocat||
+gl-malformed-json|malformed|Push Hook|valid|0|octocat||
+gl-array-payload|array|Push Hook|valid|0|octocat||
+gl-issue-open-unlinked|issue-open|Issue Hook|valid|0|alice|open|
+gl-issue-open-linked|issue-open|Issue Hook|valid|1|alice|open|
+gl-issue-updated-unlinked|issue-updated|Issue Hook|valid|0|alice|update|
+gl-issue-updated-linked|issue-updated|Issue Hook|valid|1|alice|update|
+gl-issue-close-unlinked|issue-close|Issue Hook|valid|0|alice|close|
+gl-issue-close-linked|issue-close|Issue Hook|valid|1|alice|close|
+gl-mr-merge-unlinked|mr-merge|Merge Request Hook|valid|0|alice|merge|
+gl-mr-merge-linked|mr-merge|Merge Request Hook|valid|1|alice|merge|
+gl-mr-close-unlinked|mr-close|Merge Request Hook|valid|0|alice|close|
+gl-mr-close-linked|mr-close|Merge Request Hook|valid|1|alice|close|
+gl-mr-reopen-unlinked|mr-reopen|Merge Request Hook|valid|0|alice|reopen|
+gl-mr-reopen-linked|mr-reopen|Merge Request Hook|valid|1|alice|reopen|
+gl-note-issue-unlinked|note-issue|Note Hook|valid|0|alice||issue comment
+gl-note-issue-linked|note-issue|Note Hook|valid|1|alice||issue comment
+gl-note-mr-unlinked|note|Note Hook|valid|0|alice||mr comment
+gl-note-mr-linked|note|Note Hook|valid|1|alice||mr comment

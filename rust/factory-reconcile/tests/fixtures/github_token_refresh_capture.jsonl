@@ -1,0 +1,21 @@
+{"ops":[["require"]],"outputs":[{"err":"GitHub token refresh requires an active Factory sandbox workspace."}],"resolver_calls":0}
+{"ops":[["target_get"]],"outputs":[{"$undefined":true}],"resolver_calls":0}
+{"ops":[["target_set",0],["target_get"]],"outputs":[{"owner":"o","repo":"r","installationId":7}],"resolver_calls":0}
+{"ops":[["target_set",0],["target_set",1],["target_get"]],"outputs":[{"owner":"o2","repo":"r2"}],"resolver_calls":0}
+{"ops":[["target_set",null],["target_get"]],"outputs":[{"$undefined":true}],"resolver_calls":0}
+{"ops":[["kind_get"]],"outputs":["default"],"resolver_calls":0}
+{"ops":[["kind_set","reviewer"],["kind_get"]],"outputs":["reviewer"],"resolver_calls":0}
+{"ops":[["kind_set","default"],["kind_get"]],"outputs":["default"],"resolver_calls":0}
+{"ops":[["kind_set","other"],["kind_get"]],"outputs":["default"],"resolver_calls":0}
+{"ops":[["kind_set"],["kind_get"]],"outputs":["default"],"resolver_calls":0}
+{"ops":[["inj_set","A"],["require"]],"outputs":[{"ok":"inj-A"}],"resolver_calls":0}
+{"ops":[["res_set","B"],["require"]],"outputs":[{"ok":"res-B"}],"resolver_calls":1}
+{"ops":[["inj_set","A"],["res_set","B"],["require"]],"outputs":[{"ok":"res-B"}],"resolver_calls":1}
+{"ops":[["res_set","B"],["inj_set","A"],["require"]],"outputs":[{"ok":"inj-A"}],"resolver_calls":0}
+{"ops":[["inj_set","A"],["inj_set","C"],["require"]],"outputs":[{"ok":"inj-C"}],"resolver_calls":0}
+{"ops":[["res_set","B"],["res_set","D"],["require"],["require"]],"outputs":[{"ok":"res-D"},{"ok":"res-D"}],"resolver_calls":2}
+{"ops":[["inj_set",null],["require"]],"outputs":[{"err":"GitHub token refresh requires an active Factory sandbox workspace."}],"resolver_calls":0}
+{"ops":[["res_set",null],["require"]],"outputs":[{"err":"GitHub token refresh requires an active Factory sandbox workspace."}],"resolver_calls":0}
+{"ops":[["inj_set","A"],["res_set",null],["require"]],"outputs":[{"err":"GitHub token refresh requires an active Factory sandbox workspace."}],"resolver_calls":0}
+{"ops":[["res_set","B"],["inj_set",null],["require"]],"outputs":[{"err":"GitHub token refresh requires an active Factory sandbox workspace."}],"resolver_calls":0}
+{"ops":[["res_set","B"],["inj_set","A"],["require"],["res_set","E"],["require"]],"outputs":[{"ok":"inj-A"},{"ok":"res-E"}],"resolver_calls":1}

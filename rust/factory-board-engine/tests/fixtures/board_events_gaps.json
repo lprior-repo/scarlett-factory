@@ -1,0 +1,401 @@
+{
+ "combineUpdates": [
+  {
+   "name": "explicit null pullRequest on first event",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "pullRequest": null,
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": []
+     }
+    }
+   ],
+   "expect": {
+    "type": "pull_request.updated",
+    "labels": {
+     "added": [
+      "x"
+     ],
+     "removed": []
+    },
+    "pullRequest": null
+   }
+  },
+  {
+   "name": "explicit null first wins over later object",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "pullRequest": null,
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": []
+     }
+    },
+    {
+     "type": "pull_request.updated",
+     "pullRequest": {
+      "number": 3
+     },
+     "labels": {
+      "added": [
+       "y"
+      ],
+      "removed": []
+     }
+    }
+   ],
+   "expect": {
+    "type": "pull_request.updated",
+    "labels": {
+     "added": [
+      "x",
+      "y"
+     ],
+     "removed": []
+    },
+    "pullRequest": null
+   }
+  },
+  {
+   "name": "absent first, later null stays absent",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": []
+     }
+    },
+    {
+     "type": "pull_request.updated",
+     "pullRequest": null,
+     "labels": {
+      "added": [
+       "y"
+      ],
+      "removed": []
+     }
+    }
+   ],
+   "expect": {
+    "type": "pull_request.updated",
+    "labels": {
+     "added": [
+      "x",
+      "y"
+     ],
+     "removed": []
+    }
+   }
+  },
+  {
+   "name": "object pullRequest on first",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "pullRequest": {
+      "number": 7
+     },
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": []
+     }
+    }
+   ],
+   "expect": {
+    "type": "pull_request.updated",
+    "labels": {
+     "added": [
+      "x"
+     ],
+     "removed": []
+    },
+    "pullRequest": {
+     "number": 7
+    }
+   }
+  },
+  {
+   "name": "explicit null with actorTrusted and pullRequestTrusted",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "pullRequest": null,
+     "actorTrusted": true,
+     "pullRequestTrusted": false,
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": []
+     }
+    }
+   ],
+   "expect": {
+    "type": "pull_request.updated",
+    "labels": {
+     "added": [
+      "x"
+     ],
+     "removed": []
+    },
+    "pullRequest": null,
+    "actorTrusted": true,
+    "pullRequestTrusted": false
+   }
+  },
+  {
+   "name": "explicit null, cancelled-out change",
+   "events": [
+    {
+     "type": "pull_request.updated",
+     "pullRequest": null,
+     "labels": {
+      "added": [
+       "x"
+      ],
+      "removed": [
+       "x"
+      ]
+     }
+    }
+   ],
+   "expect": null
+  }
+ ],
+ "pullRequestTrustKey": [
+  {
+   "name": "string",
+   "source": {
+    "provider": "github",
+    "externalId": "123"
+   },
+   "key": "github:123",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "empty string",
+   "source": {
+    "provider": "github",
+    "externalId": ""
+   },
+   "key": "github:",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "int",
+   "source": {
+    "provider": "github",
+    "externalId": 123
+   },
+   "key": "github:123",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "zero",
+   "source": {
+    "provider": "github",
+    "externalId": 0
+   },
+   "key": "github:0",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "negative int",
+   "source": {
+    "provider": "github",
+    "externalId": -5
+   },
+   "key": "github:-5",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "fraction",
+   "source": {
+    "provider": "github",
+    "externalId": 1.5
+   },
+   "key": "github:1.5",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "float with zero fraction",
+   "source": {
+    "provider": "github",
+    "externalId": 1
+   },
+   "key": "github:1",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "negative zero",
+   "source": {
+    "provider": "github",
+    "externalId": 0
+   },
+   "key": "github:0",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "tiny",
+   "source": {
+    "provider": "github",
+    "externalId": 1e-07
+   },
+   "key": "github:1e-7",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "large exponent",
+   "source": {
+    "provider": "github",
+    "externalId": 1e+21
+   },
+   "key": "github:1e+21",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "beyond 2^53",
+   "source": {
+    "provider": "github",
+    "externalId": 9007199254740992
+   },
+   "key": "github:9007199254740992",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "true",
+   "source": {
+    "provider": "github",
+    "externalId": true
+   },
+   "key": "github:true",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "false",
+   "source": {
+    "provider": "github",
+    "externalId": false
+   },
+   "key": "github:false",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "null",
+   "source": {
+    "provider": "github",
+    "externalId": null
+   },
+   "key": "github:null",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "empty array",
+   "source": {
+    "provider": "github",
+    "externalId": []
+   },
+   "key": "github:",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "array with null",
+   "source": {
+    "provider": "github",
+    "externalId": [
+     null
+    ]
+   },
+   "key": "github:",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "nested array",
+   "source": {
+    "provider": "github",
+    "externalId": [
+     1,
+     [
+      2,
+      null
+     ]
+    ]
+   },
+   "key": "github:1,2,",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "array with string",
+   "source": {
+    "provider": "github",
+    "externalId": [
+     "a",
+     "b"
+    ]
+   },
+   "key": "github:a,b",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "empty object",
+   "source": {
+    "provider": "github",
+    "externalId": {}
+   },
+   "key": "github:[object Object]",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "object",
+   "source": {
+    "provider": "github",
+    "externalId": {
+     "a": 1
+    }
+   },
+   "key": "github:[object Object]",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  },
+  {
+   "name": "missing externalId",
+   "source": {
+    "provider": "github"
+   },
+   "key": "github:undefined",
+   "trustedWhenListed": false,
+   "trustedWhenOtherListed": true
+  }
+ ]
+}

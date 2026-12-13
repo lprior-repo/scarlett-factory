@@ -1,0 +1,41 @@
+{"fn":"translate","args":[0],"ok":0,"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":{"bool":{"must":[{"term":{"metadata.a.b.keyword":"c"}}]}},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"term":{"metadata.a.keyword":"b"}},"post":true}
+{"fn":"translate","args":[["a",1]],"ok":["a",1],"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["x"],"ok":"x","post":true}
+{"fn":"translate","args":[true],"ok":true,"post":true}
+{"fn":"translate","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"name":"Ada","age":42,"active":true}],"ok":{"bool":{"must":[{"term":{"metadata.name.keyword":"Ada"}},{"term":{"metadata.age":42}},{"term":{"metadata.active":true}}]}},"post":true}
+{"fn":"translate","args":[{"$and":[]}],"ok":{"match_all":{}},"post":true}
+{"fn":"translate","args":[{"$or":[]}],"ok":{"bool":{"must_not":[{"match_all":{}}]}},"post":true}
+{"fn":"translate","args":[{"$not":{"name":"Ada"}}],"ok":{"bool":{"must_not":[{"term":{"metadata.name.keyword":"Ada"}}]}},"post":true}
+{"fn":"translate","args":[{"$and":[{"name":"Ada"},{"age":{"$gte":20}}]}],"ok":{"bool":{"must":[{"term":{"metadata.name.keyword":"Ada"}},{"range":{"metadata.age":{"gte":20}}}]}},"post":true}
+{"fn":"translate","args":[{"$or":[{"name":"Ada"},{"name":"Lin"}]}],"ok":{"bool":{"should":[{"term":{"metadata.name.keyword":"Ada"}},{"term":{"metadata.name.keyword":"Lin"}}]}},"post":true}
+{"fn":"translate","args":[{"status":{"$eq":null}}],"ok":{"bool":{"must_not":[{"exists":{"field":"metadata.status"}}]}},"post":true}
+{"fn":"translate","args":[{"status":{"$ne":null}}],"ok":{"exists":{"field":"metadata.status"}},"post":true}
+{"fn":"translate","args":[{"score":{"$gt":1,"$lte":9}}],"ok":{"range":{"metadata.score":{"gt":1,"lte":9}}},"post":true}
+{"fn":"translate","args":[{"tags":{"$in":["a","b"]}}],"ok":{"terms":{"metadata.tags.keyword":["a","b"]}},"post":true}
+{"fn":"translate","args":[{"tags":{"$nin":[]}}],"ok":{"match_all":{}},"post":true}
+{"fn":"translate","args":[{"tags":{"$all":[]}}],"ok":{"bool":{"must_not":[{"match_all":{}}]}},"post":true}
+{"fn":"translate","args":[{"meta":{"nested":{"label":"x"}}}],"ok":{"bool":{"must":[{"bool":{"must":[{"term":{"metadata.meta.nested.label.keyword":"x"}}]}}]}},"post":true}
+{"fn":"translate","args":[{"meta":{"nested":{"$eq":"x"}}}],"ok":{"bool":{"must":[{"term":{"metadata.meta.nested.keyword":"x"}}]}},"post":true}
+{"fn":"translate","args":[{"name":{"$regex":"^Ada.*$"}}],"ok":{"wildcard":{"metadata.name":"Ada.*"}},"post":true}
+{"fn":"translate","args":[{"name":{"$regex":"a\\\\b"}}],"ok":{"regexp":{"metadata.name":"a\\\\\\\\b"}},"post":true}
+{"fn":"translate","args":[{"name":{"$regex":"a\\nb"}}],"ok":{"regexp":{"metadata.name":"a\\\\nb"}},"post":true}
+{"fn":"translate","args":[{"$not":{"age":{"$lt":10,"$gt":2}}}],"ok":{"bool":{"must_not":[{"range":{"metadata.age":{"lt":10,"gt":2}}}]}},"post":true}
+{"fn":"translate","args":[{"$not":{"name":{"$eq":null}}}],"ok":{"bool":{"must_not":[{"bool":{"must_not":[{"exists":{"field":"metadata.name"}}]}}]}},"post":true}
+{"fn":"translate","args":[{"name":{"$exists":false}}],"ok":{"bool":{"must_not":[{"exists":{"field":"metadata.name"}}]}},"post":true}
+{"fn":"translate","args":[{"field":["one","two"]}],"ok":{"terms":{"metadata.field.keyword":["one","two"]}},"post":true}
+{"fn":"translate","args":[{"z":1,"a":"text","$and":[{"b":true}]}],"ok":{"bool":{"must":[{"bool":{"must":[{"term":{"metadata.b":true}}]}},{"term":{"metadata.z":1}},{"term":{"metadata.a.keyword":"text"}}]}},"post":true}
+{"fn":"translate","args":[{"name":{"$in":"not-array"}}],"error":"Invalid array operator value: $in requires an array value","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":"invalid"}],"error":"Invalid logical operator structure: $and must have an array or object value","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$options":"i"}],"error":"Unsupported operator: $options","error_type":"Error","post":true}
+{"fn":"translate","args":[{"name":{"$unsupported":1}}],"error":"Unsupported operator: $unsupported","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$nor":[{"name":"Ada"}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}

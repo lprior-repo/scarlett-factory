@@ -1,0 +1,104 @@
+[
+ {
+  "input": "<observations>\n* a\n</observations>\n<current-task>Do X</current-task>\n<suggested-response>Reply</suggested-response>",
+  "observations": "* a",
+  "currentTask": "Do X",
+  "suggestedResponse": "Reply"
+ },
+ {
+  "input": "  <OBSERVATIONS>\n* a\n   </Observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "text <observations>\n* a\n</observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>\r\n* a\r\n</observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations> * a </observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>\n* a\n</observations>\nmid\n<observations>\n* b\n</observations>",
+  "observations": "* a\n* b",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>\n</observations>\n- fallback item",
+  "observations": "",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "intro\n- one\n* two\n1. three\n  not item\n",
+  "observations": "- one\n* two\n1. three",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "plain text",
+  "observations": "plain text",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>\n* a",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>* a</observations>",
+  "observations": "<observations>* a</observations>",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "﻿<observations>\n* a\n</observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "\t<observations>\n* a\n</observations>",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": " - nbsp item\n- x\r\n- y\r\n",
+  "observations": "- nbsp item\n- x\r\n- y",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<CURRENT-TASK>\nline1\nline2\n</current-task>",
+  "observations": "<CURRENT-TASK>\nline1\nline2\n</current-task>",
+  "currentTask": "line1\nline2",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "<observations>\n* a\n</observations>\n<current-task>unclosed",
+  "observations": "* a",
+  "currentTask": "",
+  "suggestedResponse": ""
+ },
+ {
+  "input": "",
+  "observations": "",
+  "currentTask": "",
+  "suggestedResponse": ""
+ }
+]

@@ -1,0 +1,3850 @@
+[
+  {
+    "name": "no_ingest_returns_undefined",
+    "plan": {
+      "noIngest": true,
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ]
+    },
+    "attached": false,
+    "runs": []
+  },
+  {
+    "name": "merge_requests_two_pages_head_update",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "7",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-7",
+                "headSha": "sha7",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              },
+              {
+                "id": "8",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-8",
+                "headSha": null,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "9",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-9",
+                "headSha": "sha9",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ]
+      },
+      "runs": 1
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:8:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 8,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "source_branch": "feat-8",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:7:2026-01-02T00:00:00Z:sha7",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha7"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:9:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:9:2026-01-02T00:00:00Z:sha9",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha9"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "second_sweep_skips_settled",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "7",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-7",
+                "headSha": "sha7",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              },
+              {
+                "id": "8",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-8",
+                "headSha": null,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "9",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-9",
+                "headSha": "sha9",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ]
+      },
+      "runs": 2
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:8:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 8,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "source_branch": "feat-8",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:7:2026-01-02T00:00:00Z:sha7",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha7"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:9:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:9:2026-01-02T00:00:00Z:sha9",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha9"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "unsettled_replays_on_second_sweep",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "7",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-7",
+                "headSha": "sha7",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              },
+              {
+                "id": "8",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-8",
+                "headSha": null,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "9",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-9",
+                "headSha": "sha9",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ]
+      },
+      "ingest": {
+        "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z": "unsettle"
+      },
+      "runs": 2
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:8:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 8,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "source_branch": "feat-8",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:7:2026-01-02T00:00:00Z:sha7",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha7"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:9:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:9:2026-01-02T00:00:00Z:sha9",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha9"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ingest_throw_recorded_as_failed",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "7",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-7",
+                "headSha": "sha7",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              },
+              {
+                "id": "8",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-8",
+                "headSha": null,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "9",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-9",
+                "headSha": "sha9",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ]
+      },
+      "ingest": {
+        "poll:merge-request:gl.example:42:9:2026-01-01T00:00:00Z": "throw:rules rejected"
+      },
+      "runs": 1
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "rules rejected"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:8:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 8,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 8",
+                "url": "https://gl.example/grp/app/-/merge_requests/8",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "source_branch": "feat-8",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:7:2026-01-02T00:00:00Z:sha7",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha7"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:9:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:9:2026-01-02T00:00:00Z:sha9",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 9,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 9",
+                "url": "https://gl.example/grp/app/-/merge_requests/9",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-9",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha9"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "list_projects_fails",
+    "plan": {
+      "listAllError": "throw:db down",
+      "noIngest": false
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "rejected": "db down"
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "links_list_fails_then_continues",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        },
+        {
+          "id": "p2",
+          "orgId": "org_1"
+        }
+      ],
+      "linksError": {
+        "p1": "throw:links down"
+      },
+      "links": {
+        "p2": []
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 2,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "links down"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "linked_repo_missing_skips",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          },
+          {
+            "id": "pl-2",
+            "repositoryId": "repo-43"
+          }
+        ]
+      },
+      "linked": {
+        "pl-1": null,
+        "pl-2": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-43",
+            "externalId": "abc",
+            "slug": "grp/x"
+          }
+        }
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "target_throws_recorded",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {
+        "repo-42": "throw:no target"
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "no target"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "page_two_throws_keeps_page_one",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "7",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-7",
+                "headSha": "sha7",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          "throw:gitlab 502"
+        ]
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "gitlab 502"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:7:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:7:2026-01-02T00:00:00Z:sha7",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 7",
+                "url": "https://gl.example/grp/app/-/merge_requests/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-7",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha7"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "pagination_stops_at_five",
+    "plan": {
+      "linked": {
+        "pl-1": {
+          "host": "gl.example",
+          "repository": {
+            "id": "repo-42",
+            "externalId": "42",
+            "slug": "grp/app"
+          }
+        }
+      },
+      "targets": {},
+      "links": {
+        "p1": [
+          {
+            "id": "pl-1",
+            "repositoryId": "repo-42"
+          }
+        ]
+      },
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "prPages": {
+        "tok-repo-42": [
+          {
+            "pullRequests": [
+              {
+                "id": "100",
+                "title": "MR 100",
+                "url": "https://gl.example/grp/app/-/merge_requests/100",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-100",
+                "headSha": "sha100",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "101",
+                "title": "MR 101",
+                "url": "https://gl.example/grp/app/-/merge_requests/101",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-101",
+                "headSha": "sha101",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "3"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "102",
+                "title": "MR 102",
+                "url": "https://gl.example/grp/app/-/merge_requests/102",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-102",
+                "headSha": "sha102",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "4"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "103",
+                "title": "MR 103",
+                "url": "https://gl.example/grp/app/-/merge_requests/103",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-103",
+                "headSha": "sha103",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "5"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "104",
+                "title": "MR 104",
+                "url": "https://gl.example/grp/app/-/merge_requests/104",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-104",
+                "headSha": "sha104",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "6"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "105",
+                "title": "MR 105",
+                "url": "https://gl.example/grp/app/-/merge_requests/105",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-105",
+                "headSha": "sha105",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "7"
+          },
+          {
+            "pullRequests": [
+              {
+                "id": "106",
+                "title": "MR 106",
+                "url": "https://gl.example/grp/app/-/merge_requests/106",
+                "author": "alice",
+                "assignees": [
+                  "bob"
+                ],
+                "requestedReviewers": [
+                  "carol"
+                ],
+                "labels": [
+                  "x"
+                ],
+                "body": null,
+                "state": "open",
+                "draft": false,
+                "merged": false,
+                "mergeable": true,
+                "baseBranch": "main",
+                "headBranch": "feat-106",
+                "headSha": "sha106",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z"
+              }
+            ],
+            "nextCursor": "8"
+          }
+        ]
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "getLinkedRepository",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1",
+              "projectRepositoryId": "pl-1"
+            }
+          },
+          {
+            "method": "getRepositoryTarget",
+            "args": {
+              "orgId": "org_1",
+              "repositoryId": "repo-42"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "1"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "3"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "4"
+            }
+          },
+          {
+            "method": "listPullRequests",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "tok-repo-42"
+              },
+              "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+              "includeDrafts": false,
+              "cursor": "5"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:100:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 100,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 100",
+                "url": "https://gl.example/grp/app/-/merge_requests/100",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-100",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:100:2026-01-02T00:00:00Z:sha100",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 100,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 100",
+                "url": "https://gl.example/grp/app/-/merge_requests/100",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-100",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha100"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:101:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 101,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 101",
+                "url": "https://gl.example/grp/app/-/merge_requests/101",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-101",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:101:2026-01-02T00:00:00Z:sha101",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 101,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 101",
+                "url": "https://gl.example/grp/app/-/merge_requests/101",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-101",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha101"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:102:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 102,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 102",
+                "url": "https://gl.example/grp/app/-/merge_requests/102",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-102",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:102:2026-01-02T00:00:00Z:sha102",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 102,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 102",
+                "url": "https://gl.example/grp/app/-/merge_requests/102",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-102",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha102"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:103:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 103,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 103",
+                "url": "https://gl.example/grp/app/-/merge_requests/103",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-103",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:103:2026-01-02T00:00:00Z:sha103",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 103,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 103",
+                "url": "https://gl.example/grp/app/-/merge_requests/103",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-103",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha103"
+                }
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request:gl.example:42:104:2026-01-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 104,
+                "action": "open",
+                "state": "opened",
+                "title": "MR 104",
+                "url": "https://gl.example/grp/app/-/merge_requests/104",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-104",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Merge Request Hook",
+            "deliveryId": "poll:merge-request-head:gl.example:42:104:2026-01-02T00:00:00Z:sha104",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 104,
+                "action": "update",
+                "state": "opened",
+                "title": "MR 104",
+                "url": "https://gl.example/grp/app/-/merge_requests/104",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+                "source_branch": "feat-104",
+                "target_branch": "main",
+                "draft": false,
+                "author": {
+                  "username": "alice"
+                },
+                "assignees": [
+                  {
+                    "username": "bob"
+                  }
+                ],
+                "reviewers": [
+                  {
+                    "username": "carol"
+                  }
+                ],
+                "labels": [
+                  "x"
+                ],
+                "last_commit": {
+                  "id": "sha104"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "intake_disabled_no_issue_listing",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "intakeEnabled": false
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "issues_two_pages_and_bad_source_filtered",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "bindings": [
+        {
+          "factoryProjectId": "p1",
+          "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+        },
+        {
+          "factoryProjectId": "p1",
+          "sourceId": "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9"
+        }
+      ],
+      "selected": [
+        "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+        "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9"
+      ],
+      "issuePages": {
+        "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0": [
+          {
+            "issues": [
+              {
+                "id": "5",
+                "identifier": "#5",
+                "title": "Issue 5",
+                "url": "https://gl.example/grp/app/-/issues/5",
+                "author": "Alice",
+                "authorUsername": "alice",
+                "state": "opened",
+                "stateType": null,
+                "priority": null,
+                "assignee": null,
+                "source": "grp/app",
+                "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+                "projectId": "42",
+                "labels": [
+                  "bug"
+                ],
+                "commentCount": 0,
+                "createdAt": "2026-01-03T00:00:00Z",
+                "updatedAt": "2026-01-04T00:00:00Z"
+              },
+              {
+                "id": "6",
+                "identifier": "#6",
+                "title": "Issue 6",
+                "url": "https://gl.example/grp/app/-/issues/6",
+                "author": "Alice",
+                "authorUsername": "alice",
+                "state": "opened",
+                "stateType": null,
+                "priority": null,
+                "assignee": null,
+                "source": "grp/app",
+                "sourceId": "not-a-source",
+                "projectId": "42",
+                "labels": [
+                  "bug"
+                ],
+                "commentCount": 0,
+                "createdAt": "2026-01-03T00:00:00Z",
+                "updatedAt": "2026-01-04T00:00:00Z"
+              }
+            ],
+            "nextCursor": "2"
+          },
+          {
+            "issues": [
+              {
+                "id": "7",
+                "identifier": "#7",
+                "title": "Issue 7",
+                "url": "https://gl.example/grp/app/-/issues/7",
+                "author": "Alice",
+                "authorUsername": null,
+                "state": "opened",
+                "stateType": null,
+                "priority": null,
+                "assignee": null,
+                "source": "grp/app",
+                "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0",
+                "projectId": "42",
+                "commentCount": 0,
+                "createdAt": "2026-02-01T00:00:00Z",
+                "updatedAt": "2026-01-04T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ],
+        "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9": [
+          {
+            "issues": [
+              {
+                "id": "9",
+                "identifier": "#9",
+                "title": "Issue 9",
+                "url": "https://gl.example/grp/app/-/issues/9",
+                "author": "Alice",
+                "authorUsername": "alice",
+                "state": "opened",
+                "stateType": null,
+                "priority": null,
+                "assignee": null,
+                "source": null,
+                "sourceId": "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9",
+                "projectId": "7",
+                "labels": [
+                  "bug"
+                ],
+                "commentCount": 0,
+                "createdAt": "2026-01-03T00:00:00Z",
+                "updatedAt": "2026-01-04T00:00:00Z"
+              }
+            ],
+            "nextCursor": null
+          }
+        ]
+      },
+      "runs": 2
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+              ],
+              "cursor": null
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+              ],
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9"
+              ],
+              "cursor": null
+            }
+          }
+        ],
+        "ingested": [
+          {
+            "event": "Issue Hook",
+            "deliveryId": "poll:issue:gl.example:42:5:2026-01-03T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 5,
+                "action": "open",
+                "state": "opened",
+                "title": "Issue 5",
+                "url": "https://gl.example/grp/app/-/issues/5",
+                "created_at": "2026-01-03T00:00:00Z",
+                "updated_at": "2026-01-04T00:00:00Z",
+                "author": {
+                  "username": "alice"
+                },
+                "labels": [
+                  "bug"
+                ]
+              }
+            }
+          },
+          {
+            "event": "Issue Hook",
+            "deliveryId": "poll:issue:gl.example:42:7:2026-02-01T00:00:00Z",
+            "instanceHost": "gl.example",
+            "payload": {
+              "user_username": "__factory_poll__",
+              "project": {
+                "id": 42,
+                "path_with_namespace": "grp/app",
+                "web_url": "https://gl.example/grp/app"
+              },
+              "object_attributes": {
+                "iid": 7,
+                "action": "open",
+                "state": "opened",
+                "title": "Issue 7",
+                "url": "https://gl.example/grp/app/-/issues/7",
+                "created_at": "2026-02-01T00:00:00Z",
+                "updated_at": "2026-01-04T00:00:00Z",
+                "labels": []
+              }
+            }
+          }
+        ]
+      },
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+              ],
+              "cursor": null
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+              ],
+              "cursor": "2"
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJjb25uZWN0aW9uSWQiOiJjMSIsInByb2plY3RJZCI6IjciLCJwcm9qZWN0UGF0aCI6ImdycC9vdGhlciJ9"
+              ],
+              "cursor": null
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "config_throws_recorded",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "configError": "throw:intake offline"
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "intake offline"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "issues_page_throws_recorded",
+    "plan": {
+      "projects": [
+        {
+          "id": "p1",
+          "orgId": "org_1"
+        }
+      ],
+      "bindings": [
+        {
+          "factoryProjectId": "p1",
+          "sourceId": "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+        }
+      ],
+      "selected": [
+        "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+      ],
+      "issuePages": {
+        "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0": [
+          "throw:issues 500"
+        ]
+      }
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 1,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 1,
+          "errors": [
+            {
+              "projectId": "p1",
+              "error": "issues 500"
+            }
+          ]
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          },
+          {
+            "method": "listByProject",
+            "args": {
+              "orgId": "org_1",
+              "factoryProjectId": "p1"
+            }
+          },
+          {
+            "method": "ensureReady",
+            "args": null
+          },
+          {
+            "method": "getConfig",
+            "args": {
+              "orgId": "org_1",
+              "integrationIds": [
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "method": "listBindings",
+            "args": {
+              "orgId": "org_1",
+              "integrationId": "gitlab"
+            }
+          },
+          {
+            "method": "listIssues",
+            "args": {
+              "connection": {
+                "type": "oauth",
+                "accessToken": "gitlab-sweep"
+              },
+              "sourceIds": [
+                "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0"
+              ],
+              "cursor": null
+            }
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  },
+  {
+    "name": "empty_project_list",
+    "plan": {
+      "projects": []
+    },
+    "attached": true,
+    "runs": [
+      {
+        "summary": {
+          "projects": 0,
+          "checked": 0,
+          "updated": 0,
+          "closed": 0,
+          "missing": 0,
+          "failed": 0,
+          "errors": []
+        },
+        "calls": [
+          {
+            "method": "projects.listAll",
+            "args": null
+          }
+        ],
+        "ingested": []
+      }
+    ]
+  }
+]

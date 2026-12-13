@@ -1,0 +1,4782 @@
+{
+ "fixed_now": "2026-03-01T12:00:00.000Z",
+ "pure": [
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "absent",
+    "base": "absent"
+   },
+   "result": {
+    "kind": "absent",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "absent",
+    "base": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "absent",
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "absent",
+    "base": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "off",
+    "base": "absent"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "off",
+    "base": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "off",
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": "off",
+    "base": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    },
+    "base": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    },
+    "base": "off"
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    },
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    },
+    "base": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": null
+    },
+    "base": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": null
+    },
+    "base": "off"
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": null
+    },
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   }
+  },
+  {
+   "fn": "composeEventRule",
+   "input": {
+    "board": {
+     "returns": null
+    },
+    "base": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   }
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "absent",
+    "board": "absent"
+   },
+   "result": {
+    "kind": "absent",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "absent",
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "absent",
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "absent",
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "off",
+    "board": "absent"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "off",
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "off",
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": "off",
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": null
+    },
+    "board": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": null
+    },
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": null
+    },
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": false,
+    "base": {
+     "returns": null
+    },
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "absent",
+    "board": "absent"
+   },
+   "result": {
+    "kind": "absent",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "absent",
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "absent",
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "transition",
+     "phase": "done",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "absent",
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": false,
+   "explicit": false
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "off",
+    "board": "absent"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "off",
+    "board": "off"
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "off",
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": "off",
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "off",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": "off"
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": {
+      "type": "routeEvent",
+      "idempotencyKey": "base:event-route",
+      "event": {
+       "type": "work_item.updated"
+      }
+     }
+    },
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": {
+     "type": "routeEvent",
+     "idempotencyKey": "base:event-route",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": null
+    },
+    "board": "absent"
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": null
+    },
+    "board": "off"
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": null
+    },
+    "board": {
+     "returns": {
+      "type": "transition",
+      "phase": "done",
+      "event": {
+       "type": "work_item.closed",
+       "reason": "completed"
+      }
+     }
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "selectEventRule",
+   "input": {
+    "explicit": true,
+    "base": {
+     "returns": null
+    },
+    "board": {
+     "returns": null
+    }
+   },
+   "result": {
+    "kind": "handler",
+    "result": null
+   },
+   "owns": true,
+   "explicit": true
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "routeEvent",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "result": true
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "transition",
+     "event": {
+      "type": "work_item.reopened"
+     }
+    }
+   },
+   "result": true
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "transition",
+     "event": {
+      "type": "pull_request.merged"
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "routeEvent",
+     "event": {
+      "type": "work_item.updated"
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "transition",
+     "event": {
+      "type": "pull_request.updated"
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "transition"
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "isStatusEventDecision",
+   "input": {
+    "decision": {
+     "type": "signalActivity",
+     "event": {
+      "type": "work_item.commented"
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "item": {
+      "source": "gitlab-pr"
+     },
+     "flow": {}
+    }
+   },
+   "result": true
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "item": {
+      "source": "github-pr"
+     },
+     "flow": {
+      "pullRequestReview": {}
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "item": {
+      "source": "gitlab-pr"
+     },
+     "flow": {
+      "pullRequestReview": null
+     }
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "item": {
+      "source": "gitlab"
+     },
+     "flow": {}
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "item": {
+      "source": "github-pr"
+     },
+     "flow": null
+    }
+   },
+   "result": true
+  },
+  {
+   "fn": "unreviewedPullRequestCard",
+   "input": {
+    "context": {
+     "flow": {}
+    }
+   },
+   "result": false
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "phase": {
+      "kind": "terminal"
+     },
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "work_item.closed"
+   },
+   "result": null
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "phase": {
+      "kind": "terminal"
+     },
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "pull_request.merged"
+   },
+   "result": null
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "phase": {
+      "kind": "active"
+     },
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "work_item.closed"
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.closed"
+    }
+   }
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "phase": {
+      "kind": "active"
+     },
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "pull_request.merged"
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "work_item.closed"
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.closed"
+    }
+   }
+  },
+  {
+   "fn": "routedOnly",
+   "input": {
+    "context": {
+     "ingress": {
+      "id": "ing1"
+     }
+    },
+    "event": "pull_request.merged"
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "closedByRoutes",
+   "input": {
+    "canceled": false,
+    "move": {
+     "type": "transition",
+     "phase": "done",
+     "message": "m"
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "done",
+    "message": "m",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "completed"
+    }
+   }
+  },
+  {
+   "fn": "closedByRoutes",
+   "input": {
+    "canceled": false,
+    "move": {
+     "type": "other",
+     "phase": "x",
+     "event": {
+      "type": "stale"
+     }
+    }
+   },
+   "result": {
+    "type": "other",
+    "phase": "x",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "completed"
+    }
+   }
+  },
+  {
+   "fn": "closedByRoutes",
+   "input": {
+    "canceled": true,
+    "move": {
+     "type": "transition",
+     "phase": "done",
+     "message": "m"
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "done",
+    "message": "m",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "canceled"
+    }
+   }
+  },
+  {
+   "fn": "closedByRoutes",
+   "input": {
+    "canceled": true,
+    "move": {
+     "type": "other",
+     "phase": "x",
+     "event": {
+      "type": "stale"
+     }
+    }
+   },
+   "result": {
+    "type": "other",
+    "phase": "x",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "canceled"
+    }
+   }
+  },
+  {
+   "fn": "pullRequestMoveByRoutes",
+   "input": {
+    "event": "pull_request.merged",
+    "move": {
+     "type": "transition",
+     "phase": "done",
+     "message": "m"
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "done",
+    "message": "m",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "pullRequestMoveByRoutes",
+   "input": {
+    "event": "pull_request.merged",
+    "move": {
+     "type": "other",
+     "phase": "x",
+     "event": {
+      "type": "stale"
+     }
+    }
+   },
+   "result": {
+    "type": "other",
+    "phase": "x",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "pull_request.closed"
+     }
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": {
+     "type": "pull_request.closed",
+     "pullRequestTrusted": true,
+     "actorTrusted": false
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "pull_request.closed"
+     }
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": {
+     "type": "pull_request.closed",
+     "pullRequestTrusted": false,
+     "actorTrusted": true
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "routeEvent",
+     "idempotencyKey": "k",
+     "event": {
+      "type": "pull_request.updated"
+     }
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "k",
+    "event": {
+     "type": "pull_request.updated",
+     "pullRequestTrusted": true,
+     "actorTrusted": false
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "routeEvent",
+     "idempotencyKey": "k",
+     "event": {
+      "type": "pull_request.updated"
+     }
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "k",
+    "event": {
+     "type": "pull_request.updated",
+     "pullRequestTrusted": false,
+     "actorTrusted": true
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "signalActivity",
+     "event": {
+      "type": "pull_request.merged"
+     }
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "signalActivity",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "signalActivity",
+     "event": {
+      "type": "pull_request.merged"
+     }
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "signalActivity",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "completed"
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": {
+     "type": "work_item.closed",
+     "reason": "completed"
+    }
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p"
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p"
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": null
+    },
+    "trusted": true,
+    "actorTrusted": false
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": null
+   }
+  },
+  {
+   "fn": "withPullRequestTrust",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": null
+    },
+    "trusted": false,
+    "actorTrusted": true
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p",
+    "event": null
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "pull_request.closed"
+     }
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "routeEvent",
+     "idempotencyKey": "k",
+     "event": {
+      "type": "pull_request.updated"
+     }
+    }
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "k",
+    "event": {
+     "type": "pull_request.updated"
+    }
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "signalActivity",
+     "event": {
+      "type": "pull_request.merged"
+     }
+    }
+   },
+   "result": {
+    "type": "signalActivity",
+    "event": {
+     "type": "pull_request.merged"
+    }
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": {
+      "type": "work_item.closed",
+      "reason": "completed"
+     }
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p"
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "transition",
+     "phase": "p",
+     "event": null
+    }
+   },
+   "result": {
+    "type": "transition",
+    "phase": "p"
+   }
+  },
+  {
+   "fn": "withoutRouteEvent",
+   "input": {
+    "entry": {
+     "type": "routeEvent",
+     "event": {
+      "type": "work_item.closed"
+     }
+    }
+   },
+   "result": {
+    "type": "routeEvent",
+    "event": {
+     "type": "work_item.closed"
+    }
+   }
+  },
+  {
+   "fn": "cardUpdateDecision",
+   "input": {
+    "ingressId": "ing1",
+    "event": {
+     "type": "work_item.updated"
+    },
+    "fromCardSession": false
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.updated"
+    }
+   }
+  },
+  {
+   "fn": "cardUpdateDecision",
+   "input": {
+    "ingressId": "ing1",
+    "event": {
+     "type": "work_item.updated"
+    },
+    "fromCardSession": true
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.updated"
+    },
+    "fromCardSession": true
+   }
+  }
+ ],
+ "async": [
+  {
+   "fn": "routeEventDecision",
+   "name": "noItem",
+   "input": {
+    "context": {
+     "boardEvent": {
+      "type": "work_item.closed"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {},
+   "result": null,
+   "calls": []
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "noEvent",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {},
+   "result": null,
+   "calls": []
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "opened",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.opened"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {},
+   "result": null,
+   "calls": []
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "terminalReopenMoves",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.reopened"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "terminal"
+     }
+    }
+   },
+   "script": {},
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.reopened"
+    }
+   },
+   "calls": []
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "activeClosedMoves",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.closed"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {},
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.closed"
+    }
+   },
+   "calls": []
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "activeReopenDeferredStatus",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.reopened"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {
+    "listDeferredDecisions": [
+     {
+      "return": [
+       {
+        "decision": {
+         "type": "transition",
+         "event": {
+          "type": "work_item.closed"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "result": {
+    "type": "routeEvent",
+    "idempotencyKey": "ing1:event-route",
+    "event": {
+     "type": "work_item.reopened"
+    }
+   },
+   "calls": [
+    {
+     "method": "listDeferredDecisions",
+     "args": [
+      "org1",
+      "proj1",
+      {
+       "workItemId": "w1",
+       "statuses": [
+        "pending",
+        "retry",
+        "leased"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "activeReopenDeferredNone",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.reopened"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {
+    "listDeferredDecisions": [
+     {
+      "return": [
+       {
+        "decision": {
+         "type": "signalActivity",
+         "event": {
+          "type": "work_item.commented"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "result": null,
+   "calls": [
+    {
+     "method": "listDeferredDecisions",
+     "args": [
+      "org1",
+      "proj1",
+      {
+       "workItemId": "w1",
+       "statuses": [
+        "pending",
+        "retry",
+        "leased"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "routeEventDecision",
+   "name": "activeReopenDeferredPrOnly",
+   "input": {
+    "context": {
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "boardEvent": {
+      "type": "work_item.reopened"
+     },
+     "ingress": {
+      "id": "ing1"
+     },
+     "phase": {
+      "kind": "active"
+     }
+    }
+   },
+   "script": {
+    "listDeferredDecisions": [
+     {
+      "return": [
+       {
+        "decision": {
+         "type": "transition",
+         "event": {
+          "type": "pull_request.merged"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "result": null,
+   "calls": [
+    {
+     "method": "listDeferredDecisions",
+     "args": [
+      "org1",
+      "proj1",
+      {
+       "workItemId": "w1",
+       "statuses": [
+        "pending",
+        "retry",
+        "leased"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "noEvent",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "committed",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "replayed",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "replayed"
+      }
+     }
+    ]
+   },
+   "result": "replayed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "missing",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "missing"
+      }
+     }
+    ]
+   },
+   "result": "ignored",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "staleThenCommitted",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "stale"
+      }
+     },
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ],
+    "get": [
+     {
+      "return": {
+       "id": "w1",
+       "revision": 5,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    },
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 5,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "retryThenIgnored",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "retry"
+      }
+     },
+     {
+      "return": {
+       "status": "stale"
+      }
+     },
+     {
+      "return": {
+       "status": "stale"
+      }
+     }
+    ],
+    "get": [
+     {
+      "return": {
+       "id": "w1",
+       "revision": 4,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     },
+     {
+      "return": {
+       "id": "w1",
+       "revision": 5,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     },
+     {
+      "return": {
+       "id": "w1",
+       "revision": 6,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     }
+    ]
+   },
+   "result": "ignored",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    },
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 4,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    },
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 5,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "staleGone",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     }
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "stale"
+      }
+     }
+    ],
+    "get": [
+     {
+      "return": null
+     }
+    ]
+   },
+   "result": "ignored",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitCardUpdate",
+   "name": "fromCardSession",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 3
+     },
+     "ingress": {
+      "identity": "ing1"
+     },
+     "actor": {
+      "type": "gitlab"
+     },
+     "event": {
+      "type": "work_item.updated"
+     },
+     "fromCardSession": true
+    },
+    "now": "2026-01-01T00:00:00.000Z"
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1"
+       },
+       "expectedRevision": 3,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:event-route",
+         "event": {
+          "type": "work_item.updated"
+         },
+         "fromCardSession": true
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-01-01T00:00:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "firstSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "firstSightingConflictThenOk",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {
+      "throw": "conflict"
+     },
+     {}
+    ],
+    "get": [
+     {
+      "return": {
+       "id": "w1",
+       "revision": 3,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     }
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    },
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "firstSightingOtherError",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {},
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {
+      "throw": "other"
+     }
+    ]
+   },
+   "result": {
+    "error": "boom"
+   },
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "changeCommitted",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "changeSeenInWorkItemMetadata",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {},
+      "workItem": {
+       "metadata": {
+        "observedItem": {
+         "labels": [
+          "Old"
+         ],
+         "assignees": [],
+         "observedAt": "2025-12-31T00:00:00.000Z"
+        }
+       }
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "replayed"
+      }
+     }
+    ]
+   },
+   "result": "replayed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "changeMissing",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "missing"
+      }
+     }
+    ]
+   },
+   "result": "ignored",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "changeStaleGone",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "stale"
+      }
+     }
+    ],
+    "get": [
+     {
+      "return": null
+     }
+    ]
+   },
+   "result": "ignored",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "changeStaleThenCommitted",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "stale"
+      }
+     }
+    ],
+    "get": [
+     {
+      "return": {
+       "id": "w1",
+       "revision": 4,
+       "metadata": {},
+       "workItem": {
+        "metadata": {}
+       }
+      }
+     }
+    ],
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "method": "get",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1"
+      }
+     ]
+    },
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 4
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "olderSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2026-02-01T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "sameSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2026-01-01T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "sameNamesNewTime",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "managedOnlyChange",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "status: auto-triaged"
+     ],
+     "assignee": null,
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "status: auto-triaged"
+         ],
+         "assignees": [],
+         "assignee": null,
+         "observedItem": {
+          "labels": [
+           "status: auto-triaged"
+          ],
+          "assignees": [],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "unparseableSeenTime",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "not a date"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySeenIsLater",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2026-01-02"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySeenIsEarlier",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "dateOnlySameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2026-01-01"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "rfc2822SeenSameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "Thu, 01 Jan 2026 00:00:00 GMT"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "longFormSeenIsLater",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "January 2, 2026 00:00:00 UTC"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "offsetSeenSameInstant",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Bug"
+        ],
+        "assignees": [
+         "alice"
+        ],
+        "observedAt": "2026-01-01T01:00:00+01:00"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {},
+   "result": "unchanged",
+   "calls": []
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "unparseableInputTime",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": {
+        "labels": [
+         "Old"
+        ],
+        "assignees": [],
+        "observedAt": "2025-12-31T00:00:00.000Z"
+       }
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "garbage",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "garbage"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "nullTopLevelFallsBackToWorkItem",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": null
+      },
+      "workItem": {
+       "metadata": {
+        "observedItem": {
+         "labels": [
+          "Old"
+         ],
+         "assignees": [],
+         "observedAt": "2025-12-31T00:00:00.000Z"
+        }
+       }
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": [
+            "Old"
+           ]
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "nullTopLevelNoWorkItemIsFirstSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": null
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "syncCard": [
+     {}
+    ]
+   },
+   "result": "unchanged",
+   "calls": [
+    {
+     "method": "syncCard",
+     "args": [
+      {
+       "orgId": "org1",
+       "id": "w1",
+       "userId": "factory-rule-dispatcher",
+       "patch": {
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       },
+       "expectedRevision": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "commitObservedChange",
+   "name": "arrayObservedItemIsSighting",
+   "input": {
+    "input": {
+     "orgId": "org1",
+     "factoryProjectId": "proj1",
+     "item": {
+      "id": "w1",
+      "revision": 2,
+      "metadata": {
+       "observedItem": []
+      },
+      "workItem": {
+       "metadata": {}
+      }
+     },
+     "ingressId": "ing1",
+     "labels": [
+      "Bug"
+     ],
+     "assignee": "alice",
+     "metadata": {
+      "source": "x"
+     },
+     "observedAt": "2026-01-01T00:00:00.000Z",
+     "actor": {
+      "type": "gitlab"
+     }
+    }
+   },
+   "script": {
+    "commitRuleEvaluation": [
+     {
+      "return": {
+       "status": "committed"
+      }
+     }
+    ]
+   },
+   "result": "committed",
+   "calls": [
+    {
+     "method": "commitRuleEvaluation",
+     "args": [
+      {
+       "orgId": "org1",
+       "factoryProjectId": "proj1",
+       "workItemId": "w1",
+       "ingress": {
+        "identity": "ing1:update"
+       },
+       "expectedRevision": 2,
+       "actor": {
+        "type": "gitlab"
+       },
+       "outcome": {
+        "status": "accepted"
+       },
+       "decisions": [
+        {
+         "type": "routeEvent",
+         "idempotencyKey": "ing1:update:event-route",
+         "event": {
+          "type": "work_item.updated",
+          "labels": {
+           "added": [
+            "Bug"
+           ],
+           "removed": []
+          },
+          "assignees": {
+           "added": [
+            "alice"
+           ],
+           "removed": []
+          }
+         }
+        }
+       ],
+       "causalChain": [],
+       "now": "2026-03-01T12:00:00.000Z",
+       "cardMetadata": {
+        "userId": "factory-rule-dispatcher",
+        "metadata": {
+         "source": "x",
+         "labels": [
+          "Bug"
+         ],
+         "assignees": [
+          "alice"
+         ],
+         "assignee": "alice",
+         "observedItem": {
+          "labels": [
+           "Bug"
+          ],
+          "assignees": [
+           "alice"
+          ],
+          "observedAt": "2026-01-01T00:00:00.000Z"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

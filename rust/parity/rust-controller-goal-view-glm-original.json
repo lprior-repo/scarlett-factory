@@ -1,0 +1,155 @@
+{
+  "requests": [
+    {
+      "name": "goal_setup_live_session",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "controllerId": "code",
+        "sessionId": "goal-glm-live",
+        "resourceId": "local",
+        "threadId": "goal-glm-live"
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_live_with_goal",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "goal": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "prompt": "custom judge prompt",
+          "status": "active",
+          "maxRuns": 50,
+          "runsUsed": 0,
+          "objective": "Finish the parity port",
+          "startedAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "judgeModelId": "openai/gpt-5.6-sol",
+          "activeDurationMs": 0
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_cold_with_goal",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "goal": {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "prompt": "custom judge prompt",
+          "status": "active",
+          "maxRuns": 50,
+          "runsUsed": 0,
+          "objective": "Full goal",
+          "startedAt": 1700000001000,
+          "updatedAt": 1700000001000,
+          "judgeModelId": "openai/gpt-5.6-sol",
+          "activeDurationMs": 0
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_cold_minimal",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "goal": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "status": "paused",
+          "runsUsed": 3,
+          "objective": "Minimal goal",
+          "startedAt": 1700000002000,
+          "updatedAt": 1700000003000
+        }
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_cold_no_goal",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {},
+      "raw": null
+    },
+    {
+      "name": "goal_never_started",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "No session \"goal-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_unknown_controller",
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "error": "agent controller \"unknown\" not found"
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_removed_scope",
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      },
+      "raw": null
+    },
+    {
+      "name": "goal_remote_origin",
+      "status": 401,
+      "contentType": "application/json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "raw": null
+    }
+  ],
+  "after": {
+    "threads": [
+      {
+        "id": "goal-glm-full",
+        "resourceId": "local"
+      },
+      {
+        "id": "goal-glm-live",
+        "resourceId": "local"
+      },
+      {
+        "id": "goal-glm-minimal",
+        "resourceId": "local"
+      },
+      {
+        "id": "goal-glm-nogoal",
+        "resourceId": "local"
+      }
+    ],
+    "states": [
+      {
+        "threadId": "goal-glm-full",
+        "type": "goal"
+      },
+      {
+        "threadId": "goal-glm-live",
+        "type": "goal"
+      },
+      {
+        "threadId": "goal-glm-minimal",
+        "type": "goal"
+      }
+    ]
+  }
+}

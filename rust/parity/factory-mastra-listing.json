@@ -1,0 +1,590 @@
+{
+  "list-available-tools": {
+    "tools": [
+      {
+        "id": "view",
+        "description": "Read a file from the workspace filesystem. Text files come back as text — use offset/limit to read a line range from large files. Supported media files come back as a native file part you can view directly. Other binary files return only their metadata (path, size, mime type) since their raw contents are not useful to read.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path to the file to read (e.g., \"data/config.json\")"
+            },
+            "offset": {
+              "description": "Line number to start reading from (1-indexed). Only used when reading text files; ignored for media and other binary files. Defaults to line 1 if omitted.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "limit": {
+              "description": "Maximum number of lines to read. Only used when reading text files; ignored for media and other binary files. Defaults to the end of the file if omitted.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "showLineNumbers": {
+              "default": true,
+              "description": "Prefix each line with its line number. Only used when reading text files; ignored for media and other binary files. Defaults to true if omitted.",
+              "type": "boolean"
+            },
+            "encoding": {
+              "description": "Usually omit this — text files and supported media are handled automatically. Pass `base64` or `hex` to get the file's raw bytes encoded as text when you need to inspect an unsupported binary file that would otherwise only return metadata (e.g. checking a file header or magic bytes).",
+              "type": "string",
+              "enum": [
+                "utf-8",
+                "utf8",
+                "base64",
+                "hex",
+                "binary"
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "__workspaceMedia": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "text": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "type": "string"
+                },
+                "data": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "__workspaceMedia",
+                "text",
+                "mediaType",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "write_file",
+        "description": "Write content to a file in the workspace filesystem. Creates parent directories if needed.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path where to write the file (e.g., \"data/output.txt\")"
+            },
+            "content": {
+              "type": "string",
+              "description": "The content to write to the file"
+            },
+            "overwrite": {
+              "default": true,
+              "description": "Whether to overwrite the file if it already exists",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "string_replace_lsp",
+        "description": "Edit a file by replacing specific text. The old_string must match exactly and be unique in the file.\n\nUsage:\n- Read the file first to get the exact text to replace.\n- By default, read file output includes line number prefixes (e.g., \"     1→\"). Ensure you preserve the exact indentation as it appears AFTER the arrow. Never include any part of the line number prefix in old_string or new_string.\n- Include enough surrounding context (multiple lines) to make old_string unique. If it still isn't unique, include more lines.\n- Use replace_all only when intentionally replacing all occurrences.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path to the file to edit"
+            },
+            "old_string": {
+              "type": "string",
+              "description": "The exact text to find and replace. Must be unique in the file."
+            },
+            "new_string": {
+              "type": "string",
+              "description": "The text to replace old_string with"
+            },
+            "replace_all": {
+              "default": false,
+              "description": "If true, replace all occurrences. If false (default), old_string must be unique.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "old_string",
+            "new_string"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "find_files",
+        "description": "List files and directories in the workspace filesystem.\nReturns a compact tab-indented listing for efficient token usage.\nOptions mirror common tree command flags for familiarity.\n\nExamples:\n- List workspace root: { path: \".\" }\n- Deep listing: { path: \"src\", maxDepth: 5 }\n- Directories only: { path: \".\", dirsOnly: true }\n- Exclude node_modules: { path: \".\", exclude: \"node_modules\" }\n- Find TypeScript files: { path: \"src\", pattern: \"**/*.ts\" }\n- Find config files: { path: \".\", pattern: \"*.config.{js,ts}\" }\n- Multiple patterns: { path: \".\", pattern: [\"**/*.ts\", \"**/*.tsx\"] }\n\nTo list ALL files, omit the pattern parameter — do NOT pass pattern: \"*\".",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "default": ".",
+              "description": "Directory path to list",
+              "type": "string"
+            },
+            "maxDepth": {
+              "default": 2,
+              "description": "Maximum depth to descend (default: 2). Similar to tree -L flag.",
+              "type": "number"
+            },
+            "showHidden": {
+              "default": false,
+              "description": "Show hidden files starting with \".\" (default: false). Similar to tree -a flag.",
+              "type": "boolean"
+            },
+            "dirsOnly": {
+              "default": false,
+              "description": "List directories only, no files (default: false). Similar to tree -d flag.",
+              "type": "boolean"
+            },
+            "exclude": {
+              "description": "Pattern to exclude (e.g., \"node_modules\"). Similar to tree -I flag.",
+              "type": "string"
+            },
+            "extension": {
+              "description": "Filter by file extension (e.g., \".ts\"). Similar to tree -P flag.",
+              "type": "string"
+            },
+            "pattern": {
+              "description": "Glob pattern(s) to filter files. Omit this parameter to list all files (do NOT pass \"*\"). Use \"**/*.ext\" to match files recursively across directories. \"*\" only matches within a single directory level (standard glob). Glob patterns only filter files — directories are always shown to preserve tree structure. Examples: \"**/*.ts\", \"src/**/*.test.ts\", \"*.config.{js,ts}\".",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "respectGitignore": {
+              "default": true,
+              "description": "Respect .gitignore in the listed directory (default: true).",
+              "type": "boolean"
+            }
+          }
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "delete_file",
+        "description": "Delete a file or directory from the workspace filesystem",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path to the file or directory to delete"
+            },
+            "recursive": {
+              "default": false,
+              "description": "If true, delete directories and their contents recursively. Required for non-empty directories.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "file_stat",
+        "description": "Get file or directory metadata from the workspace. Returns existence, type, size, and modification time.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path to check"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "mkdir",
+        "description": "Create a directory in the workspace filesystem",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path of the directory to create"
+            },
+            "recursive": {
+              "default": true,
+              "description": "Whether to create parent directories if they do not exist",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "search_content",
+        "description": "Search file contents using a regex pattern. Walks the filesystem and returns matching lines with file paths and line numbers.\n\nUsage:\n- Basic search: { pattern: \"TODO\" }\n- Regex: { pattern: \"function\\s+\\w+\\(\" }\n- Multiple terms: { pattern: \"TODO|FIXME|HACK\" }\n- Case-insensitive: { pattern: \"error\", caseSensitive: false }\n- Search in directory: { pattern: \"import\", path: \"./src\" }\n- Filter by glob: { pattern: \"import\", path: \"**/*.ts\" }\n- Combined path + glob: { pattern: \"import\", path: \"src/**/*.ts\" }\n- Multiple file types: { pattern: \"import\", path: \"**/*.{ts,tsx,js}\" }\n- Multiple directories: { pattern: \"TODO\", path: \"{src,lib}/**/*.ts\" }\n- With context: { pattern: \"function\", contextLines: 2 }",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string",
+              "description": "Regex pattern to search for"
+            },
+            "path": {
+              "default": ".",
+              "description": "File, directory, or glob pattern to search within (default: \".\"). A plain path searches that file or directory. A glob pattern (e.g., \"**/*.ts\", \"src/**/*.test.ts\") filters which files to search.",
+              "type": "string"
+            },
+            "contextLines": {
+              "default": 0,
+              "description": "Number of lines of context to include before and after each match (default: 0)",
+              "type": "number"
+            },
+            "maxCount": {
+              "description": "Maximum matches per file. Moves on to the next file after this many matches. Similar to grep -m flag.",
+              "type": "number"
+            },
+            "caseSensitive": {
+              "default": true,
+              "description": "Whether the search is case-sensitive (default: true)",
+              "type": "boolean"
+            },
+            "includeHidden": {
+              "default": false,
+              "description": "Include hidden files and directories (names starting with \".\") in the search (default: false)",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "pattern"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "ast_smart_edit",
+        "description": "Edit code using AST-based analysis for intelligent transformations.\n\nUse `transform` for structured operations (imports, renames). Use `pattern`/`replacement` only for general find-and-replace.\n\nTransforms:\n- add-import: Add or merge imports. Skips duplicates. For default imports, put the default name first in `names`.\n  { transform: \"add-import\", importSpec: { module: \"react\", names: [\"useState\", \"useEffect\"] } }\n  { transform: \"add-import\", importSpec: { module: \"express\", names: [\"express\"], isDefault: true } }\n  { transform: \"add-import\", importSpec: { module: \"express\", names: [\"express\", \"Router\"], isDefault: true } } → import express, { Router } from 'express'\n- remove-import: Remove an import by module name.\n  { transform: \"remove-import\", targetName: \"lodash\" }\n- rename: Rename all occurrences of an identifier (not scope-aware).\n  { transform: \"rename\", targetName: \"oldName\", newName: \"newName\" }\n\nPattern replace (for everything else):\n  { pattern: \"console.log($ARG)\", replacement: \"logger.debug($ARG)\" }",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The path to the file to edit"
+            },
+            "pattern": {
+              "description": "AST pattern to search for (supports $VARIABLE placeholders, e.g., \"console.log($ARG)\")",
+              "type": "string"
+            },
+            "replacement": {
+              "description": "Replacement pattern (can use captured $VARIABLES, e.g., \"logger.debug($ARG)\")",
+              "type": "string"
+            },
+            "transform": {
+              "description": "Structured transformation to apply",
+              "type": "string",
+              "enum": [
+                "add-import",
+                "remove-import",
+                "rename"
+              ]
+            },
+            "targetName": {
+              "description": "Required for remove-import and rename transforms. The current name to target.",
+              "type": "string"
+            },
+            "newName": {
+              "description": "Required for rename transform. The new name to replace targetName with.",
+              "type": "string"
+            },
+            "importSpec": {
+              "description": "Required for add-import transform. Specifies the module and names to import.",
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string",
+                  "description": "Module to import from"
+                },
+                "names": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Names to import. For default imports, put the default name first."
+                },
+                "isDefault": {
+                  "description": "Whether the first name is a default import",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "module",
+                "names"
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "execute_command",
+        "description": "Execute a shell command in the workspace sandbox.\n\nExamples:\n  \"npm install && npm run build\"\n  \"ls -la src/\"\n  \"cat config.json | jq '.database'\"\n  \"cd /app && python main.py\"\n\nUsage:\n- Commands run in a shell, so pipes, redirects, and chaining (&&, ||, ;) all work.\n- Always quote file paths that contain spaces (e.g., cd \"/path/with spaces\").\n- Use the timeout parameter (in seconds) to limit execution time. Behavior when omitted depends on the sandbox provider.\n- Optionally use cwd to override the working directory. Commands run from the workspace directory if omitted, the same root relative file paths resolve against; a relative cwd is resolved against that directory.\n\nSet background: true to run long-running commands (dev servers, watchers) without blocking. You'll get a PID to track the process. On a background command, timeout stops the process after that many seconds: leave it out for dev servers and anything else that should keep running.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Short plain-language description of what this command does, shown to the user in place of the raw command (5-10 words, e.g. \"Running the auth unit tests\"). Write it first, before `command` and the other arguments, so the user sees it while the rest of the call streams in. Write it as the next step in an ongoing narrative: it can build on your previous commands implicitly, e.g. after \"Searching open PRs for failing CI\" the next command can be \"Drilling into the first of 15 failures\"."
+            },
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute (e.g., \"npm install\", \"ls -la src/\", \"cat file.txt | grep error\")"
+            },
+            "timeout": {
+              "description": "Maximum execution time in seconds. Example: 60 for 1 minute.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Working directory for the command",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tail": {
+              "description": "For foreground commands: limit output to the last N lines, similar to tail -n. Defaults to 200. Use 0 for no limit.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "background": {
+              "description": "Run the command in the background. Returns a PID immediately instead of waiting for completion. Use get_process_output to check on it later.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "description",
+            "command"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "get_process_output",
+        "description": "Get the current output (stdout, stderr) and status of a background process by its PID.\n\nUse this after starting a background command with execute_command (background: true) to check if the process is still running and read its output. Pass waitSeconds to wait for it to finish first.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "pid": {
+              "type": "string",
+              "description": "The process ID returned when the background command was started"
+            },
+            "tail": {
+              "description": "Number of lines to return, similar to tail -n. Positive or negative returns last N lines from end. Defaults to 200. Use 0 for no limit.",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "waitSeconds": {
+              "description": "Wait up to this many seconds (max 300) for the process to exit before returning. If it is still running when the wait ends, you get the output so far. Omit to return right away.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "pid"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "kill_process",
+        "description": "Kill a background process by its PID.\n\nUse this to stop a long-running background process that was started with execute_command (background: true). Returns the last 50 lines of output.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "pid": {
+              "type": "string",
+              "description": "The process ID of the background process to kill"
+            }
+          },
+          "required": [
+            "pid"
+          ]
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string"
+        }
+      },
+      {
+        "id": "notification_inbox",
+        "description": "Inspect and manage the current thread notification inbox. Use this to list unread notifications, read full details after a summary, mark notifications seen, dismiss, archive, or search old notifications. Listing, reading, or searching automatically marks the returned unread notifications as seen; list defaults to unread and failed-delivery notifications unless a status is given.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "list",
+                "read",
+                "markSeen",
+                "dismiss",
+                "archive",
+                "search"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "delivered",
+                "seen",
+                "dismissed",
+                "archived",
+                "discarded",
+                "failed"
+              ]
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "urgent"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "query": {
+              "type": "string"
+            },
+            "limit": {
+              "description": "Maximum records to return. Defaults to 20; the response reports hasMore when more remain.",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      }
+    ]
+  },
+  "list-available-workflows": {
+    "workflows": [
+      {
+        "id": "code-agent-input-processor"
+      },
+      {
+        "id": "code-agent-output-processor"
+      }
+    ]
+  },
+  "list-available-classifiers": {
+    "classifiers": []
+  }
+}

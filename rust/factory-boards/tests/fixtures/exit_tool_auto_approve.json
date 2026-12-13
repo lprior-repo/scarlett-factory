@@ -1,0 +1,142 @@
+{
+  "input": {
+    "id": "exit-rule",
+    "name": "Exit rule",
+    "initialPhase": "intake",
+    "phases": {
+      "intake": {
+        "name": "Intake",
+        "kind": "resting",
+        "nextPhases": ["work", "done"]
+      },
+      "work": {
+        "name": "Work",
+        "kind": "working",
+        "runner": {"skill": "s", "context": "work"},
+        "nextPhases": ["done"],
+        "exitTool": {
+          "id": "approve_exit",
+          "autoApprove": true,
+          "autoApproveWhen": {
+            "operator": "OR",
+            "conditions": [
+              {"field": "author.trusted", "operator": "equals", "value": true},
+              {"field": "item.author", "operator": "equals", "value": "Alice"}
+            ]
+          }
+        }
+      },
+      "done": {"name": "Done", "kind": "terminal"}
+    }
+  },
+  "definition": {
+    "key": "exit-rule",
+    "name": "Exit rule",
+    "phases": [
+      {"key": "intake", "name": "Intake", "kind": "resting", "nextPhases": ["work", "done"]},
+      {
+        "key": "work",
+        "name": "Work",
+        "kind": "working",
+        "nextPhases": ["done"],
+        "runner": {"skill": "s", "context": "work"},
+        "exitTool": {
+          "id": "approve_exit",
+          "autoApprove": true,
+          "autoApproveWhen": {
+            "operator": "OR",
+            "conditions": [
+              {"field": "item.trusted", "operator": "equals", "value": true},
+              {"field": "item.author", "operator": "equals", "value": "Alice"}
+            ]
+          }
+        }
+      },
+      {"key": "done", "name": "Done", "kind": "terminal", "nextPhases": []}
+    ]
+  },
+  "roundTrip": {
+    "key": "exit-rule",
+    "name": "Exit rule",
+    "phases": [
+      {"key": "intake", "name": "Intake", "kind": "resting", "nextPhases": ["work", "done"]},
+      {
+        "key": "work",
+        "name": "Work",
+        "kind": "working",
+        "nextPhases": ["done"],
+        "runner": {"skill": "s", "context": "work"},
+        "exitTool": {
+          "id": "approve_exit",
+          "autoApprove": true,
+          "autoApproveWhen": {
+            "operator": "OR",
+            "conditions": [
+              {"field": "item.trusted", "operator": "equals", "value": true},
+              {"field": "item.author", "operator": "equals", "value": "Alice"}
+            ]
+          }
+        }
+      },
+      {"key": "done", "name": "Done", "kind": "terminal", "nextPhases": []}
+    ]
+  },
+  "runtime": [
+    {
+      "name": "matching",
+      "item": {"board": "exit-rule", "stages": ["work"], "title": "T", "metadata": {"author": "Alice"}},
+      "facts": {"item.labels": [], "item.title": "T", "item.author": "Alice", "item.assignees": [], "item.trusted": false, "item.hasPullRequest": false, "item.hasIssue": false},
+      "expect": "approve_exit"
+    },
+    {
+      "name": "nonmatching",
+      "item": {"board": "exit-rule", "stages": ["work"], "title": "T", "metadata": {"author": "Bob"}},
+      "facts": {"item.labels": [], "item.title": "T", "item.author": "Bob", "item.assignees": [], "item.trusted": false, "item.hasPullRequest": false, "item.hasIssue": false},
+      "expect": null
+    },
+    {
+      "name": "missing_author",
+      "item": {"board": "exit-rule", "stages": ["work"], "title": "T", "metadata": {}},
+      "facts": {"item.labels": [], "item.title": "T", "item.assignees": [], "item.trusted": false, "item.hasPullRequest": false, "item.hasIssue": false},
+      "expect": null
+    },
+    {
+      "name": "trusted_alias",
+      "item": {"board": "exit-rule", "stages": ["work"], "title": "T", "metadata": {"authorTrusted": true}},
+      "facts": {"item.labels": [], "item.title": "T", "item.assignees": [], "item.trusted": true, "item.hasPullRequest": false, "item.hasIssue": false},
+      "expect": "approve_exit"
+    }
+  ],
+  "gates": [
+    {"name": "default", "exitTool": "approve_exit", "autoApprove": false, "expect": null},
+    {"name": "false", "exitTool": {"id": "approve_exit", "autoApprove": false}, "autoApprove": false, "expect": null},
+    {"name": "true_without_rule", "exitTool": {"id": "approve_exit", "autoApprove": true}, "autoApprove": true, "expect": "approve_exit"}
+  ],
+  "refusals": [
+    {
+      "name": "false_gate",
+      "exitTool": {"id": "approve_exit", "autoApprove": false, "autoApproveWhen": {"operator": "OR", "conditions": [{"field": "author.trusted", "operator": "equals", "value": true}, {"field": "item.author", "operator": "equals", "value": "Alice"}]}},
+      "message": "Phase \"work\" exitTool.autoApproveWhen needs autoApprove."
+    },
+    {
+      "name": "null_rule",
+      "exitTool": {"id": "approve_exit", "autoApprove": true, "autoApproveWhen": null},
+      "message": "Phase \"work\" exitTool.autoApproveWhen is not a valid condition: Invalid input: expected object, received null"
+    },
+    {
+      "name": "bad_operator",
+      "exitTool": {"id": "approve_exit", "autoApprove": true, "autoApproveWhen": {"operator": "XOR", "conditions": [{"field": "author.trusted", "operator": "equals", "value": true}, {"field": "item.author", "operator": "equals", "value": "Alice"}]}},
+      "message": "Phase \"work\" exitTool.autoApproveWhen is not a valid condition: Invalid option: expected one of \"AND\"|\"OR\""
+    },
+    {
+      "name": "unknown_field",
+      "exitTool": {"id": "approve_exit", "autoApprove": true, "autoApproveWhen": {"operator": "AND", "conditions": [{"field": "item.nope", "operator": "equals", "value": "x"}]}},
+      "message": "Phase \"work\" exitTool.autoApproveWhen is not a valid condition: Invalid input"
+    },
+    {
+      "name": "empty_conditions",
+      "exitTool": {"id": "approve_exit", "autoApprove": false, "autoApproveWhen": {"operator": "AND", "conditions": []}},
+      "message": "Phase \"work\" exitTool.autoApproveWhen is not a valid condition: Too small: expected array to have >=1 items"
+    }
+  ]
+}

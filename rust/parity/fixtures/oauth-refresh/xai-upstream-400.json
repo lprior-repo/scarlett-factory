@@ -1,0 +1,33 @@
+{
+  "name": "xai-upstream-400",
+  "provider": "xai",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "rt-old",
+    "expires": 1799999999999,
+    "idToken": "id-prev"
+  },
+  "upstream": {
+    "url": "https://auth.x.ai/oauth2/token",
+    "method": "POST",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body": "grant_type=refresh_token&client_id=b1a00492-073a-47ea-816f-4c329264a828&refresh_token=rt-old"
+  },
+  "response": {
+    "status": 400,
+    "statusText": "",
+    "body": {
+      "error": "invalid_grant"
+    },
+    "raw": null
+  },
+  "timeoutMs": 30000,
+  "outcome": {
+    "ok": false,
+    "error": "xAI token refresh failed: 400"
+  }
+}

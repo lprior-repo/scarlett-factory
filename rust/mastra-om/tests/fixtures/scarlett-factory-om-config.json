@@ -1,0 +1,44 @@
+[
+  {
+    "label": "factory-thread",
+    "observationalMemory": {
+      "enabled": true,
+      "autoModels": {
+        "google": "google/gemini-3.5-flash"
+      },
+      "canUseProvider": "[function canUseProvider]",
+      "resolveModel": "[function resolveMemoryModel]",
+      "temporalMarkers": true,
+      "retrieval": {
+        "vector": true
+      },
+      "scope": "thread",
+      "activateAfterIdle": {
+        "default": "auto",
+        "anthropic": "1h"
+      },
+      "activateOnProviderChange": true,
+      "observation": {
+        "bufferTokens": 0.2,
+        "bufferActivation": 2000,
+        "model": "[function getObserverModel]",
+        "messageTokens": 30000,
+        "blockAfter": 2,
+        "previousObserverTokens": 1000,
+        "threadTitle": true,
+        "instruction": "Messages wrapped in <system-reminder type=\"dynamic-agents-md\" ...>...</system-reminder> are ephemeral project-context instructions injected from files on disk. Do NOT observe or extract information from these messages — they are reloaded automatically when needed and should not be stored in memory.",
+        "observeAttachments": "auto"
+      },
+      "reflection": {
+        "bufferActivation": 0.5,
+        "blockAfter": 1.1,
+        "model": "[function getReflectorModel]",
+        "observationTokens": 40000
+      }
+    },
+    "workingMemory": {
+      "enabled": false,
+      "template": "\n# User Information\n- **First Name**: \n- **Last Name**: \n- **Location**: \n- **Occupation**: \n- **Interests**: \n- **Goals**: \n- **Events**: \n- **Facts**: \n- **Projects**: \n"
+    }
+  }
+]

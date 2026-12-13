@@ -12,4 +12,10 @@ src/mastra/public/
 .vercel
 *.duckdb
 *.duckdb.wal
-target/
+/rust/**/target/
+test-pg-data/
+.pglab/
+
+__pycache__/
+*.pyc
+/target/

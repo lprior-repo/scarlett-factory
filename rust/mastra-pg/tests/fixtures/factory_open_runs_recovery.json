@@ -1,0 +1,2784 @@
+{
+  "capture": {
+    "source": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/storage/domains/open-runs/base.js",
+    "node": "v24.14.0",
+    "scenarios": 13,
+    "boundaryCalls": 122,
+    "transactionEvents": 38,
+    "fixedDateEpochMs": 1700000000000
+  },
+  "input": {
+    "runs": [
+      {
+        "kickoff_id": "k-take-success-a",
+        "binding_id": "binding-k-take-success-a",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-success-a",
+        "work_item_name": null,
+        "session_id": "session-k-take-success-a",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "owner-a",
+        "heartbeat_at": 100,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-success-b",
+        "binding_id": "binding-k-take-success-b",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-success-b",
+        "work_item_name": null,
+        "session_id": "session-k-take-success-b",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-atomic-first",
+        "binding_id": "binding-k-take-atomic-first",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-atomic-first",
+        "work_item_name": null,
+        "session_id": "session-k-take-atomic-first",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "atomic-owner",
+        "heartbeat_at": 300,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-changed-owner",
+        "binding_id": "binding-k-take-changed-owner",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-changed-owner",
+        "work_item_name": null,
+        "session_id": "session-k-take-changed-owner",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "current-owner",
+        "heartbeat_at": 400,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-changed-heartbeat",
+        "binding_id": "binding-k-take-changed-heartbeat",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-changed-heartbeat",
+        "work_item_name": null,
+        "session_id": "session-k-take-changed-heartbeat",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "stable-owner",
+        "heartbeat_at": 501,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-ended",
+        "binding_id": "binding-k-take-ended",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-ended",
+        "work_item_name": null,
+        "session_id": "session-k-take-ended",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "ended-owner",
+        "heartbeat_at": 600,
+        "started_at": null,
+        "end_reason": "finished",
+        "ended_at": 600,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-closed",
+        "binding_id": "binding-k-take-closed",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-closed",
+        "work_item_name": null,
+        "session_id": "session-k-take-closed",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "closed-owner",
+        "heartbeat_at": 700,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": 700,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-duplicate",
+        "binding_id": "binding-k-take-duplicate",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-duplicate",
+        "work_item_name": null,
+        "session_id": "session-k-take-duplicate",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "duplicate-owner",
+        "heartbeat_at": 800,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-resume-conflict",
+        "binding_id": "binding-k-take-resume-conflict",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-resume-conflict",
+        "work_item_name": null,
+        "session_id": "session-k-take-resume-conflict",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "resume-owner",
+        "heartbeat_at": 900,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-take-error",
+        "binding_id": "binding-k-take-error",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-take-error",
+        "work_item_name": null,
+        "session_id": "session-k-take-error",
+        "thread_id": "thread-takeover",
+        "branch": "main",
+        "owner_id": "error-owner",
+        "heartbeat_at": 1000,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-existing-resume",
+        "binding_id": "binding-k-existing-resume",
+        "role": "reviewer",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-existing-resume",
+        "work_item_name": null,
+        "session_id": "session-k-existing-resume",
+        "thread_id": "thread-existing",
+        "branch": "main",
+        "owner_id": "existing-owner",
+        "heartbeat_at": 1100,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-takeover-race",
+        "binding_id": "binding-k-takeover-race",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-takeover-race",
+        "work_item_name": null,
+        "session_id": "session-k-takeover-race",
+        "thread_id": "thread-takeover-race",
+        "branch": "main",
+        "owner_id": "race-owner",
+        "heartbeat_at": 1200,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-import-existing",
+        "binding_id": "existing-binding",
+        "role": "reviewer",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "existing-work",
+        "work_item_name": null,
+        "session_id": "session-k-import-existing",
+        "thread_id": "thread-existing",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 1300,
+        "closed_at": 1400,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      }
+    ],
+    "imports": [
+      {
+        "kickoff_id": "k-import-pruned-marker",
+        "imported_at": "2024-01-02T00:00:00.000Z"
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "takeover_success_aborts_all_and_opens_resume",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-success-a",
+            "bindingId": "binding-k-take-success-a",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-success-a",
+            "workItemName": null,
+            "sessionId": "session-k-take-success-a",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "owner-a",
+            "heartbeatAt": 100,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-take-success-b",
+            "bindingId": "binding-k-take-success-b",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-success-b",
+            "workItemName": null,
+            "sessionId": "session-k-take-success-b",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-success",
+          "bindingId": "binding-k-resume-success",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-success",
+          "workItemName": null,
+          "sessionId": "session-k-resume-success",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": "new-owner",
+          "heartbeatAt": 1700000000000,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-success-a",
+          "k-take-success-b",
+          "k-resume-success"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": true,
+          "views": {
+            "k-take-success-a": {
+              "run": {
+                "kickoffId": "k-take-success-a",
+                "bindingId": "binding-k-take-success-a",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-success-a",
+                "sessionId": "session-k-take-success-a",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "owner-a",
+                "heartbeatAt": 100
+              },
+              "end": {
+                "reason": "aborted",
+                "endedAt": 1700000000000
+              }
+            },
+            "k-take-success-b": {
+              "run": {
+                "kickoffId": "k-take-success-b",
+                "bindingId": "binding-k-take-success-b",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-success-b",
+                "sessionId": "session-k-take-success-b",
+                "threadId": "thread-takeover",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "aborted",
+                "endedAt": 1700000000000
+              }
+            },
+            "k-resume-success": {
+              "run": {
+                "kickoffId": "k-resume-success",
+                "bindingId": "binding-k-resume-success",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-resume-success",
+                "sessionId": "session-k-resume-success",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "new-owner",
+                "heartbeatAt": 1700000000000
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-success-a",
+              "owner_id": "owner-a",
+              "heartbeat_at": 100,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-success-b",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-success",
+              "binding_id": "binding-k-resume-success",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-resume-success",
+              "work_item_name": null,
+              "session_id": "session-k-resume-success",
+              "thread_id": "thread-takeover",
+              "branch": "main",
+              "owner_id": "new-owner",
+              "heartbeat_at": 1700000000000,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 1
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-success-a"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-success-b"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_changed_owner_cas_refuses",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-changed-owner",
+            "bindingId": "binding-k-take-changed-owner",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-changed-owner",
+            "workItemName": null,
+            "sessionId": "session-k-take-changed-owner",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "previous-owner",
+            "heartbeatAt": 400,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-changed-owner",
+          "bindingId": "binding-k-resume-changed-owner",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-changed-owner",
+          "workItemName": null,
+          "sessionId": "session-k-resume-changed-owner",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-changed-owner",
+          "k-resume-changed-owner"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-changed-owner": {
+              "run": {
+                "kickoffId": "k-take-changed-owner",
+                "bindingId": "binding-k-take-changed-owner",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-changed-owner",
+                "sessionId": "session-k-take-changed-owner",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "current-owner",
+                "heartbeatAt": 400
+              }
+            },
+            "k-resume-changed-owner": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-owner",
+              "owner_id": "previous-owner",
+              "heartbeat_at": 400,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-owner"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-changed-owner"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_changed_heartbeat_cas_refuses",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-changed-heartbeat",
+            "bindingId": "binding-k-take-changed-heartbeat",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-changed-heartbeat",
+            "workItemName": null,
+            "sessionId": "session-k-take-changed-heartbeat",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "stable-owner",
+            "heartbeatAt": 500,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-changed-heartbeat",
+          "bindingId": "binding-k-resume-changed-heartbeat",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-changed-heartbeat",
+          "workItemName": null,
+          "sessionId": "session-k-resume-changed-heartbeat",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-changed-heartbeat",
+          "k-resume-changed-heartbeat"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-changed-heartbeat": {
+              "run": {
+                "kickoffId": "k-take-changed-heartbeat",
+                "bindingId": "binding-k-take-changed-heartbeat",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-changed-heartbeat",
+                "sessionId": "session-k-take-changed-heartbeat",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "stable-owner",
+                "heartbeatAt": 501
+              }
+            },
+            "k-resume-changed-heartbeat": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-heartbeat",
+              "owner_id": "stable-owner",
+              "heartbeat_at": 500,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-heartbeat"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-changed-heartbeat"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_missing_run_refuses",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-missing",
+            "bindingId": "binding-k-take-missing",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-missing",
+            "workItemName": null,
+            "sessionId": "session-k-take-missing",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-missing",
+          "bindingId": "binding-k-resume-missing",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-missing",
+          "workItemName": null,
+          "sessionId": "session-k-resume-missing",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-missing",
+          "k-resume-missing"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-missing": {
+              "$undefined": true
+            },
+            "k-resume-missing": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-missing",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-missing"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-missing"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_ended_run_refuses",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-ended",
+            "bindingId": "binding-k-take-ended",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-ended",
+            "workItemName": null,
+            "sessionId": "session-k-take-ended",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "ended-owner",
+            "heartbeatAt": 600,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-ended",
+          "bindingId": "binding-k-resume-ended",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-ended",
+          "workItemName": null,
+          "sessionId": "session-k-resume-ended",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-ended",
+          "k-resume-ended"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-ended": {
+              "run": {
+                "kickoffId": "k-take-ended",
+                "bindingId": "binding-k-take-ended",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-ended",
+                "sessionId": "session-k-take-ended",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "ended-owner",
+                "heartbeatAt": 600
+              },
+              "end": {
+                "reason": "finished",
+                "endedAt": 600
+              }
+            },
+            "k-resume-ended": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-ended",
+              "owner_id": "ended-owner",
+              "heartbeat_at": 600,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-ended"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-ended"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_closed_run_refuses",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-closed",
+            "bindingId": "binding-k-take-closed",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-closed",
+            "workItemName": null,
+            "sessionId": "session-k-take-closed",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "closed-owner",
+            "heartbeatAt": 700,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-closed",
+          "bindingId": "binding-k-resume-closed",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-closed",
+          "workItemName": null,
+          "sessionId": "session-k-resume-closed",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-closed",
+          "k-resume-closed"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-closed": {
+              "run": {
+                "kickoffId": "k-take-closed",
+                "bindingId": "binding-k-take-closed",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-closed",
+                "sessionId": "session-k-take-closed",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "closed-owner",
+                "heartbeatAt": 700
+              }
+            },
+            "k-resume-closed": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-closed",
+              "owner_id": "closed-owner",
+              "heartbeat_at": 700,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-closed"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-closed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_later_cas_conflict_rolls_back_prior_lost_update",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-atomic-first",
+            "bindingId": "binding-k-take-atomic-first",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-atomic-first",
+            "workItemName": null,
+            "sessionId": "session-k-take-atomic-first",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "atomic-owner",
+            "heartbeatAt": 300,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-take-changed-owner",
+            "bindingId": "binding-k-take-changed-owner",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-changed-owner",
+            "workItemName": null,
+            "sessionId": "session-k-take-changed-owner",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "previous-owner",
+            "heartbeatAt": 400,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-atomic",
+          "bindingId": "binding-k-resume-atomic",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-atomic",
+          "workItemName": null,
+          "sessionId": "session-k-resume-atomic",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-atomic-first",
+          "k-take-changed-owner",
+          "k-resume-atomic"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-atomic-first": {
+              "run": {
+                "kickoffId": "k-take-atomic-first",
+                "bindingId": "binding-k-take-atomic-first",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-atomic-first",
+                "sessionId": "session-k-take-atomic-first",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "atomic-owner",
+                "heartbeatAt": 300
+              }
+            },
+            "k-take-changed-owner": {
+              "run": {
+                "kickoffId": "k-take-changed-owner",
+                "bindingId": "binding-k-take-changed-owner",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-changed-owner",
+                "sessionId": "session-k-take-changed-owner",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "current-owner",
+                "heartbeatAt": 400
+              }
+            },
+            "k-resume-atomic": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-atomic-first",
+              "owner_id": "atomic-owner",
+              "heartbeat_at": 300,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-owner",
+              "owner_id": "previous-owner",
+              "heartbeat_at": 400,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-atomic-first"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-changed-owner"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-atomic"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_duplicate_lost_id_rolls_back",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-duplicate",
+            "bindingId": "binding-k-take-duplicate",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-duplicate",
+            "workItemName": null,
+            "sessionId": "session-k-take-duplicate",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "duplicate-owner",
+            "heartbeatAt": 800,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-take-duplicate",
+            "bindingId": "binding-k-take-duplicate",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-duplicate",
+            "workItemName": null,
+            "sessionId": "session-k-take-duplicate",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "duplicate-owner",
+            "heartbeatAt": 800,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-duplicate-loss",
+          "bindingId": "binding-k-resume-duplicate-loss",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-duplicate-loss",
+          "workItemName": null,
+          "sessionId": "session-k-resume-duplicate-loss",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-duplicate",
+          "k-resume-duplicate-loss"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-duplicate": {
+              "run": {
+                "kickoffId": "k-take-duplicate",
+                "bindingId": "binding-k-take-duplicate",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-duplicate",
+                "sessionId": "session-k-take-duplicate",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "duplicate-owner",
+                "heartbeatAt": 800
+              }
+            },
+            "k-resume-duplicate-loss": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-duplicate",
+              "owner_id": "duplicate-owner",
+              "heartbeat_at": 800,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-duplicate",
+              "owner_id": "duplicate-owner",
+              "heartbeat_at": 800,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": ""
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-duplicate"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-duplicate-loss"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_resume_duplicate_rolls_back_lost_update",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-resume-conflict",
+            "bindingId": "binding-k-take-resume-conflict",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-resume-conflict",
+            "workItemName": null,
+            "sessionId": "session-k-take-resume-conflict",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "resume-owner",
+            "heartbeatAt": 900,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-existing-resume",
+          "bindingId": "binding-k-existing-resume",
+          "role": "reviewer",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-existing-resume",
+          "workItemName": null,
+          "sessionId": "session-k-existing-resume",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": "changed-owner",
+          "heartbeatAt": 999,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-resume-conflict",
+          "k-existing-resume"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "tookOver": false,
+          "views": {
+            "k-take-resume-conflict": {
+              "run": {
+                "kickoffId": "k-take-resume-conflict",
+                "bindingId": "binding-k-take-resume-conflict",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-resume-conflict",
+                "sessionId": "session-k-take-resume-conflict",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "resume-owner",
+                "heartbeatAt": 900
+              }
+            },
+            "k-existing-resume": {
+              "run": {
+                "kickoffId": "k-existing-resume",
+                "bindingId": "binding-k-existing-resume",
+                "role": "reviewer",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-existing-resume",
+                "sessionId": "session-k-existing-resume",
+                "threadId": "thread-existing",
+                "branch": "main",
+                "ownerId": "existing-owner",
+                "heartbeatAt": 1100
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-resume-conflict",
+              "owner_id": "resume-owner",
+              "heartbeat_at": 900,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-existing-resume",
+              "binding_id": "binding-k-existing-resume",
+              "role": "reviewer",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-existing-resume",
+              "work_item_name": null,
+              "session_id": "session-k-existing-resume",
+              "thread_id": "thread-takeover",
+              "branch": "main",
+              "owner_id": "changed-owner",
+              "heartbeat_at": 999,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "UniqueViolationError",
+            "message": "Unique constraint violation on collection 'factory_open_runs'"
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-resume-conflict"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-existing-resume"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "takeover_non_unique_resume_error_propagates_and_rolls_back",
+      "op": "takeOver",
+      "args": {
+        "lost": [
+          {
+            "kickoffId": "k-take-error",
+            "bindingId": "binding-k-take-error",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-take-error",
+            "workItemName": null,
+            "sessionId": "session-k-take-error",
+            "threadId": "thread-takeover",
+            "branch": "main",
+            "ownerId": "error-owner",
+            "heartbeatAt": 1000,
+            "startedAt": null
+          }
+        ],
+        "resume": {
+          "kickoffId": "k-resume-error",
+          "bindingId": "binding-k-resume-error",
+          "role": "reject-resume",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-resume-error",
+          "workItemName": null,
+          "sessionId": "session-k-resume-error",
+          "threadId": "thread-takeover",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "inspect": [
+          "k-take-error",
+          "k-resume-error"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "error": {
+            "name": "Error",
+            "message": "synthetic check constraint violation"
+          },
+          "views": {
+            "k-take-error": {
+              "run": {
+                "kickoffId": "k-take-error",
+                "bindingId": "binding-k-take-error",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-take-error",
+                "sessionId": "session-k-take-error",
+                "threadId": "thread-takeover",
+                "branch": "main",
+                "ownerId": "error-owner",
+                "heartbeatAt": 1000
+              }
+            },
+            "k-resume-error": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-error",
+              "owner_id": "error-owner",
+              "heartbeat_at": 1000,
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "aborted",
+              "ended_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-error",
+              "binding_id": "binding-k-resume-error",
+              "role": "reject-resume",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-resume-error",
+              "work_item_name": null,
+              "session_id": "session-k-resume-error",
+              "thread_id": "thread-takeover",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "Error",
+            "message": "synthetic check constraint violation"
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-take-error"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-resume-error"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "import_legacy_filters_preserves_rows_and_honors_pruned_markers",
+      "op": "importLegacy",
+      "args": {
+        "threadId": "thread-legacy",
+        "runs": [
+          {
+            "kickoffId": "k-import-no-heartbeat",
+            "bindingId": "binding-k-import-no-heartbeat",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-no-heartbeat",
+            "workItemName": null,
+            "sessionId": "session-k-import-no-heartbeat",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-heartbeat-at-now",
+            "bindingId": "binding-k-import-heartbeat-at-now",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-heartbeat-at-now",
+            "workItemName": null,
+            "sessionId": "session-k-import-heartbeat-at-now",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": 1700000000000,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-existing",
+            "bindingId": "changed-binding",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-existing",
+            "workItemName": null,
+            "sessionId": "session-k-import-existing",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": 10,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-pruned-marker",
+            "bindingId": "binding-k-import-pruned-marker",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-pruned-marker",
+            "workItemName": null,
+            "sessionId": "session-k-import-pruned-marker",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-foreign",
+            "bindingId": "binding-k-import-foreign",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-foreign",
+            "workItemName": null,
+            "sessionId": "session-k-import-foreign",
+            "threadId": "other-thread",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-future",
+            "bindingId": "binding-k-import-future",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-future",
+            "workItemName": null,
+            "sessionId": "session-k-import-future",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": 1700000000001,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-no-heartbeat",
+            "bindingId": "binding-k-import-no-heartbeat",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-no-heartbeat",
+            "workItemName": null,
+            "sessionId": "session-k-import-no-heartbeat",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          }
+        ],
+        "now": 1700000000000,
+        "inspect": [
+          "k-import-no-heartbeat",
+          "k-import-heartbeat-at-now",
+          "k-import-existing",
+          "k-import-pruned-marker",
+          "k-import-foreign",
+          "k-import-future",
+          "k-import-no-heartbeat"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "markers": [
+            "k-import-existing",
+            "k-import-heartbeat-at-now",
+            "k-import-no-heartbeat",
+            "k-import-pruned-marker"
+          ],
+          "views": {
+            "k-import-no-heartbeat": {
+              "run": {
+                "kickoffId": "k-import-no-heartbeat",
+                "bindingId": "binding-k-import-no-heartbeat",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-import-no-heartbeat",
+                "sessionId": "session-k-import-no-heartbeat",
+                "threadId": "thread-legacy",
+                "branch": "main"
+              }
+            },
+            "k-import-heartbeat-at-now": {
+              "run": {
+                "kickoffId": "k-import-heartbeat-at-now",
+                "bindingId": "binding-k-import-heartbeat-at-now",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-import-heartbeat-at-now",
+                "sessionId": "session-k-import-heartbeat-at-now",
+                "threadId": "thread-legacy",
+                "branch": "main",
+                "heartbeatAt": 1700000000000
+              }
+            },
+            "k-import-existing": {
+              "run": {
+                "kickoffId": "k-import-existing",
+                "bindingId": "existing-binding",
+                "role": "reviewer",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "existing-work",
+                "sessionId": "session-k-import-existing",
+                "threadId": "thread-existing",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 1300
+              }
+            },
+            "k-import-pruned-marker": {
+              "$undefined": true
+            },
+            "k-import-foreign": {
+              "$undefined": true
+            },
+            "k-import-future": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": {
+                "in": [
+                  "k-import-no-heartbeat",
+                  "k-import-heartbeat-at-now",
+                  "k-import-existing",
+                  "k-import-pruned-marker",
+                  "k-import-no-heartbeat"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-no-heartbeat"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-no-heartbeat",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-no-heartbeat"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-no-heartbeat",
+              "binding_id": "binding-k-import-no-heartbeat",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-no-heartbeat",
+              "work_item_name": null,
+              "session_id": "session-k-import-no-heartbeat",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 1
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 2
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-heartbeat-at-now"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-heartbeat-at-now",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-heartbeat-at-now"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-heartbeat-at-now",
+              "binding_id": "binding-k-import-heartbeat-at-now",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-heartbeat-at-now",
+              "work_item_name": null,
+              "session_id": "session-k-import-heartbeat-at-now",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": 1700000000000,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 2
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 3
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-existing"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-existing",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-existing"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 3
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 4
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-no-heartbeat"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 4
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-no-heartbeat"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-heartbeat-at-now"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-existing"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-pruned-marker"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-foreign"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-future"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-no-heartbeat"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "import_legacy_swallows_only_unique_candidate_conflicts",
+      "op": "importLegacy",
+      "args": {
+        "threadId": "thread-legacy",
+        "runs": [
+          {
+            "kickoffId": "k-import-marker-unique",
+            "bindingId": "binding-k-import-marker-unique",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-marker-unique",
+            "workItemName": null,
+            "sessionId": "session-k-import-marker-unique",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-run-unique",
+            "bindingId": "binding-k-import-run-unique",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-run-unique",
+            "workItemName": null,
+            "sessionId": "session-k-import-run-unique",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-after-unique",
+            "bindingId": "binding-k-import-after-unique",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-after-unique",
+            "workItemName": null,
+            "sessionId": "session-k-import-after-unique",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          }
+        ],
+        "now": 1700000000000,
+        "inspect": [
+          "k-import-marker-unique",
+          "k-import-run-unique",
+          "k-import-after-unique"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "markers": [
+            "k-import-after-unique",
+            "k-import-pruned-marker"
+          ],
+          "views": {
+            "k-import-marker-unique": {
+              "$undefined": true
+            },
+            "k-import-run-unique": {
+              "$undefined": true
+            },
+            "k-import-after-unique": {
+              "run": {
+                "kickoffId": "k-import-after-unique",
+                "bindingId": "binding-k-import-after-unique",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-import-after-unique",
+                "sessionId": "session-k-import-after-unique",
+                "threadId": "thread-legacy",
+                "branch": "main"
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": {
+                "in": [
+                  "k-import-marker-unique",
+                  "k-import-run-unique",
+                  "k-import-after-unique"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-marker-unique"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-marker-unique",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 1,
+          "error": {
+            "name": "UniqueViolationError",
+            "message": "Unique constraint violation on collection 'factory_open_run_imports'"
+          }
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 2
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-run-unique"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-run-unique",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-run-unique"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-run-unique",
+              "binding_id": "binding-k-import-run-unique",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-run-unique",
+              "work_item_name": null,
+              "session_id": "session-k-import-run-unique",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 2,
+          "error": {
+            "name": "UniqueViolationError",
+            "message": "Unique constraint violation on collection 'factory_open_runs'"
+          }
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 3
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-after-unique"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-after-unique",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-after-unique"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-after-unique",
+              "binding_id": "binding-k-import-after-unique",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-after-unique",
+              "work_item_name": null,
+              "session_id": "session-k-import-after-unique",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 3
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-marker-unique"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-run-unique"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-after-unique"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "import_legacy_non_unique_error_keeps_prior_candidate_commit",
+      "op": "importLegacy",
+      "args": {
+        "threadId": "thread-legacy",
+        "runs": [
+          {
+            "kickoffId": "k-import-prior-commit",
+            "bindingId": "binding-k-import-prior-commit",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-prior-commit",
+            "workItemName": null,
+            "sessionId": "session-k-import-prior-commit",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-reject",
+            "bindingId": "binding-k-import-reject",
+            "role": "reject-import",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-reject",
+            "workItemName": null,
+            "sessionId": "session-k-import-reject",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          },
+          {
+            "kickoffId": "k-import-not-reached",
+            "bindingId": "binding-k-import-not-reached",
+            "role": "builder",
+            "startedBy": "actor-original",
+            "orgId": "org-original",
+            "factoryProjectId": "project-original",
+            "workItemId": "work-k-import-not-reached",
+            "workItemName": null,
+            "sessionId": "session-k-import-not-reached",
+            "threadId": "thread-legacy",
+            "branch": "main",
+            "ownerId": null,
+            "heartbeatAt": null,
+            "startedAt": null
+          }
+        ],
+        "now": 1700000000000,
+        "inspect": [
+          "k-import-prior-commit",
+          "k-import-reject",
+          "k-import-not-reached"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "error": {
+            "name": "Error",
+            "message": "synthetic check constraint violation"
+          },
+          "markers": [
+            "k-import-prior-commit",
+            "k-import-pruned-marker"
+          ],
+          "views": {
+            "k-import-prior-commit": {
+              "run": {
+                "kickoffId": "k-import-prior-commit",
+                "bindingId": "binding-k-import-prior-commit",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-import-prior-commit",
+                "sessionId": "session-k-import-prior-commit",
+                "threadId": "thread-legacy",
+                "branch": "main"
+              }
+            },
+            "k-import-reject": {
+              "$undefined": true
+            },
+            "k-import-not-reached": {
+              "$undefined": true
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": {
+                "in": [
+                  "k-import-prior-commit",
+                  "k-import-reject",
+                  "k-import-not-reached"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 1
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-prior-commit"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-prior-commit",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-prior-commit"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-prior-commit",
+              "binding_id": "binding-k-import-prior-commit",
+              "role": "builder",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-prior-commit",
+              "work_item_name": null,
+              "session_id": "session-k-import-prior-commit",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "commit",
+          "id": 1
+        },
+        {
+          "method": "withTransaction",
+          "phase": "begin",
+          "id": 2
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-reject"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_run_imports",
+            {
+              "kickoff_id": "k-import-reject",
+              "imported_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-reject"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-reject",
+              "binding_id": "binding-k-import-reject",
+              "role": "reject-import",
+              "started_by": "actor-original",
+              "org_id": "org-original",
+              "factory_project_id": "project-original",
+              "work_item_id": "work-k-import-reject",
+              "work_item_name": null,
+              "session_id": "session-k-import-reject",
+              "thread_id": "thread-legacy",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "withTransaction",
+          "phase": "rollback",
+          "id": 2,
+          "error": {
+            "name": "Error",
+            "message": "synthetic check constraint violation"
+          }
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-prior-commit"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-reject"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-import-not-reached"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

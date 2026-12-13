@@ -1,0 +1,235 @@
+{
+  "capture": "installed @mastra/factory dist routes/source-control-sessions.js POST /web/user-sessions/:sessionId/owner via hono app.request with stub controller/memory",
+  "cases": [
+    {
+      "name": "transfer_marks_each_thread",
+      "input": {
+        "sessionId": "s1",
+        "sessionOverrides": {},
+        "threads": [
+          {
+            "id": "s1",
+            "resourceId": "p1",
+            "metadata": {}
+          },
+          {
+            "id": "t2",
+            "resourceId": "p1",
+            "metadata": {
+              "factorySessionId": "s1"
+            }
+          }
+        ],
+        "noWorkItems": false,
+        "rawBody": null
+      },
+      "status": 200,
+      "body": {
+        "session": {
+          "id": "s1",
+          "sessionId": "s1",
+          "orgId": "org1",
+          "userId": "u2",
+          "factoryProjectId": "p1",
+          "branch": "user/s1",
+          "visibility": "org"
+        }
+      },
+      "saveMessages": [
+        {
+          "method": "saveMessages",
+          "args": {
+            "messages": [
+              {
+                "id": "<uuid>",
+                "role": "signal",
+                "createdAt": "<time>",
+                "threadId": "s1",
+                "resourceId": "p1",
+                "type": "factory-session-owner",
+                "content": {
+                  "format": 2,
+                  "parts": [
+                    {
+                      "type": "text",
+                      "text": "Ada took ownership"
+                    }
+                  ],
+                  "metadata": {
+                    "signal": {
+                      "id": "<uuid>",
+                      "type": "reactive",
+                      "tagName": "factory-session-owner",
+                      "createdAt": "<time>",
+                      "author": {
+                        "id": "u2",
+                        "name": "Ada"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "<uuid>",
+                "role": "signal",
+                "createdAt": "<time>",
+                "threadId": "t2",
+                "resourceId": "p1",
+                "type": "factory-session-owner",
+                "content": {
+                  "format": 2,
+                  "parts": [
+                    {
+                      "type": "text",
+                      "text": "Ada took ownership"
+                    }
+                  ],
+                  "metadata": {
+                    "signal": {
+                      "id": "<uuid>",
+                      "type": "reactive",
+                      "tagName": "factory-session-owner",
+                      "createdAt": "<time>",
+                      "author": {
+                        "id": "u2",
+                        "name": "Ada"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "transfer_no_threads_no_marks",
+      "input": {
+        "sessionId": "s1",
+        "sessionOverrides": {},
+        "threads": [],
+        "noWorkItems": false,
+        "rawBody": null
+      },
+      "status": 200,
+      "body": {
+        "session": {
+          "id": "s1",
+          "sessionId": "s1",
+          "orgId": "org1",
+          "userId": "u2",
+          "factoryProjectId": "p1",
+          "branch": "user/s1",
+          "visibility": "org"
+        }
+      },
+      "saveMessages": []
+    },
+    {
+      "name": "refused_not_factory_linked",
+      "input": {
+        "sessionId": "s1",
+        "sessionOverrides": {},
+        "threads": [
+          {
+            "id": "s1",
+            "resourceId": "p1",
+            "metadata": {}
+          },
+          {
+            "id": "t2",
+            "resourceId": "p1",
+            "metadata": {
+              "factorySessionId": "s1"
+            }
+          }
+        ],
+        "noWorkItems": false,
+        "rawBody": null
+      },
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      },
+      "saveMessages": []
+    },
+    {
+      "name": "refused_unknown_session",
+      "input": {
+        "sessionId": "missing",
+        "sessionOverrides": {},
+        "threads": [
+          {
+            "id": "s1",
+            "resourceId": "p1",
+            "metadata": {}
+          },
+          {
+            "id": "t2",
+            "resourceId": "p1",
+            "metadata": {
+              "factorySessionId": "s1"
+            }
+          }
+        ],
+        "noWorkItems": false,
+        "rawBody": null
+      },
+      "status": 404,
+      "body": {
+        "error": "Session not found"
+      },
+      "saveMessages": []
+    },
+    {
+      "name": "refused_not_linked_owner_thread_readable",
+      "input": {
+        "sessionId": "s1",
+        "sessionOverrides": {},
+        "threads": [
+          {
+            "id": "s1",
+            "resourceId": "s1",
+            "metadata": {}
+          }
+        ],
+        "noWorkItems": false,
+        "rawBody": null
+      },
+      "status": 409,
+      "body": {
+        "error": "This session isn't linked to a Factory, so it can't change owner."
+      },
+      "saveMessages": []
+    },
+    {
+      "name": "refused_linked_without_work_items",
+      "input": {
+        "sessionId": "s1",
+        "sessionOverrides": {},
+        "threads": [
+          {
+            "id": "s1",
+            "resourceId": "p1",
+            "metadata": {}
+          },
+          {
+            "id": "t2",
+            "resourceId": "p1",
+            "metadata": {
+              "factorySessionId": "s1"
+            }
+          }
+        ],
+        "noWorkItems": true,
+        "rawBody": null
+      },
+      "status": 503,
+      "body": {
+        "error": "Session ownership can't change yet: Factory storage is still starting up. Try again in a moment."
+      },
+      "saveMessages": []
+    }
+  ]
+}

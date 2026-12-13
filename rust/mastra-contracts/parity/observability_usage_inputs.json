@@ -1,0 +1,90 @@
+[
+  {
+    "name": "undefined",
+    "usage": null
+  },
+  {
+    "name": "empty",
+    "usage": {}
+  },
+  {
+    "name": "empty_details",
+    "usage": {
+      "inputDetails": {},
+      "outputDetails": {}
+    }
+  },
+  {
+    "name": "input_zero",
+    "usage": {
+      "inputTokens": 0
+    }
+  },
+  {
+    "name": "output_zero",
+    "usage": {
+      "outputTokens": 0
+    }
+  },
+  {
+    "name": "both_zero",
+    "usage": {
+      "inputTokens": 0,
+      "outputTokens": 0
+    }
+  },
+  {
+    "name": "partial",
+    "usage": {
+      "inputTokens": 7
+    }
+  },
+  {
+    "name": "both",
+    "usage": {
+      "inputTokens": 7,
+      "outputTokens": 11
+    }
+  },
+  {
+    "name": "details_zero",
+    "usage": {
+      "inputDetails": {
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "audio": 0
+      },
+      "outputDetails": {
+        "reasoning": 0,
+        "audio": 0
+      }
+    }
+  },
+  {
+    "name": "all_details",
+    "usage": {
+      "inputTokens": 7,
+      "outputTokens": 11,
+      "inputDetails": {
+        "cacheRead": 2,
+        "cacheWrite": 3,
+        "cacheWrite5m": 1,
+        "cacheWrite1h": 2,
+        "audio": 4
+      },
+      "outputDetails": {
+        "reasoning": 5,
+        "audio": 6
+      }
+    }
+  },
+  {
+    "name": "fractional",
+    "usage": {
+      "inputTokens": 0.25,
+      "outputTokens": 0.5
+    }
+  }
+]

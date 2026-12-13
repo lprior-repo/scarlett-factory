@@ -1,0 +1,2155 @@
+[
+  {
+    "name": "resolve_single_connection",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": {
+      "installationId": 456,
+      "slug": "acme/widgets"
+    },
+    "error": null
+  },
+  {
+    "name": "resolve_js_numeric_external_id_coercion",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": " 0x1C8 "
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "0123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": {
+      "installationId": 456,
+      "slug": "acme/widgets"
+    },
+    "error": null
+  },
+  {
+    "name": "resolve_absent_installation_skips_connection",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {},
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "resolve_absent_repository_skips_link",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          },
+          {
+            "repositoryId": "repo-2"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-2": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-2"
+        }
+      }
+    ],
+    "warns": [],
+    "result": {
+      "installationId": 456,
+      "slug": "acme/widgets"
+    },
+    "error": null
+  },
+  {
+    "name": "resolve_external_id_mismatch_skips_link",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          },
+          {
+            "repositoryId": "repo-2"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "999",
+          "slug": "acme/other"
+        },
+        "repo-2": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-2"
+        }
+      }
+    ],
+    "warns": [],
+    "result": {
+      "installationId": 456,
+      "slug": "acme/widgets"
+    },
+    "error": null
+  },
+  {
+    "name": "resolve_no_match_returns_undefined",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "999",
+          "slug": "acme/other"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "resolve_first_invalid_installation_returns_immediately",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "abc"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          },
+          {
+            "repositoryId": "repo-2"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        },
+        "repo-2": {
+          "externalId": "123",
+          "slug": "acme/second"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "resolve_multiple_connections_second_matches",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        },
+        {
+          "id": "conn-2",
+          "installationId": "inst-2"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        },
+        "inst-2": {
+          "externalId": "789"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ],
+        "conn-2": [
+          {
+            "repositoryId": "repo-2"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "999",
+          "slug": "acme/other"
+        },
+        "repo-2": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-2"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-2"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-2"
+        }
+      }
+    ],
+    "warns": [],
+    "result": {
+      "installationId": 789,
+      "slug": "acme/widgets"
+    },
+    "error": null
+  },
+  {
+    "name": "resolve_no_connections",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": []
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "resolve_connection_read_error",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "connections.list": {
+          "status": 500,
+          "message": "boom"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": {
+      "status": 500,
+      "message": "boom"
+    }
+  },
+  {
+    "name": "resolve_installation_read_error_no_status",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "installations.get:inst-1": {
+          "message": "net"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": {
+      "status": null,
+      "message": "net"
+    }
+  },
+  {
+    "name": "resolve_read_404_propagates",
+    "fn": "resolveRepository",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "externalRepositoryId": 123
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "installations.get:inst-1": {
+          "status": 404,
+          "message": "gone"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": {
+      "status": 404,
+      "message": "gone"
+    }
+  },
+  {
+    "name": "accept_source_filter_non_github",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "gitlab",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_source_filter_absent_source",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": null,
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_source_filter_non_issue_type",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "pull_request"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_source_filter_missing_integration_id",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_metadata_missing_repository_id",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_metadata_missing_issue_number",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_metadata_non_numeric_repository_id",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": "123",
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_metadata_null_metadata",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": null
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_issue_number_zero",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 0
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_issue_number_negative",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": -2
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_success_removes_label",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "removeIssueLabel",
+        "args": [
+          456,
+          "acme/widgets",
+          7,
+          "status: needs approval"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_issue_number_exactly_one",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 1
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "removeIssueLabel",
+        "args": [
+          456,
+          "acme/widgets",
+          1,
+          "status: needs approval"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_no_match_silent",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "999",
+          "slug": "acme/other"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_resolve_read_404_suppressed",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "installations.get:inst-1": {
+          "status": 404,
+          "message": "gone"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_write_404_suppressed",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "status": 404,
+        "message": "gone"
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "removeIssueLabel",
+        "args": [
+          456,
+          "acme/widgets",
+          7,
+          "status: needs approval"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_write_other_warning",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-9",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "status": 500,
+        "message": "boom"
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      },
+      {
+        "op": "projectRepositories.list",
+        "args": {
+          "orgId": "org-a",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "op": "repositories.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "repo-1"
+        }
+      },
+      {
+        "op": "removeIssueLabel",
+        "args": [
+          456,
+          "acme/widgets",
+          7,
+          "status: needs approval"
+        ]
+      }
+    ],
+    "warns": [
+      {
+        "message": "[factory] could not clear \"status: needs approval\" for work item wi-9:",
+        "error": {
+          "status": 500,
+          "message": "boom"
+        }
+      }
+    ],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_read_other_warning_no_status",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "connections.list": {
+          "message": "net"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      }
+    ],
+    "warns": [
+      {
+        "message": "[factory] could not clear \"status: needs approval\" for work item wi-1:",
+        "error": {
+          "status": null,
+          "message": "net"
+        }
+      }
+    ],
+    "result": null,
+    "error": null
+  },
+  {
+    "name": "accept_read_403_warning",
+    "fn": "reconcileGithubAcceptanceLabels",
+    "input": {
+      "orgId": "org-a",
+      "factoryProjectId": "fp-1",
+      "item": {
+        "id": "wi-1",
+        "factoryProjectId": "fp-1",
+        "externalSource": {
+          "integrationId": "github",
+          "type": "issue"
+        },
+        "workItem": {
+          "metadata": {
+            "githubRepositoryId": 123,
+            "githubIssueNumber": 7
+          }
+        }
+      }
+    },
+    "source": {
+      "connections": [
+        {
+          "id": "conn-1",
+          "installationId": "inst-1"
+        }
+      ],
+      "installations": {
+        "inst-1": {
+          "externalId": "456"
+        }
+      },
+      "links": {
+        "conn-1": [
+          {
+            "repositoryId": "repo-1"
+          }
+        ]
+      },
+      "repositories": {
+        "repo-1": {
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "errors": {
+        "installations.get:inst-1": {
+          "status": 403,
+          "message": "forbidden"
+        }
+      }
+    },
+    "github": {
+      "removeLabel": {
+        "ok": true
+      }
+    },
+    "calls": [
+      {
+        "op": "connections.list",
+        "args": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      {
+        "op": "installations.get",
+        "args": {
+          "orgId": "org-a",
+          "id": "inst-1"
+        }
+      }
+    ],
+    "warns": [
+      {
+        "message": "[factory] could not clear \"status: needs approval\" for work item wi-1:",
+        "error": {
+          "status": 403,
+          "message": "forbidden"
+        }
+      }
+    ],
+    "result": null,
+    "error": null
+  }
+]

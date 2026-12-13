@@ -1,0 +1,1269 @@
+{
+  "export": "createTerminalStageCleanup",
+  "scenarios": [
+    {
+      "name": "given_a_terminal_transition_when_cleanup_runs_then_active_bindings_are_reconciled_and_only_unowned_runs_are_aborted",
+      "input": {
+        "args": {
+          "orgId": "org-1",
+          "factoryProjectId": "project-1",
+          "workItemId": "wi-1",
+          "revision": 7,
+          "initiatingBindingId": "initiating"
+        },
+        "item": {
+          "id": "wi-1",
+          "revision": 7
+        },
+        "bindings": [
+          {
+            "id": "moved",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-moved",
+            "resourceId": "resource-moved",
+            "sessionId": "moved-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "revoked",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-revoked",
+            "resourceId": "resource-revoked",
+            "sessionId": "revoked-session",
+            "branch": "main",
+            "status": "revoked",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": "2024-01-02T00:00:00.000Z"
+          },
+          {
+            "id": "initiating",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-initiating",
+            "resourceId": "resource-initiating",
+            "sessionId": "initiating-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "free",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-free",
+            "resourceId": "resource-free",
+            "sessionId": "free-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "same",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-same",
+            "resourceId": "resource-same",
+            "sessionId": "same-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "stale",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-stale",
+            "resourceId": "resource-stale",
+            "sessionId": "stale-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "lookup-error",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-lookup-error",
+            "resourceId": "resource-lookup-error",
+            "sessionId": "lookup-error-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "after-lookup-error",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-after-lookup-error",
+            "resourceId": "resource-after-lookup-error",
+            "sessionId": "after-lookup-error-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        ],
+        "sessions": {
+          "moved-session": {
+            "id": "current-moved",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-2",
+            "role": "agent",
+            "threadId": "thread-current-moved",
+            "resourceId": "resource-current-moved",
+            "sessionId": "moved-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          "free-session": null,
+          "same-session": {
+            "id": "current-same",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-current-same",
+            "resourceId": "resource-current-same",
+            "sessionId": "same-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          "stale-session": {
+            "id": "current-stale",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-2",
+            "role": "agent",
+            "threadId": "thread-current-stale",
+            "resourceId": "resource-current-stale",
+            "sessionId": "stale-session",
+            "branch": "main",
+            "status": "revoked",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": "2024-01-02T00:00:00.000Z"
+          }
+        },
+        "callbacks": {
+          "reconcile": true,
+          "abort": true,
+          "release": true
+        },
+        "clock": [
+          "2024-02-01T00:00:00.000Z",
+          "2024-02-01T00:00:01.000Z"
+        ],
+        "revokeResult": 6,
+        "releaseResult": {
+          "released": true
+        },
+        "failures": {
+          "reconcileBinding#1": {
+            "name": "Error",
+            "message": "reconcile failed"
+          },
+          "workItems.findRunBindingBySession#5": {
+            "name": "Error",
+            "message": "session lookup failed"
+          },
+          "abortSession#2": {
+            "name": "Error",
+            "message": "abort failed"
+          }
+        }
+      },
+      "outcome": {
+        "status": "resolved"
+      },
+      "journal": [
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "result": [
+            {
+              "id": "moved",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-moved",
+              "resourceId": "resource-moved",
+              "sessionId": "moved-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "revoked",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-revoked",
+              "resourceId": "resource-revoked",
+              "sessionId": "revoked-session",
+              "branch": "main",
+              "status": "revoked",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": "2024-01-02T00:00:00.000Z"
+            },
+            {
+              "id": "initiating",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-initiating",
+              "resourceId": "resource-initiating",
+              "sessionId": "initiating-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "free",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-free",
+              "resourceId": "resource-free",
+              "sessionId": "free-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "same",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-same",
+              "resourceId": "resource-same",
+              "sessionId": "same-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "stale",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-stale",
+              "resourceId": "resource-stale",
+              "sessionId": "stale-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "lookup-error",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-lookup-error",
+              "resourceId": "resource-lookup-error",
+              "sessionId": "lookup-error-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "after-lookup-error",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-after-lookup-error",
+              "resourceId": "resource-after-lookup-error",
+              "sessionId": "after-lookup-error-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            }
+          ]
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "moved",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-moved",
+            "resourceId": "resource-moved",
+            "sessionId": "moved-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          "error": {
+            "name": "Error",
+            "message": "reconcile failed"
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "initiating",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-initiating",
+            "resourceId": "resource-initiating",
+            "sessionId": "initiating-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "free",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-free",
+            "resourceId": "resource-free",
+            "sessionId": "free-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "same",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-same",
+            "resourceId": "resource-same",
+            "sessionId": "same-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "stale",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-stale",
+            "resourceId": "resource-stale",
+            "sessionId": "stale-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "lookup-error",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-lookup-error",
+            "resourceId": "resource-lookup-error",
+            "sessionId": "lookup-error-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "after-lookup-error",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-after-lookup-error",
+            "resourceId": "resource-after-lookup-error",
+            "sessionId": "after-lookup-error-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          },
+          "result": {
+            "id": "wi-1",
+            "revision": 7
+          }
+        },
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "result": [
+            {
+              "id": "moved",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-moved",
+              "resourceId": "resource-moved",
+              "sessionId": "moved-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "revoked",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-revoked",
+              "resourceId": "resource-revoked",
+              "sessionId": "revoked-session",
+              "branch": "main",
+              "status": "revoked",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": "2024-01-02T00:00:00.000Z"
+            },
+            {
+              "id": "initiating",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-initiating",
+              "resourceId": "resource-initiating",
+              "sessionId": "initiating-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "free",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-free",
+              "resourceId": "resource-free",
+              "sessionId": "free-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "same",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-same",
+              "resourceId": "resource-same",
+              "sessionId": "same-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "stale",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-stale",
+              "resourceId": "resource-stale",
+              "sessionId": "stale-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "lookup-error",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-lookup-error",
+              "resourceId": "resource-lookup-error",
+              "sessionId": "lookup-error-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "after-lookup-error",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-after-lookup-error",
+              "resourceId": "resource-after-lookup-error",
+              "sessionId": "after-lookup-error-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            }
+          ]
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-moved",
+            "resourceId": "resource-moved",
+            "sessionId": "moved-session"
+          },
+          "result": {
+            "id": "current-moved",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-2",
+            "role": "agent",
+            "threadId": "thread-current-moved",
+            "resourceId": "resource-current-moved",
+            "sessionId": "moved-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-free",
+            "resourceId": "resource-free",
+            "sessionId": "free-session"
+          },
+          "result": null
+        },
+        {
+          "call": "abortSession",
+          "args": {
+            "id": "free",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-free",
+            "resourceId": "resource-free",
+            "sessionId": "free-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-same",
+            "resourceId": "resource-same",
+            "sessionId": "same-session"
+          },
+          "result": {
+            "id": "current-same",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-current-same",
+            "resourceId": "resource-current-same",
+            "sessionId": "same-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "abortSession",
+          "args": {
+            "id": "same",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-same",
+            "resourceId": "resource-same",
+            "sessionId": "same-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          "error": {
+            "name": "Error",
+            "message": "abort failed"
+          }
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-stale",
+            "resourceId": "resource-stale",
+            "sessionId": "stale-session"
+          },
+          "result": {
+            "id": "current-stale",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-2",
+            "role": "agent",
+            "threadId": "thread-current-stale",
+            "resourceId": "resource-current-stale",
+            "sessionId": "stale-session",
+            "branch": "main",
+            "status": "revoked",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": "2024-01-02T00:00:00.000Z"
+          }
+        },
+        {
+          "call": "abortSession",
+          "args": {
+            "id": "stale",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-stale",
+            "resourceId": "resource-stale",
+            "sessionId": "stale-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-lookup-error",
+            "resourceId": "resource-lookup-error",
+            "sessionId": "lookup-error-session"
+          },
+          "error": {
+            "name": "Error",
+            "message": "session lookup failed"
+          }
+        },
+        {
+          "call": "workItems.findRunBindingBySession",
+          "args": {
+            "factoryProjectId": "project-1",
+            "threadId": "thread-after-lookup-error",
+            "resourceId": "resource-after-lookup-error",
+            "sessionId": "after-lookup-error-session"
+          },
+          "result": null
+        },
+        {
+          "call": "abortSession",
+          "args": {
+            "id": "after-lookup-error",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-after-lookup-error",
+            "resourceId": "resource-after-lookup-error",
+            "sessionId": "after-lookup-error-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.revokeRunBindingsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "revokedAt": "2024-02-01T00:00:00.000Z"
+          },
+          "result": 6
+        },
+        {
+          "call": "workItems.supersedeTerminalDecisionsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "supersededAt": "2024-02-01T00:00:01.000Z"
+          }
+        },
+        {
+          "call": "releaseSandboxes",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "revision": 7,
+            "initiatingBindingId": "initiating"
+          },
+          "result": {
+            "released": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "given_a_revision_mismatch_when_cleanup_runs_then_the_revision_gate_stops_later_effects",
+      "input": {
+        "args": {
+          "orgId": "org-1",
+          "factoryProjectId": "project-1",
+          "workItemId": "wi-1",
+          "revision": 7
+        },
+        "item": {
+          "id": "wi-1",
+          "revision": 8
+        },
+        "bindings": [
+          {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          },
+          {
+            "id": "revoked",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-revoked",
+            "resourceId": "resource-revoked",
+            "sessionId": "revoked-session",
+            "branch": "main",
+            "status": "revoked",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": "2024-01-02T00:00:00.000Z"
+          }
+        ],
+        "sessions": {},
+        "callbacks": {
+          "reconcile": true,
+          "abort": true,
+          "release": true
+        },
+        "clock": [
+          "2024-02-01T00:00:00.000Z",
+          "2024-02-01T00:00:01.000Z"
+        ],
+        "revokeResult": 1,
+        "failures": {}
+      },
+      "outcome": {
+        "status": "resolved"
+      },
+      "journal": [
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "result": [
+            {
+              "id": "active",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-active",
+              "resourceId": "resource-active",
+              "sessionId": "active-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            },
+            {
+              "id": "revoked",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-revoked",
+              "resourceId": "resource-revoked",
+              "sessionId": "revoked-session",
+              "branch": "main",
+              "status": "revoked",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": "2024-01-02T00:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          },
+          "result": {
+            "id": "wi-1",
+            "revision": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "given_best_effort_effect_failures_and_no_revision_when_cleanup_runs_then_later_effects_are_attempted",
+      "input": {
+        "args": {
+          "orgId": "org-1",
+          "factoryProjectId": "project-1",
+          "workItemId": "wi-1"
+        },
+        "item": null,
+        "bindings": [
+          {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        ],
+        "sessions": {},
+        "callbacks": {
+          "reconcile": true,
+          "abort": true,
+          "release": true
+        },
+        "clock": [
+          "2024-02-01T00:00:00.000Z",
+          "2024-02-01T00:00:01.000Z"
+        ],
+        "revokeResult": 0,
+        "failures": {
+          "workItems.listRunBindings#1": {
+            "name": "Error",
+            "message": "initial listing failed"
+          },
+          "workItems.get#1": {
+            "name": "Error",
+            "message": "work item lookup failed"
+          },
+          "workItems.listRunBindings#2": {
+            "name": "Error",
+            "message": "abort listing failed"
+          },
+          "workItems.revokeRunBindingsForWorkItem#1": {
+            "name": "Error",
+            "message": "revoke failed"
+          },
+          "workItems.supersedeTerminalDecisionsForWorkItem#1": {
+            "name": "Error",
+            "message": "supersede failed"
+          },
+          "releaseSandboxes#1": {
+            "name": "Error",
+            "message": "release failed"
+          }
+        }
+      },
+      "outcome": {
+        "status": "resolved"
+      },
+      "journal": [
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "error": {
+            "name": "Error",
+            "message": "initial listing failed"
+          }
+        },
+        {
+          "call": "workItems.get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          },
+          "error": {
+            "name": "Error",
+            "message": "work item lookup failed"
+          }
+        },
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "error": {
+            "name": "Error",
+            "message": "abort listing failed"
+          }
+        },
+        {
+          "call": "workItems.revokeRunBindingsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "revokedAt": "2024-02-01T00:00:00.000Z"
+          },
+          "error": {
+            "name": "Error",
+            "message": "revoke failed"
+          }
+        },
+        {
+          "call": "workItems.supersedeTerminalDecisionsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "supersededAt": "2024-02-01T00:00:01.000Z"
+          },
+          "error": {
+            "name": "Error",
+            "message": "supersede failed"
+          }
+        },
+        {
+          "call": "releaseSandboxes",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1"
+          },
+          "error": {
+            "name": "Error",
+            "message": "release failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "given_a_revisioned_cleanup_when_work_item_lookup_fails_then_initial_ingest_is_kept_and_cleanup_stops",
+      "input": {
+        "args": {
+          "orgId": "org-1",
+          "factoryProjectId": "project-1",
+          "workItemId": "wi-1",
+          "revision": 7
+        },
+        "item": null,
+        "bindings": [
+          {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        ],
+        "sessions": {},
+        "callbacks": {
+          "reconcile": true,
+          "abort": true,
+          "release": true
+        },
+        "clock": [
+          "2024-02-01T00:00:00.000Z",
+          "2024-02-01T00:00:01.000Z"
+        ],
+        "revokeResult": 0,
+        "failures": {
+          "workItems.get#1": {
+            "name": "Error",
+            "message": "work item lookup failed"
+          }
+        }
+      },
+      "outcome": {
+        "status": "resolved"
+      },
+      "journal": [
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "result": [
+            {
+              "id": "active",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-active",
+              "resourceId": "resource-active",
+              "sessionId": "active-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            }
+          ]
+        },
+        {
+          "call": "reconcileBinding",
+          "args": {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        },
+        {
+          "call": "workItems.get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          },
+          "error": {
+            "name": "Error",
+            "message": "work item lookup failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "given_optional_callbacks_are_absent_when_cleanup_runs_then_only_storage_effects_run",
+      "input": {
+        "args": {
+          "orgId": "org-1",
+          "factoryProjectId": "project-1",
+          "workItemId": "wi-1"
+        },
+        "item": {
+          "id": "wi-1",
+          "revision": 3
+        },
+        "bindings": [
+          {
+            "id": "active",
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "role": "agent",
+            "threadId": "thread-active",
+            "resourceId": "resource-active",
+            "sessionId": "active-session",
+            "branch": "main",
+            "status": "active",
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "revokedAt": null
+          }
+        ],
+        "sessions": {},
+        "callbacks": {
+          "reconcile": false,
+          "abort": false,
+          "release": false
+        },
+        "clock": [
+          "2024-02-01T00:00:00.000Z",
+          "2024-02-01T00:00:01.000Z"
+        ],
+        "revokeResult": 1,
+        "failures": {}
+      },
+      "outcome": {
+        "status": "resolved"
+      },
+      "journal": [
+        {
+          "call": "workItems.listRunBindings",
+          "args": [
+            "org-1",
+            "project-1",
+            "wi-1"
+          ],
+          "result": [
+            {
+              "id": "active",
+              "orgId": "org-1",
+              "factoryProjectId": "project-1",
+              "workItemId": "wi-1",
+              "role": "agent",
+              "threadId": "thread-active",
+              "resourceId": "resource-active",
+              "sessionId": "active-session",
+              "branch": "main",
+              "status": "active",
+              "createdAt": "2024-01-01T00:00:00.000Z",
+              "revokedAt": null
+            }
+          ]
+        },
+        {
+          "call": "workItems.get",
+          "args": {
+            "orgId": "org-1",
+            "id": "wi-1"
+          },
+          "result": {
+            "id": "wi-1",
+            "revision": 3
+          }
+        },
+        {
+          "call": "workItems.revokeRunBindingsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "revokedAt": "2024-02-01T00:00:00.000Z"
+          },
+          "result": 1
+        },
+        {
+          "call": "workItems.supersedeTerminalDecisionsForWorkItem",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "project-1",
+            "workItemId": "wi-1",
+            "supersededAt": "2024-02-01T00:00:01.000Z"
+          }
+        }
+      ]
+    }
+  ]
+}

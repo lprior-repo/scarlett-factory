@@ -1,0 +1,340 @@
+[
+  {
+    "name": "issue-no-controller",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token",
+      "Webhook-Id": "h-1"
+    },
+    "body": "{\"object_kind\":\"issue\"}",
+    "ingestFails": null,
+    "ingested": 1,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "unsupported-event-not-ingested",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Pipeline Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true,
+        "ignored": true
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "auth-failure-short-circuits",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "bad"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "Invalid GitLab webhook token"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "ingest-failure-propagates",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": "ingest down",
+    "ingested": 0,
+    "expect": {
+      "error": "ingest down"
+    },
+    "ingester": true
+  },
+  {
+    "name": "secret-unset",
+    "secret": "",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "GitLab webhook secret is not configured"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "event-missing",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Missing x-gitlab-event header"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "event-blank",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "   ",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Missing x-gitlab-event header"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "token-missing",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "Missing x-gitlab-token header"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "token-wrong-same-length",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-tokeX"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "Invalid GitLab webhook token"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "malformed-json",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{nope",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Malformed JSON payload"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "json-array",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "[1,2]",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Payload must be a JSON object"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "json-null",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "null",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Payload must be a JSON object"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "empty-body",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 400,
+      "body": {
+        "error": "bad_request",
+        "message": "Malformed JSON payload"
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "ok-webhook-id-wins",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": " Merge Request Hook ",
+      "X-Gitlab-Token": "s3cret-token",
+      "Webhook-Id": " wh-1 ",
+      "Idempotency-Key": "idem",
+      "X-Gitlab-Instance": "https://GitLab.Example.com:8443/"
+    },
+    "body": "{\"object_kind\":\"merge_request\",\"project\":{\"id\":42,\"path_with_namespace\":\"grp/sub/app\",\"web_url\":\"https://gitlab.example.com/grp/sub/app\"},\"object_attributes\":{\"iid\":7,\"action\":\"approved\",\"url\":\"https://gitlab.example.com/grp/sub/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+    "ingestFails": null,
+    "ingested": 1,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "ok-digest-other-event-ignored",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Other Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingestFails": null,
+    "ingested": 0,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true,
+        "ignored": true
+      }
+    },
+    "ingester": true
+  },
+  {
+    "name": "no-ingester-supported-accepted",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Merge Request Hook",
+      "X-Gitlab-Token": "s3cret-token",
+      "Webhook-Id": "n-1"
+    },
+    "body": "{\"object_kind\":\"merge_request\",\"project\":{\"id\":42,\"path_with_namespace\":\"grp/sub/app\",\"web_url\":\"https://gitlab.example.com/grp/sub/app\"},\"object_attributes\":{\"iid\":7,\"action\":\"approved\",\"url\":\"https://gitlab.example.com/grp/sub/app/-/merge_requests/7\"},\"user\":{\"id\":9,\"username\":\"alice\"}}",
+    "ingested": 0,
+    "ingestFails": null,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true
+      }
+    },
+    "ingester": false
+  },
+  {
+    "name": "no-ingester-unsupported-ignored",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Pipeline Hook",
+      "X-Gitlab-Token": "s3cret-token"
+    },
+    "body": "{}",
+    "ingested": 0,
+    "ingestFails": null,
+    "expect": {
+      "status": 202,
+      "body": {
+        "ok": true,
+        "ignored": true
+      }
+    },
+    "ingester": false
+  },
+  {
+    "name": "no-ingester-auth-failure",
+    "secret": "s3cret-token",
+    "headers": {
+      "X-Gitlab-Event": "Issue Hook",
+      "X-Gitlab-Token": "bad"
+    },
+    "body": "{}",
+    "ingested": 0,
+    "ingestFails": null,
+    "expect": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized",
+        "message": "Invalid GitLab webhook token"
+      }
+    },
+    "ingester": false
+  }
+]

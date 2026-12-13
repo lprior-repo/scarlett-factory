@@ -1,0 +1,43 @@
+{
+  "work": {
+    "initialPhase": "intake",
+    "completed": {
+      "phase": "done",
+      "title": "Done"
+    },
+    "canceled": {
+      "phase": "canceled",
+      "title": "Canceled"
+    },
+    "pullRequestReview": "pr-review",
+    "build": "execute",
+    "buildRole": "work"
+  },
+  "other": {
+    "initialPhase": "triage",
+    "completed": {
+      "phase": "closed",
+      "title": "Closed"
+    },
+    "canceled": {
+      "phase": "closed",
+      "title": "Closed"
+    }
+  },
+  "review": {
+    "initialPhase": "intake",
+    "completed": {
+      "phase": "done",
+      "title": "Done"
+    },
+    "canceled": {
+      "phase": "done",
+      "title": "Done"
+    },
+    "triage": "sort",
+    "pullRequestReview": "pr",
+    "selfReview": "self",
+    "build": "build",
+    "buildRole": "builder"
+  }
+}

@@ -13,10 +13,10 @@ The execution model is in `blender-core`. Hair physics details are in `blender-s
 
 ## One call each
 ```
-scripts/groom.py -- --surface Head --mask Scalp --length 0.15 --children 150000 --clump 0.5
-scripts/groom.py -- --surface Head --mask Beard --length 0.02 --droop 0.2 --curl 0.004 --melanin 0.9 --name Beard
-scripts/groom.py -- --surface Body --length 0.025 --droop 0.3 --clump 0.3 --name Fur
-scripts/groom.py -- --cards Hair --card-count 150 --atlas-res 2048 --out //textures      # game hair cards
+blender-tools-b hair-grooming --surface Head --mask Scalp --length 0.15 --children 150000 --clump 0.5
+blender-tools-b hair-grooming --surface Head --mask Beard --length 0.02 --droop 0.2 --curl 0.004 --melanin 0.9 --name Beard
+blender-tools-b hair-grooming --surface Body --length 0.025 --droop 0.3 --clump 0.3 --name Fur
+blender-tools-b hair-grooming --cards Hair --card-count 150 --atlas-res 2048 --out //textures      # game hair cards
 ```
 
 ## How pros groom
@@ -26,7 +26,7 @@ scripts/groom.py -- --cards Hair --card-count 150 --atlas-res 2048 --out //textu
 4. **Comb by hand** for anything hero: Curves Sculpt mode brushes (`Comb`, `Add`, `Puff`, `Pinch`, `Grow/Shrink`, `Smooth`, `Slide`, `Density`, `Delete`, `Pull Tips`). Procedural droop gives a believable base, not a hairstyle.
 5. Look-dev under the final lights. Hair reads mostly from **specular** and depth (clumps catch highlights), not albedo.
 
-## groom.py
+## Surface grooming (`--surface`)
 - Runs 5.2's Add Empty Hair (`object.curves_empty_hair_add`). It parents to the surface, sets `surface`/`surface_uv_map`, adds **Capture Rest Geometry** to the surface, and adds the node **Hair Dynamics** modifier (pinned last, experimental). Then it stacks the bundled assets: Generate (`--density` guides/m²) → Interpolate (`--children`/m², `--viewport` fraction in the viewport) → Clump → Curl → Displace + Shrinkwrap (`--droop` × length down, kept 2 mm above the surface) → Noise → Set Hair Curve Profile (`--radius`, tip taper).
 - **Clump/curl guide distance = 10% of `--length`.** The asset's default 0.1 m collapses a whole head into a few tufts.
 - Each asset stays a modifier with live inputs, so tweak there. Inputs by name: `getattr(md.properties.inputs, identifier).value`; vertex-group masks use `.type = "ATTRIBUTE"`, `.attribute_name`.

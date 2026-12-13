@@ -1,0 +1,7 @@
+{"name":"seeded-threads-page-zero","method":"GET","path":"/api/memory/threads?perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"seeded-threads-page-one","method":"GET","path":"/api/memory/threads?page=1&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"seeded-threads-updated-desc","method":"GET","path":"/api/memory/threads?orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=DESC"}
+{"name":"seeded-thread-match-resource","method":"GET","path":"/api/memory/threads/memory-thread-a?resourceId=local"}
+{"name":"seeded-thread-wrong-resource","method":"GET","path":"/api/memory/threads/memory-thread-a?resourceId=wrong-resource"}
+{"name":"seeded-messages-page-zero","method":"GET","path":"/api/memory/threads/memory-thread-a/messages?resourceId=local&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"seeded-messages-page-one","method":"GET","path":"/api/memory/threads/memory-thread-a/messages?resourceId=local&page=1&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}

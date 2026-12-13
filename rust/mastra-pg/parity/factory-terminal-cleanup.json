@@ -1,0 +1,801 @@
+{
+  "input": {
+    "scope": {
+      "org_id": "org-a",
+      "factory_project_id": "project-a",
+      "work_item_id": "item-terminal",
+      "revoked_at_ms": 9000,
+      "superseded_at_ms": 9100
+    },
+    "addresses": {
+      "active_first": {
+        "factory_project_id": "project-session",
+        "thread_id": "thread-active",
+        "resource_id": "resource-r",
+        "session_id": "session-active"
+      },
+      "foreign_only": {
+        "factory_project_id": "project-session",
+        "thread_id": "thread-foreign",
+        "resource_id": "resource-r",
+        "session_id": "session-foreign"
+      },
+      "not_found": {
+        "factory_project_id": "project-session",
+        "thread_id": "thread-missing",
+        "resource_id": "resource-r",
+        "session_id": "session-missing"
+      },
+      "cross_org_ambiguous": {
+        "factory_project_id": "project-session",
+        "thread_id": "thread-ambiguous",
+        "resource_id": "resource-r",
+        "session_id": "session-ambiguous"
+      }
+    },
+    "bindings": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-1",
+        "branch": "item-1",
+        "status": "revoked",
+        "created_at_ms": 1000,
+        "revoked_at_ms": 1500
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-2",
+        "branch": "item-2",
+        "status": "active",
+        "created_at_ms": 2000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "reviewer",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-3",
+        "branch": "item-3",
+        "status": "revoked",
+        "created_at_ms": 2500,
+        "revoked_at_ms": 2600
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-4",
+        "branch": "item-4",
+        "status": "active",
+        "created_at_ms": 3000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "org_id": "org-b",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-foreign-org",
+        "branch": "foreign-org",
+        "status": "active",
+        "created_at_ms": 4000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "org_id": "org-a",
+        "factory_project_id": "project-b",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-wrong-project",
+        "branch": "wrong-project",
+        "status": "active",
+        "created_at_ms": 5000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-other",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-other-item",
+        "branch": "other-item",
+        "status": "active",
+        "created_at_ms": 6000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "org_id": "org-a",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-active",
+        "resource_id": "resource-r",
+        "session_id": "session-active",
+        "branch": "active-old",
+        "status": "active",
+        "created_at_ms": 1000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "org_id": "org-a",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-active",
+        "resource_id": "resource-r",
+        "session_id": "session-active",
+        "branch": "revoked-new",
+        "status": "revoked",
+        "created_at_ms": 3000,
+        "revoked_at_ms": 3500
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "org_id": "org-a",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-active",
+        "resource_id": "resource-r",
+        "session_id": "session-active",
+        "branch": "active-new",
+        "status": "active",
+        "created_at_ms": 2000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "org_id": "org-b",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-foreign",
+        "resource_id": "resource-r",
+        "session_id": "session-foreign",
+        "branch": "foreign-only",
+        "status": "revoked",
+        "created_at_ms": 500,
+        "revoked_at_ms": 600
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000030",
+        "org_id": "org-a",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-ambiguous",
+        "resource_id": "resource-r",
+        "session_id": "session-ambiguous",
+        "branch": "ambiguous-a",
+        "status": "active",
+        "created_at_ms": 500,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "org_id": "org-b",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-ambiguous",
+        "resource_id": "resource-r",
+        "session_id": "session-ambiguous",
+        "branch": "ambiguous-b",
+        "status": "revoked",
+        "created_at_ms": 600,
+        "revoked_at_ms": 700
+      }
+    ],
+    "decisions": [
+      {
+        "id": "00000000-0000-4000-8000-000000000101",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-101",
+        "causal_chain": [
+          "root",
+          "101"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "proposed",
+        "attempts": 0,
+        "delivery_generation": 0,
+        "failure_occurrence": 0,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": null,
+        "failure_code": null,
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": null,
+        "created_at_ms": 1001,
+        "updated_at_ms": 1100
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000102",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-102",
+        "causal_chain": [
+          "root",
+          "102"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "failed",
+        "attempts": 3,
+        "delivery_generation": 2,
+        "failure_occurrence": 3,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": "captured failure",
+        "failure_code": "execution_error",
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": 1300,
+        "created_at_ms": 1002,
+        "updated_at_ms": 1200
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000103",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-103",
+        "causal_chain": [
+          "root",
+          "103"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "pending",
+        "attempts": 0,
+        "delivery_generation": 0,
+        "failure_occurrence": 0,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": null,
+        "failure_code": null,
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": null,
+        "created_at_ms": 1003,
+        "updated_at_ms": 1250
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000104",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-104",
+        "causal_chain": [
+          "root",
+          "104"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "dismissed",
+        "attempts": 0,
+        "delivery_generation": 0,
+        "failure_occurrence": 0,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": null,
+        "failure_code": null,
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": 1400,
+        "created_at_ms": 1004,
+        "updated_at_ms": 1260
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000105",
+        "org_id": "org-b",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-105",
+        "causal_chain": [
+          "root",
+          "105"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "failed",
+        "attempts": 2,
+        "delivery_generation": 2,
+        "failure_occurrence": 3,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": "foreign failure",
+        "failure_code": "execution_error",
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": null,
+        "created_at_ms": 1005,
+        "updated_at_ms": 1270
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000106",
+        "org_id": "org-a",
+        "factory_project_id": "project-b",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-terminal",
+        "idempotency_key": "key-106",
+        "causal_chain": [
+          "root",
+          "106"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "proposed",
+        "attempts": 0,
+        "delivery_generation": 0,
+        "failure_occurrence": 0,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": null,
+        "failure_code": null,
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": null,
+        "created_at_ms": 1006,
+        "updated_at_ms": 1280
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000107",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "evaluation_id": "eval-a",
+        "work_item_id": "item-other",
+        "idempotency_key": "key-107",
+        "causal_chain": [
+          "root",
+          "107"
+        ],
+        "actor": null,
+        "decision": {
+          "type": "invokeSkill",
+          "role": "worker"
+        },
+        "status": "proposed",
+        "attempts": 0,
+        "delivery_generation": 0,
+        "failure_occurrence": 0,
+        "available_at_ms": 800,
+        "lease_owner": null,
+        "lease_expires_at_ms": null,
+        "last_error": null,
+        "failure_code": null,
+        "approved_at_ms": null,
+        "approved_by": null,
+        "completed_at_ms": null,
+        "created_at_ms": 1007,
+        "updated_at_ms": 1290
+      }
+    ],
+    "receipts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000201",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-proposed",
+        "source_id": "00000000-0000-4000-8000-000000000101",
+        "occurrence": 0,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000202",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-proposed",
+        "source_id": "00000000-0000-4000-8000-000000000101",
+        "occurrence": 1,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000203",
+        "org_id": "org-b",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-proposed",
+        "source_id": "00000000-0000-4000-8000-000000000101",
+        "occurrence": 0,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000204",
+        "org_id": "org-a",
+        "factory_project_id": "project-b",
+        "user_id": "user-a",
+        "kind": "automation-proposed",
+        "source_id": "00000000-0000-4000-8000-000000000101",
+        "occurrence": 0,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000205",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "other",
+        "source_id": "00000000-0000-4000-8000-000000000101",
+        "occurrence": 0,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000206",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-failed",
+        "source_id": "00000000-0000-4000-8000-000000000102",
+        "occurrence": 3,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000207",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-failed",
+        "source_id": "00000000-0000-4000-8000-000000000102",
+        "occurrence": 4,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000208",
+        "org_id": "org-b",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-failed",
+        "source_id": "00000000-0000-4000-8000-000000000102",
+        "occurrence": 3,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000209",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "user_id": "user-a",
+        "kind": "automation-failed",
+        "source_id": "00000000-0000-4000-8000-000000000105",
+        "occurrence": 3,
+        "state": "read",
+        "read_at_ms": 1000,
+        "archived_at_ms": null,
+        "created_at_ms": 900,
+        "updated_at_ms": 900
+      }
+    ]
+  },
+  "expected": {
+    "binding_list": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-1",
+        "branch": "item-1",
+        "status": "revoked",
+        "created_at_ms": 1000,
+        "revoked_at_ms": 1500
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-2",
+        "branch": "item-2",
+        "status": "active",
+        "created_at_ms": 2000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "reviewer",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-3",
+        "branch": "item-3",
+        "status": "revoked",
+        "created_at_ms": 2500,
+        "revoked_at_ms": 2600
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "org_id": "org-a",
+        "factory_project_id": "project-a",
+        "work_item_id": "item-terminal",
+        "role": "worker",
+        "thread_id": "thread-item",
+        "resource_id": "resource-item",
+        "session_id": "session-item-4",
+        "branch": "item-4",
+        "status": "active",
+        "created_at_ms": 3000,
+        "revoked_at_ms": null
+      }
+    ],
+    "session_lookups": {
+      "active_first": {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "org_id": "org-a",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-active",
+        "resource_id": "resource-r",
+        "session_id": "session-active",
+        "branch": "active-new",
+        "status": "active",
+        "created_at_ms": 2000,
+        "revoked_at_ms": null
+      },
+      "foreign_only": {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "org_id": "org-b",
+        "factory_project_id": "project-session",
+        "work_item_id": "item-session",
+        "role": "worker",
+        "thread_id": "thread-foreign",
+        "resource_id": "resource-r",
+        "session_id": "session-foreign",
+        "branch": "foreign-only",
+        "status": "revoked",
+        "created_at_ms": 500,
+        "revoked_at_ms": 600
+      },
+      "not_found": null,
+      "cross_org_ambiguous": null
+    },
+    "revoke_count": 2,
+    "bindings_after": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "status": "revoked",
+        "created_at_ms": 1000,
+        "revoked_at_ms": 1500
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "status": "revoked",
+        "created_at_ms": 2000,
+        "revoked_at_ms": 9000
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "status": "revoked",
+        "created_at_ms": 2500,
+        "revoked_at_ms": 2600
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "status": "revoked",
+        "created_at_ms": 3000,
+        "revoked_at_ms": 9000
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "status": "active",
+        "created_at_ms": 4000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "status": "active",
+        "created_at_ms": 5000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "status": "active",
+        "created_at_ms": 6000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "status": "active",
+        "created_at_ms": 1000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "status": "revoked",
+        "created_at_ms": 3000,
+        "revoked_at_ms": 3500
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "status": "active",
+        "created_at_ms": 2000,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "status": "revoked",
+        "created_at_ms": 500,
+        "revoked_at_ms": 600
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000030",
+        "status": "active",
+        "created_at_ms": 500,
+        "revoked_at_ms": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "status": "revoked",
+        "created_at_ms": 600,
+        "revoked_at_ms": 700
+      }
+    ],
+    "decisions_after": [
+      {
+        "id": "00000000-0000-4000-8000-000000000101",
+        "status": "superseded",
+        "failure_occurrence": 0,
+        "completed_at_ms": 9100,
+        "updated_at_ms": 9100
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000102",
+        "status": "superseded",
+        "failure_occurrence": 3,
+        "completed_at_ms": 1300,
+        "updated_at_ms": 9100
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000103",
+        "status": "pending",
+        "failure_occurrence": 0,
+        "completed_at_ms": null,
+        "updated_at_ms": 1250
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000104",
+        "status": "dismissed",
+        "failure_occurrence": 0,
+        "completed_at_ms": 1400,
+        "updated_at_ms": 1260
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000105",
+        "status": "failed",
+        "failure_occurrence": 3,
+        "completed_at_ms": null,
+        "updated_at_ms": 1270
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000106",
+        "status": "proposed",
+        "failure_occurrence": 0,
+        "completed_at_ms": null,
+        "updated_at_ms": 1280
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000107",
+        "status": "proposed",
+        "failure_occurrence": 0,
+        "completed_at_ms": null,
+        "updated_at_ms": 1290
+      }
+    ],
+    "receipt_ids_after": [
+      "00000000-0000-4000-8000-000000000202",
+      "00000000-0000-4000-8000-000000000203",
+      "00000000-0000-4000-8000-000000000204",
+      "00000000-0000-4000-8000-000000000205",
+      "00000000-0000-4000-8000-000000000207",
+      "00000000-0000-4000-8000-000000000208",
+      "00000000-0000-4000-8000-000000000209"
+    ]
+  }
+}

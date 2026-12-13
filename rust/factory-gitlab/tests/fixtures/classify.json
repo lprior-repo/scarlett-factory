@@ -1,0 +1,1273 @@
+{
+  "classify": [
+    {
+      "name": "mr-approved",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "alice approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-action-case-insensitive",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "APPROVED",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "alice approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "APPROVED",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-unapproved",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "unapproved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "unapproved",
+        "kind": "review-dismissed",
+        "priority": "high",
+        "summary": "alice revoked an approval on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "unapproved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "unapproved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-merge",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "merge",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "merge",
+        "kind": "pull-request-merged",
+        "priority": "urgent",
+        "summary": "alice merged the merge request on grp/app!7",
+        "terminal": true,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "merge",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "merge",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-close",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "close",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "close",
+        "kind": "pull-request-closed",
+        "priority": "urgent",
+        "summary": "alice closed the merge request on grp/app!7",
+        "terminal": true,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "close",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "close",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-reopen",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "reopen",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "reopen",
+        "kind": "pull-request-reopened",
+        "priority": "high",
+        "summary": "alice reopened the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "reopen",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "reopen",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-update-oldrev",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7,
+            "oldrev": "abc"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "update",
+        "kind": "pull-request-synchronize",
+        "priority": "medium",
+        "summary": "alice pushed new commits on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "update",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7,
+            "oldrev": "abc"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-update-no-oldrev",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "update",
+        "kind": "pull-request-edited",
+        "priority": "low",
+        "summary": "alice edited the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "update",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-update-empty-oldrev",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7,
+            "oldrev": ""
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "update",
+        "kind": "pull-request-edited",
+        "priority": "low",
+        "summary": "alice edited the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "update",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "update",
+            "iid": 7,
+            "oldrev": ""
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "mr-open-unsupported",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "open",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "mr-iid-zero",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 0
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "mr-iid-missing",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved"
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "mr-no-project-id",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "mr-no-attributes",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "user": {
+            "username": "a"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "mr-sender-user-username-wins",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          },
+          "user_username": "bob",
+          "user_id": 77
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "bob approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "bob",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          },
+          "user_username": "bob",
+          "user_id": 77
+        }
+      }
+    },
+    {
+      "name": "mr-sender-from-user-id-fallback",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": "x",
+            "name": "nope"
+          },
+          "user_id": 77
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "senderId": 77,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": "x",
+            "name": "nope"
+          },
+          "user_id": 77
+        }
+      }
+    },
+    {
+      "name": "mr-no-sender",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          }
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          }
+        }
+      }
+    },
+    {
+      "name": "note-diff-review-comment",
+      "input": {
+        "event": "Note Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "MergeRequest",
+            "type": "DiffNote"
+          },
+          "merge_request": {
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "bob"
+          }
+        }
+      },
+      "output": {
+        "action": "created",
+        "kind": "review-comment-created",
+        "priority": "high",
+        "summary": "bob left a review comment on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Note Hook",
+          "action": "created",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "bob",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "MergeRequest",
+            "type": "DiffNote"
+          },
+          "merge_request": {
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "bob"
+          }
+        }
+      }
+    },
+    {
+      "name": "note-plain-issue-comment",
+      "input": {
+        "event": "Note Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "MergeRequest"
+          },
+          "merge_request": {
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "bob"
+          }
+        }
+      },
+      "output": {
+        "action": "created",
+        "kind": "issue-comment-created",
+        "priority": "high",
+        "summary": "bob commented on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Note Hook",
+          "action": "created",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "bob",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "MergeRequest"
+          },
+          "merge_request": {
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "bob"
+          }
+        }
+      }
+    },
+    {
+      "name": "note-on-issue-unsupported",
+      "input": {
+        "event": "Note Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "Issue"
+          },
+          "merge_request": {
+            "iid": 7
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "note-missing-merge-request-iid",
+      "input": {
+        "event": "Note Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "noteable_type": "MergeRequest",
+            "type": "DiffNote"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "issue-hook-unsupported",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "open",
+            "iid": 3
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "push-hook-unsupported",
+      "input": {
+        "event": "Push Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 3
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "host-web-url-port-kept",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://GitLab.Example.com:8443/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "alice approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com:8443",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://GitLab.Example.com:8443/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "host-trailing-dot-stripped",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com./grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "alice approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com./grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "host-from-instance-when-no-web-url",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        },
+        "instanceHost": "GitLab.Example.com."
+      },
+      "output": {
+        "action": "approved",
+        "kind": "review-approved",
+        "priority": "urgent",
+        "summary": "alice approved the merge request on grp/app!7",
+        "terminal": false,
+        "metadata": {
+          "event": "Merge Request Hook",
+          "action": "approved",
+          "host": "gitlab.example.com",
+          "projectId": 42,
+          "projectPath": "grp/app",
+          "mergeRequestIid": 7,
+          "sender": "alice",
+          "senderId": 9,
+          "deliveryId": "dlv-1"
+        },
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      }
+    },
+    {
+      "name": "host-mismatch-no-match",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "https://gitlab.example.com/grp/app"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        },
+        "instanceHost": "other.example.com"
+      },
+      "output": null
+    },
+    {
+      "name": "host-web-url-invalid-no-host",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "grp/app",
+            "web_url": "not a url"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "project-path-empty-rejected",
+      "input": {
+        "event": "Merge Request Hook",
+        "deliveryId": "dlv-1",
+        "payload": {
+          "project": {
+            "id": 42,
+            "path_with_namespace": "",
+            "web_url": "https://gitlab.example.com/x"
+          },
+          "object_attributes": {
+            "action": "approved",
+            "iid": 7
+          },
+          "user": {
+            "id": 9,
+            "username": "alice"
+          }
+        }
+      },
+      "output": null
+    }
+  ],
+  "host": [
+    {
+      "name": "declared-only",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "d",
+        "instanceHost": "GitLab.Example.com.",
+        "payload": {}
+      },
+      "output": "gitlab.example.com"
+    },
+    {
+      "name": "web-url-without-declared",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "d",
+        "payload": {
+          "project": {
+            "web_url": "https://gitlab.example.com:8443/x"
+          }
+        }
+      },
+      "output": "gitlab.example.com:8443"
+    },
+    {
+      "name": "declared-matches-web-url",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "d",
+        "instanceHost": "gitlab.example.com",
+        "payload": {
+          "project": {
+            "web_url": "https://GITLAB.example.com/x"
+          }
+        }
+      },
+      "output": "gitlab.example.com"
+    },
+    {
+      "name": "declared-differs-from-web-url",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "d",
+        "instanceHost": "a.example.com",
+        "payload": {
+          "project": {
+            "web_url": "https://b.example.com/x"
+          }
+        }
+      },
+      "output": null
+    },
+    {
+      "name": "nothing",
+      "input": {
+        "event": "Issue Hook",
+        "deliveryId": "d",
+        "payload": {}
+      },
+      "output": null
+    }
+  ]
+}

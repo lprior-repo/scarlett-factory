@@ -1,0 +1,617 @@
+{
+  "input": {
+    "publicOrigin": "https://factory.example",
+    "scope": {
+      "orgId": "org /α",
+      "factoryProjectId": "factory/project?x=# 雪",
+      "userId": "user-search-fetch",
+      "sessionId": "session-search-fetch",
+      "resourceId": "resource-search-fetch",
+      "threadId": "thread-search-fetch",
+      "interactive": false
+    },
+    "query": "needle",
+    "searchItems": [
+      {
+        "id": "skip/0",
+        "title": "not a hit",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work item/α?x=#%",
+        "title": "Needle 0 🦊",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-1",
+        "title": "Needle 1",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-2",
+        "title": "Needle 2",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-3",
+        "title": "Needle 3",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-4",
+        "title": "Needle 4",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-5",
+        "title": "Needle 5",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-6",
+        "title": "Needle 6",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-7",
+        "title": "Needle 7",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-8",
+        "title": "Needle 8",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-9",
+        "title": "Needle 9",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-10",
+        "title": "Needle 10",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-11",
+        "title": "Needle 11",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-12",
+        "title": "Needle 12",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-13",
+        "title": "Needle 13",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-14",
+        "title": "Needle 14",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-15",
+        "title": "Needle 15",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-16",
+        "title": "Needle 16",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-17",
+        "title": "Needle 17",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-18",
+        "title": "Needle 18",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-19",
+        "title": "Needle 19",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      },
+      {
+        "id": "work-20",
+        "title": "Needle 20",
+        "externalSource": null,
+        "workItem": {
+          "provider": "factory",
+          "metadata": {},
+          "sources": []
+        },
+        "metadata": {},
+        "stageHistory": [],
+        "sessions": {}
+      }
+    ],
+    "fetchId": "card /β?x=#%",
+    "fetchContext": {
+      "marker": "context-λ",
+      "requestContext": {},
+      "observe": {}
+    },
+    "nestedEntries": [
+      [
+        "tail",
+        "last"
+      ],
+      [
+        "10",
+        "ten"
+      ],
+      [
+        "2",
+        "two"
+      ],
+      [
+        "1",
+        "one"
+      ],
+      [
+        "accent",
+        "naïve 雪 🦊"
+      ]
+    ],
+    "detailsEntries": [
+      [
+        "label",
+        "Résumé 雪 🦊"
+      ],
+      [
+        "10",
+        "ten"
+      ],
+      [
+        "2",
+        "two"
+      ],
+      [
+        "1",
+        "one"
+      ],
+      [
+        "item",
+        {
+          "title": null,
+          "description": "nullish title"
+        }
+      ],
+      [
+        "nested",
+        {
+          "1": "one",
+          "2": "two",
+          "10": "ten",
+          "tail": "last",
+          "accent": "naïve 雪 🦊"
+        }
+      ],
+      [
+        "array",
+        [
+          "one",
+          {
+            "value": "two 🦊"
+          }
+        ]
+      ]
+    ],
+    "emptyTitleDetails": {
+      "item": {
+        "title": ""
+      },
+      "note": "empty title"
+    },
+    "missingTitleDetails": {
+      "item": {
+        "description": "missing title"
+      },
+      "note": "no title"
+    },
+    "listErrorMessage": "listShared failed 🧪",
+    "inspectErrorMessage": "inspect failed 🧪"
+  },
+  "search": {
+    "result": {
+      "results": [
+        {
+          "id": "work item/α?x=#%",
+          "title": "Needle 0 🦊",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work%20item%2F%CE%B1%3Fx%3D%23%25"
+        },
+        {
+          "id": "work-1",
+          "title": "Needle 1",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-1"
+        },
+        {
+          "id": "work-2",
+          "title": "Needle 2",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-2"
+        },
+        {
+          "id": "work-3",
+          "title": "Needle 3",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-3"
+        },
+        {
+          "id": "work-4",
+          "title": "Needle 4",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-4"
+        },
+        {
+          "id": "work-5",
+          "title": "Needle 5",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-5"
+        },
+        {
+          "id": "work-6",
+          "title": "Needle 6",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-6"
+        },
+        {
+          "id": "work-7",
+          "title": "Needle 7",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-7"
+        },
+        {
+          "id": "work-8",
+          "title": "Needle 8",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-8"
+        },
+        {
+          "id": "work-9",
+          "title": "Needle 9",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-9"
+        },
+        {
+          "id": "work-10",
+          "title": "Needle 10",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-10"
+        },
+        {
+          "id": "work-11",
+          "title": "Needle 11",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-11"
+        },
+        {
+          "id": "work-12",
+          "title": "Needle 12",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-12"
+        },
+        {
+          "id": "work-13",
+          "title": "Needle 13",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-13"
+        },
+        {
+          "id": "work-14",
+          "title": "Needle 14",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-14"
+        },
+        {
+          "id": "work-15",
+          "title": "Needle 15",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-15"
+        },
+        {
+          "id": "work-16",
+          "title": "Needle 16",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-16"
+        },
+        {
+          "id": "work-17",
+          "title": "Needle 17",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-17"
+        },
+        {
+          "id": "work-18",
+          "title": "Needle 18",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-18"
+        },
+        {
+          "id": "work-19",
+          "title": "Needle 19",
+          "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/work-19"
+        }
+      ]
+    },
+    "calls": [
+      {
+        "method": "listShared",
+        "project": {
+          "orgId": "org /α",
+          "factoryProjectId": "factory/project?x=# 雪"
+        }
+      }
+    ]
+  },
+  "searchFailure": {
+    "error": {
+      "name": "Error",
+      "message": "listShared failed 🧪"
+    },
+    "calls": [
+      {
+        "method": "listShared",
+        "project": {
+          "orgId": "org /α",
+          "factoryProjectId": "factory/project?x=# 雪"
+        }
+      }
+    ]
+  },
+  "fetch": {
+    "result": {
+      "id": "card /β?x=#%",
+      "title": "card /β?x=#%",
+      "text": "{\n  \"1\": \"one\",\n  \"2\": \"two\",\n  \"10\": \"ten\",\n  \"label\": \"Résumé 雪 🦊\",\n  \"item\": {\n    \"title\": null,\n    \"description\": \"nullish title\"\n  },\n  \"nested\": {\n    \"1\": \"one\",\n    \"2\": \"two\",\n    \"10\": \"ten\",\n    \"tail\": \"last\",\n    \"accent\": \"naïve 雪 🦊\"\n  },\n  \"array\": [\n    \"one\",\n    {\n      \"value\": \"two 🦊\"\n    }\n  ]\n}",
+      "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/card%20%2F%CE%B2%3Fx%3D%23%25",
+      "metadata": {
+        "factoryProjectId": "factory/project?x=# 雪"
+      }
+    },
+    "calls": [
+      {
+        "method": "inspect.execute",
+        "input": {
+          "workItem": "card /β?x=#%"
+        },
+        "context": {
+          "marker": "context-λ",
+          "requestContext": {},
+          "observe": {}
+        }
+      }
+    ]
+  },
+  "emptyTitleFetch": {
+    "result": {
+      "id": "card /β?x=#%",
+      "title": "",
+      "text": "{\n  \"item\": {\n    \"title\": \"\"\n  },\n  \"note\": \"empty title\"\n}",
+      "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/card%20%2F%CE%B2%3Fx%3D%23%25",
+      "metadata": {
+        "factoryProjectId": "factory/project?x=# 雪"
+      }
+    },
+    "calls": [
+      {
+        "method": "inspect.execute",
+        "input": {
+          "workItem": "card /β?x=#%"
+        },
+        "context": {
+          "marker": "context-λ",
+          "requestContext": {},
+          "observe": {}
+        }
+      }
+    ]
+  },
+  "missingTitleFetch": {
+    "result": {
+      "id": "card /β?x=#%",
+      "title": "card /β?x=#%",
+      "text": "{\n  \"item\": {\n    \"description\": \"missing title\"\n  },\n  \"note\": \"no title\"\n}",
+      "url": "https://factory.example/factory/factory%2Fproject%3Fx%3D%23%20%E9%9B%AA/work-items/card%20%2F%CE%B2%3Fx%3D%23%25",
+      "metadata": {
+        "factoryProjectId": "factory/project?x=# 雪"
+      }
+    },
+    "calls": [
+      {
+        "method": "inspect.execute",
+        "input": {
+          "workItem": "card /β?x=#%"
+        },
+        "context": {
+          "marker": "context-λ",
+          "requestContext": {},
+          "observe": {}
+        }
+      }
+    ]
+  },
+  "inspectFailure": {
+    "error": {
+      "name": "TypeError",
+      "message": "inspect failed 🧪"
+    },
+    "calls": [
+      {
+        "method": "inspect.execute",
+        "input": {
+          "workItem": "card /β?x=#%"
+        },
+        "context": {
+          "marker": "context-λ",
+          "requestContext": {},
+          "observe": {}
+        }
+      }
+    ]
+  },
+  "unavailableFetch": {
+    "error": {
+      "name": "Error",
+      "message": "Work item details are unavailable."
+    },
+    "calls": []
+  }
+}

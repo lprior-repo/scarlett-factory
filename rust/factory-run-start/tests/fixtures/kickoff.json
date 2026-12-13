@@ -1,0 +1,1941 @@
+{
+  "source": {
+    "package": "@mastra/factory",
+    "version": "0.32.0-alpha.12",
+    "node": "v26.13.1"
+  },
+  "cases": [
+    {
+      "name": "deliver_then_wake_completes",
+      "input": {
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          },
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        },
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1:retry:0:1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "wake_completes",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "wake_without_output",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": false,
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification wake had no output.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "wake_output_stream_fails",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "consumeError": "stream broke",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification delivery failed: stream broke",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "persisted_without_delivery",
+      "input": {
+        "sends": [
+          {
+            "reply": "persisted-false",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification was persisted without agent delivery.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "send_rejects",
+      "input": {
+        "sends": [
+          {
+            "reply": "throw",
+            "message": "upstream down",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification delivery failed: upstream down",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "send_dispatch_error",
+      "input": {
+        "sends": [
+          {
+            "reply": "throw_factory",
+            "code": "session_unavailable",
+            "message": "gone",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "gone",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "unexpected_action",
+      "input": {
+        "sends": [
+          {
+            "reply": "other",
+            "action": "queued",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification did not reach the agent (queued).",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_error_terminal",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "error",
+                "errorMessage": "bad model",
+                "statusCode": 400
+              },
+              {
+                "type": "agent_end",
+                "reason": "error"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_failed",
+        "terminal": false,
+        "lastError": "Factory kickoff run ended in error: bad model",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_error_unauthorized",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "error",
+                "errorMessage": "Provider rejected the key",
+                "statusCode": 401
+              },
+              {
+                "type": "agent_end",
+                "reason": "error"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_credentials_unavailable",
+        "terminal": false,
+        "lastError": "Factory kickoff run ended in error: Provider rejected the key",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_error_no_user_credentials",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "error",
+                "errorMessage": "Tenant model credential policy could not be resolved: the request has no authenticated user"
+              },
+              {
+                "type": "agent_end",
+                "reason": "error"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_user_unauthenticated",
+        "terminal": true,
+        "lastError": "Factory kickoff run ended in error: Tenant model credential policy could not be resolved: the request has no authenticated user",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "aborted_with_stop_requested",
+      "input": {
+        "stopRequested": true,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": true
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "aborted_without_stop",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory kickoff run was aborted before it finished.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "aborted_after_permanent_om_failure",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "om_observation_failed",
+                "error": "HTTP 400 Bad Request"
+              },
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_configuration_invalid",
+        "terminal": true,
+        "lastError": "Factory kickoff run was aborted by an observational-memory failure that will not succeed on retry: HTTP 400 Bad Request",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "aborted_after_transient_om_failure",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "om_observation_failed",
+                "error": "rate limit exceeded (429)"
+              },
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory kickoff run was aborted after an observational-memory failure: rate limit exceeded (429)",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "stop_requested_during_redelivery_loop",
+      "input": {
+        "stopRequested": true,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "stop_requested",
+          "value": true
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "run_overdue",
+      "input": {
+        "timeoutMs": 50,
+        "runStillActive": true,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_overdue",
+        "terminal": true,
+        "lastError": "Factory kickoff run is still in flight after 0 hours and needs a person.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_not_ended",
+      "input": {
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory kickoff is waiting on a run that has not ended.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "session_missing",
+      "input": {
+        "sessionMissing": true,
+        "sends": [],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "Bound Factory session not found.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "binding_missing",
+      "input": {
+        "bindingMissing": true,
+        "sends": [],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "Prepared Factory binding is unavailable or revoked.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "no_owner",
+      "input": {
+        "noOwner": true,
+        "sends": [],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory binding b1 has no authenticated session owner.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "wake_without_output_on_retry",
+      "input": {
+        "attempts": 3,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": false,
+            "events": []
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification wake had no output.",
+        "availableAtDeltaMs": 4000
+      }
+    },
+    {
+      "name": "exit_plan_approval_limit",
+      "input": {
+        "stages": [
+          "exec"
+        ],
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          }
+        ],
+        "responds": [
+          {
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          },
+          {
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          },
+          {
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "abort"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "plan_approval_limit",
+        "terminal": true,
+        "lastError": "Factory kickoff run resubmitted its plan more than 3 times and was stopped.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "exit_auto_approved",
+      "input": {
+        "stages": [
+          "exec"
+        ],
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          }
+        ],
+        "responds": [
+          {
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "exit_resume_claimed_then_completes",
+      "input": {
+        "stages": [
+          "exec"
+        ],
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          }
+        ],
+        "responds": [
+          {
+            "events": [
+              {
+                "type": "error",
+                "errorMessage": "run already claimed",
+                "errorId": "AGENT_RESUME_ALREADY_CLAIMED"
+              }
+            ]
+          },
+          {
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "exit_resume_fails_terminal",
+      "input": {
+        "stages": [
+          "exec"
+        ],
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "tool_suspended",
+                "toolName": "submit",
+                "toolCallId": "tc1"
+              }
+            ]
+          }
+        ],
+        "responds": [
+          {
+            "events": [
+              {
+                "type": "error",
+                "errorMessage": "bad model",
+                "statusCode": 400
+              }
+            ]
+          }
+        ],
+        "context": {
+          "userId": "user_1",
+          "orgId": "o1",
+          "sessionId": "s1",
+          "threadId": "t1",
+          "resourceId": "r1",
+          "state": {},
+          "identityId": "s1",
+          "ownerId": "user_1",
+          "modelId": "fake-model",
+          "workspace": null
+        }
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "respond",
+          "toolCallId": "tc1",
+          "requestContext": {
+            "user": {
+              "workosId": "user_1",
+              "organizationId": "o1"
+            },
+            "controller": {
+              "state": {},
+              "sessionId": "s1",
+              "threadId": "t1",
+              "resourceId": "r1",
+              "session": {
+                "id": "s1",
+                "ownerId": "user_1",
+                "modelId": "fake-model"
+              },
+              "workspace": null
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_failed",
+        "terminal": false,
+        "lastError": "Factory kickoff run ended in error: bad model",
+        "availableAtDeltaMs": 1000
+      }
+    }
+  ]
+}

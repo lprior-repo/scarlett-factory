@@ -1,0 +1,209 @@
+{
+ "vectors": [
+  {
+   "name": "full",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": "ABC-1",
+    "workspaceId": "ws1"
+   },
+   "key": "jira:issue:ws1:ABC-1"
+  },
+  {
+   "name": "no-workspace",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": "ABC-1"
+   },
+   "key": "jira:issue:ABC-1"
+  },
+  {
+   "name": "empty-workspace",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": "ABC-1",
+    "workspaceId": ""
+   },
+   "key": "jira:issue:ABC-1"
+  },
+  {
+   "name": "numeric-workspace",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": "ABC-1",
+    "workspaceId": 7
+   },
+   "key": "jira:issue:7:ABC-1"
+  },
+  {
+   "name": "zero-workspace",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": "ABC-1",
+    "workspaceId": 0
+   },
+   "key": "jira:issue:ABC-1"
+  },
+  {
+   "name": "missing-integration",
+   "source": {
+    "type": "issue",
+    "externalId": "ABC-1"
+   },
+   "key": "undefined:issue:ABC-1"
+  },
+  {
+   "name": "missing-type-and-external",
+   "source": {
+    "integrationId": "jira"
+   },
+   "key": "jira:undefined:undefined"
+  },
+  {
+   "name": "numeric-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 42
+   },
+   "key": "jira:issue:42"
+  },
+  {
+   "name": "integer-float-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 123
+   },
+   "key": "jira:issue:123"
+  },
+  {
+   "name": "fraction-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 1.5
+   },
+   "key": "jira:issue:1.5"
+  },
+  {
+   "name": "negative-zero-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 0
+   },
+   "key": "jira:issue:0"
+  },
+  {
+   "name": "exponent-large-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 1e+21
+   },
+   "key": "jira:issue:1e+21"
+  },
+  {
+   "name": "exponent-small-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 1e-7
+   },
+   "key": "jira:issue:1e-7"
+  },
+  {
+   "name": "small-fraction-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 0.000001
+   },
+   "key": "jira:issue:0.000001"
+  },
+  {
+   "name": "large-integer-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": 12345678901234567000
+   },
+   "key": "jira:issue:12345678901234567000"
+  },
+  {
+   "name": "null-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": null
+   },
+   "key": "jira:issue:null"
+  },
+  {
+   "name": "boolean-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": true
+   },
+   "key": "jira:issue:true"
+  },
+  {
+   "name": "array-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": [
+     "a",
+     null,
+     3
+    ]
+   },
+   "key": "jira:issue:a,,3"
+  },
+  {
+   "name": "object-external",
+   "source": {
+    "integrationId": "jira",
+    "type": "issue",
+    "externalId": {}
+   },
+   "key": "jira:issue:[object Object]"
+  },
+  {
+   "name": "null-source",
+   "source": null,
+   "key": null
+  },
+  {
+   "name": "undefined-source",
+   "key": null
+  },
+  {
+   "name": "false-source",
+   "source": false,
+   "key": null
+  },
+  {
+   "name": "zero-source",
+   "source": 0,
+   "key": null
+  },
+  {
+   "name": "empty-string-source",
+   "source": "",
+   "key": null
+  },
+  {
+   "name": "string-source",
+   "source": "text",
+   "key": "undefined:undefined:undefined"
+  }
+ ]
+}

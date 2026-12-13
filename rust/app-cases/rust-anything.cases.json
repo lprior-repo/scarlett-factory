@@ -1,0 +1,12 @@
+{
+  "schema": "rust-anything-cases/1",
+  "original": {
+    "runtime": "node v26.15.0"
+  },
+  "cases": {
+    "no-args": {
+      "digest": "26d81fbe65f208c7f09536fcc07f00a475c531b417d9af3a0fbc6549b409445c",
+      "wild": []
+    }
+  }
+}

@@ -1,0 +1,1822 @@
+{
+  "capturedFrom": {
+    "file": "dist/integrations/platform/linear/connect-events.js (handleLinearConnectEvent export)",
+    "package": "@mastra/factory",
+    "version": "0.32.0-alpha.12",
+    "runtime": "node v24.14.0",
+    "driver": "one-off Node capture with synthetic fake ports (script not checked in)"
+  },
+  "scenarioCount": 12,
+  "scenarios": [
+    {
+      "name": "unverified_before_any_boundary_io",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": null
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-1"
+            }
+          ],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-unverified",
+            "connectionId": "connection-1",
+            "dedupeKey": "unverified",
+            "unverified": true,
+            "payloadParseError": true,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "unverified"
+        }
+      ],
+      "calls": [],
+      "logs": [
+        "[Mastra Factory] WARN Platform Linear dropped an unverified event. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unverified\"}\n"
+      ],
+      "droppedCount": 1,
+      "recentKeyCount": 0
+    },
+    {
+      "name": "ignored_delivery_is_deduplicated_without_io",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": null
+          },
+          "projects": [],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-comment",
+            "connectionId": "connection-1",
+            "dedupeKey": "comment",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Comment"
+            }
+          },
+          {
+            "id": "event-comment-replay",
+            "connectionId": "connection-1",
+            "dedupeKey": "comment",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Comment"
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "ignored"
+        },
+        {
+          "ok": "duplicate"
+        }
+      ],
+      "calls": [],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "malformed_and_unusable_payloads",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": null
+          },
+          "projects": [],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-parse-error",
+            "connectionId": "connection-1",
+            "dedupeKey": "parse-error",
+            "unverified": false,
+            "payloadParseError": true,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-array",
+            "connectionId": "connection-1",
+            "dedupeKey": "array",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": []
+          },
+          {
+            "id": "event-missing-type",
+            "connectionId": "connection-1",
+            "dedupeKey": "missing-type",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "organizationId": "workspace-1"
+            }
+          },
+          {
+            "id": "event-other-type",
+            "connectionId": "connection-1",
+            "dedupeKey": "other-type",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Comment"
+            }
+          },
+          {
+            "id": "event-invalid-issue",
+            "connectionId": "connection-1",
+            "dedupeKey": "invalid-issue",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "identifier": "ENG-42"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "ignored"
+        },
+        {
+          "ok": "ignored"
+        },
+        {
+          "ok": "ignored"
+        },
+        {
+          "ok": "ignored"
+        },
+        {
+          "ok": "ignored"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        }
+      ],
+      "logs": [
+        "[Mastra Factory] WARN Platform Linear Issue event has no usable issue payload; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-invalid-issue\"}\n"
+      ],
+      "droppedCount": 0,
+      "recentKeyCount": 5
+    },
+    {
+      "name": "unknown_connection_is_retryable",
+      "input": {
+        "setup": {
+          "workspace": null,
+          "projects": [],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-unknown",
+            "connectionId": "connection-1",
+            "dedupeKey": "unknown",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-unknown-retry",
+            "connectionId": "connection-1",
+            "dedupeKey": "unknown",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "unknown_connection"
+        },
+        {
+          "ok": "unknown_connection"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        }
+      ],
+      "logs": [
+        "[Mastra Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown\"}\n",
+        "[Mastra Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-retry\"}\n"
+      ],
+      "droppedCount": 0,
+      "recentKeyCount": 0
+    },
+    {
+      "name": "workspace_mismatch_is_retryable",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": null
+          },
+          "projects": [],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-mismatch",
+            "connectionId": "connection-1",
+            "dedupeKey": "mismatch",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-other",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-mismatch-retry",
+            "connectionId": "connection-1",
+            "dedupeKey": "mismatch",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-other",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "workspace_mismatch"
+        },
+        {
+          "ok": "workspace_mismatch"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        }
+      ],
+      "logs": [
+        "[Mastra Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n",
+        "[Mastra Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch-retry\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n"
+      ],
+      "droppedCount": 0,
+      "recentKeyCount": 0
+    },
+    {
+      "name": "unknown_project_scope_is_retryable",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": "missing-project"
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-1"
+            }
+          ],
+          "itemsByProject": {}
+        },
+        "events": [
+          {
+            "id": "event-unknown-project",
+            "connectionId": "connection-1",
+            "dedupeKey": "unknown-project",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-unknown-project-retry",
+            "connectionId": "connection-1",
+            "dedupeKey": "unknown-project",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "unknown_connection"
+        },
+        {
+          "ok": "unknown_connection"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        }
+      ],
+      "logs": [
+        "[Mastra Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project\",\"resourceId\":\"missing-project\"}\n",
+        "[Mastra Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project-retry\",\"resourceId\":\"missing-project\"}\n"
+      ],
+      "droppedCount": 0,
+      "recentKeyCount": 0
+    },
+    {
+      "name": "project_connection_scopes_to_owning_organization",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": "p1"
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-a"
+            },
+            {
+              "id": "p2",
+              "orgId": "org-a"
+            },
+            {
+              "id": "p3",
+              "orgId": "org-b"
+            }
+          ],
+          "itemsByProject": {
+            "p1": [],
+            "p2": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "legacy-id",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ],
+            "p3": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "legacy-id",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "events": [
+          {
+            "id": "event-project-owner",
+            "connectionId": "connection-1",
+            "dedupeKey": "project-owner",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "dispatched"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p2",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p2"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-a",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p2",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "ambiguous_owner_matches_immutable_issue_id_only",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": null
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-a"
+            },
+            {
+              "id": "p2",
+              "orgId": "org-b"
+            },
+            {
+              "id": "p3",
+              "orgId": "org-c"
+            }
+          ],
+          "itemsByProject": {
+            "p1": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "linear:ENG-42",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": ""
+                  }
+                }
+              }
+            ],
+            "p2": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "linear:ENG-42",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "different-issue"
+                  }
+                }
+              }
+            ],
+            "p3": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "not-the-identifier",
+                  "url": "https://linear.app/other/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "events": [
+          {
+            "id": "event-ambiguous",
+            "connectionId": "connection-1",
+            "dedupeKey": "ambiguous",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "dispatched"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-b",
+            "factoryProjectId": "p2",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-b",
+            "factoryProjectId": "p2"
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-c",
+            "factoryProjectId": "p3",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-c",
+            "factoryProjectId": "p3"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-c",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p3",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "legacy_url_fallback_requires_same_linear_workspace",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": "p1"
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-a"
+            },
+            {
+              "id": "p2",
+              "orgId": "org-a"
+            }
+          ],
+          "itemsByProject": {
+            "p1": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "linear:ENG-42",
+                  "url": "https://linear.app/other/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": null
+                  }
+                }
+              }
+            ],
+            "p2": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "linear:ENG-42",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": ""
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "events": [
+          {
+            "id": "event-legacy-url",
+            "connectionId": "connection-1",
+            "dedupeKey": "legacy-url",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "dispatched"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p2",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-a",
+            "factoryProjectId": "p2"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-a",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p2",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "valid_issue_metadata_and_legacy_lookup_order",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": "p1"
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-1"
+            }
+          ],
+          "itemsByProject": {
+            "p1": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "legacy-id",
+                  "url": "https://linear.app/other/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "events": [
+          {
+            "id": "event-valid-metadata",
+            "connectionId": "connection-1",
+            "dedupeKey": "valid-metadata",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": null,
+                "state": {
+                  "name": "In Progress",
+                  "type": "started"
+                },
+                "priorityLabel": "Urgent",
+                "assignee": {
+                  "name": "Grace"
+                },
+                "user": null,
+                "team": {
+                  "name": "Runtime"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  },
+                  {
+                    "name": 7
+                  },
+                  null,
+                  {},
+                  {
+                    "name": ""
+                  }
+                ],
+                "createdAt": 7,
+                "updatedAt": null,
+                "creator": {
+                  "name": "Lin"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "ok": "dispatched"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-1",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p1",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "In Progress",
+                "stateType": "started",
+                "priorityLabel": "Urgent",
+                "assignee": "Grace",
+                "creator": "Lin",
+                "team": "Runtime",
+                "labels": [
+                  "bug",
+                  ""
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-01T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "project_failures_aggregate_and_retry",
+      "input": {
+        "setup": {
+          "workspace": {
+            "linearWorkspaceId": "workspace-1",
+            "resourceId": "p1"
+          },
+          "projects": [
+            {
+              "id": "p1",
+              "orgId": "org-1"
+            },
+            {
+              "id": "p2",
+              "orgId": "org-1"
+            }
+          ],
+          "itemsByProject": {
+            "p1": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "legacy-id",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ],
+            "p2": [
+              {
+                "externalSource": {
+                  "integrationId": "linear",
+                  "type": "issue",
+                  "externalId": "legacy-id",
+                  "url": "https://linear.app/acme/issue/ENG-42"
+                },
+                "workItem": {
+                  "metadata": {
+                    "linearIssueId": "issue-42"
+                  }
+                }
+              }
+            ]
+          },
+          "failures": [
+            {
+              "eventIndex": 0,
+              "operation": "listShared",
+              "projectId": "p1",
+              "message": "read p1 failed"
+            },
+            {
+              "eventIndex": 0,
+              "operation": "ingest",
+              "projectId": "p2",
+              "message": "ingest p2 failed"
+            }
+          ]
+        },
+        "events": [
+          {
+            "id": "event-retry",
+            "connectionId": "connection-1",
+            "dedupeKey": "retry",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-retry-success",
+            "connectionId": "connection-1",
+            "dedupeKey": "retry",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          },
+          {
+            "id": "event-retry-duplicate",
+            "connectionId": "connection-1",
+            "dedupeKey": "retry",
+            "unverified": false,
+            "payloadParseError": false,
+            "payload": {
+              "type": "Issue",
+              "organizationId": "workspace-1",
+              "url": "https://linear.app/acme/issue/ENG-42",
+              "createdAt": "2026-04-01T00:00:00.000Z",
+              "data": {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": {
+                  "name": "Started",
+                  "type": "started"
+                },
+                "priorityLabel": "High",
+                "assignee": {
+                  "name": "Ada"
+                },
+                "user": {
+                  "name": "Lin"
+                },
+                "team": {
+                  "name": "Platform"
+                },
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "err": {
+            "name": "Error",
+            "message": "Linear issue ENG-42 could not be applied to p1: read p1 failed; p2: ingest p2 failed"
+          }
+        },
+        {
+          "ok": "dispatched"
+        },
+        {
+          "ok": "duplicate"
+        }
+      ],
+      "calls": [
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p2",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p2"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-1",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p2",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "name": "connectionWorkspace",
+          "args": [
+            "connection-1"
+          ]
+        },
+        {
+          "name": "projects.listAll",
+          "args": []
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p1"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-1",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p1",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.copyLegacyCards",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p2",
+            "sources": [
+              {
+                "integrationId": "linear",
+                "type": "issue",
+                "externalId": "linear:ENG-42"
+              }
+            ]
+          }
+        },
+        {
+          "name": "workItems.listShared",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "p2"
+          }
+        },
+        {
+          "name": "ingest",
+          "args": {
+            "orgId": "org-1",
+            "userId": "linear-connect-events",
+            "factoryProjectId": "p2",
+            "issues": [
+              {
+                "id": "issue-42",
+                "identifier": "ENG-42",
+                "title": "Example issue",
+                "url": "https://linear.app/acme/issue/ENG-42",
+                "state": "Started",
+                "stateType": "started",
+                "priorityLabel": "High",
+                "assignee": "Ada",
+                "creator": "Lin",
+                "team": "Platform",
+                "labels": [
+                  "bug"
+                ],
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-02T00:00:00.000Z"
+              }
+            ]
+          }
+        }
+      ],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1
+    },
+    {
+      "name": "recent_key_fifo_eviction_at_1000",
+      "input": {
+        "setup": {
+          "workspace": null,
+          "projects": [],
+          "itemsByProject": {}
+        },
+        "generated": {
+          "uniqueIgnoredKeys": 1000,
+          "firstKey": "oldest",
+          "newKey": "newest"
+        }
+      },
+      "results": {
+        "count": 1003,
+        "counts": {
+          "ignored": 1002,
+          "duplicate": 1
+        },
+        "samples": [
+          {
+            "ok": "ignored"
+          },
+          {
+            "ok": "duplicate"
+          },
+          {
+            "ok": "ignored"
+          },
+          {
+            "ok": "ignored"
+          }
+        ]
+      },
+      "calls": [],
+      "logs": [],
+      "droppedCount": 0,
+      "recentKeyCount": 1000
+    }
+  ]
+}

@@ -1,0 +1,474 @@
+{
+ "resolveRoutedModelDefaults": [
+  {
+   "name": "no-request-context",
+   "calls": [],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "no-controller",
+   "calls": [],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "anonymous-session-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "anonymous-state-project-no-session",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "anonymous-resource-uuid-no-session",
+   "calls": [
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "anonymous-session-missing-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "user-personal-defaults",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "high",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "user-personal-null",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "user-personal-throws",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the personal model defaults; using medium and no model packs.",
+     "error": "db down"
+    }
+   ]
+  },
+  {
+   "name": "user-factory-scope-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "user-hybrid-session-personal",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "xhigh",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "private-other-owner-refused",
+   "calls": [
+    "session:s1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the model defaults; using medium and no model packs.",
+     "error": "Factory session is not available to the current user."
+    }
+   ]
+  },
+  {
+   "name": "org-mismatch-refused",
+   "calls": [
+    "session:s1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the model defaults; using medium and no model packs.",
+     "error": "Factory session is not available to the current user."
+    }
+   ]
+  },
+  {
+   "name": "principal-no-session-user-resource",
+   "calls": [
+    "session:s9",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": []
+  },
+  {
+   "name": "principal-missing-project-refused",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the model defaults; using medium and no model packs.",
+     "error": "Factory model policy is unavailable."
+    }
+   ]
+  },
+  {
+   "name": "projects-read-throws",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the model defaults; using medium and no model packs.",
+     "error": "projects down"
+    }
+   ]
+  },
+  {
+   "name": "unsigned-projects-read-throws",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   },
+   "warnings": [
+    {
+     "message": "[factory] Could not read the model defaults; using medium and no model packs.",
+     "error": "projects down"
+    }
+   ]
+  }
+ ],
+ "resolveSessionModelRoute": [
+  {
+   "name": "stored-default",
+   "output": [
+    {
+     "modelId": "anthropic/a-1",
+     "thinkingLevel": "high"
+    }
+   ],
+   "stamped": [],
+   "warnings": []
+  },
+  {
+   "name": "unstored-matching-model-stamps-default",
+   "output": [
+    {
+     "modelId": "anthropic/a-1",
+     "thinkingLevel": "high"
+    }
+   ],
+   "stamped": [
+    {
+     "key": "factoryModelSelection",
+     "value": {
+      "kind": "default"
+     }
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "name": "stored-model-no-pack",
+   "output": [],
+   "stamped": [],
+   "warnings": []
+  },
+  {
+   "name": "no-controller",
+   "output": [],
+   "stamped": [],
+   "warnings": []
+  },
+  {
+   "name": "stamp-throws",
+   "output": [
+    {
+     "modelId": "anthropic/a-1",
+     "thinkingLevel": "high"
+    }
+   ],
+   "stamped": [
+    {
+     "key": "factoryModelSelection",
+     "value": {
+      "kind": "default"
+     }
+    }
+   ],
+   "warnings": [
+    {
+     "message": "[factory] Could not record the session model selection.",
+     "error": "settings down"
+    }
+   ]
+  }
+ ],
+ "memoizedReads": [
+  {
+   "name": "sequential-same-context",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "outputs": [
+    {
+     "thinkingLevel": "medium",
+     "modelPackSet": {
+      "modelPacks": [],
+      "defaultModelPackId": null
+     }
+    },
+    {
+     "thinkingLevel": "medium",
+     "modelPackSet": {
+      "modelPacks": [],
+      "defaultModelPackId": null
+     }
+    }
+   ],
+   "warnings": [
+    [
+     {
+      "message": "[factory] Could not read the personal model defaults; using medium and no model packs.",
+      "error": "db down"
+     }
+    ],
+    []
+   ]
+  },
+  {
+   "name": "concurrent-same-context",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "outputs": [
+    {
+     "thinkingLevel": "medium",
+     "modelPackSet": {
+      "modelPacks": [],
+      "defaultModelPackId": null
+     }
+    },
+    {
+     "thinkingLevel": "medium",
+     "modelPackSet": {
+      "modelPacks": [],
+      "defaultModelPackId": null
+     }
+    }
+   ],
+   "warnings": [
+    [
+     {
+      "message": "[factory] Could not read the personal model defaults; using medium and no model packs.",
+      "error": "db down"
+     }
+    ],
+    []
+   ]
+  }
+ ]
+}

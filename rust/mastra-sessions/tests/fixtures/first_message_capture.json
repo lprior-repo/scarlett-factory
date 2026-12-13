@@ -1,0 +1,233 @@
+{
+  "source": "dist/session/first-message-capture.js observeSessionFirstMessage",
+  "cases": [
+    {
+      "name": "signals_and_tool_before_first_user",
+      "sessionId": "session-1",
+      "events": [
+        {
+          "type": "agent_start",
+          "message": {
+            "role": "user"
+          }
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "signal"
+          }
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "tool"
+          }
+        },
+        {
+          "type": "message_start",
+          "message": {}
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "user"
+          }
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "assistant"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": true,
+      "unsubscribeAtEnd": false,
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "unsubscribe"
+        },
+        {
+          "effect": "readSessionId"
+        },
+        {
+          "effect": "markFirstMessage",
+          "input": {
+            "sessionId": "session-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "assistant_is_a_conversational_message",
+      "sessionId": "session-2",
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "role": "assistant"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": false,
+      "unsubscribeAtEnd": false,
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "unsubscribe"
+        },
+        {
+          "effect": "readSessionId"
+        },
+        {
+          "effect": "markFirstMessage",
+          "input": {
+            "sessionId": "session-2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing_message_does_not_spend_capture",
+      "sessionId": "session-3",
+      "events": [
+        {
+          "type": "message_start"
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "user"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": false,
+      "unsubscribeAtEnd": false,
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "listener_error",
+          "name": "TypeError"
+        },
+        {
+          "effect": "unsubscribe"
+        },
+        {
+          "effect": "readSessionId"
+        },
+        {
+          "effect": "markFirstMessage",
+          "input": {
+            "sessionId": "session-3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "no_conversational_message_returns_unsubscribe",
+      "sessionId": "session-4",
+      "events": [
+        {
+          "type": "agent_start"
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "signal"
+          }
+        },
+        {
+          "type": "message_start",
+          "message": {
+            "role": "tool"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": false,
+      "unsubscribeAtEnd": true,
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "unsubscribe"
+        }
+      ]
+    },
+    {
+      "name": "missing_session_id_is_still_stored",
+      "sessionId": null,
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "role": "user"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": false,
+      "unsubscribeAtEnd": false,
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "unsubscribe"
+        },
+        {
+          "effect": "readSessionId"
+        },
+        {
+          "effect": "markFirstMessage",
+          "input": {}
+        }
+      ]
+    },
+    {
+      "name": "storage_rejection_is_warned",
+      "sessionId": "session-5",
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "role": "user"
+          }
+        }
+      ],
+      "queuedAfterUnsubscribe": false,
+      "unsubscribeAtEnd": false,
+      "storageFailure": "fixture storage rejection",
+      "trace": [
+        {
+          "effect": "subscribe"
+        },
+        {
+          "effect": "unsubscribe"
+        },
+        {
+          "effect": "readSessionId"
+        },
+        {
+          "effect": "markFirstMessage",
+          "input": {
+            "sessionId": "session-5"
+          }
+        },
+        {
+          "effect": "console.warn",
+          "message": "[Factory first-message capture] Unable to persist first message time.",
+          "error": {
+            "name": "Error",
+            "message": "fixture storage rejection"
+          }
+        }
+      ]
+    }
+  ]
+}

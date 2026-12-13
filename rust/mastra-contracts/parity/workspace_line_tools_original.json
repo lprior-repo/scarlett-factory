@@ -1,0 +1,230 @@
+[
+  {
+    "defaultExtract": {
+      "content": "",
+      "lines": {
+        "start": 1,
+        "end": 1
+      },
+      "totalLines": 1
+    },
+    "name": "empty",
+    "input": "",
+    "fullExtract": {
+      "content": "",
+      "lines": {
+        "start": 1,
+        "end": 1
+      },
+      "totalLines": 1
+    },
+    "oversizedOffset": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 1
+    },
+    "zeroLimit": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 1
+    },
+    "formatted": "     1→",
+    "indices": [
+      1
+    ]
+  },
+  {
+    "defaultExtract": {
+      "content": "a\n",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "name": "empty trailing",
+    "input": "a\n",
+    "fullExtract": {
+      "content": "a\n",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "oversizedOffset": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 2
+    },
+    "zeroLimit": {
+      "content": "",
+      "lines": {
+        "start": 2,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "formatted": "     1→a\n     2→",
+    "indices": [
+      1,
+      1,
+      2
+    ]
+  },
+  {
+    "defaultExtract": {
+      "content": "a\n\n",
+      "lines": {
+        "start": 1,
+        "end": 3
+      },
+      "totalLines": 3
+    },
+    "name": "multiple trailing",
+    "input": "a\n\n",
+    "fullExtract": {
+      "content": "a\n\n",
+      "lines": {
+        "start": 1,
+        "end": 3
+      },
+      "totalLines": 3
+    },
+    "oversizedOffset": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 3
+    },
+    "zeroLimit": {
+      "content": "\n",
+      "lines": {
+        "start": 2,
+        "end": 3
+      },
+      "totalLines": 3
+    },
+    "formatted": "     1→a\n     2→\n     3→",
+    "indices": [
+      1,
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "defaultExtract": {
+      "content": "a\r\nb",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "name": "crlf",
+    "input": "a\r\nb",
+    "fullExtract": {
+      "content": "a\r\nb",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "oversizedOffset": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 2
+    },
+    "zeroLimit": {
+      "content": "b",
+      "lines": {
+        "start": 2,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "formatted": "     1→a\r\n     2→b",
+    "indices": [
+      1,
+      1,
+      1,
+      2,
+      2
+    ]
+  },
+  {
+    "defaultExtract": {
+      "content": "🦀x\ny",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "name": "unicode",
+    "input": "🦀x\ny",
+    "fullExtract": {
+      "content": "🦀x\ny",
+      "lines": {
+        "start": 1,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "oversizedOffset": {
+      "content": "",
+      "lines": {
+        "start": 0,
+        "end": 0
+      },
+      "totalLines": 2
+    },
+    "zeroLimit": {
+      "content": "y",
+      "lines": {
+        "start": 2,
+        "end": 2
+      },
+      "totalLines": 2
+    },
+    "formatted": "     1→🦀x\n     2→y",
+    "indices": [
+      1,
+      1,
+      1,
+      1,
+      2,
+      2
+    ]
+  },
+  {
+    "name": "ranges-and-counts",
+    "zeroRange": {
+      "start": 1,
+      "end": 1
+    },
+    "newlineRange": {
+      "start": 1,
+      "end": 1
+    },
+    "astralLength": 5,
+    "occurrences": 2,
+    "emptySearch": 0
+  }
+]

@@ -1,0 +1,5 @@
+{"name":"configure-and-dispatch-available-work-once","args":["dispatch"]}
+{"name":"settle-current-and-legacy-cards-with-push-recovery","args":["settle"]}
+{"name":"retain-intake-model-and-tend-current-decisions","args":["decisions"]}
+{"name":"return-uncreated-card-claim-before-retrying","args":["create-failure"]}
+{"name":"bad-command-exits-two","args":["usage","not-a-command"]}

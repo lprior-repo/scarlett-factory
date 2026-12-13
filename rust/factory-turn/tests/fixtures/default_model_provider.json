@@ -1,0 +1,118 @@
+[
+ {
+  "name": "provider-fallback-applies-model",
+  "input": {
+   "model": "openai/provider-1",
+   "fails": false,
+   "currentModel": "anthropic/current"
+  },
+  "state": {
+   "factoryOrgId": "org_1",
+   "factoryModelScope": "user",
+   "factoryOwnerUserId": "u1"
+  },
+  "switch": [
+   "openai/provider-1"
+  ],
+  "setDefault": [
+   "openai/provider-1"
+  ],
+  "subagent": [
+   {
+    "modelId": "openai/provider-1",
+    "agentType": "explore"
+   },
+   {
+    "modelId": "openai/provider-1",
+    "agentType": "plan"
+   },
+   {
+    "modelId": "openai/provider-1",
+    "agentType": "execute"
+   }
+  ],
+  "stateSets": [
+   {
+    "factoryOrgId": "org_1",
+    "factoryModelScope": "user",
+    "factoryOwnerUserId": "u1"
+   }
+  ],
+  "providerCalls": [
+   {
+    "tenant": {
+     "orgId": "org_1",
+     "userId": "u1",
+     "credentialScope": "user"
+    },
+    "currentModel": "anthropic/current"
+   }
+  ]
+ },
+ {
+  "name": "provider-no-model-noop",
+  "input": {
+   "model": null,
+   "fails": false,
+   "currentModel": "anthropic/current"
+  },
+  "state": {
+   "factoryOrgId": "org_1",
+   "factoryModelScope": "user",
+   "factoryOwnerUserId": "u1"
+  },
+  "switch": [],
+  "setDefault": [],
+  "subagent": [],
+  "stateSets": [
+   {
+    "factoryOrgId": "org_1",
+    "factoryModelScope": "user",
+    "factoryOwnerUserId": "u1"
+   }
+  ],
+  "providerCalls": [
+   {
+    "tenant": {
+     "orgId": "org_1",
+     "userId": "u1",
+     "credentialScope": "user"
+    },
+    "currentModel": "anthropic/current"
+   }
+  ]
+ },
+ {
+  "name": "provider-failure-fail-soft",
+  "input": {
+   "model": null,
+   "fails": true,
+   "currentModel": "anthropic/current"
+  },
+  "state": {
+   "factoryOrgId": "org_1",
+   "factoryModelScope": "user",
+   "factoryOwnerUserId": "u1"
+  },
+  "switch": [],
+  "setDefault": [],
+  "subagent": [],
+  "stateSets": [
+   {
+    "factoryOrgId": "org_1",
+    "factoryModelScope": "user",
+    "factoryOwnerUserId": "u1"
+   }
+  ],
+  "providerCalls": [
+   {
+    "tenant": {
+     "orgId": "org_1",
+     "userId": "u1",
+     "credentialScope": "user"
+    },
+    "currentModel": "anthropic/current"
+   }
+  ]
+ }
+]

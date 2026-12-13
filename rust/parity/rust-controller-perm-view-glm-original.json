@@ -1,0 +1,1384 @@
+{
+  "first": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-view-glm-live",
+        "resourceId": "local",
+        "threadId": "perm-view-glm-cold"
+      }
+    },
+    {
+      "name": "create_live_changed_thread",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-view-glm-live2",
+        "resourceId": "local",
+        "threadId": "perm-view-glm-custom"
+      }
+    },
+    {
+      "name": "live_default",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "live_changed_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-live2/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "beta_tool": "deny",
+          "alpha_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "cold_default",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "cold_changed",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-custom/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "beta_tool": "deny",
+          "alpha_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "stored_key_order",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-order/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "deny",
+          "edit": "ask",
+          "read": "allow"
+        },
+        "tools": {
+          "mike": "deny",
+          "zulu": "allow",
+          "alpha": "allow",
+          "bravo": "ask"
+        }
+      }
+    },
+    {
+      "name": "cold_empty_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold-empty/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "malformed_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-malformed/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "local_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "local_project_scope_again",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "project_mcp_category_set",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-mcp/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "ask"
+        },
+        "tools": {
+          "project_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "project_partial_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-partial/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {
+          "project_tool": "allow",
+          "factory_answer_approval": "ask",
+          "factory_create_work_item": "deny",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "session_row_without_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-no-project/permissions",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "foreign_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-foreign-project/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "foreign_resource",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-foreign/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "private_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-peer-private/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "other_org_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-other-org/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "never_started",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-never/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"perm-view-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "missing_controller",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/perm-view-glm-cold/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "agent controller \"missing\" not found"
+      }
+    },
+    {
+      "name": "missing_controller_removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/perm-view-glm-cold/permissions?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreign_origin",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions",
+      "status": 401,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions?sessionScope=legacy/permissions",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_thread_as_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-peer/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "encoded_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm%2Dcold/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "unknown_query",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions?ignored=1/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "resource_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/local/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    }
+  ],
+  "restarted": [
+    {
+      "name": "restarted_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_start_session": "allow",
+          "factory_list_attention": "allow",
+          "factory_message_origin": "allow",
+          "factory_retry_decision": "allow",
+          "factory_signal_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_list_work_items": "allow",
+          "factory_create_work_item": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_sandbox_port_url": "allow",
+          "factory_update_work_item": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow"
+        }
+      }
+    },
+    {
+      "name": "restarted_project_partial",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-partial/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {
+          "project_tool": "allow",
+          "factory_start_session": "allow",
+          "factory_list_attention": "allow",
+          "factory_message_origin": "allow",
+          "factory_retry_decision": "allow",
+          "factory_signal_session": "allow",
+          "factory_answer_approval": "ask",
+          "factory_list_work_items": "allow",
+          "factory_create_work_item": "deny",
+          "factory_dismiss_decision": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_sandbox_port_url": "allow",
+          "factory_update_work_item": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow"
+        }
+      }
+    },
+    {
+      "name": "restarted_local",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-custom/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "beta_tool": "deny",
+          "alpha_tool": "allow"
+        }
+      }
+    }
+  ],
+  "seeded": [
+    {
+      "id": "perm-view-glm-cold",
+      "metadata": {}
+    },
+    {
+      "id": "perm-view-glm-cold-empty",
+      "metadata": {
+        "permissionRules": {
+          "tools": {},
+          "categories": {}
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-custom",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "beta_tool": "deny",
+            "alpha_tool": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-foreign",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-foreign-project",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-malformed",
+      "metadata": {
+        "permissionRules": {
+          "tools": "not-an-object",
+          "categories": null
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-order",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "mike": "deny",
+            "zulu": "allow",
+            "alpha": "allow",
+            "bravo": "ask"
+          },
+          "categories": {
+            "mcp": "deny",
+            "edit": "ask",
+            "read": "allow"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-peer",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-project-mcp",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow"
+          },
+          "categories": {
+            "mcp": "ask"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-project-no-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {},
+          "categories": {}
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-project-partial",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_answer_approval": "ask",
+            "factory_create_work_item": "deny"
+          },
+          "categories": {}
+        }
+      }
+    }
+  ],
+  "persisted": [
+    {
+      "id": "perm-view-glm-cold",
+      "metadata": {}
+    },
+    {
+      "id": "perm-view-glm-cold-empty",
+      "metadata": {
+        "permissionRules": {
+          "tools": {},
+          "categories": {}
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-custom",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "beta_tool": "deny",
+            "alpha_tool": "allow"
+          },
+          "categories": {
+            "edit": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-foreign",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-foreign-project",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-malformed",
+      "metadata": {
+        "permissionRules": {
+          "tools": "not-an-object",
+          "categories": null
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-order",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "mike": "deny",
+            "zulu": "allow",
+            "alpha": "allow",
+            "bravo": "ask"
+          },
+          "categories": {
+            "mcp": "deny",
+            "edit": "ask",
+            "read": "allow"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-peer",
+      "metadata": {
+        "permissionRules": {
+          "categories": {
+            "read": "deny"
+          }
+        }
+      }
+    },
+    {
+      "id": "perm-view-glm-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "allow",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "allow",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {
+            "execute": "deny"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-project-mcp",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow"
+          },
+          "categories": {
+            "mcp": "ask"
+          }
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-project-no-project",
+      "metadata": {
+        "permissionRules": {
+          "tools": {},
+          "categories": {}
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    },
+    {
+      "id": "perm-view-glm-project-partial",
+      "metadata": {
+        "permissionRules": {
+          "tools": {
+            "project_tool": "allow",
+            "factory_start_session": "allow",
+            "factory_list_attention": "allow",
+            "factory_message_origin": "allow",
+            "factory_retry_decision": "allow",
+            "factory_signal_session": "allow",
+            "factory_answer_approval": "ask",
+            "factory_list_work_items": "allow",
+            "factory_create_work_item": "deny",
+            "factory_dismiss_decision": "allow",
+            "factory_recreate_sandbox": "allow",
+            "factory_resolve_proposal": "allow",
+            "factory_sandbox_port_url": "allow",
+            "factory_update_work_item": "allow",
+            "factory_inspect_work_item": "allow",
+            "factory_list_audit_events": "allow",
+            "factory_subscribe_session": "allow",
+            "factory_list_side_sessions": "allow",
+            "factory_subscribe_work_item": "allow",
+            "factory_unsubscribe_session": "allow",
+            "factory_switch_session_model": "allow",
+            "factory_transition_work_item": "allow",
+            "factory_unsubscribe_work_item": "allow"
+          },
+          "categories": {}
+        },
+        "reflectionThreshold": 40000,
+        "observationThreshold": 30000
+      }
+    }
+  ],
+  "native": [
+    {
+      "name": "create_live",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-view-glm-live",
+        "resourceId": "local",
+        "threadId": "perm-view-glm-cold"
+      }
+    },
+    {
+      "name": "create_live_changed_thread",
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "status": 200,
+      "keys": [
+        "controllerId",
+        "sessionId",
+        "resourceId",
+        "threadId"
+      ],
+      "body": {
+        "controllerId": "code",
+        "sessionId": "perm-view-glm-live2",
+        "resourceId": "local",
+        "threadId": "perm-view-glm-custom"
+      }
+    },
+    {
+      "name": "live_default",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-live/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "live_changed_thread",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-live2/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "beta_tool": "deny",
+          "alpha_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "cold_default",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "cold_changed",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-custom/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "edit": "deny"
+        },
+        "tools": {
+          "beta_tool": "deny",
+          "alpha_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "stored_key_order",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-order/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "deny",
+          "edit": "ask",
+          "read": "allow"
+        },
+        "tools": {
+          "mike": "deny",
+          "zulu": "allow",
+          "alpha": "allow",
+          "bravo": "ask"
+        }
+      }
+    },
+    {
+      "name": "cold_empty_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold-empty/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "malformed_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-malformed/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "local_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "local_project_scope_again",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "execute": "deny"
+        },
+        "tools": {
+          "project_tool": "allow",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_create_work_item": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_answer_approval": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "project_mcp_category_set",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-mcp/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {
+          "mcp": "ask"
+        },
+        "tools": {
+          "project_tool": "allow"
+        }
+      }
+    },
+    {
+      "name": "project_partial_rules",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-partial/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {
+          "project_tool": "allow",
+          "factory_answer_approval": "ask",
+          "factory_create_work_item": "deny",
+          "factory_list_work_items": "allow",
+          "factory_inspect_work_item": "allow",
+          "factory_list_attention": "allow",
+          "factory_list_audit_events": "allow",
+          "factory_update_work_item": "allow",
+          "factory_transition_work_item": "allow",
+          "factory_retry_decision": "allow",
+          "factory_dismiss_decision": "allow",
+          "factory_resolve_proposal": "allow",
+          "factory_subscribe_work_item": "allow",
+          "factory_unsubscribe_work_item": "allow",
+          "factory_signal_session": "allow",
+          "factory_message_origin": "allow",
+          "factory_list_side_sessions": "allow",
+          "factory_subscribe_session": "allow",
+          "factory_unsubscribe_session": "allow",
+          "factory_start_session": "allow",
+          "factory_switch_session_model": "allow",
+          "factory_recreate_sandbox": "allow",
+          "factory_sandbox_port_url": "allow"
+        }
+      }
+    },
+    {
+      "name": "session_row_without_project",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-project-no-project/permissions",
+      "status": 500,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Factory session ownership is unavailable."
+      }
+    },
+    {
+      "name": "foreign_project_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-foreign-project/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "foreign_resource",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-foreign/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "private_peer_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-peer-private/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "other_org_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-other-org/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "never_started",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-never/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "No session \"perm-view-glm-never\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+      }
+    },
+    {
+      "name": "missing_controller",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/perm-view-glm-cold/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "agent controller \"missing\" not found"
+      }
+    },
+    {
+      "name": "missing_controller_removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/missing/sessions/perm-view-glm-cold/permissions?sessionScope=legacy",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreign_origin",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions",
+      "status": 401,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "removed_scope",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions?sessionScope=legacy/permissions",
+      "status": 400,
+      "keys": [
+        "error",
+        "issues"
+      ],
+      "body": {
+        "error": "Invalid query parameters",
+        "issues": [
+          {
+            "field": "sessionScope",
+            "message": "sessionScope was removed; address the session by sessionId"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_thread_as_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-peer/permissions",
+      "status": 404,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "Session not found"
+      }
+    },
+    {
+      "name": "encoded_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm%2Dcold/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "unknown_query",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/perm-view-glm-cold/permissions?ignored=1/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    },
+    {
+      "name": "resource_session",
+      "method": "GET",
+      "path": "/api/agent-controller/code/sessions/local/permissions",
+      "status": 200,
+      "keys": [
+        "categories",
+        "tools"
+      ],
+      "body": {
+        "categories": {},
+        "tools": {}
+      }
+    }
+  ],
+  "mismatches": []
+}

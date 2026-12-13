@@ -12,7 +12,7 @@ metadata:
 The execution model is in `blender-core`.
 
 ## Retopology
-**Automatic** (`scripts/auto_retopo.py -- --objects Sculpt --tris 8000 --method ...`) makes `<name>_low` and leaves the source hidden:
+**Automatic** (`blender-tools-b auto-retopo --objects Sculpt --tris 8000 --method ...`) makes `<name>_low` and leaves the source hidden:
 | Method | Use for | Notes |
 |---|---|---|
 | `quadriflow` | organic props, static characters, scans | clean quads. Voxel-remeshes first so the input is manifold (retries on the source if that fails); UVs are lost (re-unwrap) |
@@ -29,11 +29,11 @@ The execution model is in `blender-core`.
 - Character tri budgets in 2026: mobile 5–15k, Roblox body ≤ 10.7k total, console/PC third-person 30–80k, hero/cinematic 100k+. Check the target in `blender-game-optimization`.
 
 ## UVs
-1. **Seams**: hide them (under arms, inner legs, back of the head, under parts), follow hard edges, cut cylinders on the back side. Rule for game meshes: every hard edge (>~60°, `sharp_edge`) **must** be a UV seam, or the normal map shows artifacts. `scripts/uv_pack.py --seams-from-sharp 60` does this.
+1. **Seams**: hide them (under arms, inner legs, back of the head, under parts), follow hard edges, cut cylinders on the back side. Rule for game meshes: every hard edge (>~60°, `sharp_edge`) **must** be a UV seam, or the normal map shows artifacts. `blender-tools-b uv-pack --method seams --seams-from-sharp 60` does this.
 2. **Unwrap**: `--method seams` (Angle Based with marked seams), `--method min_stretch` (SLIM, 4.3+, least distortion on organics), `--method smart` (hard-surface/auto, `--angle 66`).
 3. **Straighten** rectangular islands (Follow Active Quads, live only) so trims and pixel grids line up.
 4. **Average island scale + pack** with margin in pixels: 2k → 8 px, 4k → 16 px, mobile 1k → 4 px. `--shape CONCAVE` gives the tightest pack (slow headless). The default `AABB` is instant.
-5. **Texel density** (`scripts/texel_density.py --res 2048`): keep `spread` ≤ 1.3 within an asset. Set it with `--set <px/m>`; if `fits_0_1` is false, change res or density.
+5. **Texel density** (`blender-tools-b texel-density --res 2048`): keep `spread` ≤ 1.3 within an asset. Set it with `--set <px/m>`; if `fits_0_1` is false, change res or density.
 6. QA: `blender-asset-qa` reports zero-area UV faces and overlap %.
 
 ### Texel density targets (px/m; studio baselines, not laws)
@@ -55,7 +55,7 @@ Everything in the same scene should share one density. The exception is hero ass
 
 ## Gotchas
 - 5.0+: UV selection is shared across UV maps (`.uv_select_*` attributes). Old `BMLoopUV.select` code fails.
-- `uv.*` operators run in Edit Mode and act on selected faces. Select everything first (scripts handle this).
+- `uv.*` operators run in Edit Mode and act on selected faces. Select everything first (the subcommands handle this).
 - Headless `uv.pack_islands` with `CONCAVE`/`CONVEX` + rotation can take 2–25 s even on tiny meshes. Use `AABB` while iterating.
 - Unwrap warning "failed to solve island": the island has no seams (closed shape). Add seams.
-- Apply scale before measuring texel density, or the density reads wrong (the scripts use world space and already account for scale).
+- Apply scale before measuring texel density, or the density reads wrong (the subcommands use world space and already account for scale).

@@ -21,7 +21,7 @@ import bpy
 from mathutils import Vector, noise
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _bpyx as bx  # noqa: E402
+import _bpyx as bx
 
 GROUP, SNOW_GN, SNOW_MAT, TAG, KEY = "ENV_Weather", "ENV_SnowCover", "ENV_M_Snow", "ENV_W_", "env_weather"
 WRAPPED = ("Base Color", "Roughness", "Normal", "Coat Weight", "Coat Roughness", "Coat Normal")
@@ -93,7 +93,7 @@ def build_group():
         ng.interface.new_socket(nm, in_out="OUTPUT", socket_type=f"NodeSocket{kind}")
     g = _G(ng)
     gi, go = g.n("NodeGroupInput"), g.n("NodeGroupOutput")
-    I = gi.outputs  # noqa: E741
+    I = gi.outputs
     geo = g.n("ShaderNodeNewGeometry")
     pos, nrm = geo.outputs["Position"], geo.outputs["Normal"]
     sep_n = g.n("ShaderNodeSeparateXYZ")
@@ -101,17 +101,16 @@ def build_group():
     up = sep_n.outputs["Z"]
     sep_p = g.n("ShaderNodeSeparateXYZ")
     g.link(pos, sep_p.inputs[0])
-    flat = g.n("ShaderNodeCombineXYZ")  # world XY: puddles/ripples ignore height
+    flat = g.n("ShaderNodeCombineXYZ")
     g.link(sep_p.outputs["X"], flat.inputs["X"])
     g.link(sep_p.outputs["Y"], flat.inputs["Y"])
     inv_scale = g.math("DIVIDE", 1.0, I["Scale"])
-    # puddles: low-frequency noise on up-facing surfaces; coverage ~ Puddles
-    wn = g.n("ShaderNodeTexNoise")  # domain warp: organic puddle edges
+    wn = g.n("ShaderNodeTexNoise")
     g.link(flat.outputs[0], wn.inputs["Vector"])
     g.link(g.math("MULTIPLY", inv_scale, 0.7), wn.inputs["Scale"])
     warp = g.n("ShaderNodeVectorMath", operation="MULTIPLY_ADD")
     g.link(wn.outputs["Color"], warp.inputs[0])
-    amp = g.n("ShaderNodeCombineXYZ")  # warp amplitude ~ 0.3 x feature size
+    amp = g.n("ShaderNodeCombineXYZ")
     wa = g.math("MULTIPLY", I["Scale"], 0.3)
     g.link(wa, amp.inputs["X"])
     g.link(wa, amp.inputs["Y"])
@@ -122,14 +121,12 @@ def build_group():
     puddle = g.math("MULTIPLY", g.mrange(pn, thr, g.math("ADD", thr, 0.04)), g.mrange(up, 0.9, 0.97))
     puddle = g.math("MULTIPLY", puddle, g.math("GREATER_THAN", I["Puddles"], 0.0))
     wet = g.math("ADD", I["Wetness"], puddle, clamp=True)
-    # streaks: vertically stretched noise on walls
     side = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", up, up))
     mp = g.n("ShaderNodeMapping")
     g.link(pos, mp.inputs["Vector"])
     mp.inputs["Scale"].default_value = (14.0, 14.0, 0.7)
     streak = g.math("MULTIPLY", g.mrange(g.noise(mp.outputs[0], 1.0, 2.0), 0.5, 0.62),
                     g.math("MULTIPLY", side, I["Streaks"]))
-    # ripples: expanding rings, one per Voronoi cell, random phase; time from a frame driver
     t = g.n("ShaderNodeValue", label="ENV time (s)")
     fc = t.outputs[0].driver_add("default_value")
     fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
@@ -137,7 +134,7 @@ def build_group():
     vor = g.n("ShaderNodeTexVoronoi")
     vor.voronoi_dimensions = "2D"
     g.link(flat.outputs[0], vor.inputs["Vector"])
-    vor.inputs["Scale"].default_value = 6.0  # ~17 cm cells
+    vor.inputs["Scale"].default_value = 6.0
     cr = g.n("ShaderNodeSeparateColor")
     g.link(vor.outputs["Color"], cr.inputs[0])
     phase = g.math("FRACT", g.math("MULTIPLY_ADD", t.outputs[0], 1.6, cr.outputs[0]))
@@ -150,7 +147,6 @@ def build_group():
     bump_r.inputs["Distance"].default_value = 0.002
     g.link(rip_h, bump_r.inputs["Height"])
     g.link(nrm, bump_r.inputs["Normal"])
-    # wet response (Lagarde): porous albedo darkens, roughness drops, a water film = coat
     dark = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.math("MULTIPLY", I["Porosity"], wet), 0.55))
     base = g.mix("RGBA", 1.0, I["Base Color"], (0, 0, 0, 1))
     m = base.node
@@ -164,10 +160,9 @@ def build_group():
     coat_w = g.math("ADD", g.math("MULTIPLY_ADD", I["Wetness"], 0.6, puddle), streak, clamp=True)
     coat_w = g.math("MAXIMUM", coat_w, I["Coat Weight"])
     coat_r = g.mix("FLOAT", puddle, g.mix("FLOAT", I["Wetness"], I["Coat Roughness"], 0.12), 0.02)
-    normal = g.mix("VECTOR", puddle, I["Normal"], nrm)  # water fills the cracks
-    # snow: up-facing with noisy edge; overrides everything it covers
+    normal = g.mix("VECTOR", puddle, I["Normal"], nrm)
     sn = g.noise(pos, 2.0, 6.0, 0.6)
-    s_thr = g.math("MULTIPLY_ADD", I["Snow"], -0.8, 1.0)  # coverage 1 -> anything facing up-ish
+    s_thr = g.math("MULTIPLY_ADD", I["Snow"], -0.8, 1.0)
     snow = g.mrange(g.math("MULTIPLY_ADD", g.math("SUBTRACT", sn, 0.5), 0.5, up), s_thr, g.math("ADD", s_thr, 0.15))
     snow = g.math("MULTIPLY", snow, g.math("GREATER_THAN", I["Snow"], 0.0))
     bump_s = g.n("ShaderNodeBump")
@@ -197,18 +192,17 @@ def _apply_mat(mat, ng, vals):
     for bsdf in [n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"]:
         gname = TAG + bsdf.name
         gn = nt.nodes.get(gname)
-        if gn is None:  # first application: remember the originals
+        if gn is None:
             record[bsdf.name] = {k: _src(bsdf.inputs[k]) for k in WRAPPED}
             gn = nt.nodes.new("ShaderNodeGroup")
             gn.name, gn.label, gn.node_tree = gname, "ENV Weather", ng
             gn.location = bsdf.location.x - 260, bsdf.location.y
-        # (re)wire on every run: re-running rebuilds the group, which recreates its sockets and drops links
         for k, src in record[bsdf.name].items():
-            if k == "Coat Normal":  # restore-only; the group derives it
+            if k == "Coat Normal":
                 continue
             if "node" in src and src["node"] in nt.nodes:
                 nt.links.new(nt.nodes[src["node"]].outputs[src["out"]], gn.inputs[k])
-            elif k == "Normal":  # unlinked = shading normal; an unlinked group vector would be (0,0,0)
+            elif k == "Normal":
                 geo = nt.nodes.get(TAG + "geo_" + bsdf.name) or nt.nodes.new("ShaderNodeNewGeometry")
                 geo.name = TAG + "geo_" + bsdf.name
                 geo.location = gn.location.x - 200, gn.location.y - 300
@@ -256,7 +250,7 @@ def _snow_tree():
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     g = _G(ng)
     gi, go = g.n("NodeGroupInput"), g.n("NodeGroupOutput")
-    I = gi.outputs  # noqa: E741
+    I = gi.outputs
     sep_n = g.n("ShaderNodeSeparateXYZ")
     g.link(g.n("GeometryNodeInputNormal").outputs["Normal"], sep_n.inputs[0])
     sel = g.math("GREATER_THAN", sep_n.outputs["Z"], g.math("MULTIPLY_ADD", I["Coverage"], -0.8, 1.0))
@@ -267,7 +261,7 @@ def _snow_tree():
     g.link(part.outputs["Selection"], sub.inputs["Mesh"])
     sub.inputs["Level"].default_value = 2
     nz = g.noise(g.n("GeometryNodeInputPosition").outputs[0], g.math("DIVIDE", 1.0, I["Noise Scale"]))
-    h = g.math("MULTIPLY", g.math("MULTIPLY_ADD", nz, 0.8, 0.6), I["Depth"])  # never 0: no z-fighting
+    h = g.math("MULTIPLY", g.math("MULTIPLY_ADD", nz, 0.8, 0.6), I["Depth"])
     off = g.n("ShaderNodeCombineXYZ")
     g.link(h, off.inputs["Z"])
     ext = g.n("GeometryNodeExtrudeMesh", mode="FACES")
@@ -310,7 +304,7 @@ def _vertex_mask(ob, puddles, snow, scale):
         sn = min(max((n.z - sthr) / 0.15, 0), 1) if snow else 0.0
         cols.extend((pud, sn, 1 - n.z * n.z, 1.0))
     attr.data.foreach_set("color", cols)
-    me.color_attributes.active_color_name = attr.name  # exporters write the active color
+    me.color_attributes.active_color_name = attr.name
     return attr.name
 
 

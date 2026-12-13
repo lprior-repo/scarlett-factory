@@ -1,0 +1,4 @@
+{"name":"started session replaces the default thread id","input":{"started":"sess_1","defaultThreadId":"thr_default"},"expected":{"threadId":"sess_1"}}
+{"name":"no started session keeps the default thread id","input":{"started":null,"defaultThreadId":"thr_default"},"expected":{"threadId":"thr_default"}}
+{"name":"empty started session still wins (nullish coalescing)","input":{"started":"","defaultThreadId":"thr_default"},"expected":{"threadId":""}}
+{"name":"started session with a channel thread id","input":{"started":"C1:1700.5","defaultThreadId":"thr_default"},"expected":{"threadId":"C1:1700.5"}}

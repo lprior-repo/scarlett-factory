@@ -6,27 +6,26 @@ Deterministic planning agent that decomposes complex work into atomic beads usin
 
 - `SKILL.md` - Skill documentation and algorithm description
 - `PROMPT.md` - AI usage guide with examples
-- `planner.nu` - Nushell script implementing the state machine
+- `skill-tools planner` - native Rust implementation of the state machine (replaces the retired Nushell `planner.nu`)
 - `BEAD_TEMPLATE.md` - Template reference (symlinked from Intent CLI)
-- `enhanced-bead.cue` - CUE schema for validation (symlinked from Intent CLI)
 
 ## Quick Start
 
 ```bash
 # Set script path
-P="$HOME/.agents/skills/planner/planner.nu"
+P="skill-tools planner"
 
 # Initialize planning session
-nu $P init --session-id my-feature --description "Add user authentication"
+$P init --session-id my-feature --description "Add user authentication"
 
 # Add tasks (AI generates these)
-echo '<task-json>' | nu $P add-task my-feature --task-json -
+echo '<task-json>' | $P add-task my-feature --task-json -
 
 # Process all tasks (generate, validate, create beads)
-nu $P process my-feature
+$P process my-feature
 
 # View results
-nu $P report my-feature
+$P report my-feature
 ```
 
 ## State Machine
@@ -40,7 +39,7 @@ Each phase is deterministic and produces auditable state in `~/.local/share/plan
 ## Integration
 
 - **Templates**: Uses `.beads/BEAD_TEMPLATE.md` from Intent CLI
-- **Validation**: Uses `schema/enhanced-bead.cue` for CUE validation
+- **Validation**: Tasks are checked against the `#Task` contract compiled into `skill-tools planner add-task`; beads are checked for non-empty content in `validate`
 - **Persistence**: Creates beads via `bd create` command
 - **State**: YAML session files for idempotency
 

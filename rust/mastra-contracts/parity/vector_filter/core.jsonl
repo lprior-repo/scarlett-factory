@@ -1,0 +1,23 @@
+{"fn":"validateVectorFilter","args":[{"number":{"$gt":3,"$lte":9}}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{"$and":[{"color":"red"},{"$or":[{"size":"L"},{"size":"M"}]}]}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{"$and":[{"$or":[{"$gt":8}]}]}],"error":"Logical operators must contain field conditions, not direct operators: $and.$or","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$and":[null,{"color":"red"}]}],"error":"Cannot convert undefined or null to object","error_type":"TypeError","post":true}
+{"fn":"validateVectorFilter","args":[{"$and":[{"$gt":8},null]}],"error":"Logical operators must contain field conditions, not direct operators: $and","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"price":{"$and":[{"sale":true}]},"$no":0,"stock":{"$all":[]}}],"error":"Logical operator $and cannot be used at field level: price.$and, Unsupported operator: $no","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$eq":3,"stock":{"$missing":1},"$not":null}],"error":"Invalid top-level operator: $eq, Unsupported operator: $missing, $not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$not":{"$unknown":5},"quantity":{"$not":{"$other":3}}}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{"$not":false,"price":{"$not":[]},"quantity":{"$not":{}}}],"error":"$not operator requires an object, $not operator requires an object, $not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"values":{"$elemMatch":[]},"record":{"$elemMatch":3}}],"error":"$elemMatch requires an object with conditions, $elemMatch requires an object with conditions","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"record":{"$elemMatch":null}}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{"price":{"$size":2},"$size":5},["$size"]],"error":"Invalid top-level operator: $size","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$not":{"foo":"bar"}},[]],"error":"Unsupported operator: $not","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"0":{"$u0":0},"2":{"$u2":0},"99":{"$u99":0},"4294967294":{"$uMaxIndex":0},"4294967295":{"$u32max":0},"01":{"$u01":0},"+1":{"$uPlus":0}}],"error":"Unsupported operator: $u0, Unsupported operator: $u2, Unsupported operator: $u99, Unsupported operator: $uMaxIndex, Unsupported operator: $u32max, Unsupported operator: $u01, Unsupported operator: $uPlus","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"path.$or":{"$and":[{"height":1}]}}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{"":{"$eq":1}}],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$or":"string"}],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[[{"$eq":1},{"$unknown":2}]],"error":"Invalid top-level operator: $eq, Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$and":[{"$or":[]},{"$not":null}]}],"error":"$not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[{"$nor":[[{"$elemMatch":[]}]]}],"error":"$elemMatch requires an object with conditions","error_type":"Error","post":true}
+{"fn":"validateVectorFilter","args":[null],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[{},null],"ok":true,"post":true}
+{"fn":"validateVectorFilter","args":[],"ok":true,"post":true}

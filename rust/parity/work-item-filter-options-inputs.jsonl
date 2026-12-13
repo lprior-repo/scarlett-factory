@@ -1,0 +1,8 @@
+{"name":"work-filter-options-icu-and-provider-people","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000042/work-items/filter-options"}
+{"name":"work-filter-options-ignored-query","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000042/work-items/filter-options?scope=invalid&since=invalid&limit=0"}
+{"name":"work-filter-options-stale-revalidation","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000042/work-items/filter-options","headers":{"if-none-match":"W/\"unrelated\""}}
+{"name":"work-filter-options-wildcard","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000042/work-items/filter-options","headers":{"if-none-match":"*"}}
+{"name":"work-filter-options-empty-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/work-items/filter-options"}
+{"name":"work-filter-options-missing-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000666/work-items/filter-options"}
+{"name":"work-filter-options-malformed-project","method":"GET","path":"/web/factory/projects/not-a-uuid/work-items/filter-options"}
+{"name":"work-filter-options-unversioned-list","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/filter-options"}

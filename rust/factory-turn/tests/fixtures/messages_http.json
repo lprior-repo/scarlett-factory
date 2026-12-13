@@ -1,0 +1,277 @@
+{
+ "cases": [
+  {
+   "name": "retry_503_then_200",
+   "script": [
+    {
+     "status": 503,
+     "body": {
+      "type": "error",
+      "error": {
+       "type": "overloaded_error",
+       "message": "busy"
+      }
+     },
+     "headers": {
+      "retry-after": "0"
+     }
+    },
+    {
+     "status": 200,
+     "body": {
+      "id": "msg_x",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+       {
+        "type": "text",
+        "text": "recovered"
+       }
+      ],
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "usage": {
+       "input_tokens": 3,
+       "output_tokens": 2
+      }
+     }
+    }
+   ],
+   "requests": [
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcome": {
+    "ok": true,
+    "text": "recovered",
+    "finishReason": "stop"
+   }
+  },
+  {
+   "name": "retry_503_exhausted",
+   "script": [
+    {
+     "status": 503,
+     "body": {
+      "type": "error",
+      "error": {
+       "type": "overloaded_error",
+       "message": "busy"
+      }
+     },
+     "headers": {
+      "retry-after": "0"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcome": {
+    "ok": false,
+    "name": "AI_APICallError",
+    "message": "busy",
+    "statusCode": 503,
+    "isRetryable": true,
+    "responseBody": "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}"
+   }
+  },
+  {
+   "name": "provider_401",
+   "script": [
+    {
+     "status": 401,
+     "body": {
+      "type": "error",
+      "error": {
+       "type": "authentication_error",
+       "message": "invalid x-api-key"
+      }
+     }
+    }
+   ],
+   "requests": [
+    {
+     "path": "/v1/messages",
+     "headers": {
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+      "x-api-key": "test-key"
+     },
+     "body": {
+      "model": "claude-test",
+      "max_tokens": 128000,
+      "system": [
+       {
+        "type": "text",
+        "text": "Be brief."
+       }
+      ],
+      "messages": [
+       {
+        "role": "user",
+        "content": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcome": {
+    "ok": false,
+    "name": "AI_APICallError",
+    "message": "invalid x-api-key",
+    "statusCode": 401,
+    "isRetryable": false,
+    "responseBody": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}"
+   }
+  }
+ ]
+}

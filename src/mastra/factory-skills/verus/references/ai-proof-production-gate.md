@@ -118,7 +118,7 @@ Use this shape for internal proof-completion tasks:
   "golden": "human-accepted verified proof",
   "verify_command": "cargo verus verify ...",
   "test_command": "cargo test --workspace",
-  "forbidden_patterns": "references/trust-marker-scan.md canonical grammar plus parser/token scan rule or scripts/trust_scan_adapter.py JSON output",
+  "forbidden_patterns": "references/trust-marker-scan.md canonical grammar plus parser/token scan rule or skill-tools trust-scan JSON output",
   "trust_scan_scope": ["changed proof-relevant files", "full verifier trust closure"],
   "dependency_closure": ["vstd::...", "crate::spec::...", "crate::proof::..."],
   "tags": ["loop", "quantifier", "memory", "linear", "temporal", "concurrency"]

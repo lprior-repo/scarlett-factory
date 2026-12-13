@@ -1,0 +1,225 @@
+{
+  "gateways": [
+    {
+      "gatewayId": "alpha",
+      "providers": [
+        {
+          "id": "openai",
+          "models": [
+            "x",
+            "y"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": true
+        }
+      ]
+    },
+    {
+      "gatewayId": "models.dev",
+      "providers": [
+        {
+          "id": "alpha/openai",
+          "models": [
+            "loser"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": true
+        },
+        {
+          "id": "2",
+          "models": [
+            "two"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": false
+        },
+        {
+          "id": "1",
+          "models": [
+            "one"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": true
+        },
+        {
+          "id": "b",
+          "models": [
+            "bee"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": true
+        },
+        {
+          "id": "a",
+          "models": [
+            "aye"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": null,
+          "hasApiKey": true
+        },
+        {
+          "id": "constructor",
+          "models": [
+            "must-not-appear"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "FIRST_ENV",
+          "hasApiKey": true
+        },
+        {
+          "id": "empty",
+          "models": [
+            "",
+            "later"
+          ],
+          "releaseDates": {
+            "x": "2025-01-01"
+          },
+          "apiKeyEnvVar": "",
+          "hasApiKey": true
+        }
+      ]
+    }
+  ],
+  "gatewayModels": [
+    {
+      "id": "1/one",
+      "provider": "1",
+      "modelName": "one",
+      "hasApiKey": true,
+      "apiKeyEnvVar": "FIRST_ENV"
+    },
+    {
+      "id": "2/two",
+      "provider": "2",
+      "modelName": "two",
+      "hasApiKey": false,
+      "apiKeyEnvVar": "FIRST_ENV"
+    },
+    {
+      "id": "alpha/openai/x",
+      "provider": "alpha/openai",
+      "modelName": "x",
+      "releaseDate": "2025-01-01",
+      "hasApiKey": true,
+      "apiKeyEnvVar": "FIRST_ENV"
+    },
+    {
+      "id": "alpha/openai/y",
+      "provider": "alpha/openai",
+      "modelName": "y",
+      "hasApiKey": true,
+      "apiKeyEnvVar": "FIRST_ENV"
+    },
+    {
+      "id": "b/bee",
+      "provider": "b",
+      "modelName": "bee",
+      "hasApiKey": true,
+      "apiKeyEnvVar": "FIRST_ENV"
+    },
+    {
+      "id": "a/aye",
+      "provider": "a",
+      "modelName": "aye",
+      "hasApiKey": true
+    },
+    {
+      "id": "empty/",
+      "provider": "empty",
+      "modelName": "",
+      "hasApiKey": false
+    },
+    {
+      "id": "empty/later",
+      "provider": "empty",
+      "modelName": "later",
+      "hasApiKey": false
+    }
+  ],
+  "controllerInput": [
+    {
+      "id": "a",
+      "provider": "p",
+      "modelName": "first",
+      "releaseDate": "old",
+      "hasApiKey": false
+    },
+    {
+      "id": "",
+      "provider": "p",
+      "modelName": "invalid",
+      "hasApiKey": false
+    },
+    {
+      "id": "b",
+      "provider": "p",
+      "modelName": "second",
+      "hasApiKey": false
+    },
+    {
+      "id": "a",
+      "provider": "p",
+      "modelName": "replacement",
+      "hasApiKey": true
+    },
+    {
+      "id": "c",
+      "provider": "p",
+      "modelName": "",
+      "hasApiKey": false
+    }
+  ],
+  "useCounts": {
+    "a": 7,
+    "b": null
+  },
+  "controllerModels": [
+    {
+      "id": "a",
+      "provider": "p",
+      "modelName": "replacement",
+      "hasApiKey": true,
+      "useCount": 7
+    },
+    {
+      "id": "b",
+      "provider": "p",
+      "modelName": "second",
+      "hasApiKey": false,
+      "useCount": 0
+    }
+  ],
+  "sources": [
+    {
+      "file": "llm-AERnUMLT.js",
+      "lines": "8593-8639",
+      "sha256": "9811ec2a985d221be82862b9806bef4aa3fd9a58c280beff7731df477fb69f5b"
+    },
+    {
+      "file": "agent-controller-uT4kW9LT.js",
+      "lines": "8728-8736",
+      "sha256": "7c2b95914aa44ea474438be4fc725e403b78a4cad94629624fbd7a077bae6182"
+    }
+  ]
+}

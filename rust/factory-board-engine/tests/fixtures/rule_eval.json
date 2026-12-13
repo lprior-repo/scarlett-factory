@@ -1,0 +1,1714 @@
+[
+ {
+  "name": "no group matches",
+  "group": null,
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "equals ignores case",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "OPEN"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "equals trims",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.title",
+     "operator": "equals",
+     "value": "  fix the bug "
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": true
+  }
+ },
+ {
+  "name": "equals fails with actual",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed",
+     "actual": "open"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "equals matches a list member",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.labels",
+     "operator": "equals",
+     "value": "urgent"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "equals on empty list is missing",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.assignees",
+     "operator": "equals",
+     "value": "bob"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.assignees",
+     "operator": "equals",
+     "value": "bob",
+     "actual": []
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_equals on empty list passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.assignees",
+     "operator": "not_equals",
+     "value": "bob"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "exists on empty list fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.assignees",
+     "operator": "exists"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.assignees",
+     "operator": "exists",
+     "actual": []
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "exists on missing fails with null",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.author",
+     "operator": "exists"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.author",
+     "operator": "exists",
+     "actual": null
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_exists on missing passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.author",
+     "operator": "not_exists"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "contains is case-insensitive substring",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.title",
+     "operator": "contains",
+     "value": "BUG"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": true
+  }
+ },
+ {
+  "name": "contains matches list member",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.labels",
+     "operator": "contains",
+     "value": "bug"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "contains on number fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "contains",
+     "value": "4"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.key",
+     "operator": "contains",
+     "value": "4",
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_contains on missing passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.author",
+     "operator": "not_contains",
+     "value": "x"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "in matches",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "in",
+     "value": [
+      "closed",
+      "open"
+     ]
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "in fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "in",
+     "value": [
+      "closed"
+     ]
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "in",
+     "value": [
+      "closed"
+     ],
+     "actual": "open"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_in fails when member matches",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "not_in",
+     "value": [
+      "open"
+     ]
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "not_in",
+     "value": [
+      "open"
+     ],
+     "actual": "open"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_in with scalar value passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "not_in",
+     "value": "open"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "in with list fact",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.labels",
+     "operator": "in",
+     "value": [
+      "nope",
+      "urgent"
+     ]
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_in with list fact member",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.labels",
+     "operator": "not_in",
+     "value": [
+      "bug"
+     ]
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.labels",
+     "operator": "not_in",
+     "value": [
+      "bug"
+     ],
+     "actual": [
+      "Bug",
+      "Urgent"
+     ]
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "greater_than",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "greater_than",
+     "value": 41
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "less_than fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "less_than",
+     "value": 42
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.key",
+     "operator": "less_than",
+     "value": 42,
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "greater_than_or_equal equal",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "greater_than_or_equal",
+     "value": 42
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "less_than_or_equal fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "less_than_or_equal",
+     "value": 41
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.key",
+     "operator": "less_than_or_equal",
+     "value": 41,
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "ordered on string fact fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.title",
+     "operator": "greater_than",
+     "value": 1
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.title",
+     "operator": "greater_than",
+     "value": 1,
+     "actual": "Fix the bug"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": true
+  }
+ },
+ {
+  "name": "ordered with string value fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "greater_than",
+     "value": "3"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.key",
+     "operator": "greater_than",
+     "value": "3",
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "equals bool",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.trusted",
+     "operator": "equals",
+     "value": true
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": true,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "bool does not equal its string",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.trusted",
+     "operator": "equals",
+     "value": "true"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.trusted",
+     "operator": "equals",
+     "value": "true",
+     "actual": true
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": true,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "number does not equal its string",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.key",
+     "operator": "equals",
+     "value": "42"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.key",
+     "operator": "equals",
+     "value": "42",
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "renamed field tests the new fact",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "author.trusted",
+     "operator": "equals",
+     "value": true
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": true,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "AND with one failing member",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "open"
+    },
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed",
+     "actual": "open"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "OR with one passing member",
+  "group": {
+   "operator": "OR",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed"
+    },
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "open"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "OR with both failing",
+  "group": {
+   "operator": "OR",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed"
+    },
+    {
+     "field": "item.key",
+     "operator": "equals",
+     "value": 7
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed",
+     "actual": "open"
+    },
+    {
+     "field": "item.key",
+     "operator": "equals",
+     "value": 7,
+     "actual": 42
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "nested passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "operator": "OR",
+     "conditions": [
+      {
+       "field": "item.state",
+       "operator": "equals",
+       "value": "closed"
+      },
+      {
+       "field": "item.title",
+       "operator": "contains",
+       "value": "fix"
+      }
+     ]
+    },
+    {
+     "field": "item.author",
+     "operator": "not_exists"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": true
+  }
+ },
+ {
+  "name": "nested fails with all reasons",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "operator": "OR",
+     "conditions": [
+      {
+       "field": "item.state",
+       "operator": "equals",
+       "value": "closed"
+      },
+      {
+       "field": "item.key",
+       "operator": "equals",
+       "value": 7
+      }
+     ]
+    },
+    {
+     "field": "item.author",
+     "operator": "exists"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed",
+     "actual": "open"
+    },
+    {
+     "field": "item.key",
+     "operator": "equals",
+     "value": 7,
+     "actual": 42
+    },
+    {
+     "field": "item.author",
+     "operator": "exists",
+     "actual": null
+    }
+   ]
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "unknown group operator reads as OR",
+  "group": {
+   "operator": "XOR",
+   "conditions": [
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "closed"
+    },
+    {
+     "field": "item.state",
+     "operator": "equals",
+     "value": "open"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": true,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "empty AND matches",
+  "group": {
+   "operator": "AND",
+   "conditions": []
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "empty OR fails",
+  "group": {
+   "operator": "OR",
+   "conditions": []
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ },
+ {
+  "name": "missing field fails equals",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.nope",
+     "operator": "equals",
+     "value": "x"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.nope",
+     "operator": "equals",
+     "value": "x",
+     "actual": null
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": true,
+   "item.title": false
+  }
+ },
+ {
+  "name": "not_equals on missing passes",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.nope",
+     "operator": "not_equals",
+     "value": "x"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": true,
+   "failed": []
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": true,
+   "item.title": false
+  }
+ },
+ {
+  "name": "ordered on missing fails with null",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "item.nope",
+     "operator": "greater_than",
+     "value": 1
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "item.nope",
+     "operator": "greater_than",
+     "value": 1,
+     "actual": null
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": true,
+   "item.title": false
+  }
+ },
+ {
+  "name": "source.kind equals pull_request fails",
+  "group": {
+   "operator": "AND",
+   "conditions": [
+    {
+     "field": "source.kind",
+     "operator": "equals",
+     "value": "pull_request"
+    }
+   ]
+  },
+  "facts": {
+   "item.title": "Fix the bug",
+   "item.labels": [
+    "Bug",
+    "Urgent"
+   ],
+   "item.assignees": [],
+   "item.state": "open",
+   "item.trusted": true,
+   "source.kind": "issue",
+   "item.key": 42
+  },
+  "expect": {
+   "matched": false,
+   "failed": [
+    {
+     "field": "source.kind",
+     "operator": "equals",
+     "value": "pull_request",
+     "actual": "issue"
+    }
+   ]
+  },
+  "tests": {
+   "item.state": false,
+   "item.trusted": false,
+   "author.trusted": false,
+   "item.nope": false,
+   "item.title": false
+  }
+ }
+]

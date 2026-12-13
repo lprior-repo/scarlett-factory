@@ -1,0 +1,88 @@
+[
+  {
+    "name": "unstamped-default-first-model-matches-current",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }, { "modelId": "anthropic/claude-sonnet-4" }] }], "defaultModelPackId": "default-pack" },
+    "stored": null,
+    "sessionModelId": "openai/gpt-4.1",
+    "selectedPackId": "default-pack"
+  },
+  {
+    "name": "unstamped-default-first-model-does-not-match-current",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": "default-pack" },
+    "stored": null,
+    "sessionModelId": "anthropic/claude-sonnet-4",
+    "selectedPackId": null
+  },
+  {
+    "name": "missing-stamp-and-current-model",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": "default-pack" },
+    "stored": null,
+    "sessionModelId": null,
+    "selectedPackId": null
+  },
+  {
+    "name": "unstamped-empty-default-and-missing-current-compare-as-undefined",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [] }], "defaultModelPackId": "default-pack" },
+    "stored": null,
+    "sessionModelId": null,
+    "selectedPackId": "default-pack"
+  },
+  {
+    "name": "missing-default-pack-is-unselected",
+    "set": { "modelPacks": [{ "id": "other", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": null },
+    "stored": null,
+    "sessionModelId": "openai/gpt-4.1",
+    "selectedPackId": null
+  },
+  {
+    "name": "explicit-default-selects-default-pack-even-if-current-model-missing",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": "default-pack" },
+    "stored": { "kind": "default" },
+    "sessionModelId": null,
+    "selectedPackId": "default-pack"
+  },
+  {
+    "name": "explicit-model-disables-pack",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": "default-pack" },
+    "stored": { "kind": "model" },
+    "sessionModelId": "openai/gpt-4.1",
+    "selectedPackId": null
+  },
+  {
+    "name": "stale-pack-stamp-falls-back-to-default",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }, { "id": "current", "models": [{ "modelId": "anthropic/claude-sonnet-4" }] }], "defaultModelPackId": "default-pack" },
+    "stored": { "kind": "pack", "packId": "deleted-pack" },
+    "sessionModelId": "anthropic/claude-sonnet-4",
+    "selectedPackId": "default-pack"
+  },
+  {
+    "name": "explicit-pack-selects-nondefault",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }, { "id": "alternate", "models": [{ "modelId": "anthropic/claude-sonnet-4" }] }], "defaultModelPackId": "default-pack" },
+    "stored": { "kind": "pack", "packId": "alternate" },
+    "sessionModelId": "openai/gpt-4.1",
+    "selectedPackId": "alternate"
+  },
+  {
+    "name": "duplicate-pack-ids-resolve-first-match",
+    "set": { "modelPacks": [{ "id": "duplicate", "models": [{ "modelId": "first/model" }] }, { "id": "duplicate", "models": [{ "modelId": "second/model" }] }], "defaultModelPackId": "duplicate" },
+    "stored": { "kind": "pack", "packId": "duplicate" },
+    "sessionModelId": null,
+    "selectedPackId": "duplicate",
+    "expectedFirstModelId": "first/model"
+  },
+  {
+    "name": "duplicate-default-ids-use-first-pack",
+    "set": { "modelPacks": [{ "id": "duplicate", "models": [{ "modelId": "first/model" }] }, { "id": "duplicate", "models": [{ "modelId": "second/model" }] }], "defaultModelPackId": "duplicate" },
+    "stored": null,
+    "sessionModelId": "first/model",
+    "selectedPackId": "duplicate",
+    "expectedFirstModelId": "first/model"
+  },
+  {
+    "name": "invalid-stored-selection-is-absent",
+    "set": { "modelPacks": [{ "id": "default-pack", "models": [{ "modelId": "openai/gpt-4.1" }] }], "defaultModelPackId": "default-pack" },
+    "stored": { "kind": "pack", "packId": "" },
+    "sessionModelId": "openai/gpt-4.1",
+    "selectedPackId": "default-pack"
+  }
+]

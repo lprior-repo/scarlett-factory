@@ -1,0 +1,6060 @@
+{
+  "source": "@mastra/memory dist src-CHDmfrJu.js: ObservationStrategy.compose (:34497) with getMaxMessageTimestamp (:33972), createObservationGroup, wrapObservations, TokenCounter.countObservations (:30046, countString :29455); buildMessageRange (:37946), messageHasVisibleContent (:37933). Extracted verbatim via acorn (dump-compose-vectors.mjs).",
+  "timezone": "UTC",
+  "anchorId": "anchor0000000000",
+  "ranges": [
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "m1:m2",
+      "visible": [
+        true,
+        true
+      ]
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "m1:m1",
+      "visible": [
+        true,
+        false
+      ]
+    },
+    {
+      "messageSet": "allData",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "step-start"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "m1:m2",
+      "visible": [
+        false,
+        false
+      ]
+    },
+    {
+      "messageSet": "stringFirst",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120004000,
+          "content": "plain text"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120006000,
+          "content": {
+            "format": 1,
+            "content": "legacy"
+          }
+        }
+      ],
+      "messageRange": "m2:m2",
+      "visible": [
+        false,
+        true
+      ]
+    },
+    {
+      "messageSet": "outOfOrder",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120008000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "m1:m2",
+      "visible": [
+        true,
+        true
+      ]
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "m2:m2",
+      "visible": [
+        false,
+        true,
+        false
+      ]
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "messageRange": "solo:solo",
+      "visible": [
+        true
+      ]
+    }
+  ],
+  "compose": [
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "allData",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "step-start"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:42.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:42.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "allData",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "step-start"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:42.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:42.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "allData",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "step-start"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:42.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:42.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "allData",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "step-start"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:42.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:42.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "stringFirst",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120004000,
+          "content": "plain text"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120006000,
+          "content": {
+            "format": 1,
+            "content": "legacy"
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:46.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:46.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "stringFirst",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120004000,
+          "content": "plain text"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120006000,
+          "content": {
+            "format": 1,
+            "content": "legacy"
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:46.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:46.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "stringFirst",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120004000,
+          "content": "plain text"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120006000,
+          "content": {
+            "format": 1,
+            "content": "legacy"
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:46.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:46.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "stringFirst",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120004000,
+          "content": "plain text"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120006000,
+          "content": {
+            "format": 1,
+            "content": "legacy"
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:46.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:46.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "outOfOrder",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120008000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:48.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:48.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "outOfOrder",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120008000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:48.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:48.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "outOfOrder",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120008000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:48.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:48.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "outOfOrder",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120008000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120002000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:48.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:48.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:47.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:47.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:47.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:47.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:08:20.000Z) ---\n\n<thread id=\"thread-1\">\n* 🙂 observed\n* b\n</thread>",
+        "observationTokens": 43,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "solo"
+        ],
+        "lastObservedAt": "2025-12-07T15:08:20.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:08:20.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"solo:solo\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 66,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "solo"
+        ],
+        "lastObservedAt": "2025-12-07T15:08:20.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "solo:solo",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:08:20.000Z) ---\n\n* 🙂 observed\n* b",
+        "observationTokens": 32,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "solo"
+        ],
+        "lastObservedAt": "2025-12-07T15:08:20.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:08:20.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"solo:solo\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 55,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "solo"
+        ],
+        "lastObservedAt": "2025-12-07T15:08:20.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "solo:solo",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 38,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 37,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 63,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 62,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 63,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 62,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 63,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 62,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 60,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 73,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 72,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 73,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 72,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 73,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<thread id=\"b1c1898a\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 72,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": true,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n* 🙂 observed\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 76,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "observationTokens": 30,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "* 🙂 observed\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 73,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n<thread id=\"t\">* a</thread>\n* b\n</observation-group>",
+        "observationTokens": 35,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": "<thread id=\"t\">* a</thread>\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "<thread id=\"thread-1\">\n* old\n</thread>",
+      "baseRecord": {
+        "observedMessageIds": "not-an-array"
+      },
+      "output": {
+        "observations": "",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<thread id=\"thread-1\">\n* old\n</thread>\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n\n</observation-group>\n</thread>",
+        "observationTokens": 70,
+        "cycleObservationTokens": 0,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": ""
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "emptyParts",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "createdAt": 1765120003000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120001000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "createdAt": 1765120007000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": ""
+              },
+              {},
+              {
+                "type": "data-x"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "",
+      "baseRecord": {},
+      "output": {
+        "observations": "",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      },
+      "expected": {
+        "observations": "<observation-group id=\"anchor0000000000\" range=\"m2:m2\">\n\n</observation-group>",
+        "observationTokens": 24,
+        "cycleObservationTokens": 0,
+        "observedMessageIds": [
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:47.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m2:m2",
+          "content": ""
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "single",
+      "messages": [
+        {
+          "id": "solo",
+          "role": "user",
+          "createdAt": 1765120100000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "only"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": null,
+        "suggestedContinuation": null,
+        "threadTitle": null,
+        "extractors": null
+      },
+      "expected": {
+        "observations": "* 🙂 observed\n* b",
+        "observationTokens": 7,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "solo"
+        ],
+        "lastObservedAt": "2025-12-07T15:08:20.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": null,
+        "currentTask": null,
+        "threadTitle": null,
+        "extractors": null
+      }
+    },
+    {
+      "messageSet": "textPair",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "user",
+          "createdAt": 1765120005000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "thread",
+      "retrieval": false,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": null,
+      "baseRecord": {},
+      "output": {
+        "observations": "* 🙂 observed\n* b",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": [
+          {
+            "slug": "current-task",
+            "metadataKeyPath": "currentTask"
+          },
+          {
+            "slug": "custom-notes",
+            "metadataKeyPath": false
+          }
+        ]
+      },
+      "expected": {
+        "observations": "* 🙂 observed\n* b",
+        "observationTokens": 7,
+        "cycleObservationTokens": 7,
+        "observedMessageIds": [
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:45.000Z",
+        "newObservationGroup": null,
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": [
+          {
+            "slug": "current-task",
+            "metadataKeyPath": "currentTask"
+          },
+          {
+            "slug": "custom-notes",
+            "metadataKeyPath": false
+          }
+        ]
+      }
+    },
+    {
+      "messageSet": "dataTail",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "createdAt": 1765120000000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "createdAt": 1765120009000,
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "data-om-status"
+              }
+            ]
+          }
+        }
+      ],
+      "scope": "resource",
+      "retrieval": true,
+      "obscureThreadIds": false,
+      "threadId": "thread-1",
+      "existingObservations": "* prior line",
+      "baseRecord": {
+        "observedMessageIds": [
+          "old1",
+          "m1"
+        ]
+      },
+      "output": {
+        "observations": "  <thread id=\"t\">* a</thread>\n* b  ",
+        "currentTask": "triage the queue",
+        "suggestedContinuation": "keep going",
+        "threadTitle": "Queue triage",
+        "extractors": []
+      },
+      "expected": {
+        "observations": "* prior line\n\n--- message boundary (2025-12-07T15:06:49.000Z) ---\n\n<thread id=\"thread-1\">\n<observation-group id=\"anchor0000000000\" range=\"m1:m1\">\n* a\n* b\n</observation-group>\n</thread>",
+        "observationTokens": 63,
+        "cycleObservationTokens": 12,
+        "observedMessageIds": [
+          "old1",
+          "m1",
+          "m2"
+        ],
+        "lastObservedAt": "2025-12-07T15:06:49.000Z",
+        "newObservationGroup": {
+          "id": "anchor0000000000",
+          "range": "m1:m1",
+          "content": "* a\n* b"
+        },
+        "suggestedContinuation": "keep going",
+        "currentTask": "triage the queue",
+        "threadTitle": "Queue triage",
+        "extractors": []
+      }
+    }
+  ]
+}

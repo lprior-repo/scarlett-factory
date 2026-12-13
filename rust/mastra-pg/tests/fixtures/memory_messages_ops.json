@@ -1,0 +1,1138 @@
+[
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_memory_run_fences (\"runId\", generation, \"ownerId\") VALUES ('run-1', 5, 'owner-a')"
+  },
+  {
+    "op": "saveThread",
+    "args": {
+      "thread": {
+        "id": "t-a",
+        "resourceId": "r-1",
+        "title": "T",
+        "metadata": {
+          "k": "t-a"
+        },
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z"
+      }
+    }
+  },
+  {
+    "op": "saveThread",
+    "args": {
+      "thread": {
+        "id": "t-b",
+        "resourceId": "r-1",
+        "title": "T",
+        "metadata": {
+          "k": "t-b"
+        },
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z"
+      }
+    }
+  },
+  {
+    "op": "saveThread",
+    "args": {
+      "thread": {
+        "id": "t-c",
+        "resourceId": "r-2",
+        "title": "T",
+        "metadata": {
+          "k": "t-c"
+        },
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z"
+      }
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": []
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m1",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-02T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m2",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "assistant",
+          "createdAt": "2026-04-03T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "yo"
+              }
+            ],
+            "metadata": {
+              "tag": "a"
+            }
+          }
+        },
+        {
+          "id": "m3",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-04T00:00:00.000Z",
+          "type": "text",
+          "content": "{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"from string\"}]}"
+        },
+        {
+          "id": "m4",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-05T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "last"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "x1",
+          "threadId": "t-b",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-02T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "x2",
+          "threadId": "t-b",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-04T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "b2"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m4",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-09T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "dup-later"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m5",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-06T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "dup-first"
+              }
+            ]
+          }
+        },
+        {
+          "id": "m5",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-08T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "dup-second"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "q1",
+          "threadId": "nope",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-02T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "q2",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-02T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "q3",
+          "threadId": "t-a",
+          "role": "user",
+          "createdAt": "2026-04-02T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "f1",
+          "threadId": "t-c",
+          "resourceId": "r-2",
+          "role": "user",
+          "createdAt": "2026-04-06T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "fenced"
+              }
+            ]
+          }
+        }
+      ],
+      "fence": {
+        "runId": "run-1",
+        "generation": 4,
+        "ownerId": "owner-a"
+      }
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "f1",
+          "threadId": "t-c",
+          "resourceId": "r-2",
+          "role": "user",
+          "createdAt": "2026-04-06T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "fenced"
+              }
+            ]
+          }
+        }
+      ],
+      "fence": {
+        "runId": "run-1",
+        "generation": 5,
+        "ownerId": "owner-a"
+      }
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 40,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 1
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 9
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 1,
+      "includeTotal": false
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": false
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 0,
+      "orderBy": {
+        "field": "createdAt",
+        "direction": "DESC"
+      }
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": [
+        "t-a",
+        "t-b"
+      ],
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "resourceId": "r-2",
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "resourceId": "r-1",
+      "filter": {
+        "dateRange": {
+          "start": "2026-04-03T00:00:00.000Z",
+          "startExclusive": true,
+          "end": "2026-04-05T00:00:00.000Z"
+        }
+      },
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "filter": {
+        "dateRange": {
+          "start": "2026-04-03T00:00:00.000Z",
+          "end": "2026-04-04T00:00:00.000Z",
+          "endExclusive": true
+        }
+      },
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "filter": {
+        "metadata": {
+          "tag": "a"
+        }
+      },
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "filter": {
+        "metadata": {
+          "tag": "zzz"
+        }
+      },
+      "perPage": 1,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-b",
+      "include": [
+        {
+          "id": "m2",
+          "withPreviousMessages": 1,
+          "withNextMessages": 1
+        }
+      ],
+      "perPage": 1,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-b",
+      "include": [
+        {
+          "id": "m2",
+          "withPreviousMessages": 1,
+          "withNextMessages": 1
+        }
+      ],
+      "perPage": 0,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-b",
+      "include": [
+        {
+          "id": "x2",
+          "withPreviousMessages": 0,
+          "withNextMessages": 0
+        }
+      ],
+      "perPage": 0,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-b",
+      "resourceId": "r-2",
+      "include": [
+        {
+          "id": "m4",
+          "withPreviousMessages": 2
+        }
+      ],
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "",
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 10,
+      "page": -1
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": -1,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "filter": {
+        "metadata": {
+          "__proto__": 1
+        }
+      },
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m2",
+          "content": {
+            "metadata": {
+              "x": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m2",
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "edited"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "x2",
+          "threadId": "t-a",
+          "role": "assistant"
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "nope-id",
+          "role": "assistant"
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "m1"
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": []
+    }
+  },
+  {
+    "op": "deleteMessages",
+    "args": {
+      "messageIds": []
+    }
+  },
+  {
+    "op": "deleteMessages",
+    "args": {
+      "messageIds": [
+        "m3"
+      ],
+      "options": {
+        "fence": {
+          "runId": "run-1",
+          "generation": 4,
+          "ownerId": "owner-a"
+        }
+      }
+    }
+  },
+  {
+    "op": "deleteMessages",
+    "args": {
+      "messageIds": [
+        "m3"
+      ],
+      "options": {
+        "fence": {
+          "runId": "run-1",
+          "generation": 5,
+          "ownerId": "owner-a"
+        }
+      }
+    }
+  },
+  {
+    "op": "deleteMessages",
+    "args": {
+      "messageIds": [
+        "nope-id"
+      ]
+    }
+  },
+  {
+    "op": "getThreadById",
+    "args": {
+      "threadId": "t-a"
+    }
+  },
+  {
+    "op": "getThreadById",
+    "args": {
+      "threadId": "t-b"
+    }
+  },
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") VALUES ('legacy-1', 't-a', 'plain legacy text', 'user', 'text', '2026-04-02T00:00:00.000Z', '2026-04-02T00:00:00.000Z', 'r-1')"
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 10,
+      "page": 0
+    }
+  },
+  {
+    "op": "saveMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "eq-1",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-03T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ]
+          }
+        },
+        {
+          "id": "eq-2",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-03T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          }
+        },
+        {
+          "id": "eq-3",
+          "threadId": "t-a",
+          "resourceId": "r-1",
+          "role": "user",
+          "createdAt": "2026-04-03T00:00:00.000Z",
+          "content": {
+            "format": 2,
+            "parts": [
+              {
+                "type": "text",
+                "text": "three"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 0,
+      "include": [
+        {
+          "id": "eq-2",
+          "withPreviousMessages": 1,
+          "withNextMessages": 1
+        }
+      ]
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 2,
+      "page": 1
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "eq-1",
+          "content": {
+            "metadata": {
+              "a": 1
+            }
+          }
+        },
+        {
+          "id": "eq-1",
+          "content": {
+            "metadata": {
+              "a": 2
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 10,
+      "page": 0,
+      "filter": {
+        "metadata": {}
+      }
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "eq-2",
+          "content": {
+            "metadata": {
+              "b": 1
+            }
+          }
+        }
+      ],
+      "fence": {
+        "runId": "run-1",
+        "generation": 4,
+        "ownerId": "owner-a"
+      }
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "eq-2",
+          "content": {
+            "metadata": {
+              "b": 2
+            }
+          }
+        }
+      ],
+      "fence": {
+        "runId": "run-1",
+        "generation": 5,
+        "ownerId": "owner-a"
+      }
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 10,
+      "page": 0,
+      "filter": {
+        "metadata": {
+          "b": 2
+        }
+      }
+    }
+  },
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-text','t-a','plain hi é','user','text','2026-04-07 00:00:00','r-1'),('legacy-empty','t-a','','user','text','2026-04-07 00:00:00','r-1')"
+  },
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('a-lower','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"a-lower\"}]}','user','text','2026-04-07 00:00:00','r-1'),('A-upper','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"A-upper\"}]}','user','text','2026-04-07 00:00:00','r-1'),('b-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"b-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('B-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"B-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('_under','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"_under\"}]}','user','text','2026-04-07 00:00:00','r-1'),('10','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"10\"}]}','user','text','2026-04-07 00:00:00','r-1'),('émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Zed\"}]}','user','text','2026-04-07 00:00:00','r-1'),('zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"zed\"}]}','user','text','2026-04-07 00:00:00','r-1')"
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 60,
+      "page": 0
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 60,
+      "page": 0,
+      "orderBy": {
+        "field": "createdAt",
+        "direction": "DESC"
+      }
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 0,
+      "page": 0,
+      "include": [
+        {
+          "id": "b-mix",
+          "withPreviousMessages": 3,
+          "withNextMessages": 3
+        }
+      ]
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 0,
+      "page": 0,
+      "include": [
+        {
+          "id": "Zed",
+          "withPreviousMessages": 2,
+          "withNextMessages": 2
+        }
+      ]
+    }
+  },
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-num','t-c','42','user','text','2026-04-07 00:00:00','r-1'),('legacy-bool','t-c','true','user','text','2026-04-07 00:00:00','r-1'),('legacy-null','t-c','null','user','text','2026-04-07 00:00:00','r-1'),('legacy-arr','t-c','[1,\"x\"]','user','text','2026-04-07 00:00:00','r-1')"
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-text",
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "edited"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-text",
+          "content": {
+            "metadata": {
+              "x": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-empty",
+          "content": {
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-num",
+          "content": {
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-bool",
+          "content": {
+            "metadata": {
+              "x": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-null",
+          "content": {
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-arr",
+          "content": {
+            "parts": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-num",
+          "content": 0
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-bool",
+          "content": false
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-null",
+          "content": null
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-arr",
+          "content": ""
+        }
+      ]
+    }
+  },
+  {
+    "op": "listMessages",
+    "args": {
+      "threadId": "t-a",
+      "perPage": 60,
+      "page": 0
+    }
+  },
+  {
+    "op": "sql",
+    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-emoji','t-a','hi 😀','user','text','2026-04-08 00:00:00','r-1'),('legacy-astral','t-a','😀','user','text','2026-04-08 00:00:01','r-1')"
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-emoji",
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "edited"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "op": "updateMessages",
+    "args": {
+      "messages": [
+        {
+          "id": "legacy-astral",
+          "content": {
+            "parts": [
+              {
+                "type": "text",
+                "text": "edited"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

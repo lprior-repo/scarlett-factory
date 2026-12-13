@@ -1,0 +1,20 @@
+[request]
+method = "OPTIONS"
+path = "/health"
+
+[request.headers]
+Access-Control-Request-Headers = "authorization,x-test"
+Access-Control-Request-Method = "GET"
+Origin = "https://example.test"
+
+[response]
+status = 204
+optional_headers = []
+
+[response.headers]
+access-control-allow-headers = "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name"
+access-control-allow-methods = "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+access-control-allow-origin = "https://example.test"
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+access-control-max-age = "3600"
+vary = "Origin, Access-Control-Request-Headers"

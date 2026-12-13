@@ -1,0 +1,622 @@
+{
+  "binding": {
+    "id": "bind-1",
+    "orgId": "org-1",
+    "factoryProjectId": "proj-1",
+    "workItemId": "card-1",
+    "role": "planner"
+  },
+  "phases": {
+    "intake": {
+      "name": "Intake",
+      "title": "Intake",
+      "kind": "resting",
+      "nextPhases": [
+        "planning",
+        "pr-review",
+        "done",
+        "canceled"
+      ]
+    },
+    "planning": {
+      "name": "Planning",
+      "title": "Planning",
+      "kind": "working",
+      "nextPhases": [
+        "execute",
+        "intake",
+        "done",
+        "canceled"
+      ],
+      "runner": {
+        "agentId": "code-agent",
+        "context": "work",
+        "skill": "factory-plan"
+      },
+      "role": "work",
+      "exitTool": {
+        "id": "submit_plan",
+        "autoApprove": false
+      },
+      "outcomes": [
+        {
+          "key": "advance",
+          "label": "Plan approved",
+          "to": "execute"
+        },
+        {
+          "key": "rest",
+          "label": "Needs a person before planning can go on",
+          "to": "intake"
+        },
+        {
+          "key": "done",
+          "label": "Already done; nothing to build",
+          "to": "done"
+        },
+        {
+          "key": "cancel",
+          "label": "Not worth doing",
+          "to": "canceled"
+        }
+      ]
+    },
+    "execute": {
+      "name": "Building",
+      "title": "Building",
+      "kind": "working",
+      "nextPhases": [
+        "pr-review",
+        "planning",
+        "done",
+        "canceled"
+      ],
+      "runner": {
+        "agentId": "code-agent",
+        "context": "work",
+        "skill": "factory-build",
+        "goal": {
+          "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+          "maxRuns": 20
+        }
+      },
+      "role": "work",
+      "outcomes": [
+        {
+          "key": "review",
+          "label": "Change request opened for review",
+          "to": "pr-review"
+        },
+        {
+          "key": "replan",
+          "label": "The plan proved wrong",
+          "to": "planning"
+        },
+        {
+          "key": "done",
+          "label": "Nothing left to change",
+          "to": "done"
+        },
+        {
+          "key": "cancel",
+          "label": "Not worth doing",
+          "to": "canceled"
+        }
+      ]
+    },
+    "pr-review": {
+      "name": "Review",
+      "title": "Review",
+      "kind": "working",
+      "nextPhases": [
+        "intake",
+        "planning",
+        "execute",
+        "done",
+        "canceled"
+      ],
+      "runner": {
+        "agentId": "code-agent",
+        "context": "review",
+        "skill": "factory-review"
+      },
+      "role": "review",
+      "tools": [
+        "factory_record_review_verdict",
+        "factory_review_source"
+      ]
+    },
+    "done": {
+      "name": "Done",
+      "title": "Done",
+      "kind": "terminal",
+      "nextPhases": [
+        "pr-review"
+      ]
+    },
+    "canceled": {
+      "name": "Canceled",
+      "title": "Canceled",
+      "kind": "terminal",
+      "nextPhases": [
+        "intake",
+        "pr-review"
+      ]
+    }
+  },
+  "rows": [
+    {
+      "name": "review-linked-pr-clears",
+      "input": {
+        "items": [
+          {
+            "id": "card-1",
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "board": "work",
+            "stages": [
+              "execute"
+            ],
+            "revision": 3,
+            "stageHistory": [
+              {
+                "stage": "execute",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "metadata": {
+              "phaseOutcome": {
+                "phase": "execute",
+                "outcome": "review",
+                "to": "pr-review",
+                "reason": "why",
+                "source": "agent",
+                "at": "2026-01-01T01:00:00.000Z",
+                "bindingId": "bind-1"
+              }
+            },
+            "title": "card"
+          }
+        ],
+        "moves": [],
+        "linkedSeq": [
+          [
+            {
+              "id": "pr-1",
+              "parentWorkItemId": "card-1",
+              "externalSource": {
+                "integrationId": "github",
+                "type": "pull-request"
+              },
+              "stages": [
+                "pr-review"
+              ]
+            }
+          ]
+        ],
+        "discover": false,
+        "clears": [
+          "ok"
+        ]
+      },
+      "output": {
+        "returned": true
+      },
+      "calls": [
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "update",
+          "args": {
+            "expectedRevision": 3,
+            "patch": {
+              "metadata": {
+                "phaseOutcome": null
+              }
+            },
+            "userId": "agent:bind-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review-discovers-then-clears",
+      "input": {
+        "items": [
+          {
+            "id": "card-1",
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "board": "work",
+            "stages": [
+              "execute"
+            ],
+            "revision": 3,
+            "stageHistory": [
+              {
+                "stage": "execute",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "metadata": {
+              "phaseOutcome": {
+                "phase": "execute",
+                "outcome": "review",
+                "to": "pr-review",
+                "reason": "why",
+                "source": "agent",
+                "at": "2026-01-01T01:00:00.000Z",
+                "bindingId": "bind-1"
+              }
+            },
+            "title": "card"
+          }
+        ],
+        "moves": [],
+        "linkedSeq": [
+          [],
+          [
+            {
+              "id": "pr-1",
+              "parentWorkItemId": "card-1",
+              "externalSource": {
+                "integrationId": "github",
+                "type": "pull-request"
+              },
+              "stages": [
+                "pr-review"
+              ]
+            }
+          ]
+        ],
+        "discover": true,
+        "clears": [
+          "ok"
+        ]
+      },
+      "output": {
+        "returned": true
+      },
+      "calls": [
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "discover",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "update",
+          "args": {
+            "expectedRevision": 3,
+            "patch": {
+              "metadata": {
+                "phaseOutcome": null
+              }
+            },
+            "userId": "agent:bind-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review-discovers-none-requests-move",
+      "input": {
+        "items": [
+          {
+            "id": "card-1",
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "board": "work",
+            "stages": [
+              "execute"
+            ],
+            "revision": 3,
+            "stageHistory": [
+              {
+                "stage": "execute",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "metadata": {
+              "phaseOutcome": {
+                "phase": "execute",
+                "outcome": "review",
+                "to": "pr-review",
+                "reason": "why",
+                "source": "agent",
+                "at": "2026-01-01T01:00:00.000Z",
+                "bindingId": "bind-1"
+              }
+            },
+            "title": "card"
+          }
+        ],
+        "moves": [
+          {
+            "status": "accepted"
+          }
+        ],
+        "linkedSeq": [
+          [],
+          []
+        ],
+        "discover": true,
+        "clears": [
+          "ok"
+        ]
+      },
+      "output": {
+        "returned": true
+      },
+      "calls": [
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "discover",
+          "args": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "requestMove",
+          "req": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "card-1",
+            "board": "work",
+            "stage": "pr-review",
+            "expectedRevision": 3,
+            "actor": {
+              "type": "agent",
+              "bindingId": "bind-1",
+              "role": "planner"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "bind-1:outcome:execute:2026-01-01T01:00:00.000Z"
+            },
+            "cause": "Change request opened for review: why"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review-no-discover-requests-move",
+      "input": {
+        "items": [
+          {
+            "id": "card-1",
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "board": "work",
+            "stages": [
+              "execute"
+            ],
+            "revision": 3,
+            "stageHistory": [
+              {
+                "stage": "execute",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "metadata": {
+              "phaseOutcome": {
+                "phase": "execute",
+                "outcome": "review",
+                "to": "pr-review",
+                "reason": "why",
+                "source": "agent",
+                "at": "2026-01-01T01:00:00.000Z",
+                "bindingId": "bind-1"
+              }
+            },
+            "title": "card"
+          }
+        ],
+        "moves": [
+          {
+            "status": "accepted"
+          }
+        ],
+        "linkedSeq": [
+          []
+        ],
+        "discover": false,
+        "clears": [
+          "ok"
+        ]
+      },
+      "output": {
+        "returned": true
+      },
+      "calls": [
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "requestMove",
+          "req": {
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "workItemId": "card-1",
+            "board": "work",
+            "stage": "pr-review",
+            "expectedRevision": 3,
+            "actor": {
+              "type": "agent",
+              "bindingId": "bind-1",
+              "role": "planner"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "bind-1:outcome:execute:2026-01-01T01:00:00.000Z"
+            },
+            "cause": "Change request opened for review: why"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review-clear-conflict-then-ok",
+      "input": {
+        "items": [
+          {
+            "id": "card-1",
+            "orgId": "org-1",
+            "factoryProjectId": "proj-1",
+            "board": "work",
+            "stages": [
+              "execute"
+            ],
+            "revision": 3,
+            "stageHistory": [
+              {
+                "stage": "execute",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "metadata": {
+              "phaseOutcome": {
+                "phase": "execute",
+                "outcome": "review",
+                "to": "pr-review",
+                "reason": "why",
+                "source": "agent",
+                "at": "2026-01-01T01:00:00.000Z",
+                "bindingId": "bind-1"
+              }
+            },
+            "title": "card"
+          }
+        ],
+        "moves": [],
+        "linkedSeq": [
+          [
+            {
+              "id": "pr-1",
+              "parentWorkItemId": "card-1",
+              "externalSource": {
+                "integrationId": "github",
+                "type": "pull-request"
+              },
+              "stages": [
+                "pr-review"
+              ]
+            }
+          ]
+        ],
+        "discover": false,
+        "clears": [
+          "conflict",
+          "ok"
+        ]
+      },
+      "output": {
+        "returned": true
+      },
+      "calls": [
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "update",
+          "args": {
+            "expectedRevision": 3,
+            "patch": {
+              "metadata": {
+                "phaseOutcome": null
+              }
+            },
+            "userId": "agent:bind-1"
+          }
+        },
+        {
+          "op": "get",
+          "args": {
+            "orgId": "org-1",
+            "id": "card-1"
+          }
+        },
+        {
+          "op": "listLinked",
+          "limit": 100,
+          "id": "card-1"
+        },
+        {
+          "op": "update",
+          "args": {
+            "expectedRevision": 3,
+            "patch": {
+              "metadata": {
+                "phaseOutcome": null
+              }
+            },
+            "userId": "agent:bind-1"
+          }
+        }
+      ]
+    }
+  ]
+}

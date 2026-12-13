@@ -1,0 +1,6485 @@
+[
+  {
+    "name": "subscribe_url_explicit_happy",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/42",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_number_own_repo",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 7,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 7
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:7"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:7",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 7
+    }
+  },
+  {
+    "name": "subscribe_digit_string_coercion",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": " 007 ",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 7
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:7"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:7",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 7
+    }
+  },
+  {
+    "name": "subscribe_number_not_filed",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 7,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": null,
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pass the full pull request URL: this session is not filed under a single repository."
+    }
+  },
+  {
+    "name": "subscribe_url_foreign_repo",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/other/project/pull/9",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request https://github.com/other/project/pull/9 is not in a repository linked to this Factory."
+    }
+  },
+  {
+    "name": "subscribe_url_case_and_trailing_slash",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "  HTTPS://GitHub.com/Acme/Widgets/pull/9/ ",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 9
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:9"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:9",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "9",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 9
+    }
+  },
+  {
+    "name": "subscribe_url_not_canonical",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://gitlab.com/acme/widgets/pull/9",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request must be a number or a canonical GitHub pull request URL."
+    }
+  },
+  {
+    "name": "subscribe_auto_foreign_url_warn_noop",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/other/project/pull/9",
+      "source": "auto-gh-pr-create"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [
+      {
+        "message": "[GitHub] Pull request URL is not in this Factory's environment; not subscribing",
+        "data": {
+          "url": "https://github.com/other/project/pull/9"
+        }
+      }
+    ],
+    "result": {
+      "kind": "undefined"
+    }
+  },
+  {
+    "name": "subscribe_auto_unauthenticated_noop",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "auto-gh-pr-create"
+    },
+    "session": {
+      "orgId": null,
+      "userId": null,
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": null
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "calls": [],
+    "warns": [],
+    "result": {
+      "kind": "undefined"
+    }
+  },
+  {
+    "name": "subscribe_auto_non_url_string",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "not-a-url",
+      "source": "auto-gh-pr-create"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request must be a number or a canonical GitHub pull request URL."
+    }
+  },
+  {
+    "name": "subscribe_verification_mismatch",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "999",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request repository does not match the active project repository."
+    }
+  },
+  {
+    "name": "subscribe_invalid_slug",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "widgetrepo"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "GitHub repository is invalid."
+    }
+  },
+  {
+    "name": "subscribe_head_branch_upsert",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-x"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      },
+      {
+        "op": "sessionRepositories.upsert",
+        "args": [
+          {
+            "sessionId": "ctrl-1",
+            "projectRepositoryId": "link-1",
+            "changeRequestId": "42",
+            "changeRequestUrl": "https://github.com/acme/widgets/pull/42",
+            "fallbackBranch": "feature-x"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_existing_closed_row_reopen",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [
+        {
+          "id": "row-1",
+          "orgId": "org-a",
+          "targetKey": "change-request:456:123:42",
+          "sessionId": "sess-1",
+          "resourceId": "fp-1",
+          "threadId": "th-1",
+          "status": "closed",
+          "data": {}
+        }
+      ],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      },
+      {
+        "op": "updateStatus",
+        "args": [
+          "row-1",
+          "open"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_existing_open_row_noop",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [
+        {
+          "id": "row-1",
+          "orgId": "org-a",
+          "targetKey": "change-request:456:123:42",
+          "sessionId": "sess-1",
+          "resourceId": "fp-1",
+          "threadId": "th-1",
+          "status": "open",
+          "data": {}
+        }
+      ],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_installation_missing",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {},
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Source-control installation not found for this organization."
+    }
+  },
+  {
+    "name": "subscribe_env_link_connection_missing_warn",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {},
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "link-1"
+          }
+        ]
+      },
+      {
+        "op": "connections.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "conn-1"
+          }
+        ]
+      }
+    ],
+    "warns": [
+      {
+        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "data": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "reason": "connection"
+        }
+      }
+    ],
+    "result": {
+      "kind": "error",
+      "message": "Pass the full pull request URL: this session is not filed under a single repository."
+    }
+  },
+  {
+    "name": "subscribe_env_link_repository_missing_warn",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {},
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "link-1"
+          }
+        ]
+      },
+      {
+        "op": "connections.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "conn-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [
+      {
+        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "data": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "reason": "repository"
+        }
+      }
+    ],
+    "result": {
+      "kind": "error",
+      "message": "Pass the full pull request URL: this session is not filed under a single repository."
+    }
+  },
+  {
+    "name": "subscribe_connection_wrong_integration_own_append",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/19",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "gitlab",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "link-1"
+          }
+        ]
+      },
+      {
+        "op": "connections.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "conn-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 19
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:19"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:19",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "19",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [
+      {
+        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "data": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "reason": "connection"
+        }
+      }
+    ],
+    "result": {
+      "kind": "value",
+      "value": 19
+    }
+  },
+  {
+    "name": "subscribe_env_sort_order",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 5,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        },
+        "conn-2": {
+          "id": "conn-2",
+          "integrationId": "github",
+          "installationId": "inst-2",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 2,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 2000
+        },
+        "link-2": {
+          "id": "link-2",
+          "connectionId": "conn-2",
+          "repositoryId": "repo-2",
+          "inEnvironment": true,
+          "position": 1,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        },
+        "repo-2": {
+          "id": "repo-2",
+          "externalId": "124",
+          "slug": "acme/other"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-2"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 5
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:5"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:5",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "5",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 5
+    }
+  },
+  {
+    "name": "subscribe_own_link_appended_out_of_env",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/21",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": false,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "link-1"
+          }
+        ]
+      },
+      {
+        "op": "connections.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "conn-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 21
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:21"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:21",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "21",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 21
+    }
+  },
+  {
+    "name": "subscribe_no_session_row_url",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/13",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {},
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-x"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 13
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:13"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:13",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "13",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 13
+    }
+  },
+  {
+    "name": "subscribe_ownership_org_mismatch",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-b",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "The active session does not belong to this Factory."
+    }
+  },
+  {
+    "name": "subscribe_ownership_project_mismatch",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-2",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "The active session does not belong to this Factory."
+    }
+  },
+  {
+    "name": "subscribe_auth_missing_user",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "session": {
+      "orgId": null,
+      "userId": null,
+      "user": null,
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "calls": [],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "GitHub subscriptions require an authenticated repository session with an active thread."
+    }
+  },
+  {
+    "name": "subscribe_auth_missing_thread",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": null,
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "calls": [],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "GitHub subscriptions require an authenticated repository session with an active thread."
+    }
+  },
+  {
+    "name": "subscribe_auth_missing_project",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": null
+      }
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "calls": [],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "GitHub subscriptions require an authenticated repository session with an active thread."
+    }
+  },
+  {
+    "name": "subscribe_base_repo_id_numeric",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": 123,
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_large_number_js_string",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "99999999999999999999",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 100000000000000000000
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:100000000000000000000"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:100000000000000000000",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "100000000000000000000",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 100000000000000000000
+    }
+  },
+  {
+    "name": "subscribe_auto_upsert_source",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/30",
+      "source": "auto-gh-pr-create"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-x"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 30
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:30"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:30",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "30",
+              "ownerId": "owner-1",
+              "source": "auto-gh-pr-create",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      },
+      {
+        "op": "sessionRepositories.upsert",
+        "args": [
+          {
+            "sessionId": "ctrl-1",
+            "projectRepositoryId": "link-1",
+            "changeRequestId": "30",
+            "changeRequestUrl": "https://github.com/acme/widgets/pull/30",
+            "fallbackBranch": "feature-x"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 30
+    }
+  },
+  {
+    "name": "subscribe_fail_port",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": {
+        "op": "connections.list",
+        "message": "connections.list failed"
+      }
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "connections.list failed"
+    }
+  },
+  {
+    "name": "unsubscribe_happy_with_rows_no_verify",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/42",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [
+        {
+          "id": "row-1",
+          "orgId": "org-a",
+          "targetKey": "change-request:456:123:42",
+          "sessionId": "sess-1",
+          "resourceId": "fp-1",
+          "threadId": "th-1",
+          "status": "open",
+          "data": {}
+        },
+        {
+          "id": "row-2",
+          "orgId": "org-a",
+          "targetKey": "change-request:456:123:42",
+          "sessionId": "sess-1",
+          "resourceId": "fp-1",
+          "threadId": "th-1",
+          "status": "open",
+          "data": {}
+        }
+      ],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-x"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:42"
+        ]
+      },
+      {
+        "op": "delete",
+        "args": [
+          "row-1"
+        ]
+      },
+      {
+        "op": "delete",
+        "args": [
+          "row-2"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "unsubscribe_numeric_no_rows",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": 7,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:7"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 7
+    }
+  },
+  {
+    "name": "unsubscribe_url_foreign_repo",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": "https://github.com/other/project/pull/9",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request https://github.com/other/project/pull/9 is not in a repository linked to this Factory."
+    }
+  },
+  {
+    "name": "unsubscribe_auth_gate",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "session": {
+      "orgId": null,
+      "userId": null,
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": null
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "calls": [],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "GitHub subscriptions require an authenticated repository session with an active thread."
+    }
+  },
+  {
+    "name": "unsubscribe_ownership_gate",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-b",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "The active session does not belong to this Factory."
+    }
+  },
+  {
+    "name": "unsubscribe_no_session_row_url",
+    "op": "unsubscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/13",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {},
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:13"
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 13
+    }
+  },
+  {
+    "name": "subscribe_installation_external_id_radix",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "0x1f"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          31
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:0x1f:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:0x1f:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "0x1f",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_installation_external_id_whitespace",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": " 456 "
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request: 456 :123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request: 456 :123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": " 456 ",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_installation_external_id_non_numeric",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "abc"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          null
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:abc:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:abc:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "abc",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  },
+  {
+    "name": "subscribe_digit_string_negative",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "-42",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request must be a number or a canonical GitHub pull request URL."
+    }
+  },
+  {
+    "name": "subscribe_digit_string_scientific",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "1e3",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request must be a number or a canonical GitHub pull request URL."
+    }
+  },
+  {
+    "name": "subscribe_url_extra_segment",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/42/extra",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "error",
+      "message": "Pull request must be a number or a canonical GitHub pull request URL."
+    }
+  },
+  {
+    "name": "subscribe_url_zero_number",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/0",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 0
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:0"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:0",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "0",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 0
+    }
+  },
+  {
+    "name": "subscribe_digit_string_overflows_to_infinity",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": null
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:Infinity"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:Infinity",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "Infinity",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": null
+    }
+  },
+  {
+    "name": "subscribe_url_number_overflows_to_infinity",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": "https://github.com/acme/widgets/pull/9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "456"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          456
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": null
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:456:123:Infinity"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:456:123:Infinity",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "456",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "Infinity",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": null
+    }
+  },
+  {
+    "name": "subscribe_installation_external_id_radix_rounds_once",
+    "op": "subscribe",
+    "input": {
+      "pullRequest": 42,
+      "source": "explicit-tool"
+    },
+    "world": {
+      "sessions": {
+        "ctrl-1": {
+          "orgId": "org-a",
+          "factoryProjectId": "fp-1",
+          "projectRepositoryId": "link-1",
+          "sessionId": "ctrl-1",
+          "branch": "feature-x"
+        }
+      },
+      "connections": {
+        "conn-1": {
+          "id": "conn-1",
+          "integrationId": "github",
+          "installationId": "inst-1",
+          "factoryProjectId": "fp-1"
+        }
+      },
+      "projectRepositories": {
+        "link-1": {
+          "id": "link-1",
+          "connectionId": "conn-1",
+          "repositoryId": "repo-1",
+          "inEnvironment": true,
+          "position": 0,
+          "factoryProjectId": "fp-1",
+          "createdAtMs": 1000
+        }
+      },
+      "repositories": {
+        "repo-1": {
+          "id": "repo-1",
+          "externalId": "123",
+          "slug": "acme/widgets"
+        }
+      },
+      "installations": {
+        "inst-1": {
+          "id": "inst-1",
+          "externalId": "0x1000000000000081"
+        }
+      },
+      "rows": [],
+      "pullRequest": {
+        "baseRepoId": "123",
+        "headRef": "feature-y"
+      },
+      "fail": null
+    },
+    "session": {
+      "orgId": "org-a",
+      "userId": "wk-1",
+      "user": {
+        "workosId": "wk-1",
+        "id": "u-1",
+        "organizationId": "org-a"
+      },
+      "controller": {
+        "threadId": "th-1",
+        "sessionId": "ctrl-1",
+        "session": {
+          "id": "sess-1",
+          "ownerId": "owner-1"
+        },
+        "factoryProjectId": "fp-1"
+      }
+    },
+    "calls": [
+      {
+        "op": "sessions.getBySessionId",
+        "args": [
+          "ctrl-1"
+        ]
+      },
+      {
+        "op": "connections.list",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "projectRepositories.listByProject",
+        "args": [
+          {
+            "orgId": "org-a",
+            "factoryProjectId": "fp-1"
+          }
+        ]
+      },
+      {
+        "op": "repositories.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "repo-1"
+          }
+        ]
+      },
+      {
+        "op": "installations.get",
+        "args": [
+          {
+            "orgId": "org-a",
+            "id": "inst-1"
+          }
+        ]
+      },
+      {
+        "op": "getInstallationOctokit",
+        "args": [
+          1152921504606847200
+        ]
+      },
+      {
+        "op": "pulls.get",
+        "args": [
+          {
+            "owner": "acme",
+            "repo": "widgets",
+            "pull_number": 42
+          }
+        ]
+      },
+      {
+        "op": "listByTarget",
+        "args": [
+          "change-request:0x1000000000000081:123:42"
+        ]
+      },
+      {
+        "op": "create",
+        "args": [
+          {
+            "orgId": "org-a",
+            "targetKey": "change-request:0x1000000000000081:123:42",
+            "sessionId": "sess-1",
+            "resourceId": "fp-1",
+            "threadId": "th-1",
+            "status": "open",
+            "data": {
+              "installationExternalId": "0x1000000000000081",
+              "projectRepositoryId": "link-1",
+              "repositoryExternalId": "123",
+              "repositorySlug": "acme/widgets",
+              "changeRequestId": "42",
+              "ownerId": "owner-1",
+              "source": "explicit-tool",
+              "subscribedByUserId": "wk-1"
+            }
+          }
+        ]
+      }
+    ],
+    "warns": [],
+    "result": {
+      "kind": "value",
+      "value": 42
+    }
+  }
+]

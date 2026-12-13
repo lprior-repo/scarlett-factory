@@ -1,0 +1,4 @@
+{"name":"jira-projects-unregistered-json","method":"GET","path":"/web/jira/projects","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"jira-issue-unregistered-json","method":"GET","path":"/web/jira/issues/ENG-42?factoryProjectId=00000000-0000-4000-8000-000000000001&issueRef=10001","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"jira-issue-invalid-identifier-unregistered-json","method":"GET","path":"/web/jira/issues/not-a-key","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"jira-projects-html-accept-unregistered","method":"GET","path":"/web/jira/projects","headers":{"Host":"127.0.0.1:4111","Accept":"text/html,application/xhtml+xml"}}

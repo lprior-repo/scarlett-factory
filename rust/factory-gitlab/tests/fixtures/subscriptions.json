@@ -1,0 +1,2142 @@
+{
+  "cases": [
+    {
+      "name": "targetKeyNormalisesHost",
+      "op": "targetKey",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab"
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": "change-request:gitlab:gitlab.example.com:42:7"
+      },
+      "calls": []
+    },
+    {
+      "name": "urlTrimsSlashes",
+      "op": "url",
+      "input": {
+        "host": " GitLab.Example.com. ",
+        "projectPath": "/grp/sub app/",
+        "changeRequestId": 9
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": "https://gitlab.example.com/grp/sub app/-/merge_requests/9"
+      },
+      "calls": []
+    },
+    {
+      "name": "normalizeHostTrimsLower",
+      "op": "normalizeHost",
+      "input": {
+        "host": "  Foo.BAR.  "
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": "foo.bar"
+      },
+      "calls": []
+    },
+    {
+      "name": "normalizeHostKeepsInternalDot",
+      "op": "normalizeHost",
+      "input": {
+        "host": "a.b.c"
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": "a.b.c"
+      },
+      "calls": []
+    },
+    {
+      "name": "subscribeCreatesWhenNone",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1",
+        "subscribedByUserId": "user_1"
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": "created-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": 42,
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": 7,
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "create",
+          "args": [
+            {
+              "orgId": "org_1",
+              "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+              "sessionId": "sess-1",
+              "resourceId": "proj-1",
+              "threadId": "thr-1",
+              "status": "open",
+              "data": {
+                "host": "gitlab.example.com",
+                "projectId": 42,
+                "projectPath": "grp/app",
+                "projectRepositoryId": "repo-1",
+                "installationExternalId": "conn-1",
+                "changeRequestId": 7,
+                "ownerId": "owner-1",
+                "source": "gitlab",
+                "subscribedByUserId": "user_1"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeNullUserWhenAbsent",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": "created-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": 42,
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": 7,
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": null
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "create",
+          "args": [
+            {
+              "orgId": "org_1",
+              "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+              "sessionId": "sess-1",
+              "resourceId": "proj-1",
+              "threadId": "thr-1",
+              "status": "open",
+              "data": {
+                "host": "gitlab.example.com",
+                "projectId": 42,
+                "projectPath": "grp/app",
+                "projectRepositoryId": "repo-1",
+                "installationExternalId": "conn-1",
+                "changeRequestId": 7,
+                "ownerId": "owner-1",
+                "source": "gitlab",
+                "subscribedByUserId": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeReusesOpenRow",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeReopensTerminalRow",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "closed",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "sub-1",
+            "open"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeIgnoresOtherThread",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-2"
+      },
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": "created-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": 42,
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": 7,
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": null
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "create",
+          "args": [
+            {
+              "orgId": "org_1",
+              "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+              "sessionId": "sess-1",
+              "resourceId": "proj-1",
+              "threadId": "thr-2",
+              "status": "open",
+              "data": {
+                "host": "gitlab.example.com",
+                "projectId": 42,
+                "projectPath": "grp/app",
+                "projectRepositoryId": "repo-1",
+                "installationExternalId": "conn-1",
+                "changeRequestId": 7,
+                "ownerId": "owner-1",
+                "source": "gitlab",
+                "subscribedByUserId": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeListFails",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [],
+      "extra": {
+        "fail": "listByTarget"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "listByTarget failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeReopenFails",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "sub-1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "merged",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "fail": "updateStatus"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "updateStatus failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "sub-1",
+            "open"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subscribeCreateFails",
+      "op": "subscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [],
+      "extra": {
+        "fail": "create"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "create failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "create",
+          "args": [
+            {
+              "orgId": "org_1",
+              "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+              "sessionId": "sess-1",
+              "resourceId": "proj-1",
+              "threadId": "thr-1",
+              "status": "open",
+              "data": {
+                "host": "gitlab.example.com",
+                "projectId": 42,
+                "projectPath": "grp/app",
+                "projectRepositoryId": "repo-1",
+                "installationExternalId": "conn-1",
+                "changeRequestId": 7,
+                "ownerId": "owner-1",
+                "source": "gitlab",
+                "subscribedByUserId": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsubscribeDeletesMatching",
+      "op": "unsubscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "a",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "b",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "c",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "closed",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "delete",
+          "args": [
+            "a"
+          ]
+        },
+        {
+          "method": "delete",
+          "args": [
+            "c"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsubscribeNoneMatches",
+      "op": "unsubscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "b",
+          "orgId": "org_2",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsubscribeDeleteFails",
+      "op": "unsubscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "a",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "fail": "delete"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "delete failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "delete",
+          "args": [
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threadBySessionFilters",
+      "op": "listForThread",
+      "input": {
+        "orgId": "org_1",
+        "sessionId": "other",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "t1",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t2",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t3",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "proj-2",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t4",
+          "orgId": "org_2",
+          "targetKey": "k",
+          "sessionId": "proj-9",
+          "resourceId": "proj-9",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "t1",
+            "orgId": "org_1",
+            "targetKey": "k",
+            "sessionId": "other",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listBySession",
+          "args": [
+            "other"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threadByResourceMatching",
+      "op": "listForThread",
+      "input": {
+        "orgId": "org_1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "t1",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t2",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t3",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "proj-2",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t4",
+          "orgId": "org_2",
+          "targetKey": "k",
+          "sessionId": "proj-9",
+          "resourceId": "proj-9",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "t1",
+            "orgId": "org_1",
+            "targetKey": "k",
+            "sessionId": "other",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listByThread",
+          "args": [
+            "proj-1",
+            "thr-1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threadFallsBackToSession",
+      "op": "listForThread",
+      "input": {
+        "orgId": "org_1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "f1",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "other",
+          "threadId": "thr-9",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "f2",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "other",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "f2",
+            "orgId": "org_1",
+            "targetKey": "k",
+            "sessionId": "proj-1",
+            "resourceId": "other",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listByThread",
+          "args": [
+            "proj-1",
+            "thr-1"
+          ]
+        },
+        {
+          "method": "listBySession",
+          "args": [
+            "proj-1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threadNoMatches",
+      "op": "listForThread",
+      "input": {
+        "orgId": "org_1",
+        "resourceId": "proj-1",
+        "threadId": "thr-5"
+      },
+      "rows": [
+        {
+          "id": "t1",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t2",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t3",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "proj-2",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t4",
+          "orgId": "org_2",
+          "targetKey": "k",
+          "sessionId": "proj-9",
+          "resourceId": "proj-9",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": []
+      },
+      "calls": [
+        {
+          "method": "listByThread",
+          "args": [
+            "proj-1",
+            "thr-5"
+          ]
+        },
+        {
+          "method": "listBySession",
+          "args": [
+            "proj-1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threadByResourceFails",
+      "op": "listForThread",
+      "input": {
+        "orgId": "org_1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "t1",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t2",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "other",
+          "resourceId": "proj-1",
+          "threadId": "thr-2",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t3",
+          "orgId": "org_1",
+          "targetKey": "k",
+          "sessionId": "proj-1",
+          "resourceId": "proj-2",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "t4",
+          "orgId": "org_2",
+          "targetKey": "k",
+          "sessionId": "proj-9",
+          "resourceId": "proj-9",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "fail": "listByThread"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "listByThread failed"
+      },
+      "calls": [
+        {
+          "method": "listByThread",
+          "args": [
+            "proj-1",
+            "thr-1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "listOpenOnlyForOrg",
+      "op": "listSubscriptions",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1"
+      },
+      "rows": [
+        {
+          "id": "o1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "o2",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "closed",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "o3",
+          "orgId": "org_2",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "o1",
+            "orgId": "org_1",
+            "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+            "sessionId": "sess-1",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "webhookDefaultOpenOnly",
+      "op": "listForWebhook",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab"
+      },
+      "rows": [
+        {
+          "id": "w1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "w2",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "merged",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "w1",
+            "orgId": "org_1",
+            "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+            "sessionId": "sess-1",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "webhookIncludeTerminal",
+      "op": "listForWebhook",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab"
+      },
+      "rows": [
+        {
+          "id": "w1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "w2",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "merged",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "options": {
+          "includeTerminal": true
+        }
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": "w1",
+            "orgId": "org_1",
+            "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+            "sessionId": "sess-1",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "open",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          },
+          {
+            "id": "w2",
+            "orgId": "org_1",
+            "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+            "sessionId": "sess-1",
+            "resourceId": "proj-1",
+            "threadId": "thr-1",
+            "status": "merged",
+            "data": {
+              "host": "gitlab.example.com",
+              "projectId": "42",
+              "projectPath": "grp/app",
+              "projectRepositoryId": "repo-1",
+              "installationExternalId": "conn-1",
+              "changeRequestId": "7",
+              "ownerId": "owner-1",
+              "source": "gitlab",
+              "subscribedByUserId": "user_1"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsubscribeTwoRowsFailIssuesBoth",
+      "op": "unsubscribe",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "orgId": "org_1",
+        "sessionId": "sess-1",
+        "resourceId": "proj-1",
+        "threadId": "thr-1"
+      },
+      "rows": [
+        {
+          "id": "a",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "b",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "fail": "delete"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "delete failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "delete",
+          "args": [
+            "a"
+          ]
+        },
+        {
+          "method": "delete",
+          "args": [
+            "b"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireOneUpdates",
+      "op": "retireOne",
+      "input": {
+        "id": "r1",
+        "status": "merged"
+      },
+      "rows": [],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "updateStatus",
+          "args": [
+            "r1",
+            "merged"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireOneFails",
+      "op": "retireOne",
+      "input": {
+        "id": "r1",
+        "status": "closed"
+      },
+      "rows": [],
+      "extra": {
+        "fail": "updateStatus"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "updateStatus failed"
+      },
+      "calls": [
+        {
+          "method": "updateStatus",
+          "args": [
+            "r1",
+            "closed"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireAllMerged",
+      "op": "retireAll",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "merged": true
+      },
+      "rows": [
+        {
+          "id": "m1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "m2",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "closed",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "m3",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "m1",
+            "merged"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "m3",
+            "merged"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireAllClosed",
+      "op": "retireAll",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "merged": false
+      },
+      "rows": [
+        {
+          "id": "c1",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "c1",
+            "closed"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireAllNoOpen",
+      "op": "retireAll",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "merged": true
+      },
+      "rows": [
+        {
+          "id": "x",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "closed",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": null,
+      "outcome": {
+        "kind": "undefined"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "retireAllUpdateFails",
+      "op": "retireAll",
+      "input": {
+        "host": "GitLab.Example.com.",
+        "projectId": 42,
+        "projectPath": "grp/app",
+        "projectRepositoryId": "repo-1",
+        "installationExternalId": "conn-1",
+        "changeRequestId": 7,
+        "ownerId": "owner-1",
+        "source": "gitlab",
+        "merged": true
+      },
+      "rows": [
+        {
+          "id": "x",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        },
+        {
+          "id": "y",
+          "orgId": "org_1",
+          "targetKey": "change-request:gitlab:gitlab.example.com:42:7",
+          "sessionId": "sess-1",
+          "resourceId": "proj-1",
+          "threadId": "thr-1",
+          "status": "open",
+          "data": {
+            "host": "gitlab.example.com",
+            "projectId": "42",
+            "projectPath": "grp/app",
+            "projectRepositoryId": "repo-1",
+            "installationExternalId": "conn-1",
+            "changeRequestId": "7",
+            "ownerId": "owner-1",
+            "source": "gitlab",
+            "subscribedByUserId": "user_1"
+          }
+        }
+      ],
+      "extra": {
+        "fail": "updateStatus"
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "updateStatus failed"
+      },
+      "calls": [
+        {
+          "method": "listByTarget",
+          "args": [
+            "change-request:gitlab:gitlab.example.com:42:7"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "x",
+            "merged"
+          ]
+        },
+        {
+          "method": "updateStatus",
+          "args": [
+            "y",
+            "merged"
+          ]
+        }
+      ]
+    }
+  ]
+}

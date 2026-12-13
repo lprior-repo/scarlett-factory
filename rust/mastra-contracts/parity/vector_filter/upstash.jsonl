@@ -1,0 +1,46 @@
+{"fn":"translate","args":[0],"ok":" = 0","post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":"a.b = 'c'","post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":"a = 'b'","post":true}
+{"fn":"translate","args":[["a",1]],"ok":" IN ('a', 1)","post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["x"],"ok":" = 'x'","post":true}
+{"fn":"translate","args":[true],"ok":" = true","post":true}
+{"fn":"translate","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"age":{"$gt":18,"$lte":65},"name":"Ada"}],"ok":"((age > 18 AND age <= 65) AND name = 'Ada')","post":true}
+{"fn":"translate","args":[{"profile":{"active":true,"rank":{"$gte":2}}}],"ok":"(profile.active = true AND profile.rank >= 2)","post":true}
+{"fn":"translate","args":[{"tag":{"$in":["a","b",3,true]}}],"ok":"tag IN ('a', 'b', 3, true)","post":true}
+{"fn":"translate","args":[{"tag":{"$in":[]}}],"ok":"(HAS FIELD empty AND HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"tag":{"$nin":[]}}],"ok":"tag NOT IN ()","post":true}
+{"fn":"translate","args":[{"tag":{"$all":["a","b"]}}],"ok":"(tag CONTAINS 'a' AND tag CONTAINS 'b')","post":true}
+{"fn":"translate","args":[{"body":{"$contains":"needle"}}],"ok":"body CONTAINS 'needle'","post":true}
+{"fn":"translate","args":[{"name":{"$regex":"a.*"}}],"ok":"name GLOB 'a.*'","post":true}
+{"fn":"translate","args":[{"active":{"$exists":true},"gone":{"$exists":false}}],"ok":"(HAS FIELD active AND HAS NOT FIELD gone)","post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gt":18}},{"active":true}]}],"ok":"(age > 18 AND active = true)","post":true}
+{"fn":"translate","args":[{"$or":[{"kind":"a"},{"kind":"b"}]}],"ok":"(kind = 'a' OR kind = 'b')","post":true}
+{"fn":"translate","args":[{"$and":[]}],"ok":"(HAS FIELD empty OR HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"$or":[]}],"ok":"(HAS FIELD empty AND HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"$not":{"age":{"$gt":18},"active":true}}],"ok":"(age <= 18 OR active != true)","post":true}
+{"fn":"translate","args":[{"$nor":[{"state":"bad"},{"state":"gone"}]}],"ok":"(state != 'bad' AND state != 'gone')","post":true}
+{"fn":"translate","args":[{"$not":{"$or":[{"age":{"$lt":10}},{"age":{"$gt":90}}]}}],"ok":"(age >= 10 AND age <= 90)","post":true}
+{"fn":"translate","args":[{"$not":{"labels":[]}}],"ok":"(HAS FIELD empty OR HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"empty":[]}],"ok":"(HAS FIELD empty AND HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"field":null}],"error":"Filtering for null/undefined values is not supported by Upstash Vector","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":["x",null]}],"error":"Filtering for null/undefined values is not supported by Upstash Vector","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$foo":1}],"error":"Unsupported operator: $foo","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$contains":"x"}],"error":"Invalid top-level operator: $contains","error_type":"Error","post":true}
+{"fn":"translate","args":[{"n":{"$elemMatch":{"x":1}}}],"error":"Unsupported operator: $elemMatch","error_type":"Error","post":true}
+{"fn":"translate","args":[{"name":"both 'single' and \"double\" \\ slash"}],"ok":"name = 'both \\'single\\' and \"double\" \\\\ slash'","post":true}
+{"fn":"translate","args":[{"first":"one","second":2,"third":false}],"ok":"(first = 'one' AND second = 2 AND third = false)","post":true}
+{"fn":"translate","args":[{"x":{"$in":"not-array"}}],"ok":"(HAS FIELD empty AND HAS NOT FIELD empty)","post":true}
+{"fn":"translate","args":[{"x":{"$in":["a",null]}}],"error":"Filtering for null/undefined values is not supported by Upstash Vector","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$exists":0}}],"ok":"HAS NOT FIELD x","post":true}
+{"fn":"translate","args":[{"x":{"$gt":1e-7}}],"ok":"x > 0.0000001","post":true}
+{"fn":"translate","args":[{"x":{"$lt":10000000}}],"ok":"x < 10000000","post":true}

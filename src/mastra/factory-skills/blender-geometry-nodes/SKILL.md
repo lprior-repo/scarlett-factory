@@ -9,12 +9,12 @@ metadata:
 
 # Geometry Nodes
 
-The execution model is in `blender-core`. Build trees with `scripts/gn_builder.py`, a compact JSON spec that's far cheaper than raw bpy. Look up exact socket names first, because they change between versions:
+The execution model is in `blender-core`. Build trees with `blender-tools-b geometry-nodes`, a compact JSON spec that's far cheaper than raw bpy. Look up exact socket names first, because they change between versions:
 ```
-scripts/gn_builder.py -- --describe GeometryNodeDistributePointsOnFaces GeometryNodeInstanceOnPoints
-scripts/gn_builder.py -- --spec scatter.json --apply Ground --set Density=20 Seed=3 Mask=@paint_mask
+blender-tools-b geometry-nodes --describe GeometryNodeDistributePointsOnFaces GeometryNodeInstanceOnPoints
+blender-tools-b geometry-nodes --spec scatter.json --apply Ground --set Density=20 Seed=3 Mask=@paint_mask --blend scene.blend
 ```
-`--set Name=@attr` feeds a modifier input from a named attribute. The result reports evaluated vert/face counts and node warnings. The spec format is in the script docstring; full examples are in [references/recipes.md](references/recipes.md).
+`--set Name=@attr` feeds a modifier input from a named attribute. The result reports evaluated vert/face counts and node warnings. The spec format and full examples are in [references/recipes.md](references/recipes.md).
 
 ## Core concepts (get these right or nothing works)
 - **Geometry** flows left→right through sockets with **circle** shapes. **Fields** (diamond sockets) are functions evaluated per element **on the node that consumes them**, in that node's domain/context.

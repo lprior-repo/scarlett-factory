@@ -1,0 +1,799 @@
+{
+  "titleFrom": [
+    {
+      "name": "single line",
+      "input": {
+        "prompt": "Fix the login bug"
+      },
+      "expected": "Fix the login bug",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 17
+    },
+    {
+      "name": "first nonblank line wins",
+      "input": {
+        "prompt": "\n\n   \nReal title\nsecond"
+      },
+      "expected": "Real title",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 10
+    },
+    {
+      "name": "leading whitespace line skipped",
+      "input": {
+        "prompt": "   \t\nfoo bar  \nbaz"
+      },
+      "expected": "foo bar",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 7
+    },
+    {
+      "name": "all blank falls back to whole prompt trimmed",
+      "input": {
+        "prompt": "   \n  \t  "
+      },
+      "expected": "",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 0
+    },
+    {
+      "name": "empty prompt",
+      "input": {
+        "prompt": ""
+      },
+      "expected": "",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 0
+    },
+    {
+      "name": "truncate at 120 chars",
+      "input": {
+        "prompt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 120
+    },
+    {
+      "name": "exactly 120",
+      "input": {
+        "prompt": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "expected": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 120
+    },
+    {
+      "name": "trim inner line",
+      "input": {
+        "prompt": "   padded title   \nmore"
+      },
+      "expected": "padded title",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 12
+    },
+    {
+      "name": "unicode BMP within limit",
+      "input": {
+        "prompt": "héllo wörld ✓"
+      },
+      "expected": "héllo wörld ✓",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 13
+    },
+    {
+      "name": "astral emoji fits whole before cut",
+      "input": {
+        "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀tail"
+      },
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 120
+    },
+    {
+      "name": "astral pair split at 120",
+      "input": {
+        "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀tail"
+      },
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "loneHighSurrogateTail": "d83d",
+      "expectedUnits": 120
+    },
+    {
+      "name": "NBSP only line skipped",
+      "input": {
+        "prompt": "  \nkept"
+      },
+      "expected": "kept",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 4
+    },
+    {
+      "name": "carriage return line",
+      "input": {
+        "prompt": "first\r\nsecond"
+      },
+      "expected": "first",
+      "loneHighSurrogateTail": null,
+      "expectedUnits": 5
+    }
+  ],
+  "unrunnableModelError": [
+    {
+      "name": "unknown model no catalog",
+      "input": {
+        "modelId": "nope/x",
+        "catalog": {
+          "usable": [],
+          "known": [],
+          "scopeLabel": "server"
+        }
+      },
+      "expected": "Unknown model nope/x. No models are available to it; connect a provider credential first."
+    },
+    {
+      "name": "known but no credential, no usable",
+      "input": {
+        "modelId": "a/m1",
+        "catalog": {
+          "usable": [],
+          "known": [
+            "a/m1"
+          ],
+          "scopeLabel": "Factory"
+        }
+      },
+      "expected": "Model a/m1 exists, but this session's credential scope (Factory) has no credential for its provider. No models are available to it; connect a provider credential first."
+    },
+    {
+      "name": "known, usable list, scope owner",
+      "input": {
+        "modelId": "a/m9",
+        "catalog": {
+          "usable": [
+            "b/1",
+            "b/2"
+          ],
+          "known": [
+            "a/m9"
+          ],
+          "scopeLabel": "session owner"
+        }
+      },
+      "expected": "Model a/m9 exists, but this session's credential scope (session owner) has no credential for its provider. Models available to it: b/1, b/2."
+    },
+    {
+      "name": "exactly 8 usable no ellipsis",
+      "input": {
+        "modelId": "z",
+        "catalog": {
+          "usable": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8"
+          ],
+          "known": [],
+          "scopeLabel": "server"
+        }
+      },
+      "expected": "Unknown model z. Models available to it: m1, m2, m3, m4, m5, m6, m7, m8."
+    },
+    {
+      "name": "9 usable gets ellipsis",
+      "input": {
+        "modelId": "z",
+        "catalog": {
+          "usable": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9"
+          ],
+          "known": [
+            "z"
+          ],
+          "scopeLabel": "Factory"
+        }
+      },
+      "expected": "Model z exists, but this session's credential scope (Factory) has no credential for its provider. Models available to it: m1, m2, m3, m4, m5, m6, m7, m8, …."
+    }
+  ],
+  "schemas": [
+    {
+      "name": "switch {\"sessionId\":\"  s1  \"}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "  s1  "
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1"
+        }
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"s1\",\"modelId\":\"  a/b  \"}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "s1",
+          "modelId": "  a/b  "
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "modelId": "a/b"
+        }
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"\"}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": ""
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"   \"}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "   "
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+        }
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"s1\",\"modelId\":\"\"}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "s1",
+          "modelId": ""
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"s1\",\"modelId\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "s1",
+          "modelId": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "sessionId": "s1",
+          "modelId": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"s1\",\"modelId\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "s1",
+          "modelId": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":\"s1\",\"extra\":1}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": "s1",
+          "extra": 1
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {}",
+      "input": {
+        "tool": "switch",
+        "args": {}
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "switch {\"sessionId\":5}",
+      "input": {
+        "tool": "switch",
+        "args": {
+          "sessionId": 5
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"  hi  \"}",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "  hi  "
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "prompt": "hi"
+        }
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"   \"}",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "   "
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+        }
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"title\":\"\"}",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "title": ""
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"title\":\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "prompt": "p",
+          "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+        }
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"title\":\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"model\":\"  \"}",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "model": "  "
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"model\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": {
+          "prompt": "p",
+          "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"model\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "name": "start {\"prompt\":\"p\",\"bogus\":true}",
+      "input": {
+        "tool": "start",
+        "args": {
+          "prompt": "p",
+          "bogus": true
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "name": "switch: row not found",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": null,
+        "sourceControl": false,
+        "messaging": false
+      },
+      "expected": {
+        "error": "Session not found or not owned by you in this Factory."
+      }
+    },
+    {
+      "name": "switch: other org",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "orgX",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": true
+      },
+      "expected": {
+        "error": "Session not found or not owned by you in this Factory."
+      }
+    },
+    {
+      "name": "switch: other project",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "p2",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": true
+      },
+      "expected": {
+        "error": "Session not found or not owned by you in this Factory."
+      }
+    },
+    {
+      "name": "switch: other user",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "u2",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": true
+      },
+      "expected": {
+        "error": "Session not found or not owned by you in this Factory."
+      }
+    },
+    {
+      "name": "switch: non-interactive, unrelated session",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": true
+      },
+      "expected": {
+        "error": "Without a person in this turn, only this session and the side sessions it started can switch models."
+      }
+    },
+    {
+      "name": "switch: messaging unavailable",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": false
+      },
+      "expected": {
+        "error": "Session model switching is not available on this server."
+      }
+    },
+    {
+      "name": "switch: non-interactive, child of this session passes gate",
+      "input": {
+        "tool": "factory_switch_session_model",
+        "args": {
+          "sessionId": "s2"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": "sess1"
+        },
+        "sourceControl": false,
+        "messaging": false
+      },
+      "expected": {
+        "error": "Session model switching is not available on this server."
+      }
+    },
+    {
+      "name": "start: no parent row",
+      "input": {
+        "tool": "factory_start_session",
+        "args": {
+          "prompt": "go"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": null,
+        "sourceControl": false,
+        "messaging": false
+      },
+      "expected": {
+        "error": "This session has no Factory session row to start from."
+      }
+    },
+    {
+      "name": "start: parent without source control",
+      "input": {
+        "tool": "factory_start_session",
+        "args": {
+          "prompt": "go"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": false,
+        "messaging": false
+      },
+      "expected": {
+        "error": "This session has no Factory session row to start from."
+      }
+    },
+    {
+      "name": "start: messaging unavailable",
+      "input": {
+        "tool": "factory_start_session",
+        "args": {
+          "prompt": "go"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "row": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "originSessionId": null
+        },
+        "sourceControl": true,
+        "messaging": false
+      },
+      "expected": {
+        "error": "Starting sessions is not available on this server."
+      }
+    }
+  ]
+}

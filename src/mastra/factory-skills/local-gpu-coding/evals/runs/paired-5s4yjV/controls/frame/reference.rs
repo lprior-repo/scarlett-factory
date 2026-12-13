@@ -57,9 +57,6 @@ pub fn decode(input: &[u8], max_payload: u16) -> Result<Decode<'_>, FrameError> 
         xor ^= b;
     }
     if xor != input[5 + declared_len_usize] {
-        // Negative control mutation: skip checksum validation entirely.
-        // Under cfg(feature = "negative-control"), this returns Ok instead
-        // of Checksum error, allowing frames with wrong checksums to pass.
         if !cfg!(feature = "negative-control") {
             return Err(FrameError::Checksum);
         }

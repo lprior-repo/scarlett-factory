@@ -1,0 +1,1501 @@
+{
+  "capture": {
+    "source": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/storage/domains/open-runs/base.js",
+    "node": "v24.14.0",
+    "scenarios": 6,
+    "boundaryCalls": 46,
+    "fixedDateEpochMs": 1700000000000
+  },
+  "input": {
+    "runs": [
+      {
+        "kickoff_id": "k-duplicate",
+        "binding_id": "binding-k-duplicate",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-duplicate",
+        "work_item_name": "original item",
+        "session_id": "session-k-duplicate",
+        "thread_id": "thread-open",
+        "branch": "main",
+        "owner_id": "owner-original",
+        "heartbeat_at": 50,
+        "started_at": 40,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2023-12-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-heart-open",
+        "binding_id": "binding-k-heart-open",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-heart-open",
+        "work_item_name": null,
+        "session_id": "session-k-heart-open",
+        "thread_id": "thread-heartbeat",
+        "branch": "main",
+        "owner_id": "owner-1",
+        "heartbeat_at": 100,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-heart-wrong",
+        "binding_id": "binding-k-heart-wrong",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-heart-wrong",
+        "work_item_name": null,
+        "session_id": "session-k-heart-wrong",
+        "thread_id": "thread-heartbeat",
+        "branch": "main",
+        "owner_id": "owner-2",
+        "heartbeat_at": 200,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-heart-ended",
+        "binding_id": "binding-k-heart-ended",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-heart-ended",
+        "work_item_name": null,
+        "session_id": "session-k-heart-ended",
+        "thread_id": "thread-heartbeat",
+        "branch": "main",
+        "owner_id": "owner-1",
+        "heartbeat_at": 300,
+        "started_at": null,
+        "end_reason": "finished",
+        "ended_at": 3000,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:02.000Z"
+      },
+      {
+        "kickoff_id": "k-heart-closed",
+        "binding_id": "binding-k-heart-closed",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-heart-closed",
+        "work_item_name": null,
+        "session_id": "session-k-heart-closed",
+        "thread_id": "thread-heartbeat",
+        "branch": "main",
+        "owner_id": "owner-1",
+        "heartbeat_at": 400,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": 4000,
+        "created_at": "2024-01-01T00:00:03.000Z"
+      },
+      {
+        "kickoff_id": "k-end-open",
+        "binding_id": "binding-k-end-open",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-end-open",
+        "work_item_name": null,
+        "session_id": "session-k-end-open",
+        "thread_id": "thread-end",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-end-already",
+        "binding_id": "binding-k-end-already",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-end-already",
+        "work_item_name": null,
+        "session_id": "session-k-end-already",
+        "thread_id": "thread-end",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "original",
+        "ended_at": 700,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-end-closed",
+        "binding_id": "binding-k-end-closed",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-end-closed",
+        "work_item_name": null,
+        "session_id": "session-k-end-closed",
+        "thread_id": "thread-end",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": 800,
+        "created_at": "2024-01-01T00:00:02.000Z"
+      },
+      {
+        "kickoff_id": "k-end-partial",
+        "binding_id": "binding-k-end-partial",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-end-partial",
+        "work_item_name": null,
+        "session_id": "session-k-end-partial",
+        "thread_id": "thread-end",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "partial-without-time",
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:03.000Z"
+      },
+      {
+        "kickoff_id": "k-close-target",
+        "binding_id": "binding-k-close-target",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-target",
+        "work_item_name": null,
+        "session_id": "session-k-close-target",
+        "thread_id": "thread-close",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 900,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:00.000Z"
+      },
+      {
+        "kickoff_id": "k-close-under",
+        "binding_id": "binding-k-close-under",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-under",
+        "work_item_name": null,
+        "session_id": "session-k-close-under",
+        "thread_id": "thread-close",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 901,
+        "closed_at": 1699913600001,
+        "created_at": "2024-01-01T00:00:01.000Z"
+      },
+      {
+        "kickoff_id": "k-close-exact",
+        "binding_id": "binding-k-close-exact",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-exact",
+        "work_item_name": null,
+        "session_id": "session-k-close-exact",
+        "thread_id": "thread-close",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 902,
+        "closed_at": 1699913600000,
+        "created_at": "2024-01-01T00:00:02.000Z"
+      },
+      {
+        "kickoff_id": "k-close-over",
+        "binding_id": "binding-k-close-over",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-over",
+        "work_item_name": null,
+        "session_id": "session-k-close-over",
+        "thread_id": "thread-close",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 903,
+        "closed_at": 1699913599999,
+        "created_at": "2024-01-01T00:00:03.000Z"
+      },
+      {
+        "kickoff_id": "k-close-unclosed",
+        "binding_id": "binding-k-close-unclosed",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-unclosed",
+        "work_item_name": null,
+        "session_id": "session-k-close-unclosed",
+        "thread_id": "thread-close",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": null,
+        "ended_at": null,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:04.000Z"
+      },
+      {
+        "kickoff_id": "k-close-other-thread",
+        "binding_id": "binding-k-close-other-thread",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-other-thread",
+        "work_item_name": null,
+        "session_id": "session-k-close-other-thread",
+        "thread_id": "thread-other",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 905,
+        "closed_at": 1699913599999,
+        "created_at": "2024-01-01T00:00:05.000Z"
+      },
+      {
+        "kickoff_id": "k-close-failure-target",
+        "binding_id": "binding-k-close-failure-target",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-failure-target",
+        "work_item_name": null,
+        "session_id": "session-k-close-failure-target",
+        "thread_id": "thread-close-failure",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 906,
+        "closed_at": null,
+        "created_at": "2024-01-01T00:00:06.000Z"
+      },
+      {
+        "kickoff_id": "k-close-prune-failure",
+        "binding_id": "binding-k-close-prune-failure",
+        "role": "builder",
+        "started_by": "actor-original",
+        "org_id": "org-original",
+        "factory_project_id": "project-original",
+        "work_item_id": "work-k-close-prune-failure",
+        "work_item_name": null,
+        "session_id": "session-k-close-prune-failure",
+        "thread_id": "thread-close-failure",
+        "branch": "main",
+        "owner_id": null,
+        "heartbeat_at": null,
+        "started_at": null,
+        "end_reason": "completed",
+        "ended_at": 907,
+        "closed_at": 1699913599999,
+        "created_at": "2024-01-01T00:00:07.000Z"
+      }
+    ],
+    "imports": []
+  },
+  "scenarios": [
+    {
+      "name": "open_duplicate_changed_input_and_new_row",
+      "op": "open",
+      "args": {
+        "createdAtMs": 1700000000000,
+        "duplicateRun": {
+          "kickoffId": "k-duplicate",
+          "bindingId": "changed-binding",
+          "role": "reviewer",
+          "startedBy": "actor-changed",
+          "orgId": "org-changed",
+          "factoryProjectId": "project-changed",
+          "workItemId": "work-changed",
+          "workItemName": "changed item",
+          "sessionId": "session-changed",
+          "threadId": "thread-changed",
+          "branch": "feature/changed",
+          "ownerId": "owner-changed",
+          "heartbeatAt": 999,
+          "startedAt": 888
+        },
+        "newRun": {
+          "kickoffId": "k-new",
+          "bindingId": "binding-k-new",
+          "role": "builder",
+          "startedBy": "actor-new",
+          "orgId": "org-new",
+          "factoryProjectId": "project-new",
+          "workItemId": "work-k-new",
+          "workItemName": null,
+          "sessionId": "session-new",
+          "threadId": "thread-open",
+          "branch": "main",
+          "ownerId": "owner-new",
+          "heartbeatAt": 100,
+          "startedAt": 90
+        }
+      },
+      "outcome": {
+        "result": {
+          "duplicate": false,
+          "created": true,
+          "views": {
+            "k-duplicate": {
+              "run": {
+                "kickoffId": "k-duplicate",
+                "bindingId": "binding-k-duplicate",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-duplicate",
+                "workItemName": "original item",
+                "sessionId": "session-k-duplicate",
+                "threadId": "thread-open",
+                "branch": "main",
+                "ownerId": "owner-original",
+                "heartbeatAt": 50,
+                "startedAt": 40
+              }
+            },
+            "k-new": {
+              "run": {
+                "kickoffId": "k-new",
+                "bindingId": "binding-k-new",
+                "role": "builder",
+                "startedBy": "actor-new",
+                "orgId": "org-new",
+                "factoryProjectId": "project-new",
+                "workItemId": "work-k-new",
+                "sessionId": "session-new",
+                "threadId": "thread-open",
+                "branch": "main",
+                "ownerId": "owner-new",
+                "heartbeatAt": 100,
+                "startedAt": 90
+              }
+            }
+          },
+          "duplicateCreatedAtMs": 1701388800000,
+          "createdAtMs": 1700000000000
+        }
+      },
+      "calls": [
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-duplicate",
+              "binding_id": "changed-binding",
+              "role": "reviewer",
+              "started_by": "actor-changed",
+              "org_id": "org-changed",
+              "factory_project_id": "project-changed",
+              "work_item_id": "work-changed",
+              "work_item_name": "changed item",
+              "session_id": "session-changed",
+              "thread_id": "thread-changed",
+              "branch": "feature/changed",
+              "owner_id": "owner-changed",
+              "heartbeat_at": 999,
+              "started_at": 888,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-new",
+              "binding_id": "binding-k-new",
+              "role": "builder",
+              "started_by": "actor-new",
+              "org_id": "org-new",
+              "factory_project_id": "project-new",
+              "work_item_id": "work-k-new",
+              "work_item_name": null,
+              "session_id": "session-new",
+              "thread_id": "thread-open",
+              "branch": "main",
+              "owner_id": "owner-new",
+              "heartbeat_at": 100,
+              "started_at": 90,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-duplicate"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-new"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open_propagates_non_unique_failure",
+      "op": "open",
+      "args": {
+        "createdAtMs": 1700000000000,
+        "run": {
+          "kickoffId": "k-open-failure",
+          "bindingId": "binding-failure",
+          "role": "reject-open",
+          "startedBy": "actor-failure",
+          "orgId": "org-failure",
+          "factoryProjectId": "project-failure",
+          "workItemId": "work-failure",
+          "sessionId": "session-failure",
+          "threadId": "thread-open",
+          "branch": "main",
+          "workItemName": null,
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        }
+      },
+      "outcome": {
+        "error": {
+          "name": "Error",
+          "message": "synthetic storage failure"
+        }
+      },
+      "calls": [
+        {
+          "method": "insertOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-open-failure",
+              "binding_id": "binding-failure",
+              "role": "reject-open",
+              "started_by": "actor-failure",
+              "org_id": "org-failure",
+              "factory_project_id": "project-failure",
+              "work_item_id": "work-failure",
+              "work_item_name": null,
+              "session_id": "session-failure",
+              "thread_id": "thread-open",
+              "branch": "main",
+              "owner_id": null,
+              "heartbeat_at": null,
+              "started_at": null,
+              "end_reason": null,
+              "ended_at": null,
+              "closed_at": null,
+              "created_at": "2023-11-14T22:13:20.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "heartbeat_owner_end_and_closed_guards",
+      "op": "heartbeat",
+      "args": {
+        "operations": [
+          {
+            "kickoffId": "k-heart-open",
+            "ownerId": "owner-1",
+            "at": 101
+          },
+          {
+            "kickoffId": "k-heart-wrong",
+            "ownerId": "owner-lost",
+            "at": 201
+          },
+          {
+            "kickoffId": "k-heart-ended",
+            "ownerId": "owner-1",
+            "at": 301
+          },
+          {
+            "kickoffId": "k-heart-closed",
+            "ownerId": "owner-1",
+            "at": 401
+          }
+        ],
+        "inspect": [
+          "k-heart-open",
+          "k-heart-wrong",
+          "k-heart-ended",
+          "k-heart-closed"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "results": [
+            true,
+            false,
+            false,
+            true
+          ],
+          "views": {
+            "k-heart-open": {
+              "run": {
+                "kickoffId": "k-heart-open",
+                "bindingId": "binding-k-heart-open",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-heart-open",
+                "sessionId": "session-k-heart-open",
+                "threadId": "thread-heartbeat",
+                "branch": "main",
+                "ownerId": "owner-1",
+                "heartbeatAt": 101
+              }
+            },
+            "k-heart-wrong": {
+              "run": {
+                "kickoffId": "k-heart-wrong",
+                "bindingId": "binding-k-heart-wrong",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-heart-wrong",
+                "sessionId": "session-k-heart-wrong",
+                "threadId": "thread-heartbeat",
+                "branch": "main",
+                "ownerId": "owner-2",
+                "heartbeatAt": 200
+              }
+            },
+            "k-heart-ended": {
+              "run": {
+                "kickoffId": "k-heart-ended",
+                "bindingId": "binding-k-heart-ended",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-heart-ended",
+                "sessionId": "session-k-heart-ended",
+                "threadId": "thread-heartbeat",
+                "branch": "main",
+                "ownerId": "owner-1",
+                "heartbeatAt": 300
+              },
+              "end": {
+                "reason": "finished",
+                "endedAt": 3000
+              }
+            },
+            "k-heart-closed": {
+              "run": {
+                "kickoffId": "k-heart-closed",
+                "bindingId": "binding-k-heart-closed",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-heart-closed",
+                "sessionId": "session-k-heart-closed",
+                "threadId": "thread-heartbeat",
+                "branch": "main",
+                "ownerId": "owner-1",
+                "heartbeatAt": 401
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-open",
+              "owner_id": "owner-1",
+              "ended_at": null
+            },
+            {
+              "heartbeat_at": 101
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-wrong",
+              "owner_id": "owner-lost",
+              "ended_at": null
+            },
+            {
+              "heartbeat_at": 201
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-ended",
+              "owner_id": "owner-1",
+              "ended_at": null
+            },
+            {
+              "heartbeat_at": 301
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-closed",
+              "owner_id": "owner-1",
+              "ended_at": null
+            },
+            {
+              "heartbeat_at": 401
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-open"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-wrong"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-ended"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-heart-closed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "end_first_wins_and_only_unended_unclosed",
+      "op": "end",
+      "args": {
+        "operations": [
+          {
+            "kickoffId": "k-end-open",
+            "reason": "first end",
+            "endedAt": 1000
+          },
+          {
+            "kickoffId": "k-end-open",
+            "reason": "later end",
+            "endedAt": 2000
+          },
+          {
+            "kickoffId": "k-end-already",
+            "reason": "replacement",
+            "endedAt": 3000
+          },
+          {
+            "kickoffId": "k-end-closed",
+            "reason": "closed",
+            "endedAt": 4000
+          },
+          {
+            "kickoffId": "k-end-partial",
+            "reason": "completed",
+            "endedAt": 5000
+          }
+        ],
+        "inspect": [
+          "k-end-open",
+          "k-end-already",
+          "k-end-closed",
+          "k-end-partial"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "results": [
+            true,
+            false,
+            false,
+            false,
+            true
+          ],
+          "views": {
+            "k-end-open": {
+              "run": {
+                "kickoffId": "k-end-open",
+                "bindingId": "binding-k-end-open",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-end-open",
+                "sessionId": "session-k-end-open",
+                "threadId": "thread-end",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "first end",
+                "endedAt": 1000
+              }
+            },
+            "k-end-already": {
+              "run": {
+                "kickoffId": "k-end-already",
+                "bindingId": "binding-k-end-already",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-end-already",
+                "sessionId": "session-k-end-already",
+                "threadId": "thread-end",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "original",
+                "endedAt": 700
+              }
+            },
+            "k-end-closed": {
+              "run": {
+                "kickoffId": "k-end-closed",
+                "bindingId": "binding-k-end-closed",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-end-closed",
+                "sessionId": "session-k-end-closed",
+                "threadId": "thread-end",
+                "branch": "main"
+              }
+            },
+            "k-end-partial": {
+              "run": {
+                "kickoffId": "k-end-partial",
+                "bindingId": "binding-k-end-partial",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-end-partial",
+                "sessionId": "session-k-end-partial",
+                "threadId": "thread-end",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 5000
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-open",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "first end",
+              "ended_at": 1000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-open",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "later end",
+              "ended_at": 2000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-already",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "replacement",
+              "ended_at": 3000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-closed",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "closed",
+              "ended_at": 4000
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-partial",
+              "ended_at": null,
+              "closed_at": null
+            },
+            {
+              "end_reason": "completed",
+              "ended_at": 5000
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-open"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-already"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-closed"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-end-partial"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "close_retry_prunes_only_expired_closed_rows_in_thread",
+      "op": "close",
+      "args": {
+        "run": {
+          "kickoffId": "k-close-target",
+          "bindingId": "binding-k-close-target",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-close-target",
+          "workItemName": null,
+          "sessionId": "session-k-close-target",
+          "threadId": "thread-close",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "at": 1700000000000,
+        "retryAt": 1700000000001,
+        "inspect": [
+          "k-close-target",
+          "k-close-under",
+          "k-close-exact",
+          "k-close-over",
+          "k-close-unclosed",
+          "k-close-other-thread"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "first": {
+            "$undefined": true
+          },
+          "firstClosedAt": 1700000000000,
+          "firstViews": {
+            "k-close-target": {
+              "run": {
+                "kickoffId": "k-close-target",
+                "bindingId": "binding-k-close-target",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-target",
+                "sessionId": "session-k-close-target",
+                "threadId": "thread-close",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 900
+              }
+            },
+            "k-close-under": {
+              "run": {
+                "kickoffId": "k-close-under",
+                "bindingId": "binding-k-close-under",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-under",
+                "sessionId": "session-k-close-under",
+                "threadId": "thread-close",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 901
+              }
+            },
+            "k-close-exact": {
+              "$undefined": true
+            },
+            "k-close-over": {
+              "$undefined": true
+            },
+            "k-close-unclosed": {
+              "run": {
+                "kickoffId": "k-close-unclosed",
+                "bindingId": "binding-k-close-unclosed",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-unclosed",
+                "sessionId": "session-k-close-unclosed",
+                "threadId": "thread-close",
+                "branch": "main"
+              }
+            },
+            "k-close-other-thread": {
+              "run": {
+                "kickoffId": "k-close-other-thread",
+                "bindingId": "binding-k-close-other-thread",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-other-thread",
+                "sessionId": "session-k-close-other-thread",
+                "threadId": "thread-other",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 905
+              }
+            }
+          },
+          "retry": {
+            "$undefined": true
+          },
+          "retryClosedAt": 1700000000000,
+          "retryViews": {
+            "k-close-target": {
+              "run": {
+                "kickoffId": "k-close-target",
+                "bindingId": "binding-k-close-target",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-target",
+                "sessionId": "session-k-close-target",
+                "threadId": "thread-close",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 900
+              }
+            },
+            "k-close-under": {
+              "$undefined": true
+            },
+            "k-close-exact": {
+              "$undefined": true
+            },
+            "k-close-over": {
+              "$undefined": true
+            },
+            "k-close-unclosed": {
+              "run": {
+                "kickoffId": "k-close-unclosed",
+                "bindingId": "binding-k-close-unclosed",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-unclosed",
+                "sessionId": "session-k-close-unclosed",
+                "threadId": "thread-close",
+                "branch": "main"
+              }
+            },
+            "k-close-other-thread": {
+              "run": {
+                "kickoffId": "k-close-other-thread",
+                "bindingId": "binding-k-close-other-thread",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-other-thread",
+                "sessionId": "session-k-close-other-thread",
+                "threadId": "thread-other",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 905
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-target",
+              "closed_at": null
+            },
+            {
+              "closed_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-close"
+            }
+          ]
+        },
+        {
+          "method": "deleteMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-exact",
+              "closed_at": 1699913600000
+            }
+          ]
+        },
+        {
+          "method": "deleteMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-over",
+              "closed_at": 1699913599999
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-target"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-under"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-exact"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-over"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-unclosed"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-other-thread"
+            }
+          ]
+        },
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-target",
+              "closed_at": null
+            },
+            {
+              "closed_at": 1700000000001
+            }
+          ]
+        },
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-close"
+            }
+          ]
+        },
+        {
+          "method": "deleteMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-under",
+              "closed_at": 1699913600001
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-target"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-under"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-exact"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-over"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-unclosed"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-other-thread"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "close_update_survives_prune_failure",
+      "op": "close",
+      "args": {
+        "run": {
+          "kickoffId": "k-close-failure-target",
+          "bindingId": "binding-k-close-failure-target",
+          "role": "builder",
+          "startedBy": "actor-original",
+          "orgId": "org-original",
+          "factoryProjectId": "project-original",
+          "workItemId": "work-k-close-failure-target",
+          "workItemName": null,
+          "sessionId": "session-k-close-failure-target",
+          "threadId": "thread-close-failure",
+          "branch": "main",
+          "ownerId": null,
+          "heartbeatAt": null,
+          "startedAt": null
+        },
+        "at": 1700000000000,
+        "inspect": [
+          "k-close-failure-target",
+          "k-close-prune-failure"
+        ]
+      },
+      "outcome": {
+        "result": {
+          "error": {
+            "name": "Error",
+            "message": "synthetic foreign key violation"
+          },
+          "targetClosedAt": 1700000000000,
+          "views": {
+            "k-close-failure-target": {
+              "run": {
+                "kickoffId": "k-close-failure-target",
+                "bindingId": "binding-k-close-failure-target",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-failure-target",
+                "sessionId": "session-k-close-failure-target",
+                "threadId": "thread-close-failure",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 906
+              }
+            },
+            "k-close-prune-failure": {
+              "run": {
+                "kickoffId": "k-close-prune-failure",
+                "bindingId": "binding-k-close-prune-failure",
+                "role": "builder",
+                "startedBy": "actor-original",
+                "orgId": "org-original",
+                "factoryProjectId": "project-original",
+                "workItemId": "work-k-close-prune-failure",
+                "sessionId": "session-k-close-prune-failure",
+                "threadId": "thread-close-failure",
+                "branch": "main"
+              },
+              "end": {
+                "reason": "completed",
+                "endedAt": 907
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "method": "updateMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-failure-target",
+              "closed_at": null
+            },
+            {
+              "closed_at": 1700000000000
+            }
+          ]
+        },
+        {
+          "method": "findMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "thread_id": "thread-close-failure"
+            }
+          ]
+        },
+        {
+          "method": "deleteMany",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-prune-failure",
+              "closed_at": 1699913599999
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-failure-target"
+            }
+          ]
+        },
+        {
+          "method": "findOne",
+          "args": [
+            "factory_open_runs",
+            {
+              "kickoff_id": "k-close-prune-failure"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

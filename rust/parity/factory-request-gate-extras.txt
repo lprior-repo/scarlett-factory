@@ -1,0 +1,160 @@
+# Source: node_modules/@mastra/factory/dist/routes/config.js:810
+GET /web/config/features
+# Source: node_modules/@mastra/factory/dist/routes/config.js:818
+GET /web/config/versions
+# Source: node_modules/@mastra/factory/dist/routes/config.js:831
+GET /web/config/providers
+# Source: node_modules/@mastra/factory/dist/routes/config.js:869
+PUT /web/config/providers/:provider/key
+# Source: node_modules/@mastra/factory/dist/routes/config.js:989
+DELETE /web/config/providers/:provider/key
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1032
+GET /web/config/custom-providers
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1049
+POST /web/config/custom-providers
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1149
+DELETE /web/config/custom-providers/:id
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1180
+POST /web/config/custom-providers/check
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1257
+GET /web/config/models
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1358
+GET /web/config/om
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1394
+PUT /web/config/om/:role/model
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1445
+PUT /web/config/om/thresholds
+# Source: node_modules/@mastra/factory/dist/routes/config.js:1498
+PUT /web/config/om/observe-attachments
+# Source: node_modules/@mastra/factory/dist/routes/feed-events.js:15
+GET /web/factory/projects/:id/feed-events
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1131
+GET /web/fs/list
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1147
+GET /web/artifacts/list
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1164
+GET /web/workspace/rendered/list
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1185
+GET /web/workspace/changes
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1201
+GET /web/workspace/changes/patches
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1219
+GET /web/workspace/tree
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1236
+GET /web/workspace/files
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1252
+GET /web/workspace/file
+# Source: node_modules/@mastra/factory/dist/routes/fs.js:1273
+GET /web/codebase/resolve
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:145
+GET /web/intake/config
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:159
+PUT /web/intake/config
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:223
+GET /web/intake/bindings
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:233
+PUT /web/intake/bindings
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:320
+DELETE /web/intake/bindings
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:369
+GET /web/intake/sources
+# Source: node_modules/@mastra/factory/dist/routes/intake.js:389
+GET /web/intake/items
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:139
+GET /web/factory/projects/:id/knowledge/tree
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:162
+GET /web/factory/projects/:id/knowledge/pages/:pageId
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:189
+GET /web/factory/projects/:id/knowledge/graph
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:222
+GET /web/factory/projects/:id/knowledge/search
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:247
+GET /web/factory/projects/:id/knowledge/events
+# Source: node_modules/@mastra/factory/dist/routes/knowledge.js:286
+GET /web/factory/projects/:id/knowledge/activity
+# Source: node_modules/@mastra/factory/dist/routes/model-pack-routes.js:127
+GET /web/config/default-model
+# Source: node_modules/@mastra/factory/dist/routes/model-pack-routes.js:144
+PUT /web/config/default-model
+# Source: node_modules/@mastra/factory/dist/routes/model-pack-routes.js:170
+PUT /web/config/model-packs
+# Source: node_modules/@mastra/factory/dist/routes/model-pack-routes.js:202
+PUT /web/config/session-model
+# Source: node_modules/@mastra/factory/dist/routes/oauth.js:218
+POST /web/config/providers/:provider/oauth/start
+# Source: node_modules/@mastra/factory/dist/routes/oauth.js:274
+POST /web/config/providers/:provider/oauth/complete
+# Source: node_modules/@mastra/factory/dist/routes/oauth.js:331
+POST /web/config/providers/:provider/oauth/poll
+# Source: node_modules/@mastra/factory/dist/routes/oauth.js:414
+DELETE /web/config/providers/:provider/oauth/session/:sessionId
+# Source: node_modules/@mastra/factory/dist/routes/oauth.js:434
+DELETE /web/config/providers/:provider/oauth
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:431
+GET /web/factory/projects/:id/source-control-connections
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:443
+POST /web/factory/projects/:id/source-control-connections
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:469
+DELETE /web/factory/projects/:id/source-control-connections/:connectionId
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:497
+POST /web/factory/projects/:id/source-control-connections/:connectionId/repositories
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:572
+PATCH /web/factory/projects/:id/repositories/:projectRepositoryId
+# Source: node_modules/@mastra/factory/dist/routes/projects.js:581
+DELETE /web/factory/projects/:id/repositories/:projectRepositoryId
+# Source: node_modules/@mastra/factory/dist/routes/skills.js:339
+POST /web/agent-controller/:controllerId/skills/prepare
+# Source: node_modules/@mastra/factory/dist/routes/skills.js:344
+POST /web/agent-controller/:controllerId/skills/invoke
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:359
+GET /web/factory/projects/:id/sessions
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:379
+POST /web/user-sessions/:sessionId/parked-approval
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:441 (helper registration at 268-271)
+GET /web/source-control/projects/:id/sessions
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:441 (helper registration at 286-288)
+POST /web/source-control/projects/:id/sessions
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:442 (helper registration at 268-271)
+GET /web/github/projects/:id/sessions
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:442 (helper registration at 286-288)
+POST /web/github/projects/:id/sessions
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:443
+GET /web/user-sessions/:sessionId
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:466
+POST /web/user-sessions/:sessionId/sandbox/start
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:493
+POST /web/user-sessions/:sessionId/sandbox/recreate
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:527
+POST /web/user-sessions/:sessionId/owner
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:603
+DELETE /web/user-sessions/:sessionId
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:644
+PUT /web/user-sessions/:sessionId/visibility
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:688
+PUT /web/user-sessions/:sessionId/title
+# Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:720
+POST /web/user-sessions/:sessionId/title
+# Source: node_modules/@mastra/factory/dist/routes/source-control-settings.js:33,34-35
+GET /web/source-control/projects/:id/settings
+# Source: node_modules/@mastra/factory/dist/routes/source-control-settings.js:33,46-47
+POST /web/source-control/projects/:id/settings
+# Source: node_modules/@mastra/factory/dist/routes/surface.js:361
+GET /web/github/status
+# Source: node_modules/@mastra/factory/dist/routes/surface.js:378
+GET /web/linear/status
+# Source: node_modules/@mastra/factory/dist/routes/surface.js:393
+GET /web/jira/status
+# Source: node_modules/@mastra/factory/dist/routes/surface.js:423
+GET /web/channel-accounts
+# Source: node_modules/@mastra/factory/dist/routes/surface.js:447
+GET /web/status
+# Source: node_modules/@mastra/factory/dist/routes/telemetry.js:20
+POST /web/telemetry/activity
+# Source: node_modules/@mastra/factory/dist/routes/voice.js:136
+GET /web/voice/settings
+# Source: node_modules/@mastra/factory/dist/routes/voice.js:150
+PUT /web/voice/settings
+# Source: node_modules/@mastra/factory/dist/routes/voice.js:177
+POST /web/voice/transcribe
+# Source: node_modules/@mastra/factory/dist/routes/voice.js:211
+POST /web/voice/live-session

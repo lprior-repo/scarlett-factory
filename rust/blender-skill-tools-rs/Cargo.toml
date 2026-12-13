@@ -1,0 +1,27 @@
+[package]
+name = "blender-skill-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+description = "Native CLI for the Blender Factory skills: launches headless Blender with generated Blender-side programs and judges their facts in Rust."
+
+[[bin]]
+name = "blender-tools"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

@@ -1,0 +1,3 @@
+{"scenario":"utf16-ascii-and-surrogate-pairs-and-controls","state":{"𐀀":"😀","ctl":"\n"},"stateLength":22}
+{"scenario":"canonical-js-exponents-negative-zero-and-rounded-large-integer","state":{"n":1e-7,"m":1e21,"z":-0.0,"u":9007199254740993},"stateLength":47}
+{"scenario":"unicode-array-values","state":[null,true,false,"é"],"stateLength":21}

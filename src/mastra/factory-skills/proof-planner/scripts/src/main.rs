@@ -1,9 +1,3 @@
-//! Proof-planner validator binary (IO shell).
-//!
-//! Reads a plan directory, runs all gates via the library, emits JSONL
-//! findings to stdout and a summary to stderr. No unwrap, no panic, no
-//! expect in production code (holzman-rust doctrine).
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -130,8 +124,6 @@ fn summarize(plan: &Plan, findings: &[Finding], plan_dir: &str) -> Summary {
     summary
 }
 
-// Compile-time checks that exercise the public surface so dead-code does
-// not silently rot this crate.
 #[allow(dead_code)]
 fn _api_smoke() {
     let _ = check_command_specificity("cargo kani --harness foo");

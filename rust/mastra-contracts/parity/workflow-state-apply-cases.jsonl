@@ -1,0 +1,7 @@
+{"initial":{},"ops":[{"op":"set","path":["a",0,"b"],"value":1},{"op":"set","path":["c","d"],"value":2}],"expected":{"a":[{"b":1}],"c":{"d":2}}}
+{"initial":{"a":1,"b":2,"c":3},"ops":[{"op":"delete","path":["b"]},{"op":"set","path":["d"],"value":4}],"expected":{"a":1,"c":3,"d":4}}
+{"initial":{"a":1},"ops":[{"op":"delete","path":["a","b"]},{"op":"delete","path":["c","d"]}],"expected":{"a":1}}
+{"initial":{"a":1},"ops":[{"op":"set","path":[],"value":{"b":2}}],"expected":{"b":2}}
+{"initial":{"a":[1]},"ops":[{"op":"set","path":["a",1],"value":{"nested":true}}],"expected":{"a":[1,{"nested":true}]}}
+{"initial":{"a":1},"ops":[{"op":"set","path":["a"],"value":{"list":[1]} }],"expected":{"a":{"list":[1]}}}
+{"initial":{"a":[1,2]},"ops":[{"op":"delete","path":["a",0]}],"expected":{"a":[null,2]}}

@@ -1,0 +1,2087 @@
+[
+ {
+  "name": "local no auth",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": []
+  }
+ },
+ {
+  "name": "local oauth openai",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "oauth": [
+     "openai-codex"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "oauth",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5:fast",
+     "provider": "openai",
+     "modelName": "gpt-5.5:fast",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "local api key openai",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "direct": {
+     "openai": {
+      "type": "api_key",
+      "key": "sk"
+     }
+    }
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "apikey",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "local stored key anthropic",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "storedApiKey": [
+     "anthropic"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": "apikey",
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "toggle"
+      },
+      {
+       "type": "effort",
+       "values": [
+        "low",
+        "medium",
+        "high",
+        "max"
+       ]
+      },
+      {
+       "type": "budget_tokens",
+       "min": 1024
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "local blank key",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "direct": {
+     "anthropic": {
+      "type": "api_key",
+      "key": "  "
+     }
+    }
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": []
+  }
+ },
+ {
+  "name": "local model-key provider",
+  "input": {
+   "models": [
+    {
+     "id": "xai/grok-4",
+     "provider": "xai",
+     "modelName": "grok-4",
+     "hasApiKey": true
+    },
+    {
+     "id": "custom/x",
+     "provider": "custom",
+     "modelName": "x",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "xai/grok-4": null,
+    "custom/x": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "xai": "apikey",
+    "custom": false
+   },
+   "catalog": [
+    {
+     "id": "xai/grok-4",
+     "provider": "xai",
+     "modelName": "grok-4",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local oauth github copilot",
+  "input": {
+   "models": [
+    {
+     "id": "github-copilot/gpt-5",
+     "provider": "github-copilot",
+     "modelName": "gpt-5",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "oauth": [
+     "github-copilot"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "github-copilot/gpt-5": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": "oauth"
+   },
+   "catalog": [
+    {
+     "id": "github-copilot/gpt-5",
+     "provider": "github-copilot",
+     "modelName": "gpt-5",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local kimi credential",
+  "input": {
+   "models": [
+    {
+     "id": "kimi-code-plan-cn/kimi-k2",
+     "provider": "kimi-code-plan-cn",
+     "modelName": "kimi-k2",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "oauth": [
+     "kimi-for-coding"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "kimi-code-plan-cn/kimi-k2": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "kimi-code-plan-cn": "oauth"
+   },
+   "catalog": [
+    {
+     "id": "kimi-code-plan-cn/kimi-k2",
+     "provider": "kimi-code-plan-cn",
+     "modelName": "kimi-k2",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local kimi api key via direct",
+  "input": {
+   "models": [
+    {
+     "id": "kimi-code-plan-cn/kimi-k2",
+     "provider": "kimi-code-plan-cn",
+     "modelName": "kimi-k2",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "direct": {
+     "kimi-code-plan-cn": {
+      "type": "api_key",
+      "key": "k"
+     }
+    }
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "kimi-code-plan-cn/kimi-k2": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "kimi-code-plan-cn": "apikey"
+   },
+   "catalog": [
+    {
+     "id": "kimi-code-plan-cn/kimi-k2",
+     "provider": "kimi-code-plan-cn",
+     "modelName": "kimi-k2",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local deployment ignored in local",
+  "input": {
+   "models": [
+    {
+     "id": "amazon-bedrock/m",
+     "provider": "amazon-bedrock",
+     "modelName": "m",
+     "hasApiKey": true
+    }
+   ],
+   "auth": null,
+   "tenant": null,
+   "deployment": [
+    "amazon-bedrock"
+   ],
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "amazon-bedrock/m": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "amazon-bedrock": "apikey"
+   },
+   "catalog": [
+    {
+     "id": "amazon-bedrock/m",
+     "provider": "amazon-bedrock",
+     "modelName": "m",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local custom providers",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": null,
+   "deployment": null,
+   "customProviders": [
+    {
+     "providerId": "acme",
+     "userId": null,
+     "models": [
+      "m1",
+      "m2"
+     ]
+    },
+    {
+     "providerId": "me",
+     "userId": "u1",
+     "models": [
+      "m3"
+     ]
+    },
+    {
+     "providerId": "acme",
+     "userId": null,
+     "models": [
+      "m1"
+     ]
+    }
+   ],
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "acme/m1",
+     "provider": "acme",
+     "modelName": "m1",
+     "hasApiKey": true
+    },
+    {
+     "id": "acme/m2",
+     "provider": "acme",
+     "modelName": "m2",
+     "hasApiKey": true
+    },
+    {
+     "id": "me/m3",
+     "provider": "me",
+     "modelName": "m3",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "local custom collides with builtin",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": null,
+   "deployment": null,
+   "customProviders": [
+    {
+     "providerId": "anthropic",
+     "userId": null,
+     "models": [
+      "claude-opus-4-6"
+     ]
+    }
+   ],
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "tenant org oauth openai",
+  "input": {
+   "models": [
+    {
+     "id": "mastra/anthropic/claude-x",
+     "provider": "mastra",
+     "modelName": "anthropic/claude-x",
+     "hasApiKey": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [
+    {
+     "scope": "org",
+     "provider": "openai-codex",
+     "credential": {
+      "type": "oauth"
+     }
+    }
+   ],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "mastra/anthropic/claude-x": null,
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "oauth",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ],
+     "credentialLabel": "ChatGPT Plus/Pro",
+     "credentialHolder": "organization"
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ],
+     "credentialLabel": "ChatGPT Plus/Pro",
+     "credentialHolder": "organization"
+    },
+    {
+     "id": "openai/gpt-5.5:fast",
+     "provider": "openai",
+     "modelName": "gpt-5.5:fast",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ],
+     "credentialLabel": "ChatGPT Plus/Pro",
+     "credentialHolder": "organization"
+    }
+   ]
+  }
+ },
+ {
+  "name": "tenant user api key beats org",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    },
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [
+    {
+     "scope": "org",
+     "provider": "anthropic",
+     "credential": {
+      "type": "api_key",
+      "key": "o"
+     }
+    },
+    {
+     "scope": "user",
+     "provider": "anthropic",
+     "credential": {
+      "type": "api_key",
+      "key": "u"
+     }
+    }
+   ],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "mastra/x/y": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": "apikey",
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "toggle"
+      },
+      {
+       "type": "effort",
+       "values": [
+        "low",
+        "medium",
+        "high",
+        "max"
+       ]
+      },
+      {
+       "type": "budget_tokens",
+       "min": 1024
+      }
+     ],
+     "credentialLabel": "Anthropic API key",
+     "credentialHolder": "personal"
+    }
+   ]
+  }
+ },
+ {
+  "name": "tenant user blank key refused",
+  "input": {
+   "models": [
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    },
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [
+    {
+     "scope": "user",
+     "provider": "anthropic",
+     "credential": {
+      "type": "api_key",
+      "key": "  "
+     }
+    }
+   ],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ],
+    "mastra/x/y": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": []
+  }
+ },
+ {
+  "name": "tenant gateway key",
+  "input": {
+   "models": [
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": true
+    },
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": "gw",
+   "reasoning": {
+    "mastra/x/y": null,
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": "apikey"
+   },
+   "catalog": [
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "tenant gateway no key",
+  "input": {
+   "models": [
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": true
+    },
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "mastra/x/y": null,
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": []
+  }
+ },
+ {
+  "name": "tenant deployment bedrock with key",
+  "input": {
+   "models": [
+    {
+     "id": "amazon-bedrock/m",
+     "provider": "amazon-bedrock",
+     "modelName": "m",
+     "hasApiKey": true
+    },
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [],
+   "deployment": [
+    "amazon-bedrock"
+   ],
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "amazon-bedrock/m": null,
+    "mastra/x/y": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "amazon-bedrock": "apikey",
+    "mastra": false
+   },
+   "catalog": [
+    {
+     "id": "amazon-bedrock/m",
+     "provider": "amazon-bedrock",
+     "modelName": "m",
+     "hasApiKey": true,
+     "credentialHolder": "deployment"
+    }
+   ]
+  }
+ },
+ {
+  "name": "tenant deployment not enabled",
+  "input": {
+   "models": [
+    {
+     "id": "amazon-bedrock/m",
+     "provider": "amazon-bedrock",
+     "modelName": "m",
+     "hasApiKey": true
+    },
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [],
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "amazon-bedrock/m": null,
+    "mastra/x/y": null
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "amazon-bedrock": false,
+    "mastra": false
+   },
+   "catalog": []
+  }
+ },
+ {
+  "name": "tenant custom personal holder",
+  "input": {
+   "models": [
+    {
+     "id": "mastra/x/y",
+     "provider": "mastra",
+     "modelName": "x/y",
+     "hasApiKey": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": false
+    }
+   ],
+   "auth": null,
+   "tenant": [
+    {
+     "scope": "org",
+     "provider": "anthropic",
+     "credential": {
+      "type": "api_key",
+      "key": "o"
+     }
+    }
+   ],
+   "deployment": null,
+   "customProviders": [
+    {
+     "providerId": "acme",
+     "userId": "u9",
+     "models": [
+      "q"
+     ]
+    },
+    {
+     "providerId": "acme2",
+     "userId": null,
+     "models": [
+      "r"
+     ]
+    }
+   ],
+   "gatewayKey": null,
+   "reasoning": {
+    "mastra/x/y": null,
+    "anthropic/claude-opus-4-6": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "max"
+      ]
+     },
+     {
+      "type": "budget_tokens",
+      "min": 1024
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": "apikey",
+    "openai": false,
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": [
+    {
+     "id": "acme/q",
+     "provider": "acme",
+     "modelName": "q",
+     "hasApiKey": true,
+     "credentialHolder": "personal"
+    },
+    {
+     "id": "acme2/r",
+     "provider": "acme2",
+     "modelName": "r",
+     "hasApiKey": true,
+     "credentialHolder": "organization"
+    },
+    {
+     "id": "anthropic/claude-opus-4-6",
+     "provider": "anthropic",
+     "modelName": "claude-opus-4-6",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "toggle"
+      },
+      {
+       "type": "effort",
+       "values": [
+        "low",
+        "medium",
+        "high",
+        "max"
+       ]
+      },
+      {
+       "type": "budget_tokens",
+       "min": 1024
+      }
+     ],
+     "credentialLabel": "Anthropic API key",
+     "credentialHolder": "organization"
+    }
+   ]
+  }
+ },
+ {
+  "name": "codex fast with oauth",
+  "input": {
+   "models": [
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "provider": "openai",
+     "modelName": "gpt-6-luna",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/o3",
+     "provider": "openai",
+     "modelName": "o3",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "oauth": [
+     "openai-codex"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-6-luna": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "openai/o3": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "oauth",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5:fast",
+     "provider": "openai",
+     "modelName": "gpt-5.5:fast",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "provider": "openai",
+     "modelName": "gpt-6-luna",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-6-luna:fast",
+     "provider": "openai",
+     "modelName": "gpt-6-luna:fast",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/o3",
+     "provider": "openai",
+     "modelName": "o3",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "low",
+        "medium",
+        "high"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "codex fast with api key only",
+  "input": {
+   "models": [
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false,
+     "releaseDate": "2026-01-01"
+    },
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "provider": "openai",
+     "modelName": "gpt-6-luna",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "direct": {
+     "openai": {
+      "type": "api_key",
+      "key": "sk"
+     }
+    }
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.4-mini": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-6-luna": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "apikey",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.4-mini",
+     "provider": "openai",
+     "modelName": "gpt-5.4-mini",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "releaseDate": "2026-01-01",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "provider": "openai",
+     "modelName": "gpt-6-luna",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "codex fast with existing fast entry",
+  "input": {
+   "models": [
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": false
+    },
+    {
+     "id": "openai/gpt-5.5:fast",
+     "provider": "openai",
+     "modelName": "gpt-5.5:fast",
+     "hasApiKey": false
+    },
+    {
+     "id": "mastra/openai/gpt-5.5",
+     "provider": "mastra",
+     "modelName": "openai/gpt-5.5",
+     "hasApiKey": false
+    }
+   ],
+   "auth": {
+    "oauth": [
+     "openai-codex"
+    ]
+   },
+   "tenant": null,
+   "deployment": null,
+   "customProviders": null,
+   "gatewayKey": null,
+   "reasoning": {
+    "openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ],
+    "openai/gpt-5.5:fast": null,
+    "mastra/openai/gpt-5.5": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "medium",
+       "high",
+       "xhigh"
+      ]
+     }
+    ]
+   }
+  },
+  "expected": {
+   "access": {
+    "anthropic": false,
+    "openai": "oauth",
+    "cerebras": false,
+    "google": false,
+    "deepseek": false,
+    "github-copilot": false,
+    "mastra": false
+   },
+   "catalog": [
+    {
+     "id": "openai/gpt-5.5",
+     "provider": "openai",
+     "modelName": "gpt-5.5",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "openai/gpt-5.5:fast",
+     "provider": "openai",
+     "modelName": "gpt-5.5:fast",
+     "hasApiKey": true,
+     "reasoningOptions": [
+      {
+       "type": "effort",
+       "values": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

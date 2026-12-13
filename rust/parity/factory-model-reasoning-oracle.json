@@ -1,0 +1,105 @@
+{
+  "version": "1.87.0-alpha.12",
+  "cases": [
+    {
+      "id": "known-controls-direct",
+      "model": "openrouter/openai/gpt-5.6",
+      "options": [
+        {
+          "type": "effort",
+          "values": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "known-no-controls",
+      "model": "openrouter/anthropic/claude-sonnet-4-5",
+      "options": []
+    },
+    {
+      "id": "unknown-model",
+      "model": "openrouter/no-such-model",
+      "options": null
+    },
+    {
+      "id": "unqualified-model",
+      "model": "gpt-5.6",
+      "options": null
+    },
+    {
+      "id": "gateway-nested",
+      "model": "aixy/openai/gpt-5.6-luna",
+      "options": [
+        {
+          "type": "effort",
+          "values": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "budget-and-toggle",
+      "model": "302ai/qwen3.7-max",
+      "options": [
+        {
+          "type": "toggle"
+        },
+        {
+          "type": "budget_tokens"
+        }
+      ]
+    },
+    {
+      "id": "signed-token-budget",
+      "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      "options": [
+        {
+          "type": "effort",
+          "values": [
+            "none",
+            "medium",
+            "high"
+          ]
+        },
+        {
+          "type": "budget_tokens",
+          "min": -1,
+          "max": 32768
+        }
+      ]
+    },
+    {
+      "id": "bedrock-provider-alias",
+      "model": "amazon-bedrock/claude-sonnet-4-5",
+      "options": []
+    },
+    {
+      "id": "bedrock-region-and-vendor",
+      "model": "amazon-bedrock/us.anthropic.claude-sonnet-4-5",
+      "options": []
+    },
+    {
+      "id": "bedrock-preserve-oss-vendor-segment",
+      "model": "aws-bedrock/us.openai.gpt-oss-120b-1:0",
+      "options": null
+    },
+    {
+      "id": "missing-capability-is-not-empty",
+      "model": "github-copilot/gpt-4o",
+      "options": null
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{"name":"order-path-before-json","method":"PUT","path":"/web/factory/projects/not-a-uuid/intake-order","body":"{bad"}
+{"name":"order-foreign-before-json","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000008/intake-order","body":"{bad"}
+{"name":"order-json-syntax","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{bad"}
+{"name":"order-not-object","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"[]"}
+{"name":"order-no-fields","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{}"}
+{"name":"order-duplicate-keys","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"alpha\",\"alpha\"],\"evaluator\":\"route-list\"}"}
+{"name":"order-empty-enum-and-unknown","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"z\":1,\"evaluator\":\"first\",\"boardKeys\":[],\"a\":2}"}
+{"name":"order-invalid-board-key-types","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"\",null,\"\"],\"evaluator\":false}"}
+{"name":"order-object-instead-of-array","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":{}}"}
+{"name":"order-missing-board-no-evaluator-change","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"alpha\",\"zebra\",\"work\"],\"evaluator\":\"route-list\"}"}
+{"name":"order-foreign-board-same-count","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"alpha\",\"zebra\",\"work\",\"review\"]}"}
+{"name":"order-save-and-switch","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake-order","body":"{\"boardKeys\":[\"work\",\"new\",\"zebra\",\"alpha\"],\"evaluator\":\"route-list\"}"}
+{"name":"order-evaluator-only-switches-from-legacy","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000004/intake-order","body":"{\"evaluator\":\"intake-order\"}"}
+{"name":"order-evaluator-repeat-is-not-audited","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000002/intake-order","body":"{\"evaluator\":\"route-list\"}"}
+{"name":"order-board-only-keeps-retired-review","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000005/intake-order","body":"{\"boardKeys\":[\"review\",\"work\"]}"}
+{"name":"order-foreign-board-stale-registry","method":"PUT","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000004/intake-order","body":"{\"boardKeys\":[\"work\"]}"}

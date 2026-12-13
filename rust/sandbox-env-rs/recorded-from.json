@@ -1,0 +1,27 @@
+{
+  "unit": "sandbox-env.js",
+  "files": 1,
+  "fingerprint": "383f0f2c5f13c3a4",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": true
+  },
+  "cases": 228,
+  "cases_hash": "423f60197ec237dd",
+  "coverage": {
+    "lines": 128,
+    "reached": 50,
+    "files": [
+      {
+        "file": "sandbox-env.js",
+        "lines": 128,
+        "reached": 50,
+        "missed": "7-18, 25-37, 43-49, 82-127"
+      }
+    ]
+  },
+  "generated": 228,
+  "dropped": 0,
+  "inapplicable": 0
+}

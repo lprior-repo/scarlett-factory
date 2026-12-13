@@ -1,0 +1,310 @@
+[
+  {
+    "name": "paragraph_text",
+    "node": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            },
+            {
+              "type": "text",
+              "text": " world"
+            }
+          ]
+        }
+      ]
+    },
+    "text": "Hello world"
+  },
+  {
+    "name": "hardbreak_mention_emoji",
+    "node": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "mention",
+              "attrs": {
+                "text": "Ada"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mention",
+              "attrs": {
+                "displayName": "@Bob"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mention",
+              "attrs": {}
+            },
+            {
+              "type": "emoji",
+              "attrs": {
+                "shortName": ":smile:"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "text": "a\n@Ada @Bob :smile:"
+  },
+  {
+    "name": "lists",
+    "node": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "one"
+                    }
+                  ]
+                },
+                {
+                  "type": "bulletList",
+                  "content": [
+                    {
+                      "type": "listItem",
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "nested"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "two"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "first"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "second"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "text": "- one\n  - nested\n- two\n\n1. first\n2. second"
+  },
+  {
+    "name": "code_rule_cards",
+    "node": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "codeBlock",
+          "content": [
+            {
+              "type": "text",
+              "text": "let x = 1;"
+            }
+          ]
+        },
+        {
+          "type": "rule"
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "inlineCard",
+              "attrs": {
+                "url": "https://x.example/a"
+              }
+            }
+          ]
+        },
+        {
+          "type": "blockCard",
+          "attrs": {
+            "url": "https://x.example/b"
+          }
+        }
+      ]
+    },
+    "text": "```\nlet x = 1;\n```\n\n---\n\nhttps://x.example/a\n\nhttps://x.example/b"
+  },
+  {
+    "name": "panel_blockquote_heading_unknown",
+    "node": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "panel",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "p1"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "q"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "content": [
+            {
+              "type": "text",
+              "text": "H"
+            }
+          ]
+        },
+        {
+          "type": "mediaSingle",
+          "content": [
+            {
+              "type": "text",
+              "text": "media-text"
+            }
+          ]
+        },
+        {
+          "type": "mediaGroup"
+        }
+      ]
+    },
+    "text": "p1\n\nq\n\nH\n\nmedia-text"
+  },
+  {
+    "name": "blank_lines_collapse",
+    "node": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": []
+        },
+        {
+          "type": "paragraph",
+          "content": []
+        },
+        {
+          "type": "paragraph",
+          "content": []
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        }
+      ]
+    },
+    "text": "a\n\nb"
+  },
+  {
+    "name": "null_and_non_object",
+    "node": null,
+    "text": ""
+  }
+]

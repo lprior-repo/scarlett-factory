@@ -1,0 +1,23 @@
+Pinned declaration-vs-dump audit (source trees independent from original-schema.sql)
+
+Source root: /tmp/scarlett-rust-anything.DigTexDv/node_modules/@mastra/factory/dist/storage/domains
+Dump: /home/lewis/.cache/scarlett-original-bootstrap.r45H15/original-schema.sql
+
+The following tables were compared field-by-field for type, nullability, defaults and declared indexes against their initializer declarations and the corresponding CREATE TABLE/index DDL in the pinned dump:
+
+- custom_providers — custom-providers/base.js:76-112; dump table at 98, index custom_providers_org_provider_key at 2690. 13 fields, expected nullability/defaults and index columns match.
+- user_custom_providers — custom-providers/base.js:76-133; dump table at 1888, index at 3607. 14 fields and owner/provider unique key match.
+- user_default_models — model-defaults/base.js:6-30; dump table at 1910, index at 3614. 8 fields and org/user unique key match.
+- model_provider_credentials — credentials/base.js:8-39; dump table at 1759, partial indexes at 3513 and 3520. 9 fields, nullable user_id/refresh_failed_at, and both partial key predicates match.
+- factory_boards — boards/schemas.js:3-34; dump table at 232, indexes at 2781 and 2788. 12 fields, nullable description and both indexes match.
+- factory_board_phases — boards/schemas.js:36-93; dump table at 195, indexes at 2760 and 2767. 16 fields, nullable JSON fields, auto_start DEFAULT false, and both indexes match.
+- factory_open_runs — open-runs/base.js:39-89; dump table at 361, index at 2879. 18 fields, nullable owner/heartbeat/start/end fields and bigint times match.
+- factory_projects — projects/base.js:40-155; dump table at 442, index at 2928. 31 fields; defaults (hybrid, medium, false, 30) and nullable fields match.
+- factory_work_items — work-items/work-item-schema.js:3-29; dump table at 660, index at 3040. 9 fields, nullable parent/description and revision DEFAULT 1 match.
+- intake_source_subscriptions — intake/base.js:123-156; dump table at 700, indexes at 3285 and 3292. 9 fields, nullable labels/created_by_user_id and index columns match; see index-name divergence below.
+- integration_connections — integrations/base.js:24-44; dump table at 717, index at 3299. 8 fields, nullable user_id and unique columns match.
+- source_control_installations — source-control/base.js:46-74; dump table at 1808, index at 3537. 9 fields, nullable account fields and key columns match.
+
+Observed divergence: the pinned initializer calls the intake-source-subscription unique index `intake_source_subscriptions_org_integration_source_project_unique` (intake/base.js:147-155), while the original boot dump names it `intake_source_subscriptions_org_integration_source_project_uniq`. The indexed columns are identical. This appears to be initializer-vs-upgrade-history naming drift, not a type or key-definition difference. Fresh DDL should use the pinned original boot name to meet exact schema parity; upgrade paths can retain the historical name.
+
+Fresh-vs-upgrade note for the four missing provider/model initializers: their current initializer schemas define the fresh columns and named unique indexes shown above. These definitions do not include seed data or legacy/additive migration work. The dump confirms the booted schema also has the `refresh_failed_at` nullable timestamp and the two mutually exclusive partial credential indexes; those are part of the fresh initializer schema, not inferred upgrade-only additions.

@@ -1,0 +1,32 @@
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["null"],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["{}"],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["{\"name\":\"Ada\",\"age\":37,\"active\":true,\"nullable\":null}"],"ok":"{\"bool\":{\"must\":[{\"term\":{\"metadata.name.keyword\":\"Ada\"}},{\"term\":{\"metadata.age\":37}},{\"term\":{\"metadata.active\":true}},{\"term\":{\"metadata.nullable\":null}}]}}","post":true}
+{"fn":"translate","args":["{\"$and\":[{\"status\":\"ready\"},{\"score\":{\"$gte\":0,\"$lt\":10}}]}"],"ok":"{\"bool\":{\"must\":[{\"term\":{\"metadata.status.keyword\":\"ready\"}},{\"range\":{\"metadata.score\":{\"gte\":0,\"lt\":10}}}]}}","post":true}
+{"fn":"translate","args":["{\"$or\":[{\"tag\":[\"red\",\"blue\"]},{\"active\":false}]}"],"ok":"{\"bool\":{\"should\":[{\"terms\":{\"metadata.tag.keyword\":[\"red\",\"blue\"]}},{\"term\":{\"metadata.active\":false}}],\"minimum_should_match\":1}}","post":true}
+{"fn":"translate","args":["{\"$not\":{\"state\":\"archived\"}}"],"ok":"{\"bool\":{\"must_not\":[{\"term\":{\"metadata.state.keyword\":\"archived\"}}]}}","post":true}
+{"fn":"translate","args":["{\"$nor\":[{\"x\":1},{\"y\":2}]}"],"ok":"{\"bool\":{\"must_not\":[{\"term\":{\"metadata.x\":1}},{\"term\":{\"metadata.y\":2}}]}}","post":true}
+{"fn":"translate","args":["{\"items\":[]}"],"ok":"{\"terms\":{\"metadata.items.keyword\":[]}}","post":true}
+{"fn":"translate","args":["{\"$and\":[]}"],"ok":"{\"match_all\":{}}","post":true}
+{"fn":"translate","args":["{\"$or\":[]}"],"ok":"{\"bool\":{\"must_not\":[{\"match_all\":{}}]}}","post":true}
+{"fn":"translate","args":["{\"metadata\":{\"owner\":{\"name\":\"Lin\",\"rank\":{\"$gt\":4}},\"flags\":[\"a\",\"b\"]}}"],"ok":"{\"bool\":{\"must\":[{\"bool\":{\"must\":[{\"term\":{\"metadata.metadata.owner.name.keyword\":\"Lin\"}},{\"range\":{\"metadata.metadata.owner.rank\":{\"gt\":4}}}]}},{\"term\":{\"metadata.metadata.flags.keyword\":[\"a\",\"b\"]}}]}}","post":true}
+{"fn":"translate","args":["{\"n\":{\"$gt\":1,\"$gte\":2,\"$lt\":9}}"],"ok":"{\"range\":{\"metadata.n\":{\"gt\":1,\"gte\":2,\"lt\":9}}}","post":true}
+{"fn":"translate","args":["{\"s\":{\"$eq\":null},\"t\":{\"$ne\":null}}"],"ok":"{\"bool\":{\"must\":[{\"bool\":{\"must_not\":[{\"exists\":{\"field\":\"metadata.s\"}}]}},{\"exists\":{\"field\":\"metadata.t\"}}]}}","post":true}
+{"fn":"translate","args":["{\"arr\":{\"$in\":[\"a\",2,null]},\"other\":{\"$all\":[]}}"],"ok":"{\"bool\":{\"must\":[{\"terms\":{\"metadata.arr\":[\"a\",2,null]}},{\"bool\":{\"must_not\":[{\"match_all\":{}}]}}]}}","post":true}
+{"fn":"translate","args":["{\"text\":{\"$regex\":\"^a.*b$\"},\"loose\":{\"$regex\":\"a.+b\"}}"],"ok":"{\"bool\":{\"must\":[{\"wildcard\":{\"metadata.text\":{\"value\":\"a.\\\\*b\"}}},{\"regexp\":{\"metadata.loose\":{\"value\":\"a.+b\"}}}]}}","post":true}
+{"fn":"translate","args":["{\"status\":{\"$not\":{\"$eq\":null}}}"],"ok":"{\"exists\":{\"field\":\"metadata.status\"}}","post":true}
+{"fn":"translate","args":["{\"status\":{\"$not\":{\"$eq\":\"x\",\"$ne\":\"y\"}}}"],"ok":"{\"bool\":{\"must_not\":[{\"bool\":{\"must\":[{\"term\":{\"metadata.status.keyword\":\"x\"}},{\"bool\":{\"must_not\":[{\"term\":{\"metadata.status.keyword\":\"y\"}}]}}]}}]}}","post":true}
+{"fn":"translate","args":["{\"$eq\":1}"],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$and\":\"bad\"}"],"error":"Invalid logical operator structure: $and must have an array or object value","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$in\":\"bad\"}}"],"error":"Invalid array operator value: $in requires an array value","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$elemMatch\":{\"a\":1}}}"],"error":"Unsupported operator: $elemMatch","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$wat\":1}}"],"error":"Unsupported operator: $wat","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"outer\":{\"inner\":{\"deep\":\"v\"}}}"],"ok":"{\"bool\":{\"must\":[{\"bool\":{\"must\":[{\"term\":{\"metadata.outer.inner.deep.keyword\":\"v\"}}]}}]}}","post":true}
+{"fn":"translate","args":["{\"x\":{\"$exists\":false},\"y\":{\"$exists\":true}}"],"ok":"{\"bool\":{\"must\":[{\"bool\":{\"must_not\":[{\"exists\":{\"field\":\"metadata.x\"}}]}},{\"exists\":{\"field\":\"metadata.y\"}}]}}","post":true}
+{"fn":"translate","args":["{\"x\":{\"$nin\":[]}}"],"ok":"{\"match_all\":{}}","post":true}
+{"fn":"translate","args":["{\"x\":{\"$all\":[\"a\",\"b\"]}}"],"ok":"{\"bool\":{\"must\":[{\"term\":{\"metadata.x.keyword\":\"a\"}},{\"term\":{\"metadata.x.keyword\":\"b\"}}]}}","post":true}
+{"fn":"translate","args":["{\"$foo\":1}"],"error":"Unsupported operator: $foo","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$and\":3}"],"error":"Invalid logical operator structure: $and must have an array or object value","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"x\":{\"$regex\":null}}"],"error":"Cannot read properties of null (reading 'toString')","error_type":"TypeError","post":true}
+{"fn":"translate","args":["{\"10\":\"ten\",\"2\":\"two\",\"b\":\"bee\",\"1\":\"one\"}"],"ok":"{\"bool\":{\"must\":[{\"term\":{\"metadata.1.keyword\":\"one\"}},{\"term\":{\"metadata.2.keyword\":\"two\"}},{\"term\":{\"metadata.10.keyword\":\"ten\"}},{\"term\":{\"metadata.b.keyword\":\"bee\"}}]}}","post":true}
+{"fn":"translate","args":["{\"x\":{\"$gt\":-0}}"],"ok":"{\"range\":{\"metadata.x\":{\"gt\":0}}}","post":true}

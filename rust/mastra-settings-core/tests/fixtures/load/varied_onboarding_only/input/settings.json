@@ -1,0 +1,10 @@
+{
+  "onboarding": {
+    "modePackId": "varied"
+  },
+  "models": {
+    "modeDefaults": {
+      "plan": "keep"
+    }
+  }
+}

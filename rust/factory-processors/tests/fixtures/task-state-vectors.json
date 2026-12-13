@@ -1,0 +1,900 @@
+[
+  {
+    "name": "first_turn_snapshot",
+    "input": {
+      "name": "first_turn_snapshot",
+      "snapshot": null,
+      "carried": [
+        {
+          "id": "a",
+          "content": "Write tests",
+          "status": "in_progress",
+          "activeForm": "doing Write tests"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a11:in_progress11:Write tests17:doing Write tests",
+      "mode": "snapshot",
+      "contents": "\n  ▸ [in_progress] {id: a} Write tests\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": "Write tests",
+              "status": "in_progress",
+              "activeForm": "doing Write tests"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "unchanged_with_base",
+    "input": {
+      "name": "unchanged_with_base",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "carried": [
+        {
+          "id": "a",
+          "content": "Write",
+          "status": "pending",
+          "activeForm": "doing Write"
+        }
+      ]
+    },
+    "output": null
+  },
+  {
+    "name": "status_delta_with_base",
+    "input": {
+      "name": "status_delta_with_base",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "carried": [
+        {
+          "id": "a",
+          "content": "Write",
+          "status": "completed",
+          "activeForm": "doing Write"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a9:completed5:Write11:doing Write",
+      "mode": "delta",
+      "contents": "\n  ✓ {id: a} [completed] Write\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": "Write",
+              "status": "completed",
+              "activeForm": "doing Write"
+            }
+          ]
+        },
+        "delta": {
+          "ops": [
+            {
+              "op": "update",
+              "task": {
+                "id": "a",
+                "content": "Write",
+                "status": "completed",
+                "activeForm": "doing Write"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "numeric_id_stored",
+    "input": {
+      "name": "numeric_id_stored",
+      "snapshot": null,
+      "store": [
+        {
+          "id": 7,
+          "content": "c",
+          "status": "pending",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:undefined:77:pending1:c1:f",
+      "mode": "snapshot",
+      "contents": "\n  ○ [pending] {id: 7} c\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": 7,
+              "content": "c",
+              "status": "pending",
+              "activeForm": "f"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "array_content_stored",
+    "input": {
+      "name": "array_content_stored",
+      "snapshot": null,
+      "store": [
+        {
+          "id": "a",
+          "content": [
+            "x",
+            "y"
+          ],
+          "status": "pending",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a7:pending2:x,y1:f",
+      "mode": "snapshot",
+      "contents": "\n  ○ [pending] {id: a} x,y\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": [
+                "x",
+                "y"
+              ],
+              "status": "pending",
+              "activeForm": "f"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "object_content_stored",
+    "input": {
+      "name": "object_content_stored",
+      "snapshot": null,
+      "store": [
+        {
+          "id": "a",
+          "content": {
+            "k": 1
+          },
+          "status": "pending",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a7:pendingundefined:[object Object]1:f",
+      "mode": "snapshot",
+      "contents": "\n  ○ [pending] {id: a} [object Object]\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": {
+                "k": 1
+              },
+              "status": "pending",
+              "activeForm": "f"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "missing_status_stored_throws",
+    "input": {
+      "name": "missing_status_stored_throws",
+      "snapshot": null,
+      "store": [
+        {
+          "id": "a",
+          "content": "c",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "null_item_stored_throws",
+    "input": {
+      "name": "null_item_stored_throws",
+      "snapshot": null,
+      "store": [
+        null
+      ]
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "numeric_id_stored_with_base_delta",
+    "input": {
+      "name": "numeric_id_stored_with_base_delta",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": [
+        {
+          "id": 7,
+          "content": "c",
+          "status": "completed",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:undefined:79:completed1:c1:f",
+      "mode": "delta",
+      "contents": "\n  + {id: 7} [completed] c\n  − removed {id: a}\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": 7,
+              "content": "c",
+              "status": "completed",
+              "activeForm": "f"
+            }
+          ]
+        },
+        "delta": {
+          "ops": [
+            {
+              "op": "add",
+              "task": {
+                "id": 7,
+                "content": "c",
+                "status": "completed",
+                "activeForm": "f"
+              }
+            },
+            {
+              "op": "remove",
+              "id": "a"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "stored_object_falls_back_to_prior",
+    "input": {
+      "name": "stored_object_falls_back_to_prior",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": {
+        "not": "array"
+      }
+    },
+    "output": null
+  },
+  {
+    "name": "stored_null_falls_back_to_prior",
+    "input": {
+      "name": "stored_null_falls_back_to_prior",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": null
+    },
+    "output": null
+  },
+  {
+    "name": "carried_malformed_falls_back_to_store",
+    "input": {
+      "name": "carried_malformed_falls_back_to_store",
+      "snapshot": null,
+      "carried": [
+        {
+          "id": 3,
+          "content": "c",
+          "status": "pending",
+          "activeForm": "f"
+        }
+      ],
+      "store": [
+        {
+          "id": "b",
+          "content": "Store",
+          "status": "pending",
+          "activeForm": "doing Store"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:b7:pending5:Store11:doing Store",
+      "mode": "snapshot",
+      "contents": "\n  ○ [pending] {id: b} Store\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "b",
+              "content": "Store",
+              "status": "pending",
+              "activeForm": "doing Store"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "carried_array_with_null_falls_back",
+    "input": {
+      "name": "carried_array_with_null_falls_back",
+      "snapshot": null,
+      "carried": [
+        null
+      ],
+      "store": [
+        {
+          "id": "b",
+          "content": "Store",
+          "status": "pending",
+          "activeForm": "doing Store"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:b7:pending5:Store11:doing Store",
+      "mode": "snapshot",
+      "contents": "\n  ○ [pending] {id: b} Store\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "b",
+              "content": "Store",
+              "status": "pending",
+              "activeForm": "doing Store"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "stored_status_not_string",
+    "input": {
+      "name": "stored_status_not_string",
+      "snapshot": null,
+      "store": [
+        {
+          "id": "a",
+          "content": "c",
+          "status": 5,
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:aundefined:51:c1:f",
+      "mode": "snapshot",
+      "contents": "\n  ○ [5] {id: a} c\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": "c",
+              "status": 5,
+              "activeForm": "f"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "stored_status_in_progress_icon",
+    "input": {
+      "name": "stored_status_in_progress_icon",
+      "snapshot": null,
+      "store": [
+        {
+          "id": "a",
+          "content": "c",
+          "status": "in_progress",
+          "activeForm": "f"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a11:in_progress1:c1:f",
+      "mode": "snapshot",
+      "contents": "\n  ▸ [in_progress] {id: a} c\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": "c",
+              "status": "in_progress",
+              "activeForm": "f"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "empty_everything",
+    "input": {
+      "name": "empty_everything",
+      "snapshot": null,
+      "store": []
+    },
+    "output": null
+  },
+  {
+    "name": "prior_nonempty_empty_store_removes",
+    "input": {
+      "name": "prior_nonempty_empty_store_removes",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": []
+    },
+    "output": {
+      "cacheKey": "tasks:",
+      "mode": "delta",
+      "contents": "\n  − removed {id: a}\n",
+      "metadata": {
+        "value": {
+          "tasks": []
+        },
+        "delta": {
+          "ops": [
+            {
+              "op": "remove",
+              "id": "a"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "many_deltas_force_snapshot",
+    "input": {
+      "name": "many_deltas_force_snapshot",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "deltas": [
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "metadata": {
+            "delta": {
+              "ops": [
+                {
+                  "op": "update",
+                  "task": {
+                    "id": "a",
+                    "content": "Write",
+                    "status": "pending",
+                    "activeForm": "doing Write"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "store": [
+        {
+          "id": "a",
+          "content": "Write",
+          "status": "completed",
+          "activeForm": "doing Write"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:a9:completed5:Write11:doing Write",
+      "mode": "snapshot",
+      "contents": "\n  ✓ [completed] {id: a} Write\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "a",
+              "content": "Write",
+              "status": "completed",
+              "activeForm": "doing Write"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "delta_add_and_remove",
+    "input": {
+      "name": "delta_add_and_remove",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "id": "a",
+                "content": "Write",
+                "status": "pending",
+                "activeForm": "doing Write"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": [
+        {
+          "id": "b",
+          "content": "Other",
+          "status": "pending",
+          "activeForm": "doing Other"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:b7:pending5:Other11:doing Other",
+      "mode": "delta",
+      "contents": "\n  + {id: b} [pending] Other\n  − removed {id: a}\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "b",
+              "content": "Other",
+              "status": "pending",
+              "activeForm": "doing Other"
+            }
+          ]
+        },
+        "delta": {
+          "ops": [
+            {
+              "op": "add",
+              "task": {
+                "id": "b",
+                "content": "Other",
+                "status": "pending",
+                "activeForm": "doing Other"
+              }
+            },
+            {
+              "op": "remove",
+              "id": "a"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "prior_item_missing_id_removed",
+    "input": {
+      "name": "prior_item_missing_id_removed",
+      "snapshot": {
+        "metadata": {
+          "value": {
+            "tasks": [
+              {
+                "content": "c",
+                "status": "pending",
+                "activeForm": "f"
+              }
+            ]
+          }
+        }
+      },
+      "hasSnapshot": true,
+      "store": [
+        {
+          "id": "b",
+          "content": "Other",
+          "status": "pending",
+          "activeForm": "doing Other"
+        }
+      ]
+    },
+    "output": {
+      "cacheKey": "tasks:1:b7:pending5:Other11:doing Other",
+      "mode": "delta",
+      "contents": "\n  + {id: b} [pending] Other\n  − removed {id: undefined}\n",
+      "metadata": {
+        "value": {
+          "tasks": [
+            {
+              "id": "b",
+              "content": "Other",
+              "status": "pending",
+              "activeForm": "doing Other"
+            }
+          ]
+        },
+        "delta": {
+          "ops": [
+            {
+              "op": "add",
+              "task": {
+                "id": "b",
+                "content": "Other",
+                "status": "pending",
+                "activeForm": "doing Other"
+              }
+            },
+            {
+              "op": "remove"
+            }
+          ]
+        }
+      }
+    }
+  }
+]

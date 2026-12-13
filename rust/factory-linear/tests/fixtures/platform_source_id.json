@@ -1,0 +1,747 @@
+{
+  "source": "installed @mastra/factory dist, integrations/platform/linear/source-id.js",
+  "node": "v20.20.2",
+  "scenarios": [
+    {
+      "name": "encode_project",
+      "input": {
+        "op": "encodeProject",
+        "workspaceId": "ws-1",
+        "projectId": "proj-9"
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJwcm9qZWN0SWQiOiJwcm9qLTkifQ"
+      }
+    },
+    {
+      "name": "encode_team",
+      "input": {
+        "op": "encodeTeam",
+        "workspaceId": "ws-1",
+        "teamId": "team-2"
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJ0ZWFtSWQiOiJ0ZWFtLTIifQ"
+      }
+    },
+    {
+      "name": "encode_project_unicode",
+      "input": {
+        "op": "encodeProject",
+        "workspaceId": "wsé",
+        "projectId": "プロジェクト 🚀"
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-project:eyJ3b3Jrc3BhY2VJZCI6Indzw6kiLCJwcm9qZWN0SWQiOiLjg5fjg63jgrjjgqfjgq_jg4gg8J-agCJ9"
+      }
+    },
+    {
+      "name": "encode_project_escapes",
+      "input": {
+        "op": "encodeProject",
+        "workspaceId": "a\"b\\c\nd\t\u0001 /",
+        "projectId": "a\"b\\c\nd\t\u0001 /"
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-project:eyJ3b3Jrc3BhY2VJZCI6ImFcImJcXGNcbmRcdFx1MDAwMX_igKgvIiwicHJvamVjdElkIjoiYVwiYlxcY1xuZFx0XHUwMDAxf-KAqC8ifQ"
+      }
+    },
+    {
+      "name": "encode_team_escapes",
+      "input": {
+        "op": "encodeTeam",
+        "workspaceId": "a\"b\\c\nd\t\u0001 /",
+        "teamId": "t"
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-team:eyJ3b3Jrc3BhY2VJZCI6ImFcImJcXGNcbmRcdFx1MDAwMX_igKgvIiwidGVhbUlkIjoidCJ9"
+      }
+    },
+    {
+      "name": "encode_project_empty",
+      "input": {
+        "op": "encodeProject",
+        "workspaceId": "",
+        "projectId": ""
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IiIsInByb2plY3RJZCI6IiJ9"
+      }
+    },
+    {
+      "name": "encode_team_empty",
+      "input": {
+        "op": "encodeTeam",
+        "workspaceId": "",
+        "teamId": ""
+      },
+      "output": {
+        "ok": true,
+        "value": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IiIsInRlYW1JZCI6IiJ9"
+      }
+    },
+    {
+      "name": "decode_team_valid",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJ0ZWFtSWQiOiJ0ZWFtLTIifQ"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "workspaceId": "ws-1",
+          "teamId": "team-2"
+        }
+      }
+    },
+    {
+      "name": "parse_project_valid",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJwcm9qZWN0SWQiOiJwcm9qLTkifQ"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "ws-1",
+          "projectId": "proj-9"
+        }
+      }
+    },
+    {
+      "name": "parse_team_valid",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJ0ZWFtSWQiOiJ0ZWFtLTIifQ"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "team",
+          "workspaceId": "ws-1",
+          "teamId": "team-2"
+        }
+      }
+    },
+    {
+      "name": "parse_roundtrip_unicode",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6Indzw6kiLCJwcm9qZWN0SWQiOiLjg5fjg63jgrjjgqfjgq_jg4gg8J-agCJ9"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "wsé",
+          "projectId": "プロジェクト 🚀"
+        }
+      }
+    },
+    {
+      "name": "parse_roundtrip_team_escapes",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6ImFcImJcXGNcbmRcdFx1MDAwMX_igKgvIiwidGVhbUlkIjoidCJ9"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "team",
+          "workspaceId": "a\"b\\c\nd\t\u0001 /",
+          "teamId": "t"
+        }
+      }
+    },
+    {
+      "name": "decode_team_on_project_id",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJwcm9qZWN0SWQiOiJwcm9qLTkifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "decode_team_on_bare_id",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "team-2"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_bare_id",
+      "input": {
+        "op": "parse",
+        "sourceId": "p1"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_empty",
+      "input": {
+        "op": "parse",
+        "sourceId": ""
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_project_prefix_case",
+      "input": {
+        "op": "parse",
+        "sourceId": "Linear-Project:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJwcm9qZWN0SWQiOiJwcm9qLTkifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_team_prefix_case",
+      "input": {
+        "op": "parse",
+        "sourceId": "LINEAR-TEAM:eyJ3b3Jrc3BhY2VJZCI6IndzLTEiLCJ0ZWFtSWQiOiJ0ZWFtLTIifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_project_empty_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_team_empty_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-team:"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_null",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:bnVsbA"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_null",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:bnVsbA"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_array",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:W10"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_array",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:W10"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_number",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:NDI"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_number",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:NDI"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_string",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:ImxpbmVhciI"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_string",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:ImxpbmVhciI"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_emptyWorkspace",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IiIsInByb2plY3RJZCI6InAifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_emptyWorkspace",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IiIsInByb2plY3RJZCI6InAifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_emptyProject",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiIifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_emptyProject",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiIifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_numericWorkspace",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6MSwicHJvamVjdElkIjoicCJ9"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_numericWorkspace",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6MSwicHJvamVjdElkIjoicCJ9"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_missingProject",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6IncifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_missingProject",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IncifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_missingTeam",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IncifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_missingTeam",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6IncifQ"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_nullTeam",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJ0ZWFtSWQiOm51bGx9"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_nullTeam",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJ0ZWFtSWQiOm51bGx9"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_extraFields",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIiwiZXh0cmEiOjF9"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "decodeTeam_extraFields",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIiwiZXh0cmEiOjF9"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_duplicateKey",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJ3b3Jrc3BhY2VJZCI6IngiLCJwcm9qZWN0SWQiOiJwIn0"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "x",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "decodeTeam_duplicateKey",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJ3b3Jrc3BhY2VJZCI6IngiLCJwcm9qZWN0SWQiOiJwIn0"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_notJson",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:bm90IGpzb24"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_notJson",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:bm90IGpzb24"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_trailingGarbage",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn14"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "decodeTeam_trailingGarbage",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn14"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_whitespaceJson",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:ICB7ICJ3b3Jrc3BhY2VJZCIgOiAidyIgLCAicHJvamVjdElkIiA6ICJwIiB9ICA"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "decodeTeam_whitespaceJson",
+      "input": {
+        "op": "decodeTeam",
+        "sourceId": "linear-team:ICB7ICJ3b3Jrc3BhY2VJZCIgOiAidyIgLCAicHJvamVjdElkIiA6ICJwIiB9ICA"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear team source id is invalid."
+      }
+    },
+    {
+      "name": "parse_standard_padded_alphabet",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0="
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_standard_plus_slash_real",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwPj4/Pj4+In0="
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p>>?>>>"
+        }
+      }
+    },
+    {
+      "name": "parse_nul_inside_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b\u00003Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_padding_then_junk",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0==junk"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_one_extra_char_after_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0A"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_padding_mid_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3=BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0="
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    },
+    {
+      "name": "parse_unpadded_url",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_invalid_utf8_inside_string",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6Inf_IiwicHJvamVjdElkIjoicCJ9"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w�",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_whitespace_inside_payload",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3\nBhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn0"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_trailing_bits_variant",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:eyJ3b3Jrc3BhY2VJZCI6InciLCJwcm9qZWN0SWQiOiJwIn1"
+      },
+      "output": {
+        "ok": true,
+        "value": {
+          "kind": "project",
+          "workspaceId": "w",
+          "projectId": "p"
+        }
+      }
+    },
+    {
+      "name": "parse_invalid_base64_chars",
+      "input": {
+        "op": "parse",
+        "sourceId": "linear-project:!!!"
+      },
+      "output": {
+        "ok": false,
+        "error": "Linear project source id is invalid."
+      }
+    }
+  ]
+}

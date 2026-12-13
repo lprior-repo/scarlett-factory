@@ -1,0 +1,172 @@
+use axum::body::to_bytes;
+use axum::extract::{Request, State};
+use axum::http::{Method, StatusCode};
+use axum::response::Response;
+use serde_json::{Map, Value, json};
+
+use super::factory_mastra_api_agents::{malformed_json, root_not_object};
+use super::{Original, local_mutation_request, native_json, original};
+
+const BODY_LIMIT: usize = 4 * 1024 * 1024;
+
+const CODE_AGENT: &str = "code-agent";
+
+#[derive(Clone, Copy)]
+enum Action {
+    Resume(&'static str),
+    Network,
+    Send,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Str,
+    Bool,
+}
+
+pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+    let path = request.uri().path().to_owned();
+    let headers = request.headers().clone();
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            &headers,
+        );
+    }
+    let Some((agent_id, action)) = parse_route(&path) else {
+        return original::proxy(State(original), request).await;
+    };
+    let registry = super::factory_mastra_api_agents::registry();
+    let Some(agent) = registry
+        .get("agents")
+        .and_then(|agents| agents.get(agent_id))
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Agent with id {agent_id} not found")}),
+            &headers,
+        );
+    };
+    if request.method() != Method::POST {
+        return original::proxy(State(original), request).await;
+    }
+    let name = agent
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let Ok(bytes) = to_bytes(request.into_body(), BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            &headers,
+        );
+    };
+    let body = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(body)) => body,
+        Ok(payload) => return root_not_object(&payload, &headers),
+        Err(error) => return malformed_json(&bytes, &error, &headers),
+    };
+    let fields: &[(&str, Kind)] = match action {
+        Action::Resume(_) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
+        Action::Network => &[("runId", Kind::Str)],
+        Action::Send => &[
+            ("resourceId", Kind::Str),
+            ("threadId", Kind::Str),
+            ("toolCallId", Kind::Str),
+            ("approved", Kind::Bool),
+        ],
+    };
+    let issues = field_issues(&body, fields);
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            &headers,
+        );
+    }
+    let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default();
+    match action {
+        Action::Resume(_) | Action::Network if field("runId").is_empty() => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Run id is required"}),
+            &headers,
+        ),
+        Action::Resume(method) => {
+            let run_id = field("runId");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": format!(
+                    "Agent \"{name}\" {method}() could not find a suspended run for runId \"{run_id}\". The run has already finished (for example, an earlier approval or resume already handled it), never suspended, or the runId is invalid. Ensure you are calling {method}() only with a runId from a currently-suspended run."
+                )}),
+                &headers,
+            )
+        }
+        Action::Network if agent_id == CODE_AGENT => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Tenant model credential policy could not be resolved: the request has no authenticated user."}),
+            &headers,
+        ),
+        Action::Network => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Memory is required for the agent network to function properly. Please configure memory for the agent."}),
+            &headers,
+        ),
+        Action::Send => {
+            let thread_id = field("threadId");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": format!(
+                    "Agent \"{name}\" sendToolApproval() could not find an active or suspended run for thread \"{thread_id}\". The run may have already completed or been resumed."
+                )}),
+                &headers,
+            )
+        }
+    }
+}
+
+fn parse_route(path: &str) -> Option<(&str, Action)> {
+    let (agent_id, action) = path.strip_prefix("/api/agents/")?.split_once('/')?;
+    let action = match action {
+        "approve-tool-call" | "decline-tool-call" => Action::Resume("resumeStream"),
+        "approve-tool-call-generate" | "decline-tool-call-generate" => {
+            Action::Resume("resumeGenerate")
+        }
+        "approve-network-tool-call" | "decline-network-tool-call" => Action::Network,
+        "send-tool-approval" => Action::Send,
+        _ => return None,
+    };
+    Some((agent_id, action))
+}
+
+fn field_issues(body: &Map<String, Value>, fields: &[(&str, Kind)]) -> Vec<Value> {
+    fields
+        .iter()
+        .filter_map(|(field, kind)| {
+            let value = body.get(*field);
+            if matches!(
+                (*kind, value),
+                (Kind::Str, Some(Value::String(_))) | (Kind::Bool, Some(Value::Bool(_)))
+            ) {
+                return None;
+            }
+            let expected = match kind {
+                Kind::Str => "string",
+                Kind::Bool => "boolean",
+            };
+            let received = match value {
+                None => "undefined",
+                Some(Value::Null) => "null",
+                Some(Value::Bool(_)) => "boolean",
+                Some(Value::Number(_)) => "number",
+                Some(Value::String(_)) => "string",
+                Some(Value::Array(_)) => "array",
+                Some(Value::Object(_)) => "object",
+            };
+            Some(json!({
+                "field": field,
+                "message": format!("Invalid input: expected {expected}, received {received}"),
+            }))
+        })
+        .collect()
+}

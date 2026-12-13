@@ -1,0 +1,186 @@
+use std::future::Future;
+
+use serde_json::Value;
+
+use crate::{Tenant, VerifiedTenant, WorkosMcpCaller, WorkosMcpCallerRequest};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct McpTokenVerifier {
+    authorization_servers: Vec<String>,
+    resource: String,
+}
+
+impl McpTokenVerifier {
+    pub fn new(authorization_servers: &[String], resource: &str) -> Self {
+        Self {
+            authorization_servers: authorization_servers
+                .iter()
+                .map(|issuer| trim_slash(issuer).to_owned())
+                .collect(),
+            resource: resource.to_owned(),
+        }
+    }
+
+    pub async fn verify<Decoder, Verifier, Caller>(
+        &self,
+        token: &str,
+        decoder: &Decoder,
+        verifier: &Verifier,
+        caller_resolver: Option<&Caller>,
+    ) -> Result<Option<VerifiedTenant>, McpTokenVerificationError<Verifier::Error, Caller::Error>>
+    where
+        Decoder: McpTokenIssuerDecoder,
+        Verifier: McpJwtVerifier,
+        Caller: McpCallerResolverPort,
+    {
+        let decoded_issuer = match decoder.decode_untrusted_issuer(token).await {
+            Ok(Some(issuer)) => issuer,
+            Ok(None) | Err(_) => return Ok(None),
+        };
+        let issuer = trim_slash(&decoded_issuer);
+        if !self
+            .authorization_servers
+            .iter()
+            .any(|allowed| allowed == issuer)
+        {
+            return Ok(None);
+        }
+
+        let issuer_with_slash = format!("{issuer}/");
+        let request = JwtVerificationRequest {
+            token,
+            key_issuer: issuer,
+            accepted_issuers: [issuer, &issuer_with_slash],
+            audience: &self.resource,
+            required_claims: [RequiredClaim::Subject, RequiredClaim::Expiration],
+        };
+        let claims = match verifier.verify_with_keys(request).await {
+            Ok(claims) => claims,
+            Err(JwtVerificationFailure::InvalidJose) => return Ok(None),
+            Err(JwtVerificationFailure::Propagate(error)) => {
+                return Err(McpTokenVerificationError::Verification(error));
+            }
+        };
+        if !audience_matches(claims.audience.as_ref(), &self.resource) {
+            return Ok(None);
+        }
+        let user_id = match claims.subject {
+            Some(Value::String(user_id)) if !user_id.is_empty() => user_id,
+            _ => return Ok(None),
+        };
+        let org_id = match claims.organization_id {
+            Some(Value::String(org_id)) if !org_id.is_empty() => Some(org_id),
+            _ => None,
+        };
+
+        if let (Some(org_id), Some(caller_resolver)) = (org_id.as_deref(), caller_resolver) {
+            let caller = caller_resolver
+                .resolve_caller(WorkosMcpCallerRequest {
+                    user_id: &user_id,
+                    org_id,
+                })
+                .await
+                .map_err(McpTokenVerificationError::Caller)?;
+            return Ok(caller.map(verified_caller));
+        }
+
+        Ok(Some(VerifiedTenant {
+            tenant: Tenant { user_id, org_id },
+            profile: None,
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequiredClaim {
+    Subject,
+    Expiration,
+}
+
+impl RequiredClaim {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Subject => "sub",
+            Self::Expiration => "exp",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct JwtVerificationRequest<'a> {
+    pub token: &'a str,
+    pub key_issuer: &'a str,
+    pub accepted_issuers: [&'a str; 2],
+    pub audience: &'a str,
+    pub required_claims: [RequiredClaim; 2],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedJwtClaims {
+    pub audience: Option<Value>,
+    pub subject: Option<Value>,
+    pub organization_id: Option<Value>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum JwtVerificationFailure<Error> {
+    InvalidJose,
+    Propagate(Error),
+}
+
+pub trait McpTokenIssuerDecoder: Send + Sync {
+    type Error: Send;
+
+    fn decode_untrusted_issuer<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send + 'a;
+}
+
+pub trait McpJwtVerifier: Send + Sync {
+    type Error: Send;
+
+    fn verify_with_keys<'a>(
+        &'a self,
+        request: JwtVerificationRequest<'a>,
+    ) -> impl Future<Output = Result<VerifiedJwtClaims, JwtVerificationFailure<Self::Error>>> + Send + 'a;
+}
+
+pub trait McpCallerResolverPort: Send + Sync {
+    type Error: Send;
+
+    fn resolve_caller<'a>(
+        &'a self,
+        request: WorkosMcpCallerRequest<'a>,
+    ) -> impl Future<Output = Result<Option<WorkosMcpCaller>, Self::Error>> + Send + 'a;
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum McpTokenVerificationError<VerificationError, CallerError> {
+    Verification(VerificationError),
+    Caller(CallerError),
+}
+
+fn audience_matches(audience: Option<&Value>, resource: &str) -> bool {
+    match audience {
+        Some(Value::Array(audiences)) => audiences
+            .iter()
+            .all(|audience| audience.as_str() == Some(resource)),
+        Some(audience) => audience.as_str() == Some(resource),
+        None => false,
+    }
+}
+
+fn trim_slash(value: &str) -> &str {
+    value.trim_end_matches('/')
+}
+
+fn verified_caller(caller: WorkosMcpCaller) -> VerifiedTenant {
+    VerifiedTenant {
+        tenant: Tenant {
+            user_id: caller.user_id,
+            org_id: Some(caller.org_id),
+        },
+        profile: Some(caller.profile),
+    }
+}

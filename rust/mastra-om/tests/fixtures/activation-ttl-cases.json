@@ -1,0 +1,813 @@
+[
+  {
+    "input": false,
+    "output": {
+      "kind": "scalar",
+      "ttl": "undefined"
+    }
+  },
+  {
+    "input": "auto",
+    "output": {
+      "kind": "scalar",
+      "ttl": "auto"
+    }
+  },
+  {
+    "input": "auto ",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": " auto",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "AUTO",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": 0,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "0"
+      }
+    }
+  },
+  {
+    "input": 0.5,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "0.5"
+      }
+    }
+  },
+  {
+    "input": 1000,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1000"
+      }
+    }
+  },
+  {
+    "input": 1000,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1000"
+      }
+    }
+  },
+  {
+    "input": 1500000,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1500000"
+      }
+    }
+  },
+  {
+    "input": 1e-7,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1e-7"
+      }
+    }
+  },
+  {
+    "input": 123456789.125,
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "123456789.125"
+      }
+    }
+  },
+  {
+    "input": -1,
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5m",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "300000"
+      }
+    }
+  },
+  {
+    "input": "1hr",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "3600000"
+      }
+    }
+  },
+  {
+    "input": "1.5h",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5400000"
+      }
+    }
+  },
+  {
+    "input": "1.5 h",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5400000"
+      }
+    }
+  },
+  {
+    "input": "1.5\tms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1.5"
+      }
+    }
+  },
+  {
+    "input": "0.5ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "0.5"
+      }
+    }
+  },
+  {
+    "input": "250ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "250"
+      }
+    }
+  },
+  {
+    "input": "1e3",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": " 2s",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "2000"
+      }
+    }
+  },
+  {
+    "input": "2s ",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "2000"
+      }
+    }
+  },
+  {
+    "input": "\n2s\r\n",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "2000"
+      }
+    }
+  },
+  {
+    "input": "1.",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": ".5h",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "1.h",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "1.5.h",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5 fortnights",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5MS",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5"
+      }
+    }
+  },
+  {
+    "input": "5Min",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "300000"
+      }
+    }
+  },
+  {
+    "input": "1HOURS",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "3600000"
+      }
+    }
+  },
+  {
+    "input": "5 m",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "300000"
+      }
+    }
+  },
+  {
+    "input": "5  s",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5000"
+      }
+    }
+  },
+  {
+    "input": "5 m",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "300000"
+      }
+    }
+  },
+  {
+    "input": "﻿5s",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5000"
+      }
+    }
+  },
+  {
+    "input": "5s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5ms",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5ms ",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5"
+      }
+    }
+  },
+  {
+    "input": " 5ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5"
+      }
+    }
+  },
+  {
+    "input": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ms",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000h",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "Infinity"
+      }
+    }
+  },
+  {
+    "input": "99999999999999999999ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "100000000000000000000"
+      }
+    }
+  },
+  {
+    "input": "0.0001ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "0.0001"
+      }
+    }
+  },
+  {
+    "input": "1.0000000000000000001ms",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "1"
+      }
+    }
+  },
+  {
+    "input": "",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "   ",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5ms ms",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "-5s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "+5s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "0x10ms",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "٣s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "５s",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5Ｓ",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5sec",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5000"
+      }
+    }
+  },
+  {
+    "input": "5seconds",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5000"
+      }
+    }
+  },
+  {
+    "input": "5 hours",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "18000000"
+      }
+    }
+  },
+  {
+    "input": "3 secs",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "3000"
+      }
+    }
+  },
+  {
+    "input": "1 day",
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": "5.25min",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "315000"
+      }
+    }
+  },
+  {
+    "input": "00012.5s",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "12500"
+      }
+    }
+  },
+  {
+    "input": "1.5 hrs",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "5400000"
+      }
+    }
+  },
+  {
+    "input": "2 mins",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "120000"
+      }
+    }
+  },
+  {
+    "input": "10 minute",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "600000"
+      }
+    }
+  },
+  {
+    "input": "7 millisecond",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "7"
+      }
+    }
+  },
+  {
+    "input": "7 Milliseconds",
+    "output": {
+      "kind": "scalar",
+      "ttl": {
+        "ms": "7"
+      }
+    }
+  },
+  {
+    "input": true,
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": null,
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": [],
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": [
+      1
+    ],
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {},
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "default": "auto",
+      "anthropic": "1h"
+    },
+    "output": {
+      "kind": "map",
+      "default": "auto",
+      "providers": [
+        [
+          "anthropic",
+          {
+            "ms": "3600000"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "input": {
+      "default": false,
+      "anthropic": "1h"
+    },
+    "output": {
+      "kind": "map",
+      "default": "absent",
+      "providers": [
+        [
+          "anthropic",
+          {
+            "ms": "3600000"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "input": {
+      "default": false
+    },
+    "output": {
+      "kind": "map",
+      "default": "absent",
+      "providers": []
+    }
+  },
+  {
+    "input": {
+      "default": 0
+    },
+    "output": {
+      "kind": "map",
+      "default": {
+        "ms": "0"
+      },
+      "providers": []
+    }
+  },
+  {
+    "input": {
+      "default": "1h",
+      "  Anthropic ": "0.5ms"
+    },
+    "output": {
+      "kind": "map",
+      "default": {
+        "ms": "3600000"
+      },
+      "providers": [
+        [
+          "anthropic",
+          {
+            "ms": "0.5"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "input": {
+      "Default": "1h"
+    },
+    "output": {
+      "kind": "map",
+      "default": {
+        "ms": "3600000"
+      },
+      "providers": []
+    }
+  },
+  {
+    "input": {
+      "Default": "1h",
+      "default": "2h"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic.messages": "1h"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "a/b": "1h"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      " ": "1h"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic": null
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic": true
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic": false
+    },
+    "output": {
+      "kind": "map",
+      "default": "absent",
+      "providers": [
+        [
+          "anthropic",
+          "false"
+        ]
+      ]
+    }
+  },
+  {
+    "input": {
+      "anthropic": "bogus"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "default": "auto",
+      "ANTHROPIC": "auto",
+      "openai": false,
+      "x": 0
+    },
+    "output": {
+      "kind": "map",
+      "default": "auto",
+      "providers": [
+        [
+          "anthropic",
+          "auto"
+        ],
+        [
+          "openai",
+          "false"
+        ],
+        [
+          "x",
+          {
+            "ms": "0"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "input": {
+      "anthropic": 1000,
+      "anthropic ": "2s"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic": -1
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "anthropic": "1.5h",
+      "google": "1e3"
+    },
+    "output": {
+      "kind": "error"
+    }
+  },
+  {
+    "input": {
+      "default": "1.5h"
+    },
+    "output": {
+      "kind": "map",
+      "default": {
+        "ms": "5400000"
+      },
+      "providers": []
+    }
+  },
+  {
+    "input": {
+      "9": "2s",
+      "123": "1s"
+    },
+    "output": {
+      "kind": "map",
+      "default": "absent",
+      "providers": [
+        [
+          "123",
+          {
+            "ms": "1000"
+          }
+        ],
+        [
+          "9",
+          {
+            "ms": "2000"
+          }
+        ]
+      ]
+    }
+  }
+]

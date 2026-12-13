@@ -1,0 +1,678 @@
+{
+  "rawFactoryToolNames": [
+    "factory_list_work_items",
+    "factory_inspect_work_item",
+    "factory_list_attention",
+    "factory_list_audit_events",
+    "factory_signal_session",
+    "factory_message_origin",
+    "factory_list_side_sessions",
+    "factory_unsubscribe_session",
+    "factory_subscribe_session",
+    "factory_create_work_item",
+    "factory_transition_work_item",
+    "factory_update_work_item",
+    "factory_retry_decision",
+    "factory_dismiss_decision",
+    "factory_resolve_proposal",
+    "factory_subscribe_work_item",
+    "factory_unsubscribe_work_item",
+    "factory_start_session",
+    "factory_switch_session_model",
+    "factory_answer_approval"
+  ],
+  "toolsCases": [
+    {
+      "persistedSession": true,
+      "names": [
+        "factory_list_work_items",
+        "factory_inspect_work_item",
+        "factory_list_attention",
+        "factory_list_audit_events",
+        "factory_signal_session",
+        "factory_list_side_sessions",
+        "factory_unsubscribe_session",
+        "factory_subscribe_session",
+        "factory_create_work_item",
+        "factory_transition_work_item",
+        "factory_update_work_item",
+        "factory_retry_decision",
+        "factory_dismiss_decision",
+        "factory_resolve_proposal",
+        "factory_subscribe_work_item",
+        "factory_unsubscribe_work_item",
+        "factory_start_session",
+        "factory_switch_session_model",
+        "factory_answer_approval",
+        "search",
+        "fetch"
+      ]
+    },
+    {
+      "persistedSession": false,
+      "names": [
+        "factory_list_work_items",
+        "factory_inspect_work_item",
+        "factory_list_attention",
+        "factory_list_audit_events",
+        "factory_signal_session",
+        "factory_list_side_sessions",
+        "factory_unsubscribe_session",
+        "factory_subscribe_session",
+        "factory_create_work_item",
+        "factory_transition_work_item",
+        "factory_update_work_item",
+        "factory_retry_decision",
+        "factory_dismiss_decision",
+        "factory_resolve_proposal",
+        "factory_subscribe_work_item",
+        "factory_unsubscribe_work_item",
+        "factory_switch_session_model",
+        "factory_answer_approval",
+        "search",
+        "fetch"
+      ]
+    }
+  ],
+  "annotationNames": [
+    "factory_list_work_items",
+    "factory_inspect_work_item",
+    "factory_list_attention",
+    "factory_list_audit_events",
+    "factory_create_work_item",
+    "factory_update_work_item",
+    "factory_transition_work_item",
+    "factory_retry_decision",
+    "factory_dismiss_decision",
+    "factory_resolve_proposal",
+    "factory_subscribe_work_item",
+    "factory_unsubscribe_work_item",
+    "factory_start_session",
+    "factory_signal_session",
+    "factory_message_origin",
+    "factory_answer_approval",
+    "search",
+    "fetch"
+  ],
+  "protectedResourceMetadata": {
+    "resource": "https://factory.example/mcp",
+    "authorization_servers": [
+      "https://a.example",
+      "https://b.example"
+    ],
+    "bearer_methods_supported": [
+      "header"
+    ],
+    "resource_name": "Mastra Factory"
+  },
+  "authorizationServers": [
+    {
+      "providerName": "mastra-studio",
+      "config": null,
+      "env": {},
+      "output": [
+        "https://auth-kit.mastra.ai"
+      ]
+    },
+    {
+      "providerName": "other",
+      "config": null,
+      "env": {},
+      "output": []
+    },
+    {
+      "providerName": "other",
+      "config": {
+        "authorizationServers": []
+      },
+      "env": {},
+      "output": []
+    },
+    {
+      "providerName": "mastra-studio",
+      "config": {
+        "authorizationServers": [
+          "https://x.example"
+        ]
+      },
+      "env": {},
+      "output": [
+        "https://x.example"
+      ]
+    },
+    {
+      "providerName": "other",
+      "config": null,
+      "env": {
+        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "  https://env.example/  "
+      },
+      "output": [
+        "https://env.example/"
+      ]
+    },
+    {
+      "providerName": "other",
+      "config": null,
+      "env": {
+        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "   "
+      },
+      "output": []
+    },
+    {
+      "providerName": "mastra-studio",
+      "config": {
+        "authorizationServers": []
+      },
+      "env": {
+        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "https://env2.example"
+      },
+      "output": [
+        "https://env2.example"
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "orgId": "org_1",
+      "userId": "user_1",
+      "factoryProjectId": "proj_1",
+      "output": "4053ca2a-4c94-56d1-80ea-f6fa5ad71585"
+    },
+    {
+      "orgId": "",
+      "userId": "",
+      "factoryProjectId": "",
+      "output": "4b829aaa-6e80-5edc-8aa4-87774347e75a"
+    },
+    {
+      "orgId": "org_é",
+      "userId": "用户",
+      "factoryProjectId": "p/with space",
+      "output": "83fcd65c-05c4-5a80-8a48-0858dbef2b33"
+    },
+    {
+      "orgId": "org_1",
+      "userId": "user_2",
+      "factoryProjectId": "proj_1",
+      "output": "a3c0217d-b3ed-5687-8fc6-2c4356357aad"
+    }
+  ],
+  "resource": "https://factory.example/mcp",
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/mcp"
+    },
+    {
+      "method": "DELETE",
+      "path": "/mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/.well-known/oauth-protected-resource/mcp"
+    }
+  ],
+  "gate": [
+    {
+      "name": "no_header",
+      "input": {
+        "authorization": null,
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        },
+        "wwwAuthenticate": "Bearer resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\"",
+        "contentType": "application/json",
+        "kind": "response"
+      }
+    },
+    {
+      "name": "non_bearer_scheme",
+      "input": {
+        "authorization": "Basic abc",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        },
+        "wwwAuthenticate": "Bearer resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\"",
+        "contentType": "application/json",
+        "kind": "response"
+      }
+    },
+    {
+      "name": "bearer_empty_after_trim_regex",
+      "input": {
+        "authorization": "Bearer",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        },
+        "wwwAuthenticate": "Bearer resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\"",
+        "contentType": "application/json",
+        "kind": "response"
+      }
+    },
+    {
+      "name": "lowercase_bearer_trimmed_token",
+      "input": {
+        "authorization": "bearer   tok_ok  ",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": [
+          {
+            "id": "proj_old",
+            "name": "Old",
+            "createdAt": "2024-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [
+        "4998be79-dfe0-5a0a-8a84-7ad04c8a9ca5"
+      ],
+      "output": {
+        "error": "SENTINEL_STOP"
+      }
+    },
+    {
+      "name": "unknown_token_invalid",
+      "input": {
+        "authorization": "Bearer nope",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [
+        "nope"
+      ],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 401,
+        "body": {
+          "error": "invalid_token"
+        },
+        "wwwAuthenticate": "Bearer error=\"invalid_token\", resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\"",
+        "contentType": "application/json",
+        "kind": "response"
+      }
+    },
+    {
+      "name": "tenant_without_org",
+      "input": {
+        "authorization": "Bearer tok_noorg",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [
+        "tok_noorg"
+      ],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 403,
+        "body": {
+          "error": "organization_required"
+        },
+        "wwwAuthenticate": null,
+        "contentType": null,
+        "kind": "json"
+      }
+    },
+    {
+      "name": "org_forbidden_when_configured",
+      "input": {
+        "authorization": "Bearer tok_orgB",
+        "organizationId": "org_A",
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [
+        "tok_orgB"
+      ],
+      "projectCalls": [],
+      "sessionCalls": [],
+      "output": {
+        "status": 403,
+        "body": {
+          "error": "organization_forbidden"
+        },
+        "wwwAuthenticate": null,
+        "contentType": null,
+        "kind": "json"
+      }
+    },
+    {
+      "name": "org_match_configured_no_projects",
+      "input": {
+        "authorization": "Bearer tok_ok",
+        "organizationId": "org_A",
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [],
+      "output": {
+        "status": 404,
+        "body": {
+          "error": "not_found"
+        },
+        "wwwAuthenticate": null,
+        "contentType": null,
+        "kind": "json"
+      }
+    },
+    {
+      "name": "no_projects_not_found",
+      "input": {
+        "authorization": "Bearer tok_ok",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": []
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [],
+      "output": {
+        "status": 404,
+        "body": {
+          "error": "not_found"
+        },
+        "wwwAuthenticate": null,
+        "contentType": null,
+        "kind": "json"
+      }
+    },
+    {
+      "name": "oldest_project_selected",
+      "input": {
+        "authorization": "Bearer tok_ok",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": [
+          {
+            "id": "proj_new",
+            "name": "New",
+            "createdAt": "2025-01-01T00:00:00Z"
+          },
+          {
+            "id": "proj_old",
+            "name": "Old",
+            "createdAt": "2024-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [
+        "4998be79-dfe0-5a0a-8a84-7ad04c8a9ca5"
+      ],
+      "output": {
+        "error": "SENTINEL_STOP"
+      }
+    },
+    {
+      "name": "tie_keeps_first_listed",
+      "input": {
+        "authorization": "Bearer tok_ok",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": [
+          {
+            "id": "tie_first",
+            "createdAt": "2024-06-01T00:00:00Z"
+          },
+          {
+            "id": "tie_second",
+            "createdAt": "2024-06-01T00:00:00Z"
+          }
+        ]
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [
+        "d59d331a-a982-5ca2-8e3a-5995749743f8"
+      ],
+      "output": {
+        "error": "SENTINEL_STOP"
+      }
+    },
+    {
+      "name": "tie_keeps_first_listed_reversed",
+      "input": {
+        "authorization": "Bearer tok_ok",
+        "organizationId": null,
+        "tenants": {
+          "tok_ok": {
+            "userId": "user_1",
+            "orgId": "org_A"
+          },
+          "tok_noorg": {
+            "userId": "user_1"
+          },
+          "tok_orgB": {
+            "userId": "user_1",
+            "orgId": "org_B"
+          }
+        },
+        "projects": [
+          {
+            "id": "tie_second",
+            "createdAt": "2024-06-01T00:00:00Z"
+          },
+          {
+            "id": "tie_first",
+            "createdAt": "2024-06-01T00:00:00Z"
+          }
+        ]
+      },
+      "verifierCalls": [
+        "tok_ok"
+      ],
+      "projectCalls": [
+        {
+          "orgId": "org_A"
+        }
+      ],
+      "sessionCalls": [
+        "52afa167-db72-59a7-8556-baeb956a82d5"
+      ],
+      "output": {
+        "error": "SENTINEL_STOP"
+      }
+    }
+  ]
+}

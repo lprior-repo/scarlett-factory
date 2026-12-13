@@ -37,9 +37,9 @@ You are the **creative decomposition engine** for the planner skill. The Nushell
 When user asks to plan work:
 
 ```bash
-P="$HOME/.agents/skills/planner/planner.nu"
+P="skill-tools planner"
 
-nu $P init --session-id <unique-id> --description "$(cat <<'EOF'
+$P init --session-id <unique-id> --description "$(cat <<'EOF'
 <user's description of work>
 EOF
 )"
@@ -151,7 +151,7 @@ Analyze the requirements and create task JSON for each atomic unit:
 For each task JSON:
 
 ```bash
-echo '<task-json>' | nu $P add-task <session-id> --task-json -
+echo '<task-json>' | $P add-task <session-id> --task-json -
 ```
 
 ### Step 4: Process Session
@@ -159,13 +159,13 @@ echo '<task-json>' | nu $P add-task <session-id> --task-json -
 Let the script generate, validate, and create all beads:
 
 ```bash
-nu $P process <session-id>
+$P process <session-id>
 ```
 
 ### Step 5: Review Results
 
 ```bash
-nu $P report <session-id>
+$P report <session-id>
 ```
 
 ## Good vs Bad Decomposition
@@ -384,8 +384,8 @@ Before submitting tasks, verify:
 
 ```bash
 # Step 1: Initialize
-P="$HOME/.agents/skills/planner/planner.nu"
-nu $P init --session-id user-auth --description "Add JWT authentication"
+P="skill-tools planner"
+$P init --session-id user-auth --description "Add JWT authentication"
 
 # Step 2: AI generates tasks (you do this)
 # Create task JSONs for:
@@ -395,16 +395,16 @@ nu $P init --session-id user-auth --description "Add JWT authentication"
 # - task-004: token refresh
 
 # Step 3: Add each task
-echo '<task-001-json>' | nu $P add-task user-auth --task-json -
-echo '<task-002-json>' | nu $P add-task user-auth --task-json -
-echo '<task-003-json>' | nu $P add-task user-auth --task-json -
-echo '<task-004-json>' | nu $P add-task user-auth --task-json -
+echo '<task-001-json>' | $P add-task user-auth --task-json -
+echo '<task-002-json>' | $P add-task user-auth --task-json -
+echo '<task-003-json>' | $P add-task user-auth --task-json -
+echo '<task-004-json>' | $P add-task user-auth --task-json -
 
 # Step 4: Process (script handles generation, validation, creation)
-nu $P process user-auth
+$P process user-auth
 
 # Step 5: Review
-nu $P report user-auth
+$P report user-auth
 ```
 
 ## Remember

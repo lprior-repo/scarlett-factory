@@ -19,7 +19,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _bpyx as bx  # noqa: E402
+import _bpyx as bx
 
 NATIVE = {"normal": "NORMAL", "ao": "AO", "roughness": "ROUGHNESS", "emit": "EMIT",
           "combined": "COMBINED", "position": "POSITION"}
@@ -124,7 +124,7 @@ def _curvature_from_normal(img_n, res, strength=1.5):
     a = np.empty(res * res * 4, dtype=np.float32)
     img_n.pixels.foreach_get(a)
     a = a.reshape(res, res, 4)
-    r = max(1, res // 512)  # smooth 8-bit stepping; scale with resolution
+    r = max(1, res // 512)
     nx, ny = _blur(a[..., 0] * 2 - 1, r), _blur(a[..., 1] * 2 - 1, r)
     dx = np.roll(nx, -1, axis=1) - np.roll(nx, 1, axis=1)
     dy = np.roll(ny, -1, axis=0) - np.roll(ny, 1, axis=0)
