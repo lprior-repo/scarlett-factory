@@ -403,7 +403,7 @@ git commit -m "Add scarlett-flow-rs with the pure flow calculation"
   - `pub fn work_board() -> Board` (the seven Work phases in order: `intake` resting; `triage`, `planning`, `execute`, `pr-review` working; `done`, `canceled` terminal)
   - `#[derive(Debug, thiserror::Error)] pub enum StoreError { #[error("database unreachable at {target}")] Unavailable { target: String }, #[error("database query failed: {0}")] Query(String) }`
 
-The three statements, exactly:
+The two statements, exactly:
 
 ```sql
 SELECT board_key, phase_key, kind FROM factory_board_phases
@@ -733,3 +733,185 @@ Expected: exit code 1 and a one-line `database query failed: …` message naming
 git add rust/scarlett-flow-rs
 git commit -m "Add the scarlett-flow report command"
 ```
+
+---
+
+## Amendments after the final review (2026-12-13)
+
+The whole-crate review found that three of the plan's own rules gave misleading numbers. These amendments replace the rules they name. Where an amendment and an earlier section disagree, the amendment wins. The work is one fix task on top of commit `3f38ca7a`.
+
+Why: a card in this Factory can sit in several stages at once (its `stages` column is an array, and several writers stamp every starting stage with one timestamp). Every writer sets `exitedAt` when a stage is left. The backlog phase (`intake`) holds every card that has not started, so total dwell always points at it.
+
+### A. Calculation (`src/flow.rs`, `tests/spec_flow.rs`)
+
+**A1. Rule 3 is replaced.** Drop stays whose `stage` is not a phase of the board and stays with `entered_ms > until_ms`. Sort the rest by `(entered_ms, exited_ms.is_none(), exited_ms, stage)`, so at one timestamp closed stays come before open ones. A stay with an `exited_ms` ends there. A stay without one ends at the smallest `entered_ms` among the card's kept stays that is strictly greater than its own, or at `until_ms` when there is none. An end earlier than the start is moved to the start.
+
+**A2. Rule 8 is replaced.** A card counts toward the `load` of a resting or working phase when it has at least one stay in that phase with no `exited_ms` whose end under A1 is `until_ms`. A card counts once per phase and may count in more than one phase. `load` of a terminal phase is 0.
+
+**A3. Rule 9 is replaced, and `PhaseFlow` gains `pub flow_dwell_ms: i64`** (declared after `dwell_ms`). A card's flow start is the `entered_ms` of its first stay in a working phase, whether or not the card completed. `flow_dwell_ms` of a resting or working phase is the sum, over the board's cards that have a flow start, of every stay in it clipped to `max(since_ms, flow_start)..until_ms`. It is 0 for terminal phases. `constraint` is the resting or working phase with the largest `flow_dwell_ms`; on a tie, the earlier phase in board order; `None` when all are 0. `dwell_ms` (rule 7) is unchanged.
+
+**A4. `BoardFlow` gains `pub flow_time_count: u32`** (declared after `flow_time_p85_ms`): the number of cards in the flow-time sample of rule 5.
+
+**A5. `FlowReport` gains `pub unknown_phase_stays: u32`** (declared after `unknown_board_cards`): the number of stays, on cards whose board is known, whose `stage` is not a phase of that board.
+
+Test changes in `tests/spec_flow.rs`:
+
+- In `spec_106_any_input_gives_a_sane_report`, replace the last `prop_assert!` (the load sum) with `prop_assert!(b.phases.iter().all(|p| p.load as usize <= cards.len()));` and add `prop_assert!(b.phases.iter().all(|p| p.flow_dwell_ms >= 0 && p.flow_dwell_ms <= p.dwell_ms));`.
+- In `spec_103_dwell_per_phase_and_the_constraint`, add: `assert_eq!(phase(b, "intake").flow_dwell_ms, 300 * S);`, `assert_eq!(phase(b, "execute").flow_dwell_ms, 2790 * S);`, `assert_eq!(phase(b, "triage").flow_dwell_ms, 60 * S);`.
+- In `spec_102_flow_time_starts_at_the_first_working_phase`, add `assert_eq!(b.flow_time_count, 1);`.
+- Add these tests:
+
+```rust
+#[test]
+fn spec_103_backlog_is_not_the_constraint() {
+    let mut cards: Vec<Card> = (0..5)
+        .map(|i| card(&format!("p{i}"), None, vec![stay("intake", 0, None)]))
+        .collect();
+    cards.push(card("w", None, vec![stay("execute", 0, None)]));
+    let b = &compute_flow(&[work()], &cards, Window { since_ms: 0, until_ms: 1000 * S }).boards[0];
+    assert_eq!((phase(b, "intake").dwell_ms, phase(b, "intake").flow_dwell_ms), (5000 * S, 0));
+    assert_eq!((phase(b, "execute").dwell_ms, phase(b, "execute").flow_dwell_ms), (1000 * S, 1000 * S));
+    assert_eq!(b.constraint.as_deref(), Some("execute"));
+}
+
+#[test]
+fn spec_104_load_needs_an_open_stay() {
+    let cards = vec![
+        card("left", None, vec![stay("execute", 0, Some(100))]),
+        card("both", None, vec![stay("intake", 0, None), stay("execute", 0, None)]),
+    ];
+    let b = &compute_flow(&[work()], &cards, win()).boards[0];
+    assert_eq!((phase(b, "intake").load, phase(b, "execute").load), (1, 1));
+    assert_eq!(phase(b, "intake").dwell_ms, 2000 * S);
+    assert_eq!(phase(b, "execute").dwell_ms, 2100 * S);
+}
+
+#[test]
+fn spec_106_same_instant_stays_keep_their_time() {
+    let cards = vec![card("a", None, vec![
+        stay("triage", 0, Some(100)),
+        stay("planning", 100, Some(100)),
+        stay("execute", 100, None),
+    ])];
+    let b = &compute_flow(&[work()], &cards, win()).boards[0];
+    assert_eq!(phase(b, "triage").dwell_ms, 100 * S);
+    assert_eq!(phase(b, "planning").dwell_ms, 0);
+    assert_eq!(phase(b, "execute").dwell_ms, 1900 * S);
+    assert_eq!((phase(b, "planning").load, phase(b, "execute").load), (0, 1));
+    assert_eq!(b.constraint.as_deref(), Some("execute"));
+}
+
+#[test]
+fn spec_106_sample_size_and_unknown_stays_are_reported() {
+    let cards = vec![
+        card("x", None, vec![stay("execute", 0, Some(10)), stay("done", 10, None)]),
+        card("y", None, vec![stay("intake", 0, Some(10)), stay("done", 10, None), stay("review", 5, Some(6))]),
+    ];
+    let r = compute_flow(&[work()], &cards, win());
+    assert_eq!((r.boards[0].completed, r.boards[0].flow_time_count), (2, 1));
+    assert_eq!(r.unknown_phase_stays, 1);
+}
+```
+
+Expected count for `spec_flow`: 16 tests.
+
+### B. Reader (`src/store.rs`, `tests/spec_store.rs`)
+
+**B1. `StoreError` gains a third variant:** `#[error("database url is not valid; percent-encode special characters in the password")] InvalidUrl`. `connect` returns it, before any network use, when the URL does not parse, or when the URL contains an `@` and the text right after its last `@` does not start with the parsed host. (An unencoded `/`, `?` or `#` in a password makes the parser take the user name as the host and part of the password as the port or database name.) `Unavailable` is now only for a parsed URL whose server cannot be reached.
+
+**B2. The connection is read-only by setting:** `connect` adds the server option `default_transaction_read_only=on` through `PgConnectOptions::options`.
+
+Add these tests to `tests/spec_store.rs`:
+
+```rust
+#[tokio::test]
+async fn spec_108_ambiguous_or_broken_urls_are_rejected_without_echo() {
+    for url in [
+        "postgres://factory:/sekrit@localhost:5432/factory",
+        "postgres://factory:12/sekrit@localhost:5432/factory",
+        "postgres://factory:12?sekrit@localhost/factory",
+        "not a url sekrit",
+    ] {
+        let err = connect(url).await.unwrap_err();
+        assert!(matches!(err, StoreError::InvalidUrl), "{url}");
+        assert!(!err.to_string().contains("sekrit") && !format!("{err:?}").contains("sekrit"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn spec_107_connections_are_read_only() {
+    let pool = connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+    let mode: String = sqlx::query_scalar("SHOW default_transaction_read_only").fetch_one(&pool).await.unwrap();
+    assert_eq!(mode, "on");
+}
+```
+
+### C. Command and output (`src/render.rs`, `src/main.rs`, `tests/spec_cli.rs`)
+
+**C1.** `StoreError::InvalidUrl` exits with code 2.
+
+**C2.** Output is written with `writeln!` to a locked stdout and a write error is ignored, so a closed pipe does not panic.
+
+**C3. Text layout changes:**
+
+- The flow time line ends with the sample size: `flow time    p50 30m 0s  p85 30m 0s  (n=1)`; with no sample, `flow time    p50 n/a  p85 n/a  (n=0)`.
+- The constraint line says what it measures: `constraint   execute (most time in flow)`; with none, `constraint   n/a`.
+- The table gains a column. Header: `phase       kind      load  dwell       in flow`. In each row the dwell is left-aligned in 10 characters, then two spaces, then `flow_dwell_ms` as a duration. `dwell` is all card time in the phase inside the window; `in flow` counts only time after each card first started work.
+- After the `cards on unknown boards` line, when `unknown_phase_stays` is above 0: `stays in unknown phases: N`.
+
+Test changes in `tests/spec_cli.rs`:
+
+- In `spec_103_text_report_matches_the_layout`, the expected lines become:
+
+```rust
+        "Flow report  2026-12-12T23:00:00Z .. 2026-12-13T00:33:20Z",
+        "board work",
+        "completed    1  (feature 1)",
+        "flow time    p50 30m 0s  p85 30m 0s  (n=1)",
+        "efficiency   83% (upper bound)",
+        "constraint   execute (most time in flow)",
+        "phase       kind      load  dwell       in flow",
+        "intake      resting      1  39m 20s     5m 0s",
+        "execute     working      1  46m 30s     46m 30s",
+        "done        terminal     0  0s          0s",
+```
+
+- In `spec_106_empty_report_prints_na_and_lists_malformed`, the flow time assertion becomes `text.contains("flow time    p50 n/a  p85 n/a  (n=0)")`.
+- Add these tests:
+
+```rust
+#[test]
+fn spec_103_long_stays_print_hours_and_unknown_stays_are_listed() {
+    let cards = vec![Card {
+        id: "a".to_owned(),
+        board: "work".to_owned(),
+        kind: None,
+        history: vec![stay("execute", 0, None), stay("review", 0, None)],
+    }];
+    let report = compute_flow(&[work_board()], &cards, Window { since_ms: T0, until_ms: T0 + 11_100 * S });
+    let text = render(&report, &[], false);
+    assert!(text.lines().any(|l| l.trim_end() == "execute     working      1  3h 5m       3h 5m"), "{text}");
+    assert!(text.contains("stays in unknown phases: 1"), "{text}");
+}
+
+#[test]
+fn spec_108_ambiguous_url_exits_2_without_the_password() {
+    let out = bin()
+        .args(["report", "--org", "o", "--project", "p", "--database-url", "postgres://factory:/sekrit@localhost:5432/factory"])
+        .assert().code(2);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(stderr.contains("database url is not valid"), "{stderr}");
+    assert!(!stderr.contains("sekrit"));
+}
+```
+
+Expected totals after the fix task: the gate shows 25 passed and 5 ignored; with the database, 30 passed.
+
+### D. Left as they are, on purpose
+
+- A card completed, reopened and completed again counts once, at its first completion (SPEC-101).
+- Closed stays that overlap in time each count toward dwell; efficiency stays clamped to 1.
+- A card with no `board` value is read as board `work`.
+- `render` keeps its signature; JSON serialisation of these types cannot fail.
+
