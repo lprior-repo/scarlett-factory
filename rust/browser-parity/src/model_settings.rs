@@ -1,4 +1,13 @@
-use super::{button, field, json, until, Client, Res, Session, Value};
+use super::{button, field, json, until, Client, Method, Res, Session, Value};
+
+fn check_thinking(s: &Session<'_>, row: usize, expected: &str) -> Res<()> {
+    let id = s.find(&field(&format!("Thinking level {row}")))?;
+    let actual = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+    if actual != expected {
+        return Err(format!("thinking level {row}: expected {expected:?}, got {actual}").into());
+    }
+    Ok(())
+}
 
 fn read_model_settings(http: &Client, base: &str, project: &str) -> Res<Value> {
     let response: Value = http
@@ -20,6 +29,7 @@ pub(super) fn verify_model_packs(
 ) -> Res<()> {
     s.find("//h1[@id='settings-models']")?;
     s.click(&button("New pack"))?;
+    check_thinking(s, 1, "medium")?;
     s.fill(&field("Pack name"), "  Fixture first  ")?;
     s.fill(&field("Model ID 1"), "parity/first")?;
     s.click(&button("Add model"))?;
@@ -32,6 +42,8 @@ pub(super) fn verify_model_packs(
         field("Thinking level 2")
     ))?;
     s.click("//button[@aria-label='Move model 2 earlier']")?;
+    check_thinking(s, 1, "high")?;
+    check_thinking(s, 2, "medium")?;
     s.click(&button("Save pack"))?;
     s.find("//button[@aria-label='Edit Fixture first']")?;
     let saved = read_model_settings(http, base, project)?;
@@ -47,6 +59,11 @@ pub(super) fn verify_model_packs(
     {
         return Err(format!("pack model order or thinking level not saved: {first}").into());
     }
+    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.click("//button[@aria-label='Edit Fixture first']")?;
+    check_thinking(s, 1, "high")?;
+    check_thinking(s, 2, "medium")?;
+    s.click(&button("Cancel"))?;
     verify_model_pack_removal(http, s, base, project, &saved)
 }
 

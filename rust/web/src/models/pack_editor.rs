@@ -133,7 +133,7 @@ fn PackEditorRow(
                     model.thinking_level = event.value();
                 },
                 for (value, label) in THINKING_LEVELS {
-                    option { key: "{value}", value: "{value}", "{label}" }
+                    option { key: "{value}", value: "{value}", selected: model.thinking_level == value, "{label}" }
                 }
             }
             button { r#type: "button", disabled: index == 0, "aria-label": "Move model {number} earlier",
