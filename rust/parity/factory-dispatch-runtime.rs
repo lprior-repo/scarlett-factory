@@ -252,13 +252,18 @@ impl PendingHandler for Effects {
             .ready_for_binding(&self.runtime.registry, &self.storage, binding)
             .await
         {
-            Ok(true) => {}
-            Ok(false)
-            | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ModelUnavailable)
+            Ok(()) => {}
+            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ModelUnavailable)
             | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
                 return Ok(PendingStartDisposition::Defer {
                     available_at_ms: SystemClock::now_ms().saturating_add(5_000),
                 });
+            }
+            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::SessionUnavailable) => {
+                return Err(StartError::failed(
+                    FailureCode::SessionUnavailable,
+                    "Binding session unavailable or mismatched",
+                ));
             }
             Err(super::factory_mastra_api_agent_controller::TurnReadinessError::Internal) => {
                 return Err(StartError::unknown("Controller model preflight failed"));

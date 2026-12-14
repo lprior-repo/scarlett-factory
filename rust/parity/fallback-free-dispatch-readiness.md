@@ -4,7 +4,7 @@
 
 This f54-based dispatch slice starts the native dispatcher when native features are enabled, including when no environment provider fallback is configured. Approval polling admits `invokeSkill` decisions only when the project has a persisted default model ID, default model pack, or nonempty model-pack list. Existing consent admission and explicit approval remain required. After activation, the dispatcher validates the active binding and its session, thread, resource, model selection and scoped credentials before opening a run.
 
-An unresolved model selection or missing credential releases only the worker's owned pending-start lease, resets the attempt count, and schedules a five-second retry. Storage failures remain failures. Model and credential recovery can resume the same pending start. A PostgreSQL regression covers a concurrent wrong-owner defer, correct-owner defer, attempt restoration, due-time backoff and reclaim.
+An unresolved model selection or missing credential releases only the worker's owned pending-start lease, resets the attempt count, and schedules a five-second retry. Missing, denied, or mismatched sessions settle through the existing retryable `session_unavailable` failure path instead of being deferred forever. Storage failures remain failures. Model and credential recovery can resume the same pending start. A PostgreSQL regression covers a concurrent wrong-owner defer, correct-owner defer, attempt restoration, due-time backoff and reclaim; native replays exercise missing, denied, and mismatched session state with no provider request or open run.
 
 ## Native synthetic loopback evidence
 
@@ -15,6 +15,9 @@ These runs use the native app, a disposable PostgreSQL lab in a private network 
 | Scoped project pack handoff, no env fallback | `/home/lewis/.cache/tmp/port-dispatch-clean-handoff.log` | Passed planning handoff; three exact-model provider requests |
 | No selection and no project default | `/home/lewis/.cache/tmp/port-dispatch-clean-no-selection.log` | Pending start remained `pending:0`; no open run/provider request; restored selection recovered |
 | Missing organization credential | `/home/lewis/.cache/tmp/port-dispatch-clean-no-credentials.log` | Pending start remained `pending:0`; no open run/provider request; restored credential recovered |
+| Missing persisted session and thread | `/home/lewis/.cache/tmp/port-stale-missing-session-final3.log` | After restart cleared the prior in-memory session, pending start settled as `retry:1`; active binding remained, no open run/provider request |
+| Private session owned by another user | `/home/lewis/.cache/tmp/port-stale-denied-session.log` | Pending start settled as `retry:1`; private foreign-owner row remained, no open run/provider request |
+| Binding thread disagrees with resumed session | `/home/lewis/.cache/tmp/port-stale-mismatched-session.log` | Pending start settled as `retry:1`; no open run/provider request |
 | Wrong-owner concurrent defer | `/home/lewis/.cache/tmp/port-dispatch-lease-test.log` | `pending_start_defer_releases_lease_without_consuming_attempt` passed |
 
 Replay labs were `dispatch-turn.pn04rY`, `dispatch-turn.YoaSwk`, and `dispatch-turn.zGiP4Z`. Each used a separately initialized disposable PostgreSQL instance behind `netns-run-target-reaper.sh`. These native synthetic cases establish the intended state transitions and provider routing; no retained original capture demonstrates this fallback-free project-scoped handoff, so original behavioral parity is unproven.

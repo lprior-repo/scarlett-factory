@@ -878,7 +878,7 @@ pub(super) async fn handle(
                 )
                 .await;
             }
-            Ok(false) => {}
+            Ok(false) | Err(turn::TurnReadinessError::SessionUnavailable) => {}
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,
