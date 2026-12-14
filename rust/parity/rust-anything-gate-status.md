@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 14 source and obligations refresh
+
+At `73579f923fbd108295c5af12cb6bdc7515960233`, `bash rust/parity/check-source-languages.sh` exited 1: 4,582 files scanned, 536 offenders and 155 nontext files skipped. The tracked tree includes 376 files with JavaScript or TypeScript extensions, including 218 under `rust/mastra-settings/node-lib` and 139 under its vendored tree. The language gate counts additional categories. `rust-anything obligations . --check` exited 2 because 18 bindings do not match its current ledger. Logs are `/home/lewis/.cache/tmp/scarlett-source-gate-73579f.log` and `/home/lewis/.cache/tmp/scarlett-obligations-73579f.log`. These checks do not establish parity or release readiness.
+
 ## December 14 updated native inventory
 
 At `b9e6ff3de0c639cd92b1f0fdb7f4296b328ea8dc`, the isolated Rust-only inventory ran all 60 manifests and exited 1: 58 passed, with 2,893 tests passed, five failed and none ignored or filtered. The four app receipt replays and the gateway receipt replay remain failing. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.uwZGWH/results.tsv` and the log is `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/b9e-native-full.log`. The runner SHA-256 was `72030263e36ec788ca858814661a7b37008a0323a70f1c20e3bf3a552176a0ce`. This is not a passing release gate.
