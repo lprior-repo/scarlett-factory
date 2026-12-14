@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Legacy reroute | Recorded Rust database replay | The replay consumes the retained original fixtures without the JavaScript capture generator. The disposable PostgreSQL replay passed. Refreshing the original capture is no longer available through this repository. |
 | Review approval and sandbox environment | Rust APIs and captured fixtures | The Node bridges and N-API dependencies were removed. Rust tests replay 289 approval and 228 sandbox cases. The native merge worker uses the Rust approval API. Legacy bridge-based verification still needs a replacement. |
 | Plugin resolution | Shared Rust resolver and URL helpers | Core and the standalone compatibility API use one implementation and one fixture with 53 recorded resolver cases. Plugin execution and Node builtins remain in the standalone runtime. |
 | Reconcile attachment | Captured resume decisions and malformed sources | The attachment crate now propagates card-fact errors when resuming a routed item. Its replay covers the captured decisions and rejects malformed source lists. |

@@ -1,5 +1,7 @@
 # Rust Anything parity runs
 
+The legacy reroute replay uses the committed original JSON and schema fixtures directly. Its live Node-based fixture regeneration has been retired; this replay still checks the Rust implementation against the preserved original receipts, but no longer refreshes or verifies them against a live Factory reference.
+
 Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
 
 On Linux, the full suite, standalone replay scripts, Factory oracle runners,
