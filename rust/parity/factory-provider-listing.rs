@@ -9,11 +9,10 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
-    CustomProviders, ProjectReads, factory_catalog_routes::local_origin,
-    factory_controller_catalog_runtime as runtime, factory_model_catalog,
-    factory_model_credential_reads::CredentialCatalog, factory_model_projection as projection,
-    factory_models_route, factory_provider_config, factory_route_registry, local_auth_host,
-    native_json,
+    CustomProviders, ProjectReads, factory_controller_catalog_runtime as runtime,
+    factory_model_catalog, factory_model_credential_reads::CredentialCatalog,
+    factory_model_projection as projection, factory_models_route, factory_provider_config,
+    factory_request_gate, factory_route_registry, native_json,
 };
 use crate::catalog_environment::CatalogState;
 
@@ -26,30 +25,31 @@ pub(super) async fn providers(
     if request.method() != Method::GET {
         return factory_route_registry::not_found(headers);
     }
-    if !local_auth_host(&request) || !local_origin(headers) {
-        return factory_model_catalog::unavailable(headers);
-    }
-    let (credentials, custom_providers) = match domain.model_catalog_data().await {
-        Ok(data) => data,
-        Err(()) => {
+    let local = factory_request_gate::local_request(&request);
+    let (credentials, custom_providers) = if local {
+        let Ok(data) = domain.model_catalog_data().await else {
             return native_json(
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({"error": "model_catalog_unavailable"}),
                 headers,
             );
-        }
+        };
+        data
+    } else {
+        (CredentialCatalog::default(), Value::Null)
     };
-    match project_rows(&credentials, &custom_providers, &projects, headers) {
-        Ok(providers) => native_json(
-            StatusCode::OK,
-            json!({"providers": providers, "orgKeyAdmin": true}),
-            headers,
-        ),
-        Err(response) => response,
+    let providers = match project_rows(&credentials, &custom_providers, &projects, headers) {
+        Ok(rows) => rows,
+        Err(response) => return response,
+    };
+    let mut body = json!({"providers": providers});
+    if local {
+        body["orgKeyAdmin"] = json!(true);
     }
+    native_json(StatusCode::OK, body, headers)
 }
 
-pub(super) fn project_rows(
+fn project_rows(
     credentials: &CredentialCatalog,
     custom_providers: &Value,
     projects: &ProjectReads,

@@ -2,7 +2,15 @@
 set -euo pipefail
 suite=$1
 shift
-case "$suite" in abort|active-run|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch) ;; *) exit 2 ;; esac
+case "$suite" in
+  abort|active-run|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch)
+    name=controller-$suite-glm
+    output=rust-$name-original.json ;;
+  web-config-providers|web-provider-key)
+    name=$suite
+    output=$name-original.json ;;
+  *) exit 2 ;;
+esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --inner ]]; then
   [[ $CAPTURE_PG_PORT =~ ^[0-9]+$ && $CAPTURE_HTTP_PORT =~ ^[0-9]+$ ]] || exit 2
@@ -48,13 +56,15 @@ if [[ ${1:-} == --inner ]]; then
     server=
   }
   capture() {
-    local kind=$1 driver="$root/capture-controller-$suite-glm"
+    local kind=$1 driver="$root/capture-$name"
     createdb -h 127.0.0.1 -p "$CAPTURE_PG_PORT" -U factory scarlett_rust_parity
     start "$kind"
     stop
-    "$root/sql/factory-controller-$suite-glm-fixtures.sh" "$db"
+    if [[ $suite != web-config-providers ]]; then
+      "$root/sql/factory-$name-fixtures.sh" "$db"
+    fi
     printf '{}\n' >"$LAB/initial.json"
-    if [[ $suite == om-overview ]]; then
+    if [[ $suite == om-overview || $suite == web-* ]]; then
       bash "$driver.sh" --rows "$db" | jq '{before:.}' >"$LAB/initial.json"
     fi
     start "$kind"
@@ -64,6 +74,7 @@ if [[ ${1:-} == --inner ]]; then
       jq -n --slurpfile setup "$LAB/setup.json" --slurpfile before "$LAB/before.json" \
         '{setup:$setup[0], before:$before[0]}' >"$LAB/initial.json"
     fi
+    if [[ $suite == web-config-providers ]]; then export CAPTURE_HTTP_TIMEOUT=8; fi
     bash "$root/capture-controller-http.sh" "$driver.jsonl" >"$LAB/http.json"
     stop
     bash "$driver.sh" --rows "$db" >"$LAB/rows.json"
@@ -87,11 +98,11 @@ if [[ ${1:-} == --inner ]]; then
     compare=.
     if [[ $suite == active-run ]]; then compare='del(.run_setup)'; fi
     diff -u <(jq -cS "$compare" "$LAB/original.json") <(jq -cS "$compare" "$LAB/native.json")
-    printf 'Matched %s controller %s cases against the original.\n' "$(jq '.requests | length' "$LAB/native.json")" "$suite"
+    printf 'Matched %s %s cases against the original.\n' "$(jq '.requests | length' "$LAB/native.json")" "$suite"
   fi
   exit
 fi
-app=$(realpath -e -- "${1:?usage: capture-controller-$suite-glm.sh SHIPPED_FACTORY_APP [NATIVE_BINARY]}")
+app=$(realpath -e -- "${1:?usage: capture-$name.sh SHIPPED_FACTORY_APP [NATIVE_BINARY]}")
 binary=${2:-}
 if [[ -n $binary ]]; then
   binary=$(realpath -e -- "$binary")
@@ -116,4 +127,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --t
   --setenv LAB "$lab" --setenv BINARY "$binary" \
   --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" \
   /bin/bash "$root/capture-controller-lab.sh" "$suite" --inner
-cp "$lab/original.json" "$root/rust-controller-$suite-glm-original.json"
+if [[ $suite != web-* || -z $binary ]]; then
+  cp "$lab/original.json" "$root/$output"
+fi

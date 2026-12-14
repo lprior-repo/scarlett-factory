@@ -2,6 +2,8 @@
 
 ## December 13, 2026 verification
 
+The provider recorder cleanup reduced the language check to 556 flags across 4,583 scanned files. The gate still fails. Both recorder scripts had been reading a database URL from a controller script that no longer contained it. The shared lab now supplies the disposable database. Restoring the comparisons exposed two 501 responses on provider listing. After the fix, all 55 provider configuration and 30 credential cases matched the original, including the stored credential snapshots. The two added cases exercise foreign and empty origins after credentials are present.
+
 The independent offline release at `ca59e24b9` (SHA-256 prefix `ed13d4e593af2661`) passed 521 app tests with 38 ignored. This build predates the GitLab discovery UI. After the stream and permission recorder changes, the source-language check at `cea329c30` flagged 558 of 4,583 files. Of those, 464 are in `rust/mastra-settings`. The obligations check still passed with six attestations.
 
 The native settings checks used disposable PostgreSQL and loopback GitHub and GitLab providers. Chromium retried failed GitLab discovery and registration, selected between two projects, connected once and recovered the link after reload with registration blocked. The GitHub scenario and live board disconnect and recovery scenario also passed with no fallback.

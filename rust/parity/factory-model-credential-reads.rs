@@ -51,7 +51,7 @@ struct Record {
     credential: CredentialShape,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct CredentialCatalog {
     pub(super) grants: Vec<TenantCredentialGrant>,
     pub(super) status: Vec<CredentialStatus>,

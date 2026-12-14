@@ -634,6 +634,42 @@
       }
     },
     {
+      "name": "providers_foreign_with_credentials",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "providers": [
+          {
+            "provider": "mastra",
+            "source": "none",
+            "orgKey": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "providers_empty_origin_with_credentials",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": null
+      },
+      "body": {
+        "providers": [
+          {
+            "provider": "mastra",
+            "source": "none",
+            "orgKey": false
+          }
+        ]
+      }
+    },
+    {
       "name": "connect_after_org",
       "status": 200,
       "headers": {
