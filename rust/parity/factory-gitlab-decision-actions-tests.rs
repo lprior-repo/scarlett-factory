@@ -254,6 +254,101 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
         assert_eq!(stored, "proposed");
     }
 
+    let (status, attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/attention?view=open"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{attention}");
+    assert_eq!(attention["kinds"]["automation-proposed"]["open"], 2);
+    assert_eq!(attention["kinds"]["automation-failed"]["open"], 1);
+    let attention_items = attention["items"]
+        .as_array()
+        .ok_or("attention items absent")?;
+    assert_eq!(attention_items.len(), 3);
+    assert!(!attention_items.iter().any(|item| {
+        item["key"]
+            == format!(
+                "factory:{PROJECT_A}:attention:automation-proposed:{DECISION_FOREIGN_TENANT}:0"
+            )
+    }));
+    assert!(!attention_items.iter().any(|item| {
+        item["key"]
+            == format!(
+                "factory:{PROJECT_A}:attention:automation-proposed:{DECISION_OTHER_PROJECT}:0"
+            )
+    }));
+
+    let (status, receipt) = request(
+        &mut app,
+        "POST",
+        &format!(
+            "/web/factory/projects/{PROJECT_A}/attention/automation-proposed/{DECISION_APPROVE}/0/read"
+        ),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["receipt"]["state"], "read");
+
+    let (status, unread_attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/attention?view=unread"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{unread_attention}");
+    assert_eq!(
+        unread_attention["kinds"]["automation-proposed"]["unread"],
+        1
+    );
+    assert_eq!(unread_attention["kinds"]["automation-failed"]["unread"], 1);
+    assert_eq!(unread_attention["items"].as_array().map(Vec::len), Some(2));
+
+    let (status, read_all) = request(
+        &mut app,
+        "POST",
+        &format!("/web/factory/projects/{PROJECT_A}/attention/read-all"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{read_all}");
+    assert_eq!(read_all["ok"], true);
+    let (status, all_read) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/attention?view=unread"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{all_read}");
+    assert_eq!(all_read["kinds"]["automation-proposed"]["unread"], 0);
+    assert_eq!(all_read["kinds"]["automation-failed"]["unread"], 0);
+    assert_eq!(all_read["items"].as_array().map(Vec::len), Some(0));
+
+    let (status, foreign_attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_FOREIGN}/attention?view=open"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_attention}");
+
+    let (status, other_attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_B}/attention?view=open"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other_attention}");
+    let other_attention_items = other_attention["items"]
+        .as_array()
+        .ok_or("attention items absent")?;
+    assert_eq!(other_attention_items.len(), 1);
+    assert_eq!(
+        other_attention_items[0]["key"],
+        format!("factory:{PROJECT_B}:attention:automation-proposed:{DECISION_OTHER_PROJECT}:0"),
+        "{other_attention}"
+    );
+
     for (id, action, expected_status) in [
         (DECISION_APPROVE, "approve", "pending"),
         (DECISION_DISMISS, "dismiss", "dismissed"),
@@ -299,6 +394,49 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
         assert_eq!(row["status"], expected_status);
     }
     assert!(!rows.iter().any(|row| row["id"] == DECISION_FOREIGN_TENANT));
+
+    let (status, cleared_attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/attention?view=open"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared_attention}");
+    assert_eq!(cleared_attention["kinds"]["automation-proposed"]["open"], 0);
+    assert_eq!(cleared_attention["kinds"]["automation-failed"]["open"], 0);
+    assert_eq!(cleared_attention["items"].as_array().map(Vec::len), Some(0));
+
+    let (status, queue) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/run-queue"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    assert_eq!(queue["queuedCount"], 2);
+    let queued = queue["queued"].as_array().ok_or("queued array absent")?;
+    for id in [DECISION_APPROVE, DECISION_RETRY] {
+        let row = queued
+            .iter()
+            .find(|row| row["decisionId"] == id)
+            .ok_or("pending sidecar decision missing from run queue")?;
+        assert_eq!(row["state"], "waiting");
+        assert_eq!(row["lane"], "automated");
+        assert_eq!(row["workItem"]["id"], ITEM_A);
+    }
+    assert!(
+        !queued
+            .iter()
+            .any(|row| row["decisionId"] == DECISION_DISMISS)
+    );
+
+    let (status, foreign_queue) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_FOREIGN}/run-queue"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_queue}");
 
     let (status, other_projection) = request(
         &mut app,
