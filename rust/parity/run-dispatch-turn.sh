@@ -66,6 +66,14 @@ instructions="Call $tool exactly once with exactly $cargo_args. Then report its 
 fixtures=slice-03-fixtures
 outcome=done
 mode=${1:-}
+model_routing=${SCARLETT_DISPATCH_MODEL_ROUTING:-no}
+fake_pid=
+fake_port=${SCARLETT_DISPATCH_FAKE_PROVIDER_PORT:-4131}
+if [[ $model_routing != no && $model_routing != yes ]]; then exit 2; fi
+if [[ $model_routing == yes && ( $mode != --handoff || -n ${SCARLETT_TURN_PROVIDER_URL:-} ) ]]; then
+  echo 'Scoped dispatch routing requires --handoff and the built-in loopback provider.' >&2
+  exit 2
+fi
 publish=no
 filing='{"title":"Test the fixture","board":"work","stages":["intake"]}'
 case $mode in
@@ -125,6 +133,33 @@ else
   slice_lab_start_loopback "$fixtures"
   slice_lab_native_env
 fi
+if [[ $model_routing == yes ]]; then
+  [[ $fake_port =~ ^[0-9]+$ && $fake_port -gt 0 && $fake_port -le 65535 ]] || exit 2
+  fake_provider=${SCARLETT_FAKE_PROVIDER_SERVER:-"$target/release/fake-provider"}
+  [[ -x $fake_provider ]] || { printf 'Missing fake provider binary: %s\n' "$fake_provider" >&2; exit 2; }
+  fake_script="$lab/model-routing-provider.json"
+  jq -n --arg args "$cargo_args" '
+    [{kind:"tool",name:"run_cargo_check",arguments:($args|fromjson),
+      expectHeaders:{authorization:"Bearer synthetic-hybrid-org-key"}},
+     {kind:"tool",name:"factory_report_outcome",arguments:{outcome:"advance",reason:"Planning complete."},
+      expectHeaders:{authorization:"Bearer synthetic-hybrid-org-key"}},
+     {kind:"text",text:"Planning complete.",
+      expectHeaders:{authorization:"Bearer synthetic-hybrid-org-key"}}]' >"$fake_script"
+  fake_log="$lab/model-routing-provider.jsonl"
+  : >"$fake_log"
+  env -i PATH="$PATH" HOME="$lab/pghome" TMPDIR="$lab" \
+    FAKE_PROVIDER_PORT="$fake_port" FAKE_PROVIDER_LOG="$fake_log" FAKE_PROVIDER_SCRIPT="$fake_script" \
+    "$fake_provider" >"$lab/model-routing-provider.log" 2>&1 &
+  fake_pid=$!
+  trap 'if [[ -n ${fake_pid:-} ]]; then kill "$fake_pid" 2>/dev/null || true; wait "$fake_pid" 2>/dev/null || true; fi; slice_lab_cleanup' EXIT
+  for _ in $(seq 1 100); do
+    if curl -fsS --max-time 1 "http://127.0.0.1:$fake_port/health" >/dev/null 2>&1; then break; fi
+    kill -0 "$fake_pid" || { cat "$lab/model-routing-provider.log" >&2; exit 1; }
+    sleep .05
+  done
+  curl -fsS --max-time 1 "http://127.0.0.1:$fake_port/health" >/dev/null
+  native_env+=("OPENAI_BASE_URL=http://127.0.0.1:$fake_port/v1")
+fi
 if [[ ${SCARLETT_REPLAY_VENDOR:-} == yes ]]; then
   native_env+=("SCARLETT_CARGO_VENDOR=$lab/vendor")
 fi
@@ -159,6 +194,13 @@ sql 'ALTER TABLE factory_projects RENAME TO unavailable_projects'
 jq -e '.=={status:"unavailable"}' "$lab/readiness" >/dev/null
 sql 'ALTER TABLE unavailable_projects RENAME TO factory_projects'
 project=$(post /web/factory/projects '{"name":"Dispatch fixture"}' | jq -er '.project.id')
+if [[ $model_routing == yes ]]; then
+  curl -fsS -X PUT -H "Origin: $base" --json '{"key":"synthetic-hybrid-org-key","scope":"org"}' "$base/web/config/providers/openai/key" >/dev/null
+  curl -fsS -X PUT -H "Origin: $base" --json '{"key":"synthetic-hybrid-user-key"}' "$base/web/config/providers/openai/key" >/dev/null
+  sql "UPDATE factory_projects SET model_scope='hybrid', default_model_id='openai/gpt-4o', \
+    model_packs='[{\"id\":\"dispatch-routing\",\"name\":\"Dispatch routing\",\"models\":[{\"modelId\":\"openai/gpt-5-mini\",\"thinkingLevel\":\"low\"}]}]'::jsonb, \
+    default_model_pack_id='dispatch-routing' WHERE id='$project'"
+fi
 browser_decision() {
   env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
     "$browser" "$port" "$1"
@@ -219,6 +261,11 @@ if [[ $mode == --handoff ]]; then
     CASE WHEN model_scope IN ('factory','hybrid') THEN 'factory-project:$project' ELSE 'local' END,
     'factory/${item: -12}', 'main', 'org', now(), now(), now(), now()
     FROM factory_projects WHERE id='$project'"
+  if [[ $model_routing == yes ]]; then
+    sql "INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") \
+      VALUES ('$prior','$project','Scoped dispatch routing',\
+      '{\"ownerId\":\"mastra-code\",\"createdBy\":\"mastra-code\",\"factorySessionId\":\"$prior\",\"factoryProjectRepositoryId\":\"$link_id\",\"factoryModelSelection\":{\"kind\":\"pack\",\"packId\":\"dispatch-routing\"},\"currentModelId\":\"openai/gpt-4o\"}'::jsonb,now(),now())"
+  fi
 fi
 request=$(jq -c --arg instructions "$instructions" '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:$instructions}' <<<"$card")
 automation="$path/work-items/$item/automation-runs"
@@ -396,6 +443,9 @@ if [[ $tool == run_cargo_check ]]; then
   if [[ $mode == --handoff ]]; then
     [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item' AND metadata->'phaseOutcome'->>'outcome'='advance'") == execute ]]
     await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item' AND decision->>'skillName'='factory-build'" proposed
+    if [[ $model_routing == yes ]]; then
+      jq -es 'length==3 and all(.[]; .path=="/v1/responses" and .response.status==200 and .body.model=="gpt-5-mini")' "$fake_log" >/dev/null
+    fi
     echo 'Passed planning handoff to the next runner with consent pending.'
     exit 0
   fi

@@ -174,7 +174,6 @@ pub async fn smoke(
 }
 
 use std::collections::HashMap;
-use std::collections::VecDeque;
 
 use factory_turn::controller_chat::{ChatProvider, ChatReply};
 use factory_turn::provider_endpoint::WireEndpoint;
@@ -183,7 +182,7 @@ use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName,
 };
-use rig_core::streaming::{Item, PartKind, StreamEvent};
+use rig_core::streaming::{Item, StreamEvent};
 
 pub struct RigChatProvider {
     base_url: String,
@@ -277,8 +276,6 @@ impl ChatProvider for RigChatProvider {
         Ok(ChatReply::Stream(Box::new(RigChatStream {
             runtime,
             streamed,
-            pending: VecDeque::new(),
-            parts: HashMap::new(),
             cancel: Arc::clone(cancel),
             cancelled: false,
         })))
@@ -350,8 +347,6 @@ fn reasoning(level: &str) -> Option<Reasoning> {
 struct RigChatStream {
     runtime: tokio::runtime::Runtime,
     streamed: rig_core::streaming::CompletionStream,
-    pending: VecDeque<serde_json::Value>,
-    parts: HashMap<usize, (Option<String>, String)>,
     cancel: CancelFlag,
     cancelled: bool,
 }
@@ -368,9 +363,6 @@ impl Iterator for RigChatStream {
                 self.cancelled = true;
                 return Some(Err(FactoryError::new("chat stream cancelled".to_owned())));
             }
-            if let Some(chunk) = self.pending.pop_front() {
-                return Some(Ok(chunk));
-            }
             let next = self.runtime.block_on(async {
                 tokio::select! {
                     next = futures::StreamExt::next(&mut self.streamed) => Some(next),
@@ -384,7 +376,9 @@ impl Iterator for RigChatStream {
                     return Some(Err(FactoryError::new(error.to_string())));
                 }
                 Some(Some(Ok(Item::Event(event)))) => {
-                    absorb(&mut self.parts, &mut self.pending, event)
+                    if let Some(delta) = stream_delta(event) {
+                        return Some(Ok(chunk(delta)));
+                    }
                 }
                 Some(Some(Ok(Item::Unknown(_)))) => {}
             }
@@ -392,52 +386,21 @@ impl Iterator for RigChatStream {
     }
 }
 
-fn absorb(
-    parts: &mut HashMap<usize, (Option<String>, String)>,
-    pending: &mut VecDeque<serde_json::Value>,
-    event: StreamEvent,
-) {
+fn stream_delta(event: StreamEvent) -> Option<Value> {
     match event {
-        StreamEvent::Start {
-            part,
-            kind: PartKind::ToolCall,
-            name,
-            ..
-        } => {
-            parts.insert(
-                part.index(),
-                (name.map(|name| name.as_str().to_owned()), String::new()),
-            );
-        }
-        StreamEvent::Arguments { part, json } => {
-            if let Some((_, arguments)) = parts.get_mut(&part.index()) {
-                arguments.push_str(&json);
-            }
-        }
         StreamEvent::End {
             part,
             content: AssistantContent::ToolCall(call),
-        } => {
-            let (name, arguments) = parts.remove(&part.index()).unwrap_or((None, String::new()));
-            let name = name.unwrap_or_else(|| call.function.name.as_str().to_owned());
-            let arguments = if arguments.is_empty() {
-                call.function.raw_arguments()
-            } else {
-                arguments
-            };
-            pending.push_back(chunk(json!({
-                "tool_calls": [{
-                    "index": part.index(),
-                    "id": call.id.wire(),
-                    "type": "function",
-                    "function": {"name": name, "arguments": arguments}
-                }]
-            })));
-        }
-        StreamEvent::Text { text, .. } => {
-            pending.push_back(chunk(json!({"content": text})));
-        }
-        _ => {}
+        } => Some(json!({
+            "tool_calls": [{
+                "index": part.index(),
+                "id": call.id.wire(),
+                "type": "function",
+                "function": {"name": call.function.name.as_str(), "arguments": call.function.raw_arguments()}
+            }]
+        })),
+        StreamEvent::Text { text, .. } => Some(json!({"content":text})),
+        _ => None,
     }
 }
 
@@ -729,51 +692,28 @@ mod tests {
 
     #[test]
     fn rig_stream_events_become_chat_chunks() {
-        let mut parts = HashMap::new();
-        let mut pending = VecDeque::new();
         let part = rig_core::streaming::Part::new(0);
         let name = ToolName::new("run_cargo_test").unwrap_or_else(|_| unreachable!());
-        absorb(
-            &mut parts,
-            &mut pending,
-            StreamEvent::Start {
-                part,
-                kind: PartKind::ToolCall,
-                name: Some(name.clone()),
-            },
-        );
-        absorb(
-            &mut parts,
-            &mut pending,
-            StreamEvent::Arguments {
-                part,
-                json: "{\"package\":".to_owned(),
-            },
-        );
-        absorb(
-            &mut parts,
-            &mut pending,
-            StreamEvent::Arguments {
-                part,
-                json: "\"tiny\"}".to_owned(),
-            },
-        );
+        for json in ["{\"package\":", "\"tiny\"}", "{\"package\":\"tiny\"}"] {
+            assert!(
+                stream_delta(StreamEvent::Arguments {
+                    part,
+                    json: json.to_owned()
+                })
+                .is_none()
+            );
+        }
         let call = ToolCall {
             id: CallId::from_wire("call_9"),
             function: ToolFunction::new(name, json!({"package": "tiny"})),
             native: None,
         };
-        absorb(
-            &mut parts,
-            &mut pending,
-            StreamEvent::End {
-                part,
-                content: AssistantContent::ToolCall(call),
-            },
-        );
-        let chunk = pending
-            .pop_front()
-            .unwrap_or_else(|| panic!("no tool chunk"));
+        let chunk = stream_delta(StreamEvent::End {
+            part,
+            content: AssistantContent::ToolCall(call),
+        })
+        .map(chunk)
+        .unwrap_or_else(|| panic!("no tool chunk"));
         assert_eq!(
             chunk["choices"][0]["delta"]["tool_calls"][0]["id"],
             json!("call_9")
