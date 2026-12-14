@@ -316,6 +316,7 @@ async fn matches_installed_factory_credential_reads() {
     use serde::Deserialize;
     use serde_json::json;
     use sqlx::postgres::PgPoolOptions;
+    use sqlx::types::Json;
 
     #[derive(Deserialize)]
     struct Case {
@@ -344,6 +345,194 @@ async fn matches_installed_factory_credential_reads() {
         .await
         .expect("connect to disposable database");
     let key = SecretKey::from_config(FIXTURE_KEY).expect("fixture key is exactly 32 bytes");
+    let other_key = SecretKey::from_config("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=")
+        .expect("second fixture key is exactly 32 bytes");
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS model_provider_credentials (
+            id UUID PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            user_id TEXT,
+            provider TEXT NOT NULL,
+            type TEXT NOT NULL,
+            data JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL,
+            refresh_failed_at TIMESTAMPTZ
+        )",
+    )
+    .execute(&pool)
+    .await
+    .expect("create disposable credential fixture table");
+    sqlx::query("DELETE FROM model_provider_credentials WHERE org_id IN ('catalog-test-org-a', 'catalog-test-org-b')")
+        .execute(&pool)
+        .await
+        .expect("clear this replay's disposable credential rows");
+    async fn insert(
+        pool: &sqlx::PgPool,
+        id: u32,
+        org: &str,
+        user: Option<&str>,
+        provider: &str,
+        data: Value,
+        refresh_failed: bool,
+    ) {
+        sqlx::query(
+            "INSERT INTO model_provider_credentials
+             (id, org_id, user_id, provider, type, data, created_at, updated_at, refresh_failed_at)
+             VALUES ($1::uuid, $2, $3, $4, 'fixture', $5, '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z',
+                     CASE WHEN $6 THEN '2026-01-02T03:04:05Z'::timestamptz END)",
+        )
+        .bind(format!("00000000-0000-4000-8000-{id:012x}"))
+        .bind(org)
+        .bind(user)
+        .bind(provider)
+        .bind(Json(data))
+        .bind(refresh_failed)
+        .execute(pool)
+        .await
+        .expect("insert original disposable credential fixture row");
+    }
+    async fn encrypted(key: &SecretKey, value: Value) -> Value {
+        Value::String(key.encrypt(&value).expect("encrypt original fixture value"))
+    }
+    let org_a = "catalog-test-org-a";
+    let org_b = "catalog-test-org-b";
+    let user = "same-user-in-two-organizations";
+    for (id, org, owner, provider, value, refresh_failed) in [
+        (
+            1,
+            org_a,
+            Some(user),
+            "anthropic",
+            json!({"type":"oauth","expires":0,"refresh":"fixture-not-a-token"}),
+            true,
+        ),
+        (
+            2,
+            org_a,
+            Some(user),
+            "openai-codex",
+            json!({"type":"api_key","key":"\u{FEFF}\u{00a0}\t\u{3000}"}),
+            false,
+        ),
+        (
+            3,
+            org_a,
+            Some(user),
+            "custom-provider",
+            json!({"type":"api_key","key":12345}),
+            false,
+        ),
+        (
+            4,
+            org_a,
+            None,
+            "openai-codex",
+            json!({"type":"api_key","key":"fixture-not-a-key"}),
+            false,
+        ),
+        (
+            5,
+            org_a,
+            None,
+            "deepseek",
+            json!({"type":"api_key","key":"\u{0085}"}),
+            false,
+        ),
+        (6, org_a, None, "zai", json!({"type":"unrecognized"}), false),
+        (
+            7,
+            org_a,
+            Some("catalog-colleague"),
+            "xai",
+            json!({"type":"api_key","key":"another-person-synthetic-key"}),
+            false,
+        ),
+        (
+            8,
+            org_b,
+            None,
+            "github-copilot",
+            json!({"type":"oauth"}),
+            false,
+        ),
+        (
+            9,
+            org_b,
+            Some(user),
+            "google",
+            json!({"type":"api_key","key":"different-organization-synthetic-key"}),
+            false,
+        ),
+    ] {
+        insert(
+            &pool,
+            id,
+            org,
+            owner,
+            provider,
+            encrypted(&key, value).await,
+            refresh_failed,
+        )
+        .await;
+    }
+    insert(
+        &pool,
+        10,
+        org_b,
+        Some(user),
+        "legacy-object",
+        json!({"type":"api_key","key":"nonempty-legacy-object"}),
+        false,
+    )
+    .await;
+    let wrapped = key
+        .encrypt(&json!({"type":"api_key","key":"fixture-wrapped"}))
+        .expect("encrypt wrapped legacy fixture");
+    insert(
+        &pool,
+        11,
+        org_b,
+        Some(user),
+        "legacy-wrapped",
+        Value::String(serde_json::to_string(&wrapped).expect("serialize wrapped legacy fixture")),
+        false,
+    )
+    .await;
+    insert(
+        &pool,
+        12,
+        org_b,
+        Some(user),
+        "legacy-null",
+        encrypted(&key, Value::Null).await,
+        false,
+    )
+    .await;
+    insert(
+        &pool,
+        13,
+        org_a,
+        Some("different-key"),
+        "unknown",
+        encrypted(
+            &other_key,
+            json!({"type":"api_key","key":"unreadable-synthetic-value"}),
+        )
+        .await,
+        false,
+    )
+    .await;
+    insert(
+        &pool,
+        14,
+        org_a,
+        Some("bad-envelope"),
+        "invalid",
+        Value::String("mastra:factory-secret:v1:bm90IGFuIGVudmVsb3Bl".to_owned()),
+        false,
+    )
+    .await;
     let count = cases.len();
     for case in cases {
         let actual = match read_initialized_credentials(&pool, &case.org, &case.user, &key).await {
