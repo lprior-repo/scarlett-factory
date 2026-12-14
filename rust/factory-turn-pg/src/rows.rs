@@ -131,6 +131,12 @@ fn parse_row<'a>(
             });
         }
     };
+    let msg_type =
+        if role == "assistant" && content.get("format").and_then(Value::as_u64) == Some(2) {
+            "v2"
+        } else {
+            msg_type
+        };
     Ok(NewMessage {
         id,
         thread_id,
@@ -175,4 +181,43 @@ pub fn js_to_json(value: &JsValue) -> Value {
 
 fn str_field<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
     row.get(key)?.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_turn_rows;
+    use mastra_pg::controller_turn_messages::TurnScope;
+    use serde_json::json;
+
+    #[test]
+    fn postgres_turn_rows_store_assistant_messages_as_v2() -> Result<(), super::TurnRowError> {
+        let rows = [
+            json!({
+                "id":"assistant-id",
+                "role":"assistant",
+                "type":"text",
+                "createdAt":"2026-12-14T00:00:00.000Z",
+                "threadId":"thread-id",
+                "resourceId":"resource-id",
+                "content":{"format":2,"parts":[]}
+            }),
+            json!({
+                "id":"legacy-assistant-id",
+                "role":"assistant",
+                "type":"text-legacy",
+                "createdAt":"2026-12-14T00:00:00.000Z",
+                "threadId":"thread-id",
+                "resourceId":"resource-id",
+                "content":{"format":1,"parts":[]}
+            }),
+        ];
+        let scope = TurnScope {
+            thread_id: "thread-id",
+            resource_id: "resource-id",
+        };
+        let parsed = parse_turn_rows(scope, &rows)?;
+        assert_eq!(parsed[0].msg_type, Some("v2"));
+        assert_eq!(parsed[1].msg_type, Some("text-legacy"));
+        Ok(())
+    }
 }

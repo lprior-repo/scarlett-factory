@@ -207,13 +207,17 @@ impl Turn<'_, '_> {
                     }
                     Next::Tools => {}
                     Next::Finish(reason) => break reason,
-                    Next::Detached => return self.persist_rows(authenticated.is_some()),
+                    Next::Detached => {
+                        self.persist_rows(authenticated.is_some())?;
+                        return Ok(std::mem::take(&mut self.rows));
+                    }
                 },
             }
         };
         self.close_open();
+        self.persist_rows(authenticated.is_some())?;
         (self.emit)(json!({"type": "agent_end", "reason": reason}));
-        self.persist_rows(authenticated.is_some())
+        Ok(std::mem::take(&mut self.rows))
     }
 
     fn now(&self) -> String {
@@ -427,14 +431,14 @@ impl Turn<'_, '_> {
         Ok(Next::Tools)
     }
 
-    fn persist_rows(mut self, authenticated: bool) -> Result<Vec<Value>, FactoryError> {
+    fn persist_rows(&mut self, authenticated: bool) -> Result<(), FactoryError> {
         if authenticated {
             for row in &mut self.rows {
                 finalize_stored_row(row)?;
             }
         }
         self.deps.sink.save(&self.rows)?;
-        Ok(self.rows)
+        Ok(())
     }
 
     fn store_step(

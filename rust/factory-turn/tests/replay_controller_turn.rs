@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -245,6 +246,74 @@ impl RowSink for SavedRows {
         self.0 = rows.to_vec();
         Ok(())
     }
+}
+
+struct EventOrderSink {
+    events: Rc<RefCell<Vec<Value>>>,
+    saved_before_agent_end: bool,
+}
+
+impl RowSink for EventOrderSink {
+    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
+        self.saved_before_agent_end = !self
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event["type"] == "agent_end");
+        Ok(())
+    }
+}
+
+#[test]
+fn completed_turn_persists_rows_before_agent_end() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| cases.iter().find(|case| case["name"] == "plain"))
+        .ok_or("plain case is missing")?;
+    let config = case_config(&fixture, case)?;
+    let input = case["input"].as_str().ok_or("input is not a string")?;
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = ScriptedProvider {
+        steps: case["steps"].as_array().cloned().unwrap_or_default(),
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::clone(&cancel),
+    };
+    let mut ids = QueueIds {
+        queue: id_draws(case)?,
+        next: 0,
+    };
+    let mut tools = EchoTools::default();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut sink = EventOrderSink {
+        events: Rc::clone(&events),
+        saved_before_agent_end: false,
+    };
+    run_gated(case, |approval| {
+        send_streaming(
+            &config,
+            input,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut tools,
+                approval,
+                cancel,
+                history: &StoredRows(Vec::new()),
+                sink: &mut sink,
+            },
+            &mut |event| events.borrow_mut().push(event),
+        )
+        .map(drop)
+    })?;
+    assert!(sink.saved_before_agent_end);
+    assert_eq!(
+        events.borrow().last().map(|event| event["type"].as_str()),
+        Some(Some("agent_end"))
+    );
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
