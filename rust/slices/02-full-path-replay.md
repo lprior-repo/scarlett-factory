@@ -6,7 +6,8 @@
 - Worktree: `/home/lewis/src/isoloated/slice-02-full-path-replay`, branch `slice/02-full-path-replay`
 - Owner: 5090 author pool
 - Gap: `POST /api/agent-controller/code/sessions/:session/messages` and `POST .../tool-approval` only proxied to Node. No native turn ran Rig, parked an approval, or wrote the durable transcript that survives a restart.
-- Original anchor: `rust/parity/capture-controller-approval.mjs` (create session → stream → tool call → approval/refusal → restart) and `rust/parity/factory-controller-approval-original.json`. The original answers `{"ok":true}` and publishes raw `data:` frames named `message`.
+- Original anchor: the retired `rust/parity/capture-controller-approval.mjs` captured create session → stream → tool call → approval/refusal → restart. `rust/parity/factory-controller-approval-original.json` remains available. The original answers `{"ok":true}` and publishes raw `data:` frames named `message`.
+- The live Node capture driver has since been retired. `rust/parity/replay-controller-approval.sh` runs the Rust decision replay against the preserved receipt; that test covers approval and suspension response decisions but does not refresh or reproduce the former full session/stream/restart capture.
 - Fallback state: unchanged. The native branch requires `SCARLETT_PARITY_NATIVE_ONLY=yes` (`Original::Disabled`) and a configured `SCARLETT_TURN_PROVIDER_URL`; otherwise the original proxy path is untouched.
 
 ## Change
