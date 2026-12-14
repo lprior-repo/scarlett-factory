@@ -13,7 +13,7 @@ wire=$root/wire.jsonl
 trap hold_cleanup EXIT
 jq '[ "deep","changed","deleted","explicit","default","isolated" ] | map({
   kind:"text",text:("reply-"+.),expectHeaders:{authorization:("Bearer "+(if .=="isolated" then "runtime" else "synthetic-oracle-only" end))}
-}) + [{kind:"text",text:"reply-anthropic",expectHeaders:{"x-api-key":"personal-anthropic"}},{kind:"text",text:"reply-gateway",expectHeaders:{authorization:"Bearer synthetic-gateway"}},{kind:"text",text:"reply-custom-org turn-org-key turn-org-header",expectHeaders:{"x-api-key":"turn-org-key","x-turn-trace":"turn-org-header"}},{kind:"text",text:"reply-custom-user turn-user-key turn-user-header",expectHeaders:{authorization:"Bearer turn-user-key","x-turn-trace":"turn-user-header"}}]' -n > "$root/script.json"
+}) + [{kind:"text",text:"reply-anthropic",expectHeaders:{"x-api-key":"personal-anthropic"}},{kind:"text",text:"reply-gateway",expectHeaders:{authorization:"Bearer synthetic-gateway"}},{kind:"text",text:"reply-custom-org turn-org-key turn-org-header",expectHeaders:{"x-api-key":"turn-org-key","x-turn-trace":"turn-org-header"}},{kind:"text",text:"reply-custom-user turn-user-key turn-user-header",expectHeaders:{authorization:"Bearer turn-user-key","x-turn-trace":"turn-user-header"}},{kind:"stream_error",chunks:["reply-custom-error turn-user-","key turn-user-hea","der"],error:{error:{message:"provider echoed turn-user-key turn-user-header",code:"synthetic_error"}},expectHeaders:{authorization:"Bearer turn-user-key","x-turn-trace":"turn-user-header"}}]' -n > "$root/script.json"
 setsid env -i HOME="$root" FAKE_PROVIDER_PORT=4131 FAKE_PROVIDER_LOG="$wire" \
   FAKE_PROVIDER_SCRIPT="$root/script.json" "$("$here/build-fake-provider.sh")" >"$root/fake.log" 2>&1 &
 hold_track "$!"
@@ -70,6 +70,14 @@ custom_message_request() {
   actual=$(curl -sS --max-time 15 -X POST -H "Origin: $base" -H 'Content-Type: application/json' \
     --data "$body" -o "$root/result" -w '%{http_code}' "$base$path")
   [[ $actual == "$code" ]] || { echo "custom message returned $actual, expected $code" >&2; cat "$root/result" >&2; exit 1; }
+}
+custom_history() {
+  local path actual
+  path="/api/agent-controller/code/sessions/$session/threads/$thread/messages?perPage=false"
+  actual=$(curl -sS --max-time 15 -H "Origin: $base" -o "$root/history.json" -w '%{http_code}' "$base$path")
+  [[ $actual == 200 ]] || { echo "custom thread history returned $actual, expected 200" >&2; cat "$root/history.json" >&2; exit 1; }
+  [[ $(cat "$root/history.json") != *"turn-user-key"* ]]
+  [[ $(cat "$root/history.json") != *"turn-user-header"* ]]
 }
 pg() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 state() { pg "SELECT metadata FROM mastra_threads WHERE id='model-selection-thread'"; }
@@ -223,6 +231,25 @@ done
 custom_create_session
 custom_select turn-oracle-provider
 turn custom-user alpha custom-provider-thread
+custom_history
+jq -e '.messages | any((.content|tostring|contains("reply-custom-user [redacted]")))' "$root/history.json" >/dev/null
+curl -sSN --max-time 3 -H "Origin: $base" \
+  "$base/api/agent-controller/code/sessions/$session/stream?displayState=false" \
+  -o "$root/events-custom-error" 2>/dev/null &
+error_stream_pid=$!
+sleep .1
+custom_message_request 200
+wait "$error_stream_pid" || [[ $? == 28 ]]
+[[ $(cat "$root/events-custom-error") != *"turn-user-key"* ]]
+[[ $(cat "$root/events-custom-error") != *"turn-user-header"* ]]
+[[ $(cat "$root/events-custom-error") == *"[redacted]"* ]]
+custom_history
+jq -e '.messages | any((.content|tostring|contains("reply-custom-user [redacted]")))' "$root/history.json" >/dev/null
+rows=$(pg "SELECT COALESCE(json_agg(content)::text, '[]') FROM mastra_messages WHERE thread_id='$thread' AND \"resourceId\"='$custom_project'")
+[[ $rows != *"turn-user-key"* ]]
+[[ $rows != *"turn-user-header"* ]]
+[[ $(jq -s '[.[] | select(.method=="POST")] | length' "$wire") == 11 ]]
+echo "PASS custom-user SSE error redacted in stream, database and history"
 custom_request 200 '.save_custom_org_only'
 custom_select turn-oracle-org-only
 custom_create_session

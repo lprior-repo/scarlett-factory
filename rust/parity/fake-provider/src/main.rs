@@ -703,6 +703,7 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
 fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Value>), Response> {
     match step["kind"].as_str() {
         Some("text") => Ok((step["text"].as_str().unwrap_or_default().to_string(), None)),
+        Some("stream_error") => Ok((String::new(), None)),
         Some("tool") => Ok((
             String::new(),
             Some(json!({
@@ -721,6 +722,27 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
             json!({"error": format!("unknown fake-provider script step: {step}")}),
         )),
     }
+}
+
+fn chat_error_stream(request: &Value, request_id: &str, step: &Value) -> String {
+    let id = format!("chatcmpl_{request_id}");
+    let chunk = |delta: Value| {
+        json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": CREATED_AT,
+            "model": model_of(request),
+            "choices": [{"index": 0, "delta": delta, "finish_reason": Value::Null}],
+        })
+    };
+    let mut events = format!("data: {}\n\n", chunk(json!({"role":"assistant"})));
+    if let Some(parts) = step["chunks"].as_array() {
+        for part in parts.iter().filter_map(Value::as_str) {
+            events.push_str(&format!("data: {}\n\n", chunk(json!({"content":part}))));
+        }
+    }
+    events.push_str(&format!("data: {}\n\n", step["error"]));
+    events
 }
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
@@ -843,6 +865,10 @@ async fn respond(
         Some(step) if step["kind"] == "hold" => Some(wait_for_release(&step).await),
         other => other,
     };
+    let streaming_error = scripted
+        .as_ref()
+        .is_some_and(|step| step["kind"] == "stream_error");
+    let error_step = scripted.clone();
 
     if let Some(expected) = scripted.as_ref().and_then(|step| step.get("expectHeaders"))
         && !expected.as_object().is_some_and(|headers| {
@@ -922,7 +948,17 @@ async fn respond(
         }
     } else if path.ends_with("/chat/completions") {
         if body["stream"] == true {
-            sse_response(chat_stream(body, request_id, &text, call.as_ref()))
+            if streaming_error {
+                let Some(step) = error_step.as_ref() else {
+                    return json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"missing error step"}),
+                    );
+                };
+                sse_response(chat_error_stream(body, request_id, step))
+            } else {
+                sse_response(chat_stream(body, request_id, &text, call.as_ref()))
+            }
         } else {
             json_response(
                 StatusCode::OK,
