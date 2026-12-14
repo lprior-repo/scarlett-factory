@@ -225,10 +225,15 @@ fn captured_result(
 
 #[tokio::test]
 async fn prepare_run_start_matches_the_original_capture() -> TestResult {
-    let Some((pool, schema)) = support::factory_schema::fresh_factory_pool("start-prepare").await?
-    else {
-        return Ok(());
-    };
+    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+        return Err("SCARLETT_PARITY_DISPOSABLE_DB must be set to yes before this replay can use a database".into());
+    }
+    if std::env::var_os("SCARLETT_PG_TEST_URL").is_none() {
+        return Err("SCARLETT_PG_TEST_URL must point to a disposable PostgreSQL database; this replay creates and drops a dedicated schema".into());
+    }
+    let (pool, schema) = support::factory_schema::fresh_factory_pool("start-prepare")
+        .await?
+        .ok_or("SCARLETT_PG_TEST_URL must point to a disposable PostgreSQL database")?;
     sqlx::raw_sql(DDL).execute(&pool).await?;
     let fixture: Value = serde_json::from_str(FIXTURE)?;
     let base_item = NewWorkItem {
