@@ -14,7 +14,6 @@ use crate::rig_http::RigHttp;
 const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
 
 pub async fn complete_text(
     provider: &str,
@@ -148,11 +147,7 @@ async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryErr
         .ok()
         .filter(|key| !key.is_empty())
         .ok_or_else(|| FactoryError::new("MASTRA_GATEWAY_API_KEY is not set"))?;
-    let gateway = std::env::var("MASTRA_GATEWAY_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| MASTRA_DEFAULT_GATEWAY.to_owned());
-    let http = RigHttp::new(format!("{}/v1", origin(&gateway)))?;
+    let http = RigHttp::new(crate::provider_endpoint::mastra_gateway_base()?)?;
     let wire = chat_request(&api_key, model_id, turns, ChatShape::Mastra);
     let body = send_json(&http, &wire).await?;
     chat_content(&body)

@@ -93,5 +93,12 @@
     },
     "stream": true,
     "status": 200
+  },
+  "gateway": {
+    "path": "/v1/chat/completions",
+    "model": "openai/gpt-4o",
+    "stream": true,
+    "status": 200,
+    "done": true
   }
 }

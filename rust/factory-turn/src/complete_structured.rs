@@ -129,8 +129,6 @@ async fn post_chat_completions(
         .map(str::to_owned))
 }
 
-const MASTRA_GATEWAY_DEFAULT_URL: &str = "https://gateway-api.mastra.ai";
-
 async fn mastra_gateway_text(
     model_id: &str,
     system: &str,
@@ -138,12 +136,8 @@ async fn mastra_gateway_text(
     schema: &Value,
     api_key: &str,
 ) -> Result<Option<String>, StructuredError> {
-    let gateway = std::env::var("MASTRA_GATEWAY_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| MASTRA_GATEWAY_DEFAULT_URL.to_owned());
-    let gateway = gateway.trim_end_matches('/');
-    let base_url = format!("{}/v1", gateway.strip_suffix("/v1").unwrap_or(gateway));
+    let base_url = crate::provider_endpoint::mastra_gateway_base()
+        .map_err(|_| StructuredError::ProviderFailed)?;
     let body = openrouter_chat_body(model_id, system, user, schema);
     post_chat_completions("mastra", &base_url, api_key, &body).await
 }

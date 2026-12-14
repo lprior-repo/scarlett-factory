@@ -153,26 +153,26 @@ impl TurnRuntime {
             .and_then(|id| id.split_once('/'))
             .filter(|(_, model)| !model.is_empty())
             .ok_or_else(|| TurnStartError::Failed("invalid session model".to_owned()))?;
-        let kind = match provider {
-            "openai" => WireKind::OpenAi,
-            "anthropic" => WireKind::Anthropic,
-            _ => {
-                return Err(TurnStartError::Failed(
-                    "unsupported session model provider".to_owned(),
-                ));
-            }
-        };
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
         let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
             .await
             .map_err(|_| TurnStartError::Failed("session model credential unavailable".to_owned()))?
             .ok_or_else(|| TurnStartError::Failed(missing_key(owner, provider, model)))?;
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
-        Ok((
-            provider.to_owned(),
-            model.to_owned(),
-            RigChatProvider::selected(kind, &key, thinking)?,
-        ))
+        let client = match provider {
+            "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
+            "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
+            "mastra" => RigChatProvider::new(
+                &factory_turn::provider_endpoint::mastra_gateway_base()?,
+                &key,
+            )?,
+            _ => {
+                return Err(TurnStartError::Failed(
+                    "unsupported session model provider".to_owned(),
+                ));
+            }
+        };
+        Ok((provider.to_owned(), model.to_owned(), client))
     }
 
     async fn start(

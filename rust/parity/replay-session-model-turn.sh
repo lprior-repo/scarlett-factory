@@ -12,14 +12,14 @@ wire=$root/wire.jsonl
 trap hold_cleanup EXIT
 jq '[ "deep","changed","deleted","explicit","default","isolated" ] | map({
   kind:"text",text:("reply-"+.),expectHeaders:{authorization:("Bearer "+(if .=="isolated" then "runtime" else "synthetic-oracle-only" end))}
-}) + [{kind:"text",text:"reply-anthropic",expectHeaders:{"x-api-key":"personal-anthropic"}}]' -n > "$root/script.json"
+}) + [{kind:"text",text:"reply-anthropic",expectHeaders:{"x-api-key":"personal-anthropic"}},{kind:"text",text:"reply-gateway",expectHeaders:{authorization:"Bearer synthetic-gateway"}}]' -n > "$root/script.json"
 setsid env -i HOME="$root" FAKE_PROVIDER_PORT=4131 FAKE_PROVIDER_LOG="$wire" \
   FAKE_PROVIDER_SCRIPT="$root/script.json" "$("$here/build-fake-provider.sh")" >"$root/fake.log" 2>&1 &
 hold_track "$!"
 setsid env -i PATH=/nonexistent MASTRACODE_UI_DIST="${MASTRACODE_UI_DIST:-}" HOME="$root" TMPDIR="$root" DATABASE_URL="$DATABASE_URL" \
   SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_DISPOSABLE_DB=yes PORT=4127 \
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-  FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL="$provider/v1" ANTHROPIC_BASE_URL="$provider/v1" \
+  FACTORY_STATE_SECRET=oracle-local-only MASTRA_GATEWAY_URL="$provider" MASTRA_AUTO_REFRESH_PROVIDERS=false OPENAI_BASE_URL="$provider/v1" ANTHROPIC_BASE_URL="$provider/v1" \
   SCARLETT_TURN_PROVIDER_URL="$provider/v1" SCARLETT_TURN_PROVIDER_KEY=runtime \
   SCARLETT_TURN_MODEL=oracle-model "$2" >"$root/native.log" 2>&1 &
 hold_track "$!"
@@ -38,6 +38,7 @@ pg() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 state() { pg "SELECT metadata FROM mastra_threads WHERE id='model-selection-thread'"; }
 turn() {
   local label=$1 model=$2 thread=${3:-model-selection-thread} path=/v1/responses
+  if [[ $label == gateway ]]; then path=/v1/chat/completions; fi
   if [[ $label == anthropic ]]; then path=/v1/messages; fi
   if [[ $label == isolated ]]; then
     path=/v1/chat/completions
@@ -77,8 +78,8 @@ jq -es --slurpfile ref "$fixture" '
     {path,model:.body.model,reasoning:.body.reasoning,stream:.body.stream,status:.response.status,
      completed:(.response.body|contains("response.completed"))}==$r.user)
 ' "$wire" >/dev/null
+request 200 '.seed_openai | .path |= sub("openai";"mastra") | .body.key="synthetic-gateway"'
 if [[ -n ${SCARLETT_BROWSER_PARITY:-} ]]; then
-  request 200 '.seed_openai | .path |= sub("openai";"mastra") | .body.key="synthetic-gateway"'
   project=$(curl -fsS --json '{"name":"Model selector"}' "$base/web/factory/projects" | jq -er .project.id)
   jq -c --arg project "$project" '.requests.create_session.body + {
     projectId:$project,workspaceId:.requests.create_session.body.sessionId,explicitModelId:"mastra/openai/gpt-4o"
@@ -104,4 +105,10 @@ turn anthropic claude-sonnet-4-5
 jq -es --slurpfile ref "$fixture" '
   map(select(.method=="POST")) | length==7 and (last |
     {path,model:.body.model,maxTokens:.body.max_tokens,thinking:.body.thinking,stream:.body.stream,status:.response.status}==$ref[0].anthropic)
+' "$wire" >/dev/null
+request 200 '.named_pack | .body.selection={kind:"model",modelId:"mastra/openai/gpt-4o"}'
+turn gateway openai/gpt-4o
+jq -es --slurpfile ref "$fixture" '
+  map(select(.method=="POST")) | length==8 and (last |
+    {path,model:.body.model,stream:.body.stream,status:.response.status,done:(.response.body|contains("[DONE]"))}==$ref[0].gateway)
 ' "$wire" >/dev/null

@@ -110,6 +110,21 @@ impl WireEndpoint for WireKind {
     }
 }
 
+pub fn mastra_gateway_base() -> Result<String, FactoryError> {
+    let base = match std::env::var("MASTRA_GATEWAY_URL") {
+        Ok(value) if !value.is_empty() => value,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(FactoryError::new("Invalid MASTRA_GATEWAY_URL"));
+        }
+        _ => "https://gateway-api.mastra.ai".to_owned(),
+    };
+    if !is_safe_root(&base) {
+        return Err(FactoryError::new("Invalid or unsafe MASTRA_GATEWAY_URL"));
+    }
+    let base = base.trim_end_matches('/');
+    Ok(format!("{}/v1", base.strip_suffix("/v1").unwrap_or(base)))
+}
+
 fn is_safe_root(base: &str) -> bool {
     reqwest::Url::parse(base).is_ok_and(|url| {
         url.username().is_empty()
