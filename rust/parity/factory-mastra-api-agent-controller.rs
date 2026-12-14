@@ -1029,6 +1029,37 @@ mod test_support {
         );
     }
 
+    pub(super) async fn isolate_controller_fixture(script: &str) {
+        let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        assert_disposable_database_url("postgres://factory@127.0.0.1:54339/scarlett_rust_parity");
+        ensure_schema().await;
+        let mut connection = sqlx::PgConnection::connect(&database_url)
+            .await
+            .expect("connect to disposable controller database");
+        sqlx::raw_sql(
+            "DELETE FROM mastra_thread_state;
+             DELETE FROM mastra_messages;
+             DELETE FROM mastra_observational_memory;
+             DELETE FROM mastra_threads;",
+        )
+        .execute(&mut connection)
+        .await
+        .expect("clear disposable controller fixture tables");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../parity/sql")
+            .join(script);
+        let output = std::process::Command::new("bash")
+            .arg(fixture)
+            .arg(database_url)
+            .output()
+            .expect("run checked-in controller SQL fixture");
+        assert!(
+            output.status.success(),
+            "controller SQL fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     pub(super) fn registry() -> Registry {
         let (_shutdown, receiver) = tokio::sync::watch::channel(false);
         Registry::new(receiver)
