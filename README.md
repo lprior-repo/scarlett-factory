@@ -1,8 +1,6 @@
-# Scarlett — customized Mastra Factory
+# Scarlett — native Rust Factory candidate
 
-Scarlett is a self-hosted [Mastra Factory](https://factory.mastra.ai/) customized to work velvet-ballistics beads around the clock on local LLMs (RTX 5090 and 3090 lanes), with Haiku and Luna lanes once those providers are signed in.
-
-It runs a patched Mastra build: `vendor/*.tgz` are packed from the `factory-local-single-user` branch of the Mastra fork (local single-user auth, GitHub token mode, review fixes, and the `coAuthor: false` opt-out that keeps `Co-Authored-By` trailers out of agent commits). Rebuild them from that branch and reinstall with `npm install @mastra/<pkg>@file:vendor/<tarball>` after changing the fork.
+Scarlett is a self-hosted Rust implementation of selected [Mastra Factory](https://factory.mastra.ai/) behavior, customized for velvet-ballistics beads. The native server and workers are installed from `deploy/install-native-user-service.sh`. The Rust migration is incomplete; see the port and route gap ledgers under `rust/` before using it for a workload.
 
 ## Velvet feeder
 
@@ -36,13 +34,7 @@ journalctl --user -u scarlett-native -f
 curl --fail http://127.0.0.1:4112/ready
 ```
 
-The older feeder runs independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). Both native worker loops have been tested with disposable data and simulated external tools. For an existing Node installation, use the original unit names.
-
-```bash
-systemctl --user status scarlett scarlett-velvet-feeder
-journalctl --user -u scarlett -f
-journalctl --user -u scarlett-velvet-feeder -f
-```
+The legacy feeder may still be installed separately and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). It is not part of the native installer.
 
 The velvet beads database server logs to `~/src/velvet-ballistics/.beads/dolt-server.log`.
 
@@ -56,48 +48,24 @@ Read the [documentation](https://factory.mastra.ai/) or [watch the Mastra Factor
 
 ## What it uses
 
-`src/mastra/index.ts` wires each service explicitly:
+The native service uses Rust crates under `rust/`:
 
 | Service     | Provider                                   | Configured by                       |
 | ----------- | ------------------------------------------ | ----------------------------------- |
 | Storage     | PostgreSQL with pgvector                   | `DATABASE_URL`                      |
-| Auth        | Local single user (`LocalFactoryAuth`), no sign-in, loopback only | —                    |
+| Auth        | Native routes remain incomplete | —                    |
 | Source code | GitHub access token or GitHub App, and/or GitLab access token | `GITHUB_ACCESS_TOKEN` (or `gh` login), `GITHUB_APP_*`, `GITLAB_*` |
 | Sandboxes   | Local — agent commands run on this machine | —                                   |
 | Secrets     | AES encryption of stored credentials       | `FACTORY_CREDENTIAL_ENCRYPTION_KEY` |
 
-To change a service, replace its instance in `src/mastra/index.ts`. See [Configure your Factory](#configure-your-factory).
+Coverage and known gaps are tracked in [rust/MAP.md](rust/MAP.md) and [rust/MASTRA-INVENTORY.md](rust/MASTRA-INVENTORY.md).
 
 > [!WARNING]
 > Local sandboxes run agent commands as the server's user, with access to its files and network. Use them only on a machine dedicated to this Factory. For shared or multi-tenant hosts, replace `LocalFactorySandbox` with an isolated provider such as `E2BFactorySandbox`.
 
-## Verify the original Node Factory
+## Native service entrypoints
 
-The Node implementation remains the reference for parity tests. Its former systemd unit is no longer shipped. Existing installations are unchanged.
-
-1. Install dependencies with `npm install` (`npm create factory` already did this).
-1. Copy `.env.example` to `.env` (`npm create factory` already did this).
-1. Generate a credential encryption key and save it as `FACTORY_CREDENTIAL_ENCRYPTION_KEY`. Preserve it across restarts and deployments, and keep a protected backup.
-
-   ```bash
-   openssl rand -base64 32
-   ```
-
-1. Start the local PostgreSQL service and set `DATABASE_URL=postgres://factory:factory@localhost:54330/factory` for the verification run:
-
-   ```bash
-   npm run db:up
-   ```
-
-1. Generate a secret with `openssl rand -base64 32` and set `FACTORY_STATE_SECRET`.
-1. Connect source control. For GitHub, log in with the GitHub CLI (`gh auth login`, with the `repo`, `read:org`, and `workflow` scopes) or set `GITHUB_ACCESS_TOKEN` to a classic personal access token with those scopes. Factory then acts as you: Connect GitHub records your account, the repository picker lists the repositories you can reach, and only repositories you can push to can be linked. This mode receives no GitHub webhooks. For a team or for webhook delivery, [create a GitHub App](https://factory.mastra.ai/configure/github) and set the `GITHUB_APP_*` variables instead, with the callback `http://localhost:4111/auth/github/callback`; webhook delivery then requires a publicly reachable receiver. For GitLab, set `GITLAB_ACCESS_TOKEN`.
-1. Install Git and your repository's build tools on this machine, then start the verification server:
-
-   ```bash
-   npm run dev
-   ```
-
-Open http://localhost:4111. The verification server listens on 127.0.0.1 only. This npm path is for checking original Factory behavior and captured parity output.
+The native candidate is installed and managed through `deploy/install-native-user-service.sh` and the user units in `deploy/systemd/`. It requires `DATABASE_URL` and `FACTORY_CREDENTIAL_ENCRYPTION_KEY`; configure these in `~/.config/scarlett/native.env`. The server binds to loopback on port 4112. Unported routes may return `501 native_route_unavailable`, and the runtime does not yet meet the full production cutover definition in `AGENTS.md`.
 
 ## Run your first issue
 
@@ -132,7 +100,7 @@ The native unit sets `MASTRA_SKIP_DOTENV=true`. It reads `~/.config/scarlett/nat
 | --- | --- |
 | GitHub | `GITHUB_ACCESS_TOKEN` or the GitHub App settings `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` and `GITHUB_APP_WEBHOOK_SECRET` |
 | GitLab | `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET` |
-| MCP | `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER`, `MASTRACODE_PUBLIC_URL` |
+| MCP | `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` |
 
 ```bash
 mkdir -p ~/.config/scarlett
@@ -207,19 +175,10 @@ journalctl --user -u scarlett-native-velvet-feeder -u scarlett-native-velvet-mer
 systemctl --user stop scarlett-native-velvet-{feeder,merge}.service
 ```
 
-## Scripts
-
-| Script                              | What it does                                         |
-| ----------------------------------- | ---------------------------------------------------- |
-| `npm run dev`                       | Start the original Node Factory for local verification. |
-| `npm run build`                     | Build the original Node Factory for verification.       |
-| `npm run start`                     | Run the original Node production build for verification. |
-| `npm run db:up` / `npm run db:down` | Start or stop the local PostgreSQL service.          |
-
 ## Troubleshooting
 
-- **Runtime:** Use a Node.js version that matches `engines.node` in this project's `package.json`.
-- **Port changes:** Set `PORT`, then update `MASTRACODE_PUBLIC_URL` and your GitHub App callback URL to match.
+- **Service:** Check `scarlett-native.service` status and logs, then query `/health` and `/ready` on port 4112.
+- **Port changes:** The shipped native service binds to loopback port 4112.
 - **Missing issues:** Check repository access and your **Work Intake** selections. See [intake troubleshooting](https://factory.mastra.ai/troubleshooting#intake-is-empty).
 
 See [Troubleshooting](https://factory.mastra.ai/troubleshooting) or [Environment variables](https://factory.mastra.ai/reference/configuration).
