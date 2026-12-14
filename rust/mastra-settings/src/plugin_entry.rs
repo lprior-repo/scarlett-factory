@@ -1,12 +1,14 @@
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use super::plugin_modules::load_plugin;
 use super::plugin_registry::{MergedPlugin, Source};
 use super::plugin_url::plugin_entry_href;
+
+pub use mastra_settings_core::plugin_url::normalize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginStatus {
@@ -21,21 +23,6 @@ pub enum PluginStatus {
         skill_paths: Vec<String>,
         command_paths: Vec<String>,
     },
-}
-
-pub fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => out.push(component.as_os_str()),
-            Component::Normal(part) => out.push(part),
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-        }
-    }
-    out
 }
 
 fn resolve(base: &Path, rel: &str) -> PathBuf {

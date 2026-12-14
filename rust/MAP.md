@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Plugin resolution | Shared Rust resolver and URL helpers | Core and the standalone compatibility API use one implementation and one fixture with 53 recorded resolver cases. Plugin execution and Node builtins remain in the standalone runtime. |
 | Reconcile attachment | Captured resume decisions and malformed sources | The attachment crate now propagates card-fact errors when resuming a routed item. Its replay covers the captured decisions and rejects malformed source lists. |
 | Plugin registry | Shared Rust registry and captured cases | The existing registry implementation now lives in `mastra-settings-core`, with its previous public path re-exported by `mastra-settings`. Tests replay 18 recorded registry cases and 4,096 collation comparisons. Plugin execution and the standalone runtime remain separate. |
 | Workflow builder listing tools | Stateless OpenAI Responses generate and stream | `replay-factory-tool-run.sh` matched 17 cases and 70 provider requests, including an inactive listing, unknown tools, five-step limits and both two-step replies. The four read-only tools use the existing registry and HTTP listings for agents, tools, workflows and classifiers. Streams reuse the task frame parser, keep tool results in follow-up requests and reject mixed task writes. Other registered tools still need coverage. |

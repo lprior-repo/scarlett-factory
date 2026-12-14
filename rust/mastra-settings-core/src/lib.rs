@@ -11,6 +11,8 @@ pub mod pack_activation;
 pub mod packs;
 pub mod parse;
 pub mod plugin_registry;
+pub mod plugin_resolve;
+pub mod plugin_url;
 pub mod providers;
 pub mod save;
 pub mod sections;

@@ -6,7 +6,8 @@ use mastra_settings::plugin_modules::resolve_specifier;
 use mastra_settings::plugin_url::module_path;
 use serde_json::Value;
 
-const VECTORS: &str = include_str!("fixtures/resolve/vectors.jsonl");
+const VECTORS: &str =
+    include_str!("../../mastra-settings-core/tests/fixtures/plugin_resolve/vectors.jsonl");
 
 fn text<'a>(vector: &'a Value, key: &str) -> Result<&'a str, String> {
     vector
