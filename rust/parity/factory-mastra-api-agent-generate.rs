@@ -567,7 +567,7 @@ async fn tool_run_result(
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
 ) -> Response {
-    let mut steps = match responses_tool_loop::run(
+    let mut steps = match responses_tool_loop::run_classified(
         |request| async move {
             let reply = http.send_raw(&request).await?;
             if !(200..300).contains(&reply.status) {
@@ -598,8 +598,10 @@ async fn tool_run_result(
     .await
     {
         Ok(steps) => steps,
-        Err(_) if !registered.is_empty() => return unavailable(headers),
-        Err(error) => return provider_transport_error(&error, headers),
+        Err(responses_tool_loop::Error::Resolve(_)) => return unavailable(headers),
+        Err(responses_tool_loop::Error::Step(error)) => {
+            return provider_transport_error(&error, headers);
+        }
     };
     for step in steps.rest_mut() {
         js_numbers(&mut step.response);
@@ -691,4 +693,100 @@ fn native_unavailable(headers: &HeaderMap) -> Response {
         json!({"error":"native_route_unavailable"}),
         headers,
     )
+}
+
+#[cfg(test)]
+mod tool_failure_tests {
+    use axum::{Json, Router, body::to_bytes, http::StatusCode, routing::post};
+    use serde_json::{Value, json};
+    use tokio::sync::oneshot;
+
+    use super::{HeaderMap, RigHttp, WireRequest, tool_run_result};
+
+    fn call(name: &str) -> Value {
+        json!({"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":name,"arguments":"{}"}]})
+    }
+
+    fn wire() -> WireRequest {
+        WireRequest {
+            path: "/v1/responses".into(),
+            headers: [("content-type".into(), "application/json".into())].into(),
+            body: json!({"model":"gpt-4o-mini","input":[{"role":"user","content":"hi"}]}),
+        }
+    }
+
+    #[tokio::test]
+    async fn continuation_provider_failure_is_not_reported_as_an_unported_route() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sent, received) = oneshot::channel();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Some(sent)));
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move |Json(body): Json<Value>| {
+                let sent = sent.clone();
+                async move {
+                    if let Some(sent) = sent.lock().unwrap().take() {
+                        let _ = sent.send(body);
+                    }
+                    (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tool_run_result(
+                &RigHttp::new(format!("http://{addr}")).unwrap(),
+                &wire(),
+                call("list-available-tools"),
+                &HeaderMap::new(),
+                "openai/gpt-4o-mini",
+                &[],
+                &["list-available-tools"],
+                &["list-available-tools"],
+                None,
+                &HeaderMap::new(),
+            ),
+        )
+        .await
+        .expect("provider continuation completes");
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"Model provider request failed"})
+        );
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), received)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sent["input"][2]["type"], "function_call_output");
+        assert_eq!(sent["input"][2]["call_id"], "call_1");
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
+        let response = tool_run_result(
+            &RigHttp::new("http://127.0.0.1:1").unwrap(),
+            &wire(),
+            call("unimplemented-tool"),
+            &HeaderMap::new(),
+            "openai/gpt-4o-mini",
+            &[],
+            &["unimplemented-tool"],
+            &["unimplemented-tool"],
+            None,
+            &HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"native_route_unavailable"})
+        );
+    }
 }
