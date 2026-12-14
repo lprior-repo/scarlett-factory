@@ -6,6 +6,26 @@ use crate::turn_tools::unknown_tool_message;
 
 pub const MAX_STEPS: usize = 5;
 
+#[derive(Debug)]
+pub enum Error {
+    Resolve(FactoryError),
+    Step(FactoryError),
+}
+
+impl From<FactoryError> for Error {
+    fn from(error: FactoryError) -> Self {
+        Self::Step(error)
+    }
+}
+
+impl From<Error> for FactoryError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Resolve(error) | Error::Step(error) => error,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     pub item_id: String,
@@ -75,6 +95,18 @@ pub async fn run<F: Future<Output = Result<(Value, Value), FactoryError>> + Send
     resolve: &Resolve<'_>,
     available: &[&str],
 ) -> Result<Steps, FactoryError> {
+    run_classified(send, wire, first, resolve, available)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryError>> + Send>(
+    send: impl Fn(WireRequest) -> F + Send,
+    wire: &WireRequest,
+    first: (Value, Value),
+    resolve: &Resolve<'_>,
+    available: &[&str],
+) -> Result<Steps, Error> {
     let (head, mut next) = advance(wire.body.clone(), first, resolve, available, 1)?;
     let mut rest = Vec::new();
     while let Some(body) = next {
@@ -97,7 +129,7 @@ fn advance(
     resolve: &Resolve<'_>,
     available: &[&str],
     count: usize,
-) -> Result<(Step, Option<Value>), FactoryError> {
+) -> Result<(Step, Option<Value>), Error> {
     let calls = answer_calls(&response, resolve, available)?;
     let next = if calls.is_empty() || count == MAX_STEPS {
         None
@@ -119,7 +151,7 @@ fn answer_calls(
     response: &Value,
     resolve: &Resolve<'_>,
     available: &[&str],
-) -> Result<Vec<ToolCall>, FactoryError> {
+) -> Result<Vec<ToolCall>, Error> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
@@ -135,7 +167,9 @@ fn answer_calls(
                 .ok_or_else(|| FactoryError::new(format!("function_call without {key}")))
         };
         let name = field("name")?;
-        let result = resolve(&name)?.ok_or_else(|| unknown_tool_message(&name, available));
+        let result = resolve(&name)
+            .map_err(Error::Resolve)?
+            .ok_or_else(|| unknown_tool_message(&name, available));
         calls.push(ToolCall {
             item_id: field("id")?,
             call_id: field("call_id")?,
