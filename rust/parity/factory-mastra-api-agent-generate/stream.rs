@@ -351,7 +351,7 @@ impl ProviderDecoder {
                     if event.fields["content_block"]["type"] == "tool_use"
                         && let Some(turn) = &mut projection.tasks
                     {
-                        turn.first_tool.get_or_insert(state.text_len());
+                        turn.tool_positions.push(state.text_len());
                     }
                     if projection.tool_frame(&event.fields, out).is_err() {
                         return invalid();

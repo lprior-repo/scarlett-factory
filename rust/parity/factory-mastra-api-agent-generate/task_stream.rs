@@ -28,7 +28,7 @@ struct ToolInput {
 
 pub(super) struct Turn {
     block: Option<ToolInput>,
-    pub(super) first_tool: Option<usize>,
+    pub(super) tool_positions: Vec<usize>,
     active: Vec<&'static str>,
     frames: TaskFrames<&'static str>,
     pub(super) calls: Vec<ToolCall>,
@@ -42,6 +42,7 @@ pub(super) struct Turn {
 impl Turn {
     pub(super) fn clear_pending(&mut self) {
         self.calls.clear();
+        self.tool_positions.clear();
         self.frames = TaskFrames::default();
     }
 
@@ -64,7 +65,7 @@ impl Turn {
         Some(Box::new(Self {
             active,
             block: None,
-            first_tool: None,
+            tool_positions: Vec::new(),
             frames: TaskFrames::default(),
             calls: Vec::new(),
             snapshot: Snapshot::recall(memory.map_or(&[], StreamTurn::task_history)),
@@ -262,10 +263,27 @@ impl Relay {
         };
         self.projection.end_text(out);
         let turn = self.projection.tasks.as_mut().ok_or(invalid)?;
+        let positions = std::mem::take(&mut turn.tool_positions);
         let (lead, tail) = text
-            .split_at_checked(turn.first_tool.take().unwrap_or(text.len()))
+            .split_at_checked(positions.first().copied().unwrap_or(text.len()))
             .ok_or(invalid)?;
-        let parts = task_wire::TaskText { lead, tail };
+        let mut segments = Vec::new();
+        if positions.len() > 1 {
+            if positions.len() != turn.calls.len() {
+                return Err(invalid);
+            }
+            let mut start = 0;
+            for position in &positions {
+                segments.push(text.get(start..*position).ok_or(invalid)?);
+                start = *position;
+            }
+            segments.push(text.get(start..).ok_or(invalid)?);
+        }
+        let parts = task_wire::TaskText {
+            lead,
+            tail,
+            segments: (!segments.is_empty()).then_some(segments.as_slice()),
+        };
         let AgentProvider::Native(provider) = self.projection.provider else {
             return Err(invalid);
         };
@@ -332,16 +350,30 @@ impl Relay {
             if let Some(status) = &mut self.projection.status
                 && let Some(memory) = &mut self.memory
             {
-                if !lead.is_empty() {
-                    turn.parts.push(json!({"type":"text","text":lead}));
-                }
-                for mut invocation in results {
-                    invocation["state"] = json!("result");
-                    turn.parts
-                        .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
-                }
-                if !tail.is_empty() {
-                    turn.parts.push(json!({"type":"text","text":tail}));
+                if let Some(segments) = parts.segments {
+                    for (index, mut invocation) in results.into_iter().enumerate() {
+                        if let Some(text) = segments.get(index).filter(|text| !text.is_empty()) {
+                            turn.parts.push(json!({"type":"text","text":text}));
+                        }
+                        invocation["state"] = json!("result");
+                        turn.parts
+                            .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
+                    }
+                    if let Some(text) = segments.last().filter(|text| !text.is_empty()) {
+                        turn.parts.push(json!({"type":"text","text":text}));
+                    }
+                } else {
+                    if !lead.is_empty() {
+                        turn.parts.push(json!({"type":"text","text":lead}));
+                    }
+                    for mut invocation in results {
+                        invocation["state"] = json!("result");
+                        turn.parts
+                            .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
+                    }
+                    if !tail.is_empty() {
+                        turn.parts.push(json!({"type":"text","text":tail}));
+                    }
                 }
                 memory
                     .observation()

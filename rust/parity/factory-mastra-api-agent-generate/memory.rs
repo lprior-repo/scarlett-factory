@@ -81,6 +81,7 @@ struct TaskStep {
     id: String,
     lead: String,
     tail: String,
+    segments: Option<Vec<String>>,
     invocations: Vec<Value>,
     signal: Option<Value>,
     created_at: i64,
@@ -384,25 +385,33 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                 .as_array()?
                 .split(|p| p["type"] == "step-start")
             {
-                let (lead, group) = match group.split_first() {
-                    Some((part, rest)) if part["type"] == "text" => (part["text"].as_str()?, rest),
-                    _ => ("", group),
-                };
-                let calls: Vec<_> = group
-                    .iter()
-                    .map(|p| p.get("toolInvocation").cloned())
-                    .collect::<Option<_>>()?;
+                let mut segments = vec![String::new()];
+                let mut calls = Vec::new();
+                for part in group {
+                    if part["type"] == "text" {
+                        segments.last_mut()?.push_str(part["text"].as_str()?);
+                    } else {
+                        calls.push(part.get("toolInvocation")?.clone());
+                        segments.push(String::new());
+                    }
+                }
                 if !calls.is_empty() {
+                    let ordered = segments.iter().map(String::as_str).collect::<Vec<_>>();
                     super::task_wire::continue_turn(
                         WireKind::Anthropic,
                         &mut messages,
-                        TaskText { lead, tail: "" },
+                        TaskText {
+                            lead: &segments[0],
+                            tail: &segments[1],
+                            segments: (calls.len() > 1).then_some(ordered.as_slice()),
+                        },
                         &calls,
                         None,
                     );
-                } else if !lead.is_empty() {
-                    messages
-                        .push(json!({"role":"assistant","content":[{"type":"text","text":lead}]}));
+                } else if !segments[0].is_empty() {
+                    messages.push(
+                        json!({"role":"assistant","content":[{"type":"text","text":segments[0]}]}),
+                    );
                 }
             }
         } else if matches!(role, "user" | "assistant") {
@@ -793,16 +802,28 @@ impl Run {
         let mut parts = Vec::new();
         let mut metadata = self.assistant_metadata();
         for (index, step) in self.task_steps.iter().enumerate() {
-            if !step.lead.is_empty() {
-                parts.push(assistant_text_part(&step.lead, None, step.created_at, true));
+            if let Some(segments) = &step.segments {
+                for (index, call) in step.invocations.iter().enumerate() {
+                    if let Some(text) = segments.get(index).filter(|text| !text.is_empty()) {
+                        parts.push(assistant_text_part(text, None, step.created_at, true));
+                    }
+                    parts.push(tool_part(call, step.created_at));
+                }
+                if let Some(text) = segments.last().filter(|text| !text.is_empty()) {
+                    parts.push(assistant_text_part(text, None, step.created_at, true));
+                }
+            } else {
+                if !step.lead.is_empty() {
+                    parts.push(assistant_text_part(&step.lead, None, step.created_at, true));
+                }
+                parts.extend(
+                    step.invocations
+                        .iter()
+                        .map(|call| tool_part(call, step.created_at)),
+                );
             }
-            parts.extend(
-                step.invocations
-                    .iter()
-                    .map(|call| tool_part(call, step.created_at)),
-            );
             let next_step = || json!({"type":"step-start","createdAt":step.created_at,"model":format!("{}/{}",self.provider_name(),self.model_id)});
-            if !step.tail.is_empty() {
+            if step.segments.is_none() && !step.tail.is_empty() {
                 parts.push(next_step());
                 parts.push(assistant_text_part(&step.tail, None, step.created_at, true));
             }
@@ -1009,7 +1030,11 @@ impl StreamTurn {
 
     pub(super) fn record_tools(
         &mut self,
-        TaskText { lead, tail }: TaskText<'_>,
+        TaskText {
+            lead,
+            tail,
+            segments,
+        }: TaskText<'_>,
         invocations: &[Value],
         signal: Option<&Value>,
     ) {
@@ -1020,6 +1045,7 @@ impl StreamTurn {
         self.run.task_steps.push(TaskStep {
             lead: lead.to_owned(),
             tail: tail.to_owned(),
+            segments: segments.map(|parts| parts.iter().map(|part| (*part).to_owned()).collect()),
             id: Uuid::new_v4().to_string(),
             invocations: invocations.to_vec(),
             signal: signal.cloned(),
@@ -1174,7 +1200,27 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
             })
             .collect::<Vec<_>>();
         if !calls.is_empty() {
-            messages.extend(super::task_events::pair(&calls, text_parts(group)));
+            let mut seen_call = false;
+            let interleaved = group.iter().any(|part| {
+                seen_call |= part.get("toolInvocation").is_some();
+                seen_call && part["type"] == "text"
+            });
+            if interleaved {
+                let [mut assistant, tool] = super::task_events::pair(&calls, Vec::new());
+                let mut ordered = Vec::new();
+                for part in group {
+                    if let Some(mut call) = part.get("toolInvocation").cloned() {
+                        call["providerMetadata"] = part["providerMetadata"].clone();
+                        ordered.push(super::task_events::call_part(&call));
+                    } else {
+                        ordered.extend(text_parts(std::slice::from_ref(part)));
+                    }
+                }
+                assistant["content"] = Value::Array(ordered);
+                messages.extend([assistant, tool]);
+            } else {
+                messages.extend(super::task_events::pair(&calls, text_parts(group)));
+            }
         } else if !messages.is_empty() && !group.is_empty() {
             let parts = text_parts(group);
             if !parts.is_empty() {
@@ -1461,4 +1507,168 @@ pub(super) fn storage_failure(headers: &HeaderMap) -> Response {
         json!({"error":"Internal Server Error"}),
         headers,
     )
+}
+#[cfg(test)]
+mod ordered_tool_tests {
+    use super::{Run, TaskStep, anthropic_history, projected_messages};
+    use factory_turn::turn_wire::WireKind;
+    use serde_json::{Value, json};
+
+    fn call(id: &str, name: &str) -> Value {
+        json!({"toolCallId":id,"toolName":name,"args":{},"result":{"ok":true}})
+    }
+
+    fn run(step: TaskStep) -> Run {
+        Run {
+            credential: None,
+            provider: WireKind::Anthropic,
+            model_id: "claude-test".into(),
+            thread: "thread".into(),
+            resource: "resource".into(),
+            inputs: Vec::new(),
+            history: Vec::new(),
+            active_observations: false,
+            observation_parts: Vec::new(),
+            estimated: false,
+            task_steps: vec![step],
+            incoming: None,
+        }
+    }
+
+    #[test]
+    fn saved_multi_tool_parts_reload_with_their_original_order() {
+        let run = run(TaskStep {
+            id: "message".into(),
+            lead: "before".into(),
+            tail: "betweenafter".into(),
+            segments: Some(vec!["before".into(), "between".into(), "after".into()]),
+            invocations: vec![call("toolu_a", "task_write"), call("toolu_b", "task_check")],
+            signal: None,
+            created_at: 42,
+        });
+        let saved = run.tool_content().unwrap().content;
+        let stored: Value = serde_json::from_str(&saved.to_string()).unwrap();
+        let parts = stored["parts"].as_array().unwrap();
+        assert_eq!(
+            parts
+                .iter()
+                .map(|part| part["type"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["text", "tool-invocation", "text", "tool-invocation", "text"]
+        );
+        let history = anthropic_history(&[json!({"role":"assistant","content":stored})]).unwrap();
+        assert_eq!(
+            history[0]["content"],
+            json!([
+                {"type":"text","text":"before"},
+                {"type":"tool_use","id":"toolu_a","name":"task_write","input":{}},
+                {"type":"text","text":"between"},
+                {"type":"tool_use","id":"toolu_b","name":"task_check","input":{}},
+                {"type":"text","text":"after"}
+            ])
+        );
+        assert_eq!(
+            history[1]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"toolu_a","content":"{\"ok\":true}"},
+                {"type":"tool_result","tool_use_id":"toolu_b","content":"{\"ok\":true}"}
+            ])
+        );
+        let projected = projected_messages("assistant", &saved);
+        let types = projected[0]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["type"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(types, ["text", "tool-call", "text", "tool-call", "text"]);
+    }
+
+    #[test]
+    fn legacy_single_tool_tail_remains_a_separate_assistant_message() {
+        let run = run(TaskStep {
+            id: "message".into(),
+            lead: "before".into(),
+            tail: "after".into(),
+            segments: None,
+            invocations: vec![call("toolu_a", "task_write")],
+            signal: None,
+            created_at: 42,
+        });
+        let saved = run.tool_content().unwrap().content;
+        let history = anthropic_history(&[json!({"role":"assistant","content":saved})]).unwrap();
+        assert_eq!(
+            history[0]["content"],
+            json!([
+                {"type":"text","text":"before"},
+                {"type":"tool_use","id":"toolu_a","name":"task_write","input":{}}
+            ])
+        );
+        assert_eq!(history[1]["content"][0]["tool_use_id"], "toolu_a");
+        assert_eq!(
+            history[2],
+            json!({"role":"assistant","content":[{"type":"text","text":"after"}]})
+        );
+    }
+
+    #[tokio::test]
+    async fn multi_tool_parts_survive_postgres_restart_and_reload()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tools = replay_db_rs::ToolPaths::from_path()?;
+        let database = replay_db_rs::ReplayDb::start(tools.clone()).await?;
+        let schema = include_str!("../whole-schema-mastra.sql");
+        let start = schema
+            .find("CREATE TABLE IF NOT EXISTS public.mastra_threads")
+            .ok_or("missing thread schema")?;
+        let end = schema
+            .find("CREATE TABLE IF NOT EXISTS public.mastra_resources")
+            .ok_or("missing resources schema")?;
+        database.apply(&schema[start..end]).await?;
+        let pool = sqlx::PgPool::connect(&database.url()).await?;
+        assert!(mastra_pg::mastra_memory::ensure_thread(&pool, "thread", "resource").await?);
+        let run = run(TaskStep {
+            id: "message".into(),
+            lead: "before".into(),
+            tail: "betweenafter".into(),
+            segments: Some(vec!["before".into(), "between".into(), "after".into()]),
+            invocations: vec![call("toolu_a", "task_write"), call("toolu_b", "task_check")],
+            signal: None,
+            created_at: 42,
+        });
+        run.save(&pool, chrono::Utc::now(), None).await?;
+        let before = super::last_messages(&pool, "thread", "resource").await?;
+        assert_eq!(before.len(), 1);
+        pool.close().await;
+        let restart = std::process::Command::new(&tools.pg_ctl)
+            .arg("-D")
+            .arg(database.data_dir())
+            .arg("-l")
+            .arg(database.data_dir().join("restart.log"))
+            .args(["-w", "-t", "30", "-m", "fast", "restart"])
+            .output()?;
+        assert!(
+            restart.status.success(),
+            "PostgreSQL restart failed: {}",
+            String::from_utf8_lossy(&restart.stderr)
+        );
+        let pool = sqlx::PgPool::connect(&database.url()).await?;
+        let after = super::last_messages(&pool, "thread", "resource").await?;
+        assert_eq!(after, before);
+        let history = anthropic_history(&after).ok_or("stored history did not reconstruct")?;
+        assert_eq!(
+            history[0]["content"],
+            json!([
+                {"type":"text","text":"before"},
+                {"type":"tool_use","id":"toolu_a","name":"task_write","input":{}},
+                {"type":"text","text":"between"},
+                {"type":"tool_use","id":"toolu_b","name":"task_check","input":{}},
+                {"type":"text","text":"after"}
+            ])
+        );
+        assert_eq!(history[1]["content"][0]["tool_use_id"], "toolu_a");
+        assert_eq!(history[1]["content"][1]["tool_use_id"], "toolu_b");
+        pool.close().await;
+        database.stop().await?;
+        Ok(())
+    }
 }

@@ -93,12 +93,17 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
 pub(super) struct TaskText<'a> {
     pub lead: &'a str,
     pub tail: &'a str,
+    pub segments: Option<&'a [&'a str]>,
 }
 
 pub(super) fn continue_turn(
     provider: WireKind,
     input: &mut Vec<Value>,
-    TaskText { lead, tail }: TaskText<'_>,
+    TaskText {
+        lead,
+        tail,
+        segments,
+    }: TaskText<'_>,
     calls: &[Value],
     text: Option<&str>,
 ) {
@@ -113,16 +118,28 @@ pub(super) fn continue_turn(
         }
         WireKind::Anthropic => {
             let mut tools = Vec::new();
-            if !lead.is_empty() {
+            if segments.is_none() && !lead.is_empty() {
                 tools.push(json!({"type":"text","text":lead}));
             }
             let mut results = Vec::new();
-            for call in calls {
+            for (index, call) in calls.iter().enumerate() {
+                if let Some(segment) = segments
+                    .and_then(|parts| parts.get(index))
+                    .filter(|part| !part.is_empty())
+                {
+                    tools.push(json!({"type":"text","text":segment}));
+                }
                 tools.push(json!({"type":"tool_use","id":call["toolCallId"],"name":call["toolName"],"input":call["args"]}));
                 results.push(json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":sorted(&call["result"])}));
             }
+            if let Some(segment) = segments
+                .and_then(|parts| parts.last())
+                .filter(|part| !part.is_empty())
+            {
+                tools.push(json!({"type":"text","text":segment}));
+            }
             input.push(json!({"role":"assistant","content":tools}));
-            if !tail.is_empty() {
+            if segments.is_none() && !tail.is_empty() {
                 input.push(json!({"role":"user","content":results}));
                 input.push(json!({"role":"assistant","content":[{"type":"text","text":tail}]}));
                 results.clear();
@@ -145,7 +162,7 @@ fn sorted(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{append, attach, task_name};
+    use super::{TaskText, append, attach, continue_turn, task_name};
     use factory_turn::provider::WireRequest;
     use factory_turn::turn_wire::WireKind;
     use serde_json::json;
@@ -157,6 +174,35 @@ mod tests {
             headers: BTreeMap::new(),
             body: json!({}),
         }
+    }
+
+    #[test]
+    fn single_tool_trailing_text_matches_captured_original_request() {
+        let captured: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../app/tests/fixtures/anthropic-single-tool-continuation.json"
+        ))
+        .expect("captured original request");
+        assert_eq!(captured.len(), 5);
+        let tool = &captured[1]["content"][0];
+        let result = &captured[2]["content"][0];
+        let value: serde_json::Value =
+            serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        let call = json!({"toolCallId":tool["id"],"toolName":tool["name"],"args":tool["input"],"result":value});
+        let tail = captured[3]["content"][0]["text"].as_str().unwrap();
+        let signal = captured[4]["content"][0]["text"].as_str().unwrap();
+        let mut messages = Vec::new();
+        continue_turn(
+            WireKind::Anthropic,
+            &mut messages,
+            TaskText {
+                lead: "",
+                tail,
+                segments: None,
+            },
+            &[call],
+            Some(signal),
+        );
+        assert_eq!(messages, captured[1..]);
     }
 
     #[test]
