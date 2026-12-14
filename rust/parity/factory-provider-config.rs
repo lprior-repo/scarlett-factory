@@ -44,7 +44,7 @@ pub(crate) struct CustomProviderDescriptor {
     pub scope: CredentialScope,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProviderProjectionInput {
     pub models: Vec<CatalogCandidate>,

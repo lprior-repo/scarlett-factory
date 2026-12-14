@@ -11,7 +11,9 @@ use super::factory_metrics_storage::SplitWindow;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
 use super::factory_tenant_credentials::{prime_tenant_credentials_for_tenant, snapshot_providers};
-use super::factory_tenant_model_fallback::{CredentialState, FreshCredentials, default_candidate};
+use super::factory_tenant_model_fallback::{
+    BUILD_MODE_MODEL, CredentialState, FreshCredentials, default_candidate,
+};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::{
@@ -20,7 +22,6 @@ use super::factory_work_item_split_migration::{
 
 const LOCAL: &str = "local";
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
-const BUILD_MODE_MODEL: &str = "openai/gpt-5.6-sol";
 const WORK_MODELS: &[&str] = &[
     "local-5090/qwen3.8-27b-uncensored",
     "local-3090/qwen3.8-27b-uncensored",

@@ -191,7 +191,7 @@ async fn evolve_columns(
 
 #[cfg(test)]
 mod tests {
-    use super::super::factory_model_projection::{AccessLevel, AccessName};
+    use super::super::factory_model_projection::{AccessLevel, AccessName, CredentialScope};
     use super::*;
     use serde_json::Value;
     use sqlx::{postgres::PgPoolOptions, types::Json};
@@ -336,10 +336,13 @@ mod tests {
             .await
             .expect("read tenant credentials");
         assert_eq!(
-            catalog.access_for("oauth"),
+            catalog.access_for("oauth", &[CredentialScope::User, CredentialScope::Org]),
             AccessLevel::Level(AccessName::Oauth)
         );
-        assert_eq!(catalog.access_for("shadow"), AccessLevel::Denied(false));
+        assert_eq!(
+            catalog.access_for("shadow", &[CredentialScope::User, CredentialScope::Org]),
+            AccessLevel::Denied(false)
+        );
         assert_eq!(catalog.grants.len(), 4);
     }
 }

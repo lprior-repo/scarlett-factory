@@ -1,8 +1,10 @@
 use super::factory_model_projection::get_auth_provider_id;
 
+pub(super) const BUILD_MODE_MODEL: &str = "openai/gpt-5.6-sol";
+
 const PROVIDER_DEFAULT_MODELS: &[(&str, &str)] = &[
     ("anthropic", "anthropic/claude-fable-5"),
-    ("openai-codex", "openai/gpt-5.6-sol"),
+    ("openai-codex", BUILD_MODE_MODEL),
     ("github-copilot", "github-copilot/gpt-4.1"),
     ("kimi-for-coding", "kimi-code-plan-cn/kimi-for-coding"),
     ("xai", "xai/grok-4.5"),

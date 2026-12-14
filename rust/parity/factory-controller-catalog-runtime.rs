@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use super::factory_model_projection::{
+    AccessLevel, CatalogModel, CustomProviderModels, ProjectionInput, ProviderAccess,
+    TenantCredentialGrant,
+};
 #[cfg(test)]
 use mastra_contracts::gateway_catalog::decode_v2_catalog_response;
 use mastra_contracts::{
@@ -10,7 +14,7 @@ use mastra_contracts::{
     },
     gateway_catalog::{CatalogConfig, CatalogError, CatalogSource, catalog_source},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 #[cfg(test)]
@@ -37,90 +41,10 @@ pub enum CatalogProfile {
     Unsupported(&'static str),
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct ProviderAccessFact {
-    pub provider: String,
-    pub access: ProviderAccessValue,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(untagged)]
-pub enum ProviderAccessValue {
-    Method(ProviderAccessMethod),
-    Denied(bool),
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderAccessMethod {
-    ApiKey,
-    Oauth,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TenantCredentialFact {
-    pub provider: String,
-    pub scope: TenantCredentialScope,
-    pub kind: TenantCredentialKind,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TenantCredentialScope {
-    User,
-    Org,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TenantCredentialKind {
-    ApiKey,
-    Oauth,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct CustomProviderModelFacts {
-    #[serde(rename = "providerId")]
-    pub provider_id: String,
-    #[serde(rename = "userId")]
-    pub user_id: Option<String>,
-    pub models: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct SourceModel {
-    pub id: Option<String>,
-    pub provider: String,
-    #[serde(rename = "modelName")]
-    pub model_name: Option<String>,
-    #[serde(rename = "releaseDate")]
-    pub release_date: Option<String>,
-    #[serde(skip)]
-    pub has_api_key: bool,
-    #[serde(skip)]
-    pub api_key_env_var: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct ProjectionInputSource {
-    pub models: Vec<SourceModel>,
-    pub provider_access: Vec<ProviderAccessFact>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tenant_credentials: Option<Vec<TenantCredentialFact>>,
-    pub custom_providers: Vec<CustomProviderModelFacts>,
-}
-
-impl ProjectionInputSource {
-    pub fn to_value(&self) -> Result<Value, serde_json::Error> {
-        serde_json::to_value(self)
-    }
-}
-
-pub struct ProjectionFacts {
-    pub provider_access: Vec<ProviderAccessFact>,
-    pub tenant_credentials: Option<Vec<TenantCredentialFact>>,
-    pub custom_providers: Vec<CustomProviderModelFacts>,
+pub(super) struct ProjectionFacts {
+    pub provider_access: Vec<ProviderAccess>,
+    pub tenant_credentials: Option<Vec<TenantCredentialGrant>>,
+    pub custom_providers: Vec<CustomProviderModels>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,10 +94,10 @@ impl From<CatalogError> for RuntimeError {
     }
 }
 
-pub fn build_projection_input(
+pub(super) fn build_projection_input(
     profile: CatalogProfile,
     facts: ProjectionFacts,
-) -> Result<ProjectionInputSource, RuntimeError> {
+) -> Result<ProjectionInput, RuntimeError> {
     let models = match profile {
         CatalogProfile::ColdOrdinaryOffline => {
             if facts.tenant_credentials.is_some() || !facts.custom_providers.is_empty() {
@@ -195,7 +119,7 @@ pub fn build_projection_input(
             return Err(RuntimeError::UnsupportedProfile(profile.to_owned()));
         }
     };
-    Ok(ProjectionInputSource {
+    Ok(ProjectionInput {
         models,
         provider_access: facts.provider_access,
         tenant_credentials: facts.tenant_credentials,
@@ -211,9 +135,9 @@ fn require_tenant_context(facts: &ProjectionFacts) -> Result<(), RuntimeError> {
         .ok_or(RuntimeError::TenantContextRequired)
 }
 
-fn cold_offline_models() -> Result<Vec<SourceModel>, RuntimeError> {
+fn cold_offline_models() -> Result<Vec<CatalogModel>, RuntimeError> {
     let remote_gateways = COLD_REMOTE_GATEWAYS.map(Gateway::new);
-    let mut cache = CatalogCache::<Vec<SourceModel>>::new(remote_gateways.clone());
+    let mut cache = CatalogCache::<Vec<CatalogModel>>::new(remote_gateways.clone());
     let plan = cache.request(0);
     let matches_boot_order =
         plan.start_remote == remote_gateways && plan.wait_for_remote == remote_gateways;
@@ -230,7 +154,7 @@ fn cold_offline_models() -> Result<Vec<SourceModel>, RuntimeError> {
     Ok(models)
 }
 
-fn tenant_fallback_v1_models() -> Result<Vec<SourceModel>, RuntimeError> {
+pub(super) fn tenant_fallback_v1_models() -> Result<Vec<CatalogModel>, RuntimeError> {
     match catalog_source(CatalogConfig::default())? {
         CatalogSource::Bundled => bundled_mastra_models(),
         CatalogSource::Remote(_) => Err(RuntimeError::UnsupportedProfile(
@@ -240,7 +164,7 @@ fn tenant_fallback_v1_models() -> Result<Vec<SourceModel>, RuntimeError> {
 }
 
 #[cfg(test)]
-fn tenant_fallback_v2_models(status: u16, body: &str) -> Result<Vec<SourceModel>, RuntimeError> {
+fn tenant_fallback_v2_models(status: u16, body: &str) -> Result<Vec<CatalogModel>, RuntimeError> {
     let config = CatalogConfig {
         version: Some("v2"),
         key: Some(SYNTHETIC_V2_KEY),
@@ -283,7 +207,7 @@ impl BundledRegistry {
         *self.live.write().unwrap_or_else(PoisonError::into_inner) = loaded;
     }
 
-    fn models(&self) -> Result<Vec<SourceModel>, RuntimeError> {
+    fn models(&self) -> Result<Vec<CatalogModel>, RuntimeError> {
         let live = self
             .live
             .read()
@@ -309,11 +233,11 @@ pub fn reload_bundled_registry(registry: Option<&Value>) {
     LIVE_REGISTRY.load(registry);
 }
 
-fn bundled_mastra_models() -> Result<Vec<SourceModel>, RuntimeError> {
+fn bundled_mastra_models() -> Result<Vec<CatalogModel>, RuntimeError> {
     LIVE_REGISTRY.models()
 }
 
-fn mastra_models(names: Vec<String>, release_dates: HashMap<String, String>) -> Vec<SourceModel> {
+fn mastra_models(names: Vec<String>, release_dates: HashMap<String, String>) -> Vec<CatalogModel> {
     let gateway = GatewayProviders {
         gateway_id: "mastra".to_owned(),
         providers: vec![GatewayProvider {
@@ -330,8 +254,8 @@ fn mastra_models(names: Vec<String>, release_dates: HashMap<String, String>) -> 
         .collect()
 }
 
-fn source_model(model: GatewayModel) -> SourceModel {
-    SourceModel {
+fn source_model(model: GatewayModel) -> CatalogModel {
+    CatalogModel {
         id: Some(model.id),
         provider: model.provider,
         model_name: Some(model.model_name),
@@ -341,21 +265,21 @@ fn source_model(model: GatewayModel) -> SourceModel {
     }
 }
 
-pub fn unavailable_default_provider_access() -> Vec<ProviderAccessFact> {
+pub(super) fn unavailable_default_provider_access() -> Vec<ProviderAccess> {
     TENANT_MODELS_WITHOUT_CREDENTIALS
         .iter()
-        .map(|provider| ProviderAccessFact {
+        .map(|provider| ProviderAccess {
             provider: (*provider).to_owned(),
-            access: ProviderAccessValue::Denied(false),
+            access: AccessLevel::Denied(false),
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::factory_model_projection::{AccessName, CredentialKind, CredentialScope};
     use super::{
-        CatalogProfile, ProjectionFacts, ProviderAccessFact, ProviderAccessMethod,
-        ProviderAccessValue, TenantCredentialFact, TenantCredentialKind, TenantCredentialScope,
+        AccessLevel, CatalogProfile, ProjectionFacts, ProviderAccess, TenantCredentialGrant,
         build_projection_input, unavailable_default_provider_access,
     };
     use serde_json::json;
@@ -372,7 +296,7 @@ mod tests {
         );
         assert!(input.is_ok());
         let Ok(input) = input else { return };
-        let value = input.to_value();
+        let value = serde_json::to_value(&input);
         assert!(value.is_ok());
         let Ok(value) = value else { return };
         assert_eq!(value["models"], json!([]));
@@ -388,11 +312,11 @@ mod tests {
         let input = build_projection_input(
             CatalogProfile::TenantFallbackV1,
             ProjectionFacts {
-                provider_access: vec![ProviderAccessFact {
+                provider_access: vec![ProviderAccess {
                     provider: "mastra".to_owned(),
-                    access: ProviderAccessValue::Method(ProviderAccessMethod::ApiKey),
+                    access: AccessLevel::Level(AccessName::Apikey),
                 }],
-                tenant_credentials: Some(vec![tenant_grant(TenantCredentialScope::User)]),
+                tenant_credentials: Some(vec![tenant_grant(CredentialScope::User)]),
                 custom_providers: Vec::new(),
             },
         );
@@ -415,7 +339,7 @@ mod tests {
             Some("2026-08-19")
         );
 
-        let serialized = input.to_value();
+        let serialized = serde_json::to_value(&input);
         assert!(serialized.is_ok());
         let Ok(serialized) = serialized else { return };
         let projection: Result<super::super::factory_model_projection::ProjectionInput, _> =
@@ -439,11 +363,11 @@ mod tests {
         let input = build_projection_input(
             CatalogProfile::SyntheticTenantFallbackV2 { status: 200, body },
             ProjectionFacts {
-                provider_access: vec![ProviderAccessFact {
+                provider_access: vec![ProviderAccess {
                     provider: "mastra".to_owned(),
-                    access: ProviderAccessValue::Method(ProviderAccessMethod::ApiKey),
+                    access: AccessLevel::Level(AccessName::Apikey),
                 }],
-                tenant_credentials: Some(vec![tenant_grant(TenantCredentialScope::User)]),
+                tenant_credentials: Some(vec![tenant_grant(CredentialScope::User)]),
                 custom_providers: Vec::new(),
             },
         );
@@ -472,15 +396,15 @@ mod tests {
         ));
     }
 
-    fn tenant_grant(scope: TenantCredentialScope) -> TenantCredentialFact {
-        TenantCredentialFact {
+    fn tenant_grant(scope: CredentialScope) -> TenantCredentialGrant {
+        TenantCredentialGrant {
             provider: "mastra-gateway".to_owned(),
             scope,
-            kind: TenantCredentialKind::ApiKey,
+            kind: CredentialKind::ApiKey,
         }
     }
 
-    fn model_ids(models: &[super::SourceModel]) -> Vec<String> {
+    fn model_ids(models: &[super::CatalogModel]) -> Vec<String> {
         models.iter().filter_map(|model| model.id.clone()).collect()
     }
 

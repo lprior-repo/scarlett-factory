@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -14,17 +14,17 @@ pub(super) enum ProjectionError {
     Collation,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct ProjectionInput {
     pub(super) models: Vec<CatalogModel>,
     pub(super) provider_access: Vec<ProviderAccess>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tenant_credentials: Option<Vec<TenantCredentialGrant>>,
     #[serde(default)]
     pub(super) custom_providers: Vec<CustomProviderModels>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct CatalogModel {
     pub(super) id: Option<String>,
     pub(super) provider: String,
@@ -32,22 +32,26 @@ pub(super) struct CatalogModel {
     pub(super) model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub(super) release_date: Option<String>,
+    #[serde(skip)]
+    pub(super) has_api_key: bool,
+    #[serde(skip)]
+    pub(super) api_key_env_var: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct ProviderAccess {
     pub(super) provider: String,
     pub(super) access: AccessLevel,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub(super) enum AccessLevel {
     Level(AccessName),
     Denied(bool),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum AccessName {
     Apikey,
@@ -64,28 +68,28 @@ impl AccessLevel {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CredentialKind {
     ApiKey,
     Oauth,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum CredentialScope {
     User,
     Org,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct TenantCredentialGrant {
     pub(super) provider: String,
     pub(super) scope: CredentialScope,
     pub(super) kind: CredentialKind,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct CustomProviderModels {
     #[serde(rename = "providerId")]
     pub(super) provider_id: String,
@@ -361,6 +365,8 @@ mod tests {
                 provider: "anthropic".into(),
                 model_name: None,
                 release_date: None,
+                has_api_key: false,
+                api_key_env_var: None,
             }],
             provider_access: vec![ProviderAccess {
                 provider: "anthropic".into(),

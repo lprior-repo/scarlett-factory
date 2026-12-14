@@ -134,7 +134,7 @@ tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.b
 ln -s "$app/node_modules" "$lab/app/node_modules"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
-  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
+  --proc /proc --dev /dev --chdir "$lab/home" --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
   --setenv LAB "$lab" --setenv BINARY "$binary" \
   --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" \
   /bin/bash "$root/capture-controller-lab.sh" "$suite" --inner
@@ -143,6 +143,13 @@ if [[ $suite == web-custom-providers ]]; then
     cp "$lab/original-http.json" "$root/$output"
     cp "$lab/original-rows.json" "$root/web-custom-providers-original-rows.json"
     cp "$lab/original-wire.json" "$root/web-custom-providers-original-wire.json"
+  fi
+elif [[ $suite == web-config-providers ]]; then
+  LAB="$lab" bash "$root/capture-$name.sh" --receipt "$lab/original.json" >"$lab/receipt.json"
+  if [[ -z $binary ]]; then
+    cp "$lab/receipt.json" "$root/$output"
+  else
+    diff -u <(jq -S . "$root/$output") <(jq -S . "$lab/receipt.json")
   fi
 elif [[ $suite != web-* || -z $binary ]]; then
   cp "$lab/original.json" "$root/$output"

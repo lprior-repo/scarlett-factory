@@ -12,10 +12,7 @@ use sqlx::{PgPool, types::Json};
 
 use super::{
     CustomProviders, ProjectReads,
-    factory_controller_catalog_runtime::{
-        CatalogProfile, ProjectionFacts, build_projection_input,
-        unavailable_default_provider_access,
-    },
+    factory_controller_catalog_runtime::tenant_fallback_v1_models,
     factory_health,
     factory_model_credential_reads::{CredentialCatalog, list_initialized_credentials},
     factory_model_projection::{CredentialKind, CredentialScope, get_auth_provider_id},
@@ -313,19 +310,11 @@ fn provider_info(
     custom_ids: &[String],
     server_gateway_key: bool,
 ) -> Option<Result<Value, &'static str>> {
-    let gateway_models = build_projection_input(
-        CatalogProfile::TenantFallbackV1,
-        ProjectionFacts {
-            provider_access: unavailable_default_provider_access(),
-            tenant_credentials: Some(Vec::new()),
-            custom_providers: Vec::new(),
-        },
-    );
-    let models = match gateway_models {
-        Ok(input) => input,
+    let models = match tenant_fallback_v1_models() {
+        Ok(models) => models,
         Err(_) => return Some(Err("model catalog unavailable")),
     };
-    if !models.models.iter().any(|model| model.provider == provider)
+    if !models.iter().any(|model| model.provider == provider)
         && !custom_ids.iter().any(|id| id == provider)
     {
         return None;

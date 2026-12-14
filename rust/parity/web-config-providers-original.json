@@ -652,6 +652,113 @@
       }
     },
     {
+      "name": "models_saved_foreign",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "models": []
+      }
+    },
+    {
+      "name": "models_saved_empty_origin",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": null
+      },
+      "body": {
+        "models": []
+      }
+    },
+    {
+      "name": "models_saved_foreign_org",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "models": []
+      }
+    },
+    {
+      "name": "models_saved_foreign_invalid",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "error": "invalid_model_scope"
+      }
+    },
+    {
+      "name": "models_saved_foreign_factory",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "models": []
+      }
+    },
+    {
+      "name": "models_saved_local_org",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "fallbackModelId": "mastra/anthropic/claude-opus-5.5",
+        "models": {
+          "length": 373,
+          "sha256": "f738048500ce25626f0150a5d6d77d2226472c37aa1a159e5847e82e16b74a1f"
+        }
+      }
+    },
+    {
+      "name": "models_saved_local_user",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "fallbackModelId": null,
+        "models": {
+          "length": 373,
+          "sha256": "9d94d4f2f3b5f023f0bf91232aaa97daf38fe84da757c970a1576849114561fc"
+        }
+      }
+    },
+    {
+      "name": "models_saved_local",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "models": {
+          "length": 373,
+          "sha256": "9d94d4f2f3b5f023f0bf91232aaa97daf38fe84da757c970a1576849114561fc"
+        }
+      }
+    },
+    {
       "name": "providers_empty_origin_with_credentials",
       "status": 200,
       "headers": {

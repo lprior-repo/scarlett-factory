@@ -57,16 +57,12 @@ pub(super) struct CredentialCatalog {
     pub(super) status: Vec<CredentialStatus>,
 }
 impl CredentialCatalog {
-    pub(super) fn access_for(&self, provider: &str) -> AccessLevel {
-        let record = self
-            .status
-            .iter()
-            .find(|record| record.provider == provider && record.scope == CredentialScope::User)
-            .or_else(|| {
-                self.status.iter().find(|record| {
-                    record.provider == provider && record.scope == CredentialScope::Org
-                })
-            });
+    pub(super) fn access_for(&self, provider: &str, scopes: &[CredentialScope]) -> AccessLevel {
+        let record = scopes.iter().find_map(|scope| {
+            self.status
+                .iter()
+                .find(|record| record.provider == provider && record.scope == *scope)
+        });
         match record {
             Some(record) if record.kind == Some(CredentialKind::Oauth) => {
                 AccessLevel::Level(AccessName::Oauth)

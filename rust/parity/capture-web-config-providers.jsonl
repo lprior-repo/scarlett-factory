@@ -45,6 +45,14 @@
 {"name":"put_mastra_org","method":"PUT","path":"/web/config/providers/mastra/key","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{"key":"mskv2_capture_org","scope":"org"}}
 {"name":"providers_after_org","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"providers_foreign_with_credentials","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"models_saved_foreign","method":"GET","path":"/web/config/models","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"models_saved_empty_origin","method":"GET","path":"/web/config/models","response":"cors","headers":{"content-type":"application/json","origin":""}}
+{"name":"models_saved_foreign_org","method":"GET","path":"/web/config/models?scope=org","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"models_saved_foreign_invalid","method":"GET","path":"/web/config/models?scope=other","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"models_saved_foreign_factory","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000099","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"models_saved_local_org","method":"GET","path":"/web/config/models?scope=org","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"models_saved_local_user","method":"GET","path":"/web/config/models?scope=user","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"models_saved_local","method":"GET","path":"/web/config/models","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"providers_empty_origin_with_credentials","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":""}}
 {"name":"connect_after_org","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{"scope":"org"}}
 {"name":"delete_mastra_user","method":"DELETE","path":"/web/config/providers/mastra/key","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}

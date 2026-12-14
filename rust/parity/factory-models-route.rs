@@ -9,41 +9,24 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
-    CustomProviders, ProjectReads, factory_catalog_routes::local_origin,
-    factory_controller_catalog_runtime as runtime, factory_health,
-    factory_model_projection as projection, factory_model_reasoning, factory_projects,
-    local_auth_host, native_json,
+    CustomProviders, ProjectReads, factory_controller_catalog_runtime as runtime, factory_health,
+    factory_model_projection as projection,
+    factory_model_projection::CredentialScope,
+    factory_model_reasoning, factory_projects, factory_request_gate,
+    factory_tenant_model_fallback::{
+        BUILD_MODE_MODEL, CredentialState, FreshCredentials, default_candidate,
+    },
+    native_json,
 };
 use crate::catalog_environment::CatalogState;
 
 const LOCAL: &str = "local";
-const GATEWAY_FALLBACK_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ModelScope {
-    User,
-    Org,
-}
-
-impl ModelScope {
-    fn from_project(project: &Value) -> Self {
-        if project
-            .get("project")
-            .and_then(|project| project.get("modelScope"))
-            .and_then(Value::as_str)
-            == Some("user")
-        {
-            Self::User
-        } else {
-            Self::Org
-        }
-    }
-
-    fn projection_scope(self) -> projection::CredentialScope {
-        match self {
-            Self::User => projection::CredentialScope::User,
-            Self::Org => projection::CredentialScope::Org,
-        }
+fn project_scope(project: &Value) -> CredentialScope {
+    if project["project"]["modelScope"] == "user" {
+        CredentialScope::User
+    } else {
+        CredentialScope::Org
     }
 }
 
@@ -84,7 +67,7 @@ pub(super) async fn models(
             headers,
         );
     }
-    if !local_auth_host(&request) || !local_origin(headers) {
+    if !factory_request_gate::local_request(&request) {
         let models = match cold_models() {
             Some(models) => models,
             None => {
@@ -106,9 +89,9 @@ pub(super) async fn models(
     let (scopes, scoped) = if let Some(scope) = scope_param.as_deref() {
         (
             vec![if scope == "user" {
-                ModelScope::User
+                CredentialScope::User
             } else {
-                ModelScope::Org
+                CredentialScope::Org
             }],
             true,
         )
@@ -130,9 +113,9 @@ pub(super) async fn models(
                 );
             }
         };
-        (vec![ModelScope::from_project(&project)], true)
+        (vec![project_scope(&project)], true)
     } else {
-        (vec![ModelScope::User, ModelScope::Org], false)
+        (vec![CredentialScope::User, CredentialScope::Org], false)
     };
 
     if projects.catalog_state == CatalogState::GatewayV2NoKey {
@@ -158,65 +141,45 @@ pub(super) async fn models(
             );
         }
     };
-    let tenant_credentials = credentials
-        .grants
-        .iter()
-        .filter(|grant| {
-            scopes
-                .iter()
-                .any(|scope| grant.scope == scope.projection_scope())
-        })
-        .map(|grant| runtime::TenantCredentialFact {
-            provider: grant.provider.clone(),
-            scope: match grant.scope {
-                projection::CredentialScope::User => runtime::TenantCredentialScope::User,
-                projection::CredentialScope::Org => runtime::TenantCredentialScope::Org,
-            },
-            kind: match grant.kind {
-                projection::CredentialKind::ApiKey => runtime::TenantCredentialKind::ApiKey,
-                projection::CredentialKind::Oauth => runtime::TenantCredentialKind::Oauth,
-            },
-        })
-        .collect();
-
     let mut provider_access = runtime::unavailable_default_provider_access();
     let gateway_access = if projects.catalog_state == CatalogState::GatewayKey {
         projection::AccessLevel::Level(projection::AccessName::Apikey)
-    } else if scoped {
-        match credentials.status.iter().find(|status| {
-            status.provider == "mastra-gateway"
-                && scopes
-                    .iter()
-                    .any(|scope| status.scope == scope.projection_scope())
-        }) {
-            Some(status) => match status.kind {
-                Some(projection::CredentialKind::Oauth) => {
-                    projection::AccessLevel::Level(projection::AccessName::Oauth)
-                }
-                Some(projection::CredentialKind::ApiKey)
-                    if status.api_key_nonblank == Some(true) =>
-                {
-                    projection::AccessLevel::Level(projection::AccessName::Apikey)
-                }
-                _ => projection::AccessLevel::Denied(false),
-            },
-            None => projection::AccessLevel::Denied(false),
-        }
     } else {
-        credentials.access_for("mastra-gateway")
+        credentials.access_for("mastra-gateway", &scopes)
     };
-    let gateway_has_access = matches!(gateway_access, projection::AccessLevel::Level(_))
-        && projects.catalog_state != CatalogState::GatewayKey;
-    provider_access.push(runtime::ProviderAccessFact {
+    let fallback = if scoped {
+        let providers: Vec<_> = credentials
+            .status
+            .iter()
+            .filter(|record| scopes.contains(&record.scope))
+            .map(|record| record.provider.as_str())
+            .collect();
+        default_candidate(
+            CredentialState::Fresh(FreshCredentials {
+                available_provider_ids: &providers,
+                deployment_provider_allowlist: &[],
+            }),
+            Some(BUILD_MODE_MODEL),
+        )
+    } else {
+        None
+    };
+    provider_access.push(projection::ProviderAccess {
         provider: "mastra".to_owned(),
-        access: provider_access_value(gateway_access),
+        access: gateway_access,
     });
 
     let models = match runtime::build_projection_input(
         runtime::CatalogProfile::TenantFallbackV1,
         runtime::ProjectionFacts {
             provider_access,
-            tenant_credentials: Some(tenant_credentials),
+            tenant_credentials: Some(
+                credentials
+                    .grants
+                    .into_iter()
+                    .filter(|grant| scopes.contains(&grant.scope))
+                    .collect(),
+            ),
             custom_providers: custom_provider_facts(custom_providers, &scopes),
         },
     )
@@ -232,35 +195,14 @@ pub(super) async fn models(
             );
         }
     };
-    let fallback_model_id = if scoped && gateway_has_access {
-        models
-            .iter()
-            .filter_map(|model| model.get("id").and_then(Value::as_str))
-            .find(|id| *id == GATEWAY_FALLBACK_MODEL)
-            .map(str::to_owned)
-    } else {
-        None
-    };
     let body = if scoped {
+        let fallback_model_id = fallback.filter(|id| models.iter().any(|model| model["id"] == *id));
+
         json!({"fallbackModelId": fallback_model_id, "models": models})
     } else {
         json!({"models": models})
     };
     native_json(StatusCode::OK, body, headers)
-}
-
-pub(super) fn provider_access_value(
-    access: projection::AccessLevel,
-) -> runtime::ProviderAccessValue {
-    match access {
-        projection::AccessLevel::Level(projection::AccessName::Apikey) => {
-            runtime::ProviderAccessValue::Method(runtime::ProviderAccessMethod::ApiKey)
-        }
-        projection::AccessLevel::Level(projection::AccessName::Oauth) => {
-            runtime::ProviderAccessValue::Method(runtime::ProviderAccessMethod::Oauth)
-        }
-        projection::AccessLevel::Denied(value) => runtime::ProviderAccessValue::Denied(value),
-    }
 }
 
 fn cold_models() -> Option<Vec<Value>> {
@@ -276,24 +218,23 @@ fn cold_models() -> Option<Vec<Value>> {
     .and_then(projected_models)
 }
 
-fn projected_models(input: runtime::ProjectionInputSource) -> Option<Vec<Value>> {
-    let input = serde_json::from_value(input.to_value().ok()?).ok()?;
+fn projected_models(input: projection::ProjectionInput) -> Option<Vec<Value>> {
     let reasoning = factory_model_reasoning::ReasoningRegistry::pinned().ok()?;
     projection::project_catalog(input, &reasoning).ok()
 }
 
 fn custom_provider_facts(
     value: Value,
-    scopes: &[ModelScope],
-) -> Vec<runtime::CustomProviderModelFacts> {
+    scopes: &[CredentialScope],
+) -> Vec<projection::CustomProviderModels> {
     value
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|provider| {
             let scope = match provider.get("scope").and_then(Value::as_str) {
-                Some("user") if scopes.contains(&ModelScope::User) => ModelScope::User,
-                Some("org") if scopes.contains(&ModelScope::Org) => ModelScope::Org,
+                Some("user") if scopes.contains(&CredentialScope::User) => CredentialScope::User,
+                Some("org") if scopes.contains(&CredentialScope::Org) => CredentialScope::Org,
                 _ => return None,
             };
             let provider_id = provider.get("id")?.as_str()?.to_owned();
@@ -304,9 +245,9 @@ fn custom_provider_facts(
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect();
-            Some(runtime::CustomProviderModelFacts {
+            Some(projection::CustomProviderModels {
                 provider_id,
-                user_id: (scope == ModelScope::User).then(|| LOCAL.to_owned()),
+                user_id: (scope == CredentialScope::User).then(|| LOCAL.to_owned()),
                 models,
             })
         })
@@ -315,7 +256,7 @@ fn custom_provider_facts(
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelScope, custom_provider_facts};
+    use super::{CredentialScope, custom_provider_facts};
     use serde_json::json;
 
     #[test]
@@ -325,7 +266,7 @@ mod tests {
             {"id":"org-provider","scope":"org","models":["org-model"]}
         ]);
         assert_eq!(
-            custom_provider_facts(providers, &[ModelScope::User])
+            custom_provider_facts(providers, &[CredentialScope::User])
                 .iter()
                 .map(|provider| provider.provider_id.as_str())
                 .collect::<Vec<_>>(),
