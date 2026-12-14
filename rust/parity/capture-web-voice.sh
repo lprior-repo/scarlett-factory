@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$root/original-home.sh"
 dump_rows() {
   psql -XqAt -v ON_ERROR_STOP=1 "$1" <<'SQL'
 SELECT json_build_object(
@@ -22,7 +23,7 @@ if [[ ${1:-} == --inner ]]; then
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   wait_ready() {
-    local port=$1 pid=$2 log=$3 deadline=$((SECONDS + 55))
+    local port=$1 pid=$2 log=$3 deadline=$((SECONDS + ${4:-55}))
     while (( SECONDS < deadline )); do
       curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return
       kill -0 "$pid" 2>/dev/null || break
@@ -57,7 +58,9 @@ if [[ ${1:-} == --inner ]]; then
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
-    wait_ready 4127 "$server" "$log"
+    local timeout=55
+    if [[ $kind == original ]]; then timeout=$original_ready_seconds; fi
+    wait_ready 4127 "$server" "$log" "$timeout"
   }
   stop() {
     kill -TERM -- "-$server" 2>/dev/null || true
@@ -79,7 +82,7 @@ if [[ ${1:-} == --inner ]]; then
         exit 1
       }
     fi
-    if ! node "$root/capture-web-voice.mjs" >"$LAB/$kind-http.json"; then
+    if ! CAPTURE_HTTP_TIMEOUT=15 bash "$root/capture-controller-http.sh" "$root/web-voice-requests.jsonl" >"$LAB/$kind-http.json"; then
       cat "$LAB/$kind.log" >&2
       cat "$LAB/$kind.provider.log" >&2
       exit 1

@@ -12,8 +12,16 @@ while IFS= read -r request; do
   path=$(jq -r .path <<<"$request")
   args=(-sS --max-time "${CAPTURE_HTTP_TIMEOUT:-5}" --path-as-is -X "$method" -D "$work/headers" -o "$work/body" -w "%{http_code}")
   while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | (if .value == "" then "\(.key);" else "\(.key): \(.value)" end) + "\u0000"' <<<"$request")
-  if jq -e 'has("body")' <<<"$request" >/dev/null; then
-    jq -j '.body | if type == "string" then . else tojson end' <<<"$request" >"$work/request"
+  if jq -e 'has("body") or has("body_repeat")' <<<"$request" >/dev/null; then
+    if jq -e 'has("body_repeat")' <<<"$request" >/dev/null; then
+      byte=$(jq -er '.body_repeat.byte | select(type == "number" and floor == . and . >= 0 and . <= 255)' <<<"$request")
+      length=$(jq -er '.body_repeat.length | select(type == "number" and floor == . and . >= 0)' <<<"$request")
+      printf -v tr_byte '\\%03o' "$byte"
+      head -c "$length" /dev/zero | tr '\000' "$tr_byte" >"$work/request"
+    else
+      jq -j '.body | if type == "string" then . else tojson end' <<<"$request" >"$work/request"
+    fi
+    if jq -e ".omit_content_type == true" <<<"$request" >/dev/null; then args+=(-H "Content-Type:"); fi
     args+=(--data-binary "@$work/request")
   fi
   status=$(curl "${args[@]}" "$base$path")
@@ -24,17 +32,18 @@ while IFS= read -r request; do
     exit 1
   fi
   if [[ -n $expected ]]; then continue; fi
-  awk -F ': *' 'tolower($1) ~ /^(content-type|vary|access-control-allow-origin)$/ {
+  awk -F ': *' 'tolower($1) ~ /^(content-type|vary|access-control-allow-origin|retry-after|cache-control)$/ {
       name = tolower($1); sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print name "\t" $0
     }' "$work/headers" >"$work/selected"
   jq -c --argjson status "$status" \
     --rawfile fields "$work/selected" --rawfile body "$work/body" '
     . as $request |
     ($fields | split("\n") | map(select(length>0) | split("\t") | {(.[0]):.[1]}) | add) as $headers |
+    ($request.response_headers // ["content-type","vary"] | map(. as $key | {($key):($headers[$key] // null)}) | add) as $selected_headers |
     (($headers["content-type"] // "") | startswith("application/json")) as $json |
     {name:$request.name,status:$status} +
-    (if $request.response=="headers" then {headers:{"content-type":$headers["content-type"],vary:$headers.vary}}
-     elif $request.response=="cors" then {headers:({"content-type":null,vary:null,"access-control-allow-origin":null} + $headers)}
+    (if $request.response=="headers" then {headers:$selected_headers}
+     elif $request.response=="cors" then {headers:({"content-type":null,vary:null,"access-control-allow-origin":null} + ($headers | with_entries(select(.key=="content-type" or .key=="vary" or .key=="access-control-allow-origin"))))}
      elif $request.response=="body" then {} else {contentType:$headers["content-type"]} end) +
     {body:(if $json then ($body|fromjson) else $body end)} +
     (if $request.response then {} else {raw:(if $json then null else $body end)} end)' <<<"$request"

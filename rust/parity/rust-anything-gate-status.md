@@ -2,6 +2,10 @@
 
 ## December 13, 2026 verification
 
+After the voice recorder migration, the language scan flagged 554 of 4,583 files, including 464 in standalone `rust/mastra-settings` and 238 in its protected vendor directory. The obligations check passed with six attestations. These results leave production cutover open.
+
+The session catalog at `e3f072875` matched all 69 configuration requests and credential snapshots in the disposable lab. App tests passed 521 with 38 ignored. The offline UI build at `f2e29fdd6` passed the Chromium board load retry, missed update, live edit and settings scenario with no fallback. Web tests passed 23. Both crates and the browser runner passed formatting and strict Clippy. The separate voice comparison matched all 73 requests and provider and storage effects.
+
 The provider recorder cleanup reduced the language check to 556 flags across 4,583 scanned files. The gate still fails. Both recorder scripts had been reading a database URL from a controller script that no longer contained it. The shared lab now supplies the disposable database. Restoring the comparisons exposed two 501 responses on provider listing. After the fix, all 55 provider configuration and 30 credential cases matched the original, including the stored credential snapshots. The two added cases exercise foreign and empty origins after credentials are present.
 
 The independent offline release at `ca59e24b9` (SHA-256 prefix `ed13d4e593af2661`) passed 521 app tests with 38 ignored. This build predates the GitLab discovery UI. After the stream and permission recorder changes, the source-language check at `cea329c30` flagged 558 of 4,583 files. Of those, 464 are in `rust/mastra-settings`. The obligations check still passed with six attestations.
