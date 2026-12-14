@@ -28,8 +28,14 @@ if [[ ${1:-} == --inner ]]; then
     return 1
   }
   stop() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=; }
-  kinds=(original)
-  [[ -z $BINARY ]] || kinds+=(native)
+  if [[ ${STATE_WRITE_NATIVE_ONLY:-no} == yes ]]; then
+    [[ -n $BINARY ]] || { printf 'Native-only replay requires a candidate binary.\n' >&2; exit 2; }
+    cp "$root/factory-controller-state-write-glm-original.json" "$LAB/original.json"
+    kinds=(native)
+  else
+    kinds=(original)
+    [[ -z $BINARY ]] || kinds+=(native)
+  fi
   for kind in "${kinds[@]}"; do
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
@@ -50,14 +56,32 @@ binary=${2:-}
 if [[ -n $binary ]]; then binary=$(realpath -e -- "$binary"); [[ -x $binary ]]; fi
 for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-state-write-glm.sh" "$app" "$binary"; fi
+target_dir=${CARGO_TARGET_DIR:-}
+if [[ -z $target_dir ]]; then
+  if [[ ${TARGET_REAPER_RUN_ROOT:-} == /* ]]; then
+    target_dir="$TARGET_REAPER_RUN_ROOT/cargo-target"
+  else
+    target_dir="$HOME/.cache/tmp/scarlett-controller-state-write-target"
+  fi
+fi
+mkdir -p -- "$target_dir"
+export CARGO_TARGET_DIR=$target_dir
 cargo build --locked --manifest-path "$root/../app/Cargo.toml" --bin capture-controller-state-write
 helper=$(realpath -e -- "$CARGO_TARGET_DIR/debug/capture-controller-state-write")
 lab=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
-mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
-tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp -cf - -C "$app" . | tar -xf - -C "$lab/app"
-ln -s "$app/node_modules" "$lab/app/node_modules"
+if [[ ${STATE_WRITE_NATIVE_ONLY:-no} == yes ]]; then
+  inner_path=/usr/bin:/bin
+  mkdir -p "$lab/home" "$lab/pgsock"
+else
+  inner_path=$node_path
+  mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
+  tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp -cf - -C "$app" . | tar -xf - -C "$lab/app"
+  ln -s "$app/node_modules" "$lab/app/node_modules"
+fi
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev --setenv PATH "$node_path" --setenv HOME "$lab/home" --setenv APP "$lab/app" --setenv BINARY "$binary" --setenv HELPER "$helper" --setenv LAB "$lab" /bin/bash "$root/capture-controller-state-write-glm.sh" --inner
-cp "$lab/original.json" "$root/factory-controller-state-write-glm-original.json"
+bwrap_env=(--setenv PATH "$inner_path" --setenv HOME "$lab/home" --setenv BINARY "$binary" --setenv HELPER "$helper" --setenv LAB "$lab" --setenv STATE_WRITE_NATIVE_ONLY "${STATE_WRITE_NATIVE_ONLY:-no}")
+if [[ ${STATE_WRITE_NATIVE_ONLY:-no} != yes ]]; then bwrap_env+=(--setenv APP "$lab/app"); fi
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev "${bwrap_env[@]}" /bin/bash "$root/capture-controller-state-write-glm.sh" --inner
+if [[ ${STATE_WRITE_NATIVE_ONLY:-no} != yes ]]; then cp "$lab/original.json" "$root/factory-controller-state-write-glm-original.json"; fi
