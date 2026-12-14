@@ -65,7 +65,11 @@ impl<'a> Secrets<'a> {
                 (units > 0
                     && units <= MAX_MODEL_ID_UNITS
                     && !id.chars().any(is_control)
-                    && !self.redacted.iter().any(|secret| id.contains(secret)))
+                    && !self
+                        .redacted
+                        .iter()
+                        .chain(self.too_short.iter())
+                        .any(|secret| !secret.is_empty() && id.contains(secret)))
                 .then_some(id)
             })
             .collect::<Vec<_>>();
@@ -413,6 +417,25 @@ mod tests {
             secret.models(&serde_json::json!(["\u{e000}", {"id":"\u{10000}"}, "alpha"])),
             Some(vec!["alpha", "\u{10000}", "\u{e000}"])
         );
+    }
+
+    #[test]
+    fn model_lists_omit_ids_overlapping_short_configured_secrets() {
+        let headers = [Header {
+            name: "x-token",
+            value: "xy",
+            secret: true,
+        }];
+        let secret = secrets(Some("k"), &headers);
+        assert_eq!(
+            secret.models(&serde_json::json!({"data":[{"id":"xylophone"},{"id":"public"}]})),
+            Some(vec!["public"])
+        );
+        assert_eq!(
+            secret.models(&serde_json::json!({"data":[{"id":"k"},{"id":"xy"}]})),
+            None
+        );
+        assert_eq!(secret.models(&serde_json::json!({"data":[]})), Some(vec![]));
     }
 
     #[test]
