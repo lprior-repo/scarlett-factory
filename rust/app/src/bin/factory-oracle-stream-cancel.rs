@@ -67,6 +67,9 @@ async fn proxy_response(
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     let status = upstream.status();
+    if status != StatusCode::OK {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
     let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
     let body = upstream.text().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
     if !cancel {
@@ -75,12 +78,6 @@ async fn proxy_response(
             response = response.header(header::CONTENT_TYPE, content_type);
         }
         return response
-            .body(Body::from(body))
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
-    }
-    if !status.is_success() {
-        return Response::builder()
-            .status(status)
             .body(Body::from(body))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -467,6 +464,51 @@ mod tests {
         ensure!(
             held.sender.send(held.tail).is_err(),
             "proxy body receiver remained live after disconnect"
+        );
+        proxy.abort();
+        upstream.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn proxy_rejects_non_200_upstream_responses() -> Result<()> {
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await?;
+        let upstream_address = upstream_listener.local_addr()?;
+        let upstream = tokio::spawn(async move {
+            axum::serve(
+                upstream_listener,
+                Router::new().route(
+                    "/v1/responses",
+                    post(|| async { (StatusCode::SERVICE_UNAVAILABLE, "offline") }),
+                ),
+            )
+            .await
+        });
+        let proxy_state = ProxyState {
+            client: reqwest::Client::new(),
+            upstream_url: format!("http://{upstream_address}/v1/responses"),
+            held: Arc::new(Mutex::new(None)),
+        };
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await?;
+        let proxy_address = proxy_listener.local_addr()?;
+        let proxy = tokio::spawn(async move {
+            axum::serve(
+                proxy_listener,
+                Router::new()
+                    .route("/v1/responses", post(proxy_response))
+                    .with_state(proxy_state),
+            )
+            .await
+        });
+        let response = reqwest::Client::new()
+            .post(format!("http://{proxy_address}/v1/responses"))
+            .json(&json!({"input":[]}))
+            .send()
+            .await?;
+        ensure!(
+            response.status() == StatusCode::BAD_GATEWAY,
+            "proxy returned {} for a non-200 upstream response",
+            response.status()
         );
         proxy.abort();
         upstream.abort();
