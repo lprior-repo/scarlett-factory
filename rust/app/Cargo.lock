@@ -1970,6 +1970,8 @@ dependencies = [
 name = "mastra-settings-core"
 version = "0.1.0"
 dependencies = [
+ "icu_collator",
+ "icu_provider",
  "serde_json",
 ]
 

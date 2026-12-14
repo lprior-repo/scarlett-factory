@@ -10,6 +10,7 @@ pub mod om_packs;
 pub mod pack_activation;
 pub mod packs;
 pub mod parse;
+pub mod plugin_registry;
 pub mod providers;
 pub mod save;
 pub mod sections;
