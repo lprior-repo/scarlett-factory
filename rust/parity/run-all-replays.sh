@@ -86,7 +86,7 @@ if [[ -z $replay_only || ",$replay_only," == *,replay-factory-work-item-patch.sh
   CARGO_INCREMENTAL=0 cargo build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
   feed_checks_bin="$run_root/target/debug/factory-feed-checks"
 fi
-CARGO_INCREMENTAL=0 cargo build -q --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin generate-factory-request-gate-routes
+CARGO_INCREMENTAL=0 cargo build -q --locked --target-dir "$run_root/target" --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin generate-factory-request-gate-routes --bin agent-stream
 route_generator="$run_root/target/debug/generate-factory-request-gate-routes"
 units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
@@ -131,6 +131,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
   --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
+  --setenv AGENT_STREAM_ORACLE "$run_root/target/debug/agent-stream" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PG_PORT "$PG_PORT" --setenv PGPORT "$PG_PORT" --setenv SCARLETT_PARITY_HTTP_PORT "$SCARLETT_PARITY_HTTP_PORT" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_WARMUP_PORT "$SCARLETT_PARITY_WARMUP_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \

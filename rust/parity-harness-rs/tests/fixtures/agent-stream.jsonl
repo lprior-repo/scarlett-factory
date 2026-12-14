@@ -1,0 +1,4 @@
+{"headers":{"content-type":"text/event-stream; charset=utf-8"},"body":"event: delta\r\ndata: {\"z\":1.00e+03,\"a\":[{\"n\":9007199254740993,\"code\":\"\\u00e9\"}],\"resp_Z4\":\"msg_ABC\"}\r\n\r\ndata: [DONE]\r\n"}
+{"headers":{"content-type":"application/json"},"body":{"value":1e-7,"z":["msg_ABC","resp_Y","resp_Z4","msg_X","abcmsg_0","λmsg_A","msg_A.abc"],"0":true,"10":0,"2":null,"a":"hé𝄞"}}
+{"headers":{"content-type":"text/event-stream"},"body":"data: [ 1, false, {\"10\":-0,\"2\":1.50,\"l\":\"\\ud800\"} ]\ndata: {broken\ndata: [DONE]\n\n"}
+{"headers":{"content-type":"text/plain"},"body":"data: {\"z\":1,\"a\":0}\n"}

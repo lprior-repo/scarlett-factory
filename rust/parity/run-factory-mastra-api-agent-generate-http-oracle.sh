@@ -136,7 +136,7 @@ run_inner() {
         ' "$LAB/body" >/dev/null || { echo "$kind $name returned missing or duplicate message IDs" >&2; return 1; }
       fi
       if grep -q '"key":"part-error:' "$LAB/body"; then
-        node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
+        "$AGENT_STREAM_ORACLE" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
         mv -- "$LAB/verified-body" "$LAB/body"
       fi
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
@@ -239,9 +239,8 @@ SQL
     ' "$LAB/original.jsonl" >/dev/null || { echo "Missing mixed Anthropic text or tool result in original readback" >&2; return 1; }
   fi
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
-    node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
-    node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
     for kind in original native; do
+      "$AGENT_STREAM_ORACLE" <"$LAB/$kind.jsonl" >"$LAB/$kind.normalized.jsonl"
       local requests="$LAB/$kind.provider.jsonl"
       if [[ ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then
         observer_compare "$kind"
@@ -307,6 +306,11 @@ else
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh")
+  if [[ -z ${AGENT_STREAM_ORACLE:-} ]]; then
+    AGENT_STREAM_ORACLE=$(cargo build --locked --manifest-path "$ROOT/../parity-harness-rs/Cargo.toml" \
+      --bin agent-stream --message-format=json-render-diagnostics | jq -er 'select(.target.name=="agent-stream" and .executable).executable')
+  fi
+  [[ -x $AGENT_STREAM_ORACLE ]] || exit 2
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
@@ -417,6 +421,7 @@ else
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv TMPDIR "$LAB" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" --setenv FAKE_PROVIDER_SCRIPT "${FAKE_PROVIDER_SCRIPT:-}" \
+    --setenv AGENT_STREAM_ORACLE "$AGENT_STREAM_ORACLE" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv MISTRAL_ORACLE "${MISTRAL_ORACLE:-no}" \
