@@ -80,6 +80,9 @@ impl Session {
         };
         if let Some(stored) = stored {
             fields["factoryModelSelection"] = stored;
+            fields["scarlettModelSelectionSource"] = json!("selection");
+        } else {
+            fields["scarlettModelSelectionSource"] = json!("explicit");
         }
         let metadata = sqlx::query_scalar::<_, Value>(
             r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
@@ -848,6 +851,7 @@ fn thread_metadata(mut tags: Map<String, Value>, owner: &str, model: &str) -> Ma
     tags.insert("currentModeId".into(), json!("build"));
     tags.insert("currentModelId".into(), json!(model));
     tags.insert("modelPersistenceVersion".into(), json!(2));
+    tags.insert("scarlettModelSelectionSource".into(), json!("default"));
     tags
 }
 

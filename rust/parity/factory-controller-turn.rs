@@ -117,6 +117,7 @@ impl TurnRuntime {
                 thread: &binding.1,
                 session: session_id,
             },
+            &registry.build_model,
         )
         .await
         .map(|_| true)
@@ -159,6 +160,7 @@ impl TurnRuntime {
         &self,
         storage: &ProjectReads,
         address: Address<'_>,
+        build_model: &str,
     ) -> Result<
         (
             String,
@@ -169,8 +171,7 @@ impl TurnRuntime {
         TurnStartError,
     > {
         let selection = sqlx::query_scalar::<_, Value>(
-            r#"SELECT metadata FROM mastra_threads WHERE id=$1 AND "resourceId"=$2
-              AND metadata->'factoryModelSelection'->>'kind' IN ('model','pack','default')"#,
+            r#"SELECT metadata FROM mastra_threads WHERE id=$1 AND "resourceId"=$2"#,
         )
         .bind(address.thread)
         .bind(address.resource)
@@ -187,6 +188,27 @@ impl TurnRuntime {
                 None,
             ));
         };
+        let selected_metadata = match model_selection_origin(&metadata, build_model) {
+            ModelSelectionOrigin::Factory
+            | ModelSelectionOrigin::Explicit
+            | ModelSelectionOrigin::LegacyExplicit => true,
+            ModelSelectionOrigin::Default => !self.enabled(),
+            ModelSelectionOrigin::LegacyAmbiguous => {
+                return Err(TurnStartError::ModelUnavailable);
+            }
+            ModelSelectionOrigin::None => false,
+        };
+        if !selected_metadata {
+            if !self.enabled() {
+                return Err(TurnStartError::ModelUnavailable);
+            }
+            return Ok((
+                "openai".to_owned(),
+                self.model.clone(),
+                RigChatProvider::new(&self.provider_url, &self.api_key)?,
+                None,
+            ));
+        }
         let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
             .await?
             .ok_or(TurnStartError::ModelUnavailable)?;
@@ -300,6 +322,7 @@ impl TurnRuntime {
                         thread: &session.thread,
                         session: session_id,
                     },
+                    &registry.build_model,
                 )
                 .await?,
             )
@@ -596,6 +619,42 @@ fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
         _ => TurnReadinessError::Internal,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelSelectionOrigin {
+    Factory,
+    Explicit,
+    Default,
+    LegacyExplicit,
+    LegacyAmbiguous,
+    None,
+}
+
+fn model_selection_origin(metadata: &Value, build_model: &str) -> ModelSelectionOrigin {
+    if matches!(
+        metadata["factoryModelSelection"]["kind"].as_str(),
+        Some("model" | "pack" | "default")
+    ) {
+        return ModelSelectionOrigin::Factory;
+    }
+    match metadata["scarlettModelSelectionSource"].as_str() {
+        Some("explicit" | "selection") => ModelSelectionOrigin::Explicit,
+        Some("default") => ModelSelectionOrigin::Default,
+        _ if metadata["currentModelId"]
+            .as_str()
+            .is_some_and(|model| !model.is_empty() && model != build_model) =>
+        {
+            ModelSelectionOrigin::LegacyExplicit
+        }
+        _ if metadata["currentModelId"]
+            .as_str()
+            .is_some_and(|model| !model.is_empty()) =>
+        {
+            ModelSelectionOrigin::LegacyAmbiguous
+        }
+        _ => ModelSelectionOrigin::None,
     }
 }
 

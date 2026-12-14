@@ -237,7 +237,8 @@ pub(super) fn reserved(key: &str) -> bool {
     key.starts_with("modeModelId_")
         || matches!(
             key,
-            "currentModelId"
+            "scarlettModelSelectionSource"
+                | "currentModelId"
                 | "modelPersistenceVersion"
                 | "currentModeId"
                 | "observerModelId"
@@ -334,4 +335,12 @@ async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<V
             body
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn model_selection_origin_stays_private_from_thread_tags() {
+        assert!(super::reserved("scarlettModelSelectionSource"));
+    }
 }
