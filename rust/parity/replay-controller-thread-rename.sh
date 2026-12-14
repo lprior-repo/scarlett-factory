@@ -5,7 +5,8 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}"
 fi
 port=${REPLAY_PGPORT:-54339}
-lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+: "${TMPDIR:?TMPDIR must name disk-backed scratch}"
+lab=$(mktemp -d "$TMPDIR/pg.XXXXXX")
 cleanup() {
   pg_ctl -D "$lab/pgdata" -m fast -w stop >/dev/null 2>&1 || true
   rm -rf -- "$lab"

@@ -1,9 +1,10 @@
 # Scarlett Rust migration
 
-This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migration: the Factory service and background runtime, Dioxus/Wasm browser client, both Velvet workers, and their dependencies. The wider migration also covers packages in the pinned public Mastra workspace that Scarlett does not call. Until the lift and cutover pass, the existing Node entry points remain authoritative. The temporary N-API bridge is a test adapter, not a dependency of the target binary.
+This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migration: the Factory service and background runtime, Dioxus/Wasm browser client, both Velvet workers, and their dependencies. The wider migration also covers packages in the pinned public Mastra workspace that Scarlett does not call. The Node entry point and temporary N-API bridges have been removed; retained original captures and historical sources remain the parity reference. Lift and production cutover remain incomplete.
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Controller thread rename | Recorded Rust route replay | The native front door matched 29 saved HTTP receipts, seven stream events and six database snapshots in isolated PostgreSQL. The JavaScript capture driver was retired; live original refresh and differential are no longer available. |
 | Controller mode | Recorded Rust route replay | The native replay checks all 13 saved HTTP receipts, state changes, the stream event and persisted thread row in isolated PostgreSQL. The Node capture driver was retired, so live reference refresh is unavailable. |
 | Controller fixture isolation | Captured database replays | Each controller case now loads its own checked-in SQL seed in the guarded disposable database. All 44 controller tests passed with ignored cases enabled. Other app inventory failures remain. |
 | Provider fixture tests | Isolated Rust database replays | Catalog tests load the existing SQL seed and readiness tests embed the existing fixture. Both targeted PostgreSQL tests passed. The remaining inventory failures are recorded in the gate report. |

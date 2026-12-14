@@ -10,7 +10,7 @@
 
 - Native agent-generate routes in the controller module; the golden captures re-derived at port 4127 to match the capture harness.
 - `Registry::resume` wrapper plus a resume call in `handle_overview`: a cold session's latest thread is materialized before the overview resource lookup, matching the original's `bound_thread(None)` behavior. The `attach` None arm now delegates to `latest_thread` instead of duplicating it. This closed the `om-overview` and `om-read` divergences.
-- `capture-controller-thread-rename-glm.sh`: removed the `node/20.20.2` pin (three sites) so the capture original resolves node through the caller's PATH. V8 on node 26.15.0 emits JSON parse diagnostics with `(line N column M)`, matching the native `json_parse_error` wording (`v8_json_diagnostic`); the pinned V8 11.3 on node 20 omits them. This closed the `thread-rename` divergence.
+- Historical capture-driver note: the original Node capture was unpinned so V8 on node 26.15.0 emitted JSON parse diagnostics with `(line N column M)`, matching native `json_parse_error` wording (`v8_json_diagnostic`); pinned V8 11.3 on node 20 omitted them. The live driver is now retired; the Rust replay uses its preserved fixture and the same captured requests.
 - `factory-controller-om-read-glm.rs`: `registry.resume(storage, ...)` needless-borrow repair.
 - `rust-controller-thread-clone-glm-original.json` and `rust-controller-thread-create-glm-original.json`: re-derived timestamps (deterministic content).
 

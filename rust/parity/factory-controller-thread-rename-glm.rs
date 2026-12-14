@@ -206,30 +206,39 @@ fn failed(error: sqlx::Error, headers: &HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, time::Duration};
+
     use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage_at};
+    use super::super::test_support::{assert_disposable_database_url, ensure_schema, storage_at};
     use super::*;
     use axum::{
         body::{Body, to_bytes},
-        http::{Method, Request},
+        extract::State,
+        http::{Method, Request, header},
+        response::Response,
     };
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use tokio::time::timeout;
 
     const PIN: &[u8] = include_bytes!("factory-controller-thread-rename-glm-original.json");
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
+    fn capture() -> Value {
+        serde_json::from_slice(PIN).expect("pin parses")
     }
 
-    fn storage() -> ProjectReads {
-        storage_at(&std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity".to_owned()
-        }))
+    fn receipt(name: &str) -> Value {
+        capture()["requests"]
+            .as_array()
+            .expect("request receipts")
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("missing receipt {name}"))
+            .clone()
     }
 
     async fn seed(pool: &PgPool) {
         for (id, resource, title) in [
-            ("thread-rename-live", "local", "Synthetic live"),
             ("thread-rename-foreign", "local", "Foreign synthetic"),
             (
                 "thread-rename-unowned",
@@ -255,245 +264,369 @@ mod tests {
         }
     }
 
-    async fn replay(
-        controller_id: &str,
-        session_id: &str,
-        thread_id: &str,
-        body: &'static str,
-        content_type: &'static str,
-    ) -> (u64, Value) {
-        let raw_body = body.as_bytes();
-        let request = Request::builder()
-            .method(Method::PUT)
-            .uri("/api/agent-controller/x/sessions/y/threads/z")
-            .header("content-type", content_type)
-            .body(Body::from(body))
+    async fn route_response(
+        registry: &Arc<Registry>,
+        database_url: &str,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+        content_type: Option<&str>,
+        origin: &str,
+    ) -> Response {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "127.0.0.1:4127")
+            .header(header::ORIGIN, origin);
+        if let Some(content_type) = content_type {
+            builder = builder.header(header::CONTENT_TYPE, content_type);
+        }
+        let request = builder
+            .body(Body::from(body.map_or_else(String::new, str::to_owned)))
             .expect("request builds");
-        let (parts, _) = request.into_parts();
-        let response = handle(
-            &storage(),
-            &registry(),
-            controller_id,
-            session_id,
-            thread_id,
-            Some(raw_body),
-            &parts.headers,
+        super::super::handle(
+            State(crate::units::original::Original::Disabled),
+            axum::Extension(storage_at(database_url)),
+            axum::Extension(Arc::clone(registry)),
+            request,
+        )
+        .await
+    }
+
+    struct ReplayContext<'a> {
+        registry: &'a Arc<Registry>,
+        database_url: &'a str,
+    }
+
+    async fn assert_receipt(
+        context: &ReplayContext<'_>,
+        name: &str,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+        content_type: Option<&str>,
+        origin: &str,
+    ) {
+        let expected = receipt(name);
+        let response = route_response(
+            context.registry,
+            context.database_url,
+            method,
+            path,
+            body,
+            content_type,
+            origin,
         )
         .await;
-        let status = u64::from(response.status().as_u16());
+        assert_eq!(
+            u64::from(response.status().as_u16()),
+            expected["status"].as_u64().expect("receipt status"),
+            "{name} status"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .expect("content type"),
+            expected["contentType"]
+                .as_str()
+                .expect("receipt content type"),
+            "{name} content type"
+        );
         let bytes = to_bytes(response.into_body(), BODY_LIMIT)
             .await
-            .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
+            .expect("response body reads");
+        let raw_body = String::from_utf8(bytes.to_vec()).expect("response body is utf-8");
+        assert_eq!(
+            raw_body,
+            expected["rawBody"].as_str().expect("receipt raw body"),
+            "{name} raw body"
+        );
+        let body: Value = serde_json::from_str(&raw_body).expect("receipt body is JSON");
+        assert_eq!(body, expected["body"], "{name} body");
+    }
+
+    async fn row_snapshot(pool: &PgPool, thread_id: &str) -> Value {
+        sqlx::query_scalar::<_, Value>(
+            r#"SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id=$1"#,
+        )
+        .bind(thread_id)
+        .fetch_one(pool)
+        .await
+        .expect("thread snapshot reads")
+    }
+
+    async fn captured_events(body: Body, count: usize) -> Vec<Value> {
+        let mut stream = Box::pin(body.into_data_stream());
+        let mut pending = String::new();
+        let mut events = Vec::new();
+        while events.len() < count {
+            let chunk = timeout(Duration::from_secs(10), stream.next())
+                .await
+                .expect("stream event arrives before deadline")
+                .expect("stream remains open")
+                .expect("stream chunk reads");
+            pending.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(boundary) = pending.find("\n\n") {
+                let frame = pending[..boundary].to_owned();
+                pending.drain(..boundary + 2);
+                for line in frame.lines().filter_map(|line| line.strip_prefix("data:")) {
+                    if let Ok(event) = serde_json::from_str::<Value>(line.trim())
+                        && matches!(
+                            event["type"].as_str(),
+                            Some("thread_title_updated" | "thread_changed")
+                        )
+                    {
+                        events.push(event);
+                        if events.len() == count {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        events
     }
 
     #[tokio::test]
     #[ignore]
     async fn replay_captured_thread_rename_receipts() {
         let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
-        super::super::test_support::assert_disposable_database_url(&format!(
-            "postgres://factory@127.0.0.1:{port}/scarlett_rust_parity"
-        ));
-        super::super::test_support::ensure_schema().await;
-        let storage = storage();
+        let database_url =
+            format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity");
+        assert_disposable_database_url(&database_url.replacen(":factory@", "@", 1));
+        ensure_schema().await;
+        let storage = storage_at(&database_url);
         seed(&storage.pool).await;
-        let rows = rows();
-        let cases: [(&str, &str, &str, &str, &str, &str); 23] = [
-            (
-                "rename-own",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":"Renamed live"}"#,
-                "application/json",
-            ),
-            (
-                "rename-foreign-1",
-                "code",
-                "thread-rename-live",
-                "thread-rename-foreign",
-                r#"{"title":"Renamed foreign"}"#,
-                "application/json",
-            ),
-            (
-                "rename-foreign-2",
-                "code",
-                "thread-rename-live",
-                "thread-rename-foreign",
-                r#"{"title":"Renamed foreign 2"}"#,
-                "application/json",
-            ),
-            (
-                "title-missing",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "{}",
-                "application/json",
-            ),
-            (
-                "title-null",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":null}"#,
-                "application/json",
-            ),
-            (
-                "title-number",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":17}"#,
-                "application/json",
-            ),
-            (
-                "title-boolean",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":true}"#,
-                "application/json",
-            ),
-            (
-                "title-array",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":["x"]}"#,
-                "application/json",
-            ),
-            (
-                "title-object",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":{}}"#,
-                "application/json",
-            ),
-            (
-                "root-null",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "null",
-                "application/json",
-            ),
-            (
-                "root-array",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "[]",
-                "application/json",
-            ),
-            (
-                "root-string",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "\"x\"",
-                "application/json",
-            ),
-            (
-                "root-number",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "17",
-                "application/json",
-            ),
-            (
-                "root-boolean",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "true",
-                "application/json",
-            ),
-            (
-                "malformed-json",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "{",
-                "application/json",
-            ),
-            (
-                "empty-body",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "",
-                "application/json",
-            ),
-            (
-                "plain-content-type",
-                "code",
-                "thread-rename-live",
-                "thread-rename-live",
-                "{",
-                "text/plain",
-            ),
-            (
-                "unknown-controller",
-                "unknown",
-                "thread-rename-live",
-                "thread-rename-live",
-                r#"{"title":"x"}"#,
-                "application/json",
-            ),
+        let (_shutdown, shutdown) = tokio::sync::watch::channel(false);
+        let registry = Arc::new(Registry::new(shutdown));
+        let origin = "http://127.0.0.1:4127";
+        let context = ReplayContext {
+            registry: &registry,
+            database_url: &database_url,
+        };
+        let sessions = "/api/agent-controller/code/sessions";
+        let live = "thread-rename-live";
+        let live_thread = format!("{sessions}/{live}/threads/{live}");
+        let create_body = serde_json::to_string(&json!({
+            "resourceId":"local",
+            "sessionId":live,
+            "threadId":live
+        }))
+        .expect("session body serializes");
+        assert_receipt(
+            &context,
+            "session-create",
+            Method::POST,
+            sessions,
+            Some(&create_body),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+
+        let before = row_snapshot(&storage.pool, live).await;
+        assert_eq!(before, capture()["rows"]["renameLiveBefore"]);
+        let stream_path = format!("{sessions}/{live}/stream?displayState=false");
+        let stream_response = route_response(
+            &registry,
+            &database_url,
+            Method::GET,
+            &stream_path,
+            None,
+            None,
+            origin,
+        )
+        .await;
+        assert_eq!(stream_response.status().as_u16(), 200, "stream opens");
+        let event_task = tokio::spawn(captured_events(stream_response.into_body(), 7));
+
+        for (name, title) in [
+            ("rename-own", "Renamed live"),
+            ("rename-empty", ""),
+            ("rename-whitespace", "   "),
+        ] {
+            let body =
+                serde_json::to_string(&json!({"title":title})).expect("rename body serializes");
+            assert_receipt(
+                &context,
+                name,
+                Method::PUT,
+                &live_thread,
+                Some(&body),
+                Some("application/json"),
+                origin,
+            )
+            .await;
+        }
+        let overlong = "O".repeat(5000);
+        let overlong_body = serde_json::to_string(&json!({"title":overlong}))
+            .expect("overlong rename body serializes");
+        assert_receipt(
+            &context,
+            "rename-overlong",
+            Method::PUT,
+            &live_thread,
+            Some(&overlong_body),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_eq!(
+            row_snapshot(&storage.pool, live).await,
+            capture()["rows"]["renameLiveAfter"]
+        );
+
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-foreign").await,
+            capture()["rows"]["foreignBefore"]
+        );
+        for (name, title) in [
+            ("rename-foreign-1", "Renamed foreign"),
+            ("rename-foreign-2", "Renamed foreign 2"),
+        ] {
+            let body = serde_json::to_string(&json!({"title":title}))
+                .expect("foreign rename body serializes");
+            assert_receipt(
+                &context,
+                name,
+                Method::PUT,
+                &format!("{sessions}/{live}/threads/thread-rename-foreign"),
+                Some(&body),
+                Some("application/json"),
+                origin,
+            )
+            .await;
+            if name == "rename-foreign-1" {
+                assert_eq!(
+                    row_snapshot(&storage.pool, "thread-rename-foreign").await,
+                    capture()["rows"]["foreignAfterFirst"]
+                );
+            }
+        }
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-foreign").await,
+            capture()["rows"]["foreignAfter"]
+        );
+
+        let invalid = [
+            ("title-missing", "{}"),
+            ("title-null", r#"{"title":null}"#),
+            ("title-number", r#"{"title":17}"#),
+            ("title-boolean", r#"{"title":true}"#),
+            ("title-array", r#"{"title":["x"]}"#),
+            ("title-object", r#"{"title":{}}"#),
+            ("root-null", "null"),
+            ("root-array", "[]"),
+            ("root-string", "\"x\""),
+            ("root-number", "17"),
+            ("root-boolean", "true"),
+            ("malformed-json", "{"),
+            ("empty-body", ""),
+        ];
+        for (name, body) in invalid {
+            assert_receipt(
+                &context,
+                name,
+                Method::PUT,
+                &live_thread,
+                Some(body),
+                Some("application/json"),
+                origin,
+            )
+            .await;
+        }
+        assert_receipt(
+            &context,
+            "plain-content-type",
+            Method::PUT,
+            &live_thread,
+            Some("{"),
+            Some("text/plain"),
+            origin,
+        )
+        .await;
+        for (name, session, thread, body) in [
+            ("unknown-controller", live, live, r#"{"title":"x"}"#),
             (
                 "unknown-thread",
-                "code",
-                "thread-rename-live",
+                live,
                 "thread-rename-ghost",
                 r#"{"title":"x"}"#,
-                "application/json",
             ),
             (
                 "unowned-thread",
-                "code",
-                "thread-rename-live",
+                live,
                 "thread-rename-unowned",
                 r#"{"title":"x"}"#,
-                "application/json",
             ),
             (
                 "never-started",
-                "code",
                 "thread-rename-never",
                 "thread-rename-never",
                 r#"{"title":"x"}"#,
-                "application/json",
             ),
             (
                 "unreachable-session",
-                "code",
                 "thread-rename-unreachable",
                 "thread-rename-unreachable",
                 r#"{"title":"x"}"#,
-                "application/json",
             ),
             (
                 "unreachable-malformed",
-                "code",
                 "thread-rename-unreachable",
                 "thread-rename-unreachable",
                 "{",
-                "application/json",
             ),
-        ];
-        for (name, controller_id, session_id, thread_id, body, content_type) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) =
-                replay(controller_id, session_id, thread_id, body, content_type).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
+        ] {
+            let controller = if name == "unknown-controller" {
+                "unknown"
+            } else {
+                "code"
+            };
+            let path =
+                format!("/api/agent-controller/{controller}/sessions/{session}/threads/{thread}");
+            assert_receipt(
+                &context,
+                name,
+                Method::PUT,
+                &path,
+                Some(body),
+                Some("application/json"),
+                origin,
+            )
+            .await;
+            if name == "unowned-thread" {
+                assert_eq!(
+                    row_snapshot(&storage.pool, "thread-rename-unowned").await,
+                    capture()["rows"]["unownedAfter"]
+                );
+            }
         }
+        assert_receipt(
+            &context,
+            "session-scope",
+            Method::PUT,
+            &format!("{live_thread}?sessionScope=retired"),
+            Some(r#"{"title":"x"}"#),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_receipt(
+            &context,
+            "foreign-origin",
+            Method::PUT,
+            &live_thread,
+            Some(r#"{"title":"x"}"#),
+            Some("application/json"),
+            "https://foreign.example",
+        )
+        .await;
+
+        let events = timeout(Duration::from_secs(15), event_task)
+            .await
+            .expect("event reader finishes")
+            .expect("event reader joins");
+        assert_eq!(events, capture()["events"].as_array().unwrap().clone());
     }
 }
