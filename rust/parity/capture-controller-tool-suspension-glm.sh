@@ -83,12 +83,30 @@ if [[ ${1:-} == --inner ]]; then
     wait "$server" 2>/dev/null || true
     server=
   }
+  if [[ ${NATIVE_ONLY:-no} == yes ]]; then
+    [[ -n $BINARY ]] || { printf 'Native-only replay requires a candidate binary.\n' >&2; exit 2; }
+    cp "$root/rust-controller-tool-suspension-glm-original.json" "$LAB/original.json"
+    start native
+    stop
+    "$root/sql/factory-controller-tool-suspension-glm-fixtures.sh" "$db"
+    dump_rows "$db" "" >"$LAB/native-before.json"
+    start native
+    CAPTURE_HTTP_PORT=${http_port} BASE="http://127.0.0.1:${http_port}" "$HELPER" >"$LAB/native.json"
+    stop
+    dump_rows "$db" active >"$LAB/native-rows.json"
+    jq -n --slurpfile native "$LAB/native.json" --slurpfile before "$LAB/native-before.json" --slurpfile rows "$LAB/native-rows.json" \
+      '{requests:$native[0], before:$before[0], after:$rows[0]}' >"$LAB/native-full.json"
+    diff -u <(jq -cS . "$LAB/original.json") <(jq -cS . "$LAB/native-full.json")
+    printf 'Matched %s saved controller tool suspension cases against the native candidate.\n' \
+      "$(jq '.requests | length' "$LAB/native.json") HTTP requests"
+    exit
+  fi
   start original
   stop
   $root/sql/factory-controller-tool-suspension-glm-fixtures.sh "$db"
   dump_rows "$db" "" >"$LAB/before.json"
   start original
-  CAPTURE_HTTP_PORT=${http_port} BASE="http://127.0.0.1:${http_port}" node "$root/capture-controller-tool-suspension-glm.mjs" >"$LAB/http.json"
+  CAPTURE_HTTP_PORT=${http_port} BASE="http://127.0.0.1:${http_port}" "$HELPER" >"$LAB/http.json"
   stop
   dump_rows "$db" active >"$LAB/rows.json"
   jq -n --slurpfile http "$LAB/http.json" --slurpfile before "$LAB/before.json" --slurpfile rows "$LAB/rows.json" \
@@ -101,7 +119,7 @@ if [[ ${1:-} == --inner ]]; then
     $root/sql/factory-controller-tool-suspension-glm-fixtures.sh "$db"
     dump_rows "$db" "" >"$LAB/native-before.json"
     start native
-    CAPTURE_HTTP_PORT=${http_port} BASE="http://127.0.0.1:${http_port}" node "$root/capture-controller-tool-suspension-glm.mjs" >"$LAB/native.json"
+    CAPTURE_HTTP_PORT=${http_port} BASE="http://127.0.0.1:${http_port}" "$HELPER" >"$LAB/native.json"
     stop
     dump_rows "$db" active >"$LAB/native-rows.json"
     jq -n --slurpfile native "$LAB/native.json" --slurpfile before "$LAB/native-before.json" --slurpfile rows "$LAB/native-rows.json" \
@@ -127,21 +145,43 @@ done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-tool-suspension-glm.sh" "$app" ${binary:+"$binary"}
 fi
-lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+target_dir=${CARGO_TARGET_DIR:-}
+if [[ -z $target_dir ]]; then
+  if [[ ${TARGET_REAPER_RUN_ROOT:-} == /* ]]; then
+    target_dir="$TARGET_REAPER_RUN_ROOT/cargo-target"
+  else
+    target_dir="$HOME/.cache/tmp/scarlett-controller-tool-suspension-target"
+  fi
+fi
+mkdir -p -- "$target_dir"
+export CARGO_TARGET_DIR=$target_dir
+cargo build --locked --manifest-path "$root/../app/Cargo.toml" --bin capture-controller-tool-suspension
+helper=$(realpath -e -- "$CARGO_TARGET_DIR/debug/capture-controller-tool-suspension")
+lab=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
-mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
-tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
-  -cf - -C "$app" . | tar -xf - -C "$lab/app"
-ln -s "$app/node_modules" "$lab/app/node_modules"
+if [[ ${NATIVE_ONLY:-no} == yes ]]; then
+  inner_path=/usr/bin:/bin
+  mkdir -p "$lab/home" "$lab/pgsock"
+else
+  inner_path=$PATH
+  mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
+  tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
+    -cf - -C "$app" . | tar -xf - -C "$lab/app"
+  ln -s "$app/node_modules" "$lab/app/node_modules"
+fi
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 status=0
+bwrap_env=(--setenv LAB "$lab" --setenv BINARY "$binary" --setenv HELPER "$helper" --setenv NATIVE_ONLY "${NATIVE_ONLY:-no}" \
+  --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}")
+if [[ ${NATIVE_ONLY:-no} != yes ]]; then bwrap_env+=(--setenv APP "$lab/app"); fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
-  --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
-  --setenv LAB "$lab" --setenv BINARY "$binary" \
-  --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" \
+  --proc /proc --dev /dev --setenv PATH "$inner_path" --setenv HOME "$lab/home" \
+  "${bwrap_env[@]}" \
   /bin/bash "$root/capture-controller-tool-suspension-glm.sh" --inner || status=$?
 if (( status != 0 )); then exit "$status"; fi
-cp "$lab/original.json" "$root/rust-controller-tool-suspension-glm-original.json"
-[[ -n $binary && -f "$lab/native-full.json" ]] && cp "$lab/native-full.json" "$root/rust-controller-tool-suspension-glm-native.json"
+if [[ ${NATIVE_ONLY:-no} != yes ]]; then
+  cp "$lab/original.json" "$root/rust-controller-tool-suspension-glm-original.json"
+  [[ -n $binary && -f "$lab/native-full.json" ]] && cp "$lab/native-full.json" "$root/rust-controller-tool-suspension-glm-native.json"
+fi
 exit "${status:-0}"
