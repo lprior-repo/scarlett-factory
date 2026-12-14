@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 
 use mastra_contracts::model_selection::{
-    CredentialScope, ModelContext, ProjectModelScope, resolve_model_selection,
+    CredentialScope, ModelContext, ProjectModelScope, find_model_pack,
+    parse_stored_model_selection, resolve_model_selection,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -9,6 +10,7 @@ use sqlx::PgPool;
 use super::factory_personal_models;
 use super::factory_projects::{PackSet, column_thinking_level, default_model, is_uuid, pack_set};
 
+#[derive(Clone, Copy)]
 pub(super) struct Address<'a> {
     pub resource: &'a str,
     pub thread: &'a str,
@@ -36,13 +38,28 @@ impl Policy<'_> {
         self.default_model.as_str()
     }
 
-    pub(super) fn catalog(self, models: Vec<Value>) -> Value {
+    pub(super) fn requested_pack(&self, selection: &Value) -> Option<&Value> {
+        let id = if selection["kind"] == "default" {
+            self.packs.default_id.as_str()
+        } else {
+            selection["packId"].as_str()
+        };
+        find_model_pack(self.packs.packs.as_array()?, id)
+    }
+
+    pub(super) fn catalog(self, models: Vec<Value>, metadata: Option<&Value>) -> Value {
+        let stored = metadata
+            .and_then(|m| m.get("factoryModelSelection"))
+            .and_then(parse_stored_model_selection);
+        let current = metadata
+            .and_then(|m| m.get("currentModelId")?.as_str())
+            .filter(|id| !id.is_empty());
         let selection = self
             .packs
             .packs
             .as_array()
             .and_then(|packs| {
-                resolve_model_selection(packs, self.packs.default_id.as_str(), None, None)
+                resolve_model_selection(packs, self.packs.default_id.as_str(), stored, current)
             })
             .and_then(|pack| pack.get("id"))
             .map_or_else(

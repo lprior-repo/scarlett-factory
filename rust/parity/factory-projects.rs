@@ -455,26 +455,6 @@ impl PackSet {
             ),
         }
     }
-
-    #[cfg(test)]
-    fn default_pack(&self) -> Option<&Value> {
-        self.packs
-            .as_array()?
-            .iter()
-            .find(|pack| pack.get("id").and_then(Value::as_str) == self.default_id.as_str())
-    }
-
-    #[cfg(test)]
-    pub(super) fn selected_pack(&self, pack_id: Option<&str>) -> Option<&Value> {
-        pack_id
-            .and_then(|id| {
-                self.packs
-                    .as_array()?
-                    .iter()
-                    .find(|pack| pack.get("id").and_then(Value::as_str) == Some(id))
-            })
-            .or_else(|| self.default_pack())
-    }
 }
 
 #[cfg(test)]

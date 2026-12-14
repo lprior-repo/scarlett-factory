@@ -58,7 +58,61 @@ pub(super) struct Session {
     pub(super) hub: Arc<ApprovalHub>,
 }
 
+pub(in crate::units) enum ModelSwitch {
+    NotRunning,
+    ThreadMismatch,
+    Applied,
+}
+
 impl Session {
+    async fn persist_model(
+        &self,
+        pool: &PgPool,
+        model: &str,
+        thinking: Option<&str>,
+        stored: Option<Value>,
+    ) -> Result<(), sqlx::Error> {
+        let mut fields = match thinking {
+            Some(level) => {
+                json!({"currentModelId":model,"modelPersistenceVersion":2,"thinkingLevel":level})
+            }
+            None => json!({"currentModelId":model,"modelPersistenceVersion":2}),
+        };
+        if let Some(stored) = stored {
+            fields["factoryModelSelection"] = stored;
+        }
+        let metadata = sqlx::query_scalar::<_, Value>(
+            r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
+            UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+                THEN metadata ELSE '{}'::jsonb END)
+                || $3::jsonb,
+                "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
+            FROM stamp WHERE id = $1 AND "resourceId" = $2 RETURNING metadata"#,
+        )
+        .bind(&self.thread)
+        .bind(&self.resource)
+        .bind(fields)
+        .fetch_one(pool)
+        .await?;
+        if let Some(events) = &self.stream {
+            let mut changed = json!({"type":"model_changed","modelId":model});
+            if let Some(level) = metadata.get("thinkingLevel").and_then(Value::as_str)
+                && let Some(level) = super::model::thinking_level(level)
+            {
+                changed["thinkingLevel"] = json!(level);
+            }
+            if let Some(level) = thinking {
+                stream::publish_model_events(
+                    events,
+                    [super::model::state_changed(level, &metadata), changed],
+                );
+            } else {
+                stream::publish_model_events(events, [changed]);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn events(&mut self, pool: &PgPool) -> Result<Arc<Events>, CreateError> {
         if let Some(events) = &self.stream {
             return Ok(Arc::clone(events));
@@ -195,6 +249,51 @@ impl Registry {
         Ok(Some(Arc::clone(&session.hub)))
     }
 
+    pub(in crate::units) async fn switch_session_model(
+        &self,
+        pool: &PgPool,
+        address: model_context::Address<'_>,
+        model: &str,
+        thinking: Option<&str>,
+        stored: Value,
+    ) -> Result<ModelSwitch, sqlx::Error> {
+        let sessions = self.shard(address.session).lock().await;
+        let Some(session) = sessions
+            .get(address.session)
+            .filter(|session| session.resource == address.resource)
+        else {
+            return Ok(ModelSwitch::NotRunning);
+        };
+        if session.thread != address.thread {
+            return Ok(ModelSwitch::ThreadMismatch);
+        }
+        session
+            .persist_model(pool, model, thinking, Some(stored))
+            .await?;
+        Ok(ModelSwitch::Applied)
+    }
+
+    pub(in crate::units) async fn model_metadata(
+        &self,
+        pool: &PgPool,
+        address: model_context::Address<'_>,
+    ) -> Result<Option<Value>, sqlx::Error> {
+        let sessions = self.shard(address.session).lock().await;
+        let Some(session) = sessions
+            .get(address.session)
+            .filter(|session| session.resource == address.resource)
+        else {
+            return Ok(None);
+        };
+        sqlx::query_scalar(r#"SELECT jsonb_build_object('factoryModelSelection', requested.metadata->'factoryModelSelection',
+            'currentModelId', active.metadata->'currentModelId')
+            FROM mastra_threads active LEFT JOIN mastra_threads requested
+              ON requested.id = $1 AND requested."resourceId" = active."resourceId"
+            WHERE active.id = $2 AND active."resourceId" = $3"#)
+            .bind(address.thread).bind(&session.thread).bind(&session.resource)
+            .fetch_optional(pool).await
+    }
+
     pub(super) async fn select_model(
         &self,
         storage: &ProjectReads,
@@ -206,42 +305,13 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(false);
         };
-        let fields = match thinking {
-            Some(level) => {
-                json!({"currentModelId":model,"modelPersistenceVersion":2,"thinkingLevel":level})
-            }
-            None => json!({"currentModelId":model,"modelPersistenceVersion":2}),
-        };
-        let metadata = sqlx::query_scalar::<_, Value>(
-            r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-            UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
-                THEN metadata ELSE '{}'::jsonb END)
-                || $3::jsonb,
-                "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
-            FROM stamp WHERE id = $1 AND "resourceId" = $2 RETURNING metadata"#,
-        )
-        .bind(&session.thread)
-        .bind(&session.resource)
-        .bind(fields)
-        .fetch_optional(&storage.pool)
-        .await?
-        .ok_or(CreateError::Denied)?;
-        if let Some(events) = &session.stream {
-            let mut changed = json!({"type":"model_changed","modelId":model});
-            if let Some(level) = metadata.get("thinkingLevel").and_then(Value::as_str)
-                && let Some(level) = super::model::thinking_level(level)
-            {
-                changed["thinkingLevel"] = json!(level);
-            }
-            if let Some(level) = thinking {
-                stream::publish_model_events(
-                    events,
-                    [super::model::state_changed(level, &metadata), changed],
-                );
-            } else {
-                stream::publish_model_events(events, [changed]);
-            }
-        }
+        session
+            .persist_model(&storage.pool, model, thinking, None)
+            .await
+            .map_err(|error| match error {
+                sqlx::Error::RowNotFound => CreateError::Denied,
+                error => CreateError::Database(error),
+            })?;
         Ok(true)
     }
 

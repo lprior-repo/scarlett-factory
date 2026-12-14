@@ -6,13 +6,13 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     CustomProviders, ProjectReads, factory_controller_catalog_runtime as runtime,
     factory_model_catalog,
     factory_model_credential_reads::CredentialCatalog,
-    factory_model_projection::{CredentialKind, CredentialScope},
+    factory_model_projection::CredentialKind,
     factory_provider_config::{
         self, CatalogCandidate, CredentialDescriptor, CustomProviderDescriptor,
         ProviderProjectionInput,
@@ -41,7 +41,7 @@ pub(super) async fn providers(
         };
         data
     } else {
-        (CredentialCatalog::default(), Value::Null)
+        (CredentialCatalog::default(), Vec::new())
     };
     let providers = match project_rows(&credentials, &custom_providers, &projects, headers) {
         Ok(rows) => rows,
@@ -56,7 +56,7 @@ pub(super) async fn providers(
 
 fn project_rows(
     credentials: &CredentialCatalog,
-    custom_providers: &Value,
+    custom_providers: &[super::factory_catalog_custom_reads::ProviderInfo],
     projects: &ProjectReads,
     headers: &HeaderMap,
 ) -> Result<Vec<factory_provider_config::ProviderInfo>, Response> {
@@ -106,22 +106,14 @@ fn env_key_present(name: Option<&str>) -> bool {
         .is_some_and(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
 }
 
-fn custom_provider_descriptors(custom: &Value) -> Vec<CustomProviderDescriptor> {
+fn custom_provider_descriptors(
+    custom: &[super::factory_catalog_custom_reads::ProviderInfo],
+) -> Vec<CustomProviderDescriptor> {
     custom
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|provider| {
-            let provider_id = provider.get("id")?.as_str()?;
-            let scope = match provider.get("scope").and_then(Value::as_str)? {
-                "user" => CredentialScope::User,
-                "org" => CredentialScope::Org,
-                _ => return None,
-            };
-            Some(CustomProviderDescriptor {
-                provider_id: provider_id.to_owned(),
-                scope,
-            })
+        .iter()
+        .map(|provider| CustomProviderDescriptor {
+            provider_id: provider.id.clone(),
+            scope: provider.scope,
         })
         .collect()
 }

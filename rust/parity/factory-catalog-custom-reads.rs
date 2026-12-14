@@ -16,12 +16,7 @@ const USER_ROWS_SQL: &str = "SELECT provider_id, name, url, api_key, headers, mo
 const ORG_ROWS_SQL: &str = "SELECT provider_id, name, url, api_key, headers, models, last_check, auth_scheme \
     FROM custom_providers WHERE org_id = $1 ORDER BY name ASC";
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Scope {
-    User,
-    Org,
-}
+use super::factory_model_projection::CredentialScope as Scope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadScope<'a> {
@@ -55,14 +50,14 @@ struct StoredProvider {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProviderInfo {
-    id: String,
+    pub(super) id: String,
     name: String,
     url: String,
     has_api_key: bool,
     auth_scheme: &'static str,
     headers: Vec<HeaderInfoOwned>,
-    models: Vec<Value>,
-    scope: Scope,
+    pub(super) models: Vec<Value>,
+    pub(super) scope: Scope,
     #[serde(skip_serializing_if = "Option::is_none")]
     url_problem: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]

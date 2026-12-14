@@ -7,10 +7,11 @@ use super::{ProjectReads, QueryPairs, native_json};
 
 pub(super) async fn session_policy(
     storage: &ProjectReads,
+    registry: &super::factory_mastra_api_agent_controller::Registry,
     local: bool,
     headers: &HeaderMap,
     pairs: &QueryPairs<'_>,
-) -> Result<Policy<'static>, Response> {
+) -> Result<(Policy<'static>, Option<serde_json::Value>), Response> {
     let first = |name| {
         pairs
             .iter()
@@ -34,14 +35,35 @@ pub(super) async fn session_policy(
             headers,
         ));
     }
+    let address = Address {
+        resource,
+        thread,
+        session,
+    };
+    let policy = resolve(storage, address, headers).await?;
+    let metadata = registry
+        .model_metadata(&storage.pool, address)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "session model metadata lookup failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"model_catalog_unavailable"}),
+                headers,
+            )
+        })?;
+    Ok((policy, metadata))
+}
+
+pub(super) async fn resolve(
+    storage: &ProjectReads,
+    address: Address<'_>,
+    headers: &HeaderMap,
+) -> Result<Policy<'static>, Response> {
     match factory_session_model_policy::resolve(
         &storage.pool,
         "local",
-        Address {
-            resource,
-            thread,
-            session,
-        },
+        address,
         storage.integrations,
     )
     .await

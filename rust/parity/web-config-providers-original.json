@@ -1014,20 +1014,399 @@
         ],
         "orgKeyAdmin": true
       }
+    },
+    {
+      "name": "save_packs",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelId": "openai/gpt-4o",
+        "thinkingLevel": "medium",
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast"
+      }
+    },
+    {
+      "name": "empty_session_id",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "error": "invalid_session_model",
+        "message": "Too small: expected string to have >=1 characters"
+      }
+    },
+    {
+      "name": "offline_pack",
+      "status": 409,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "error": "session_not_running",
+        "message": "This session is not running yet. Try again once it has started."
+      }
+    },
+    {
+      "name": "create_session",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "controllerId": "code",
+        "sessionId": "model-selection-session",
+        "resourceId": "local",
+        "threadId": "model-selection-thread"
+      }
+    },
+    {
+      "name": "catalog_before",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast",
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": "openai/gpt-4o",
+        "personalThinkingLevel": "medium",
+        "models": []
+      }
+    },
+    {
+      "name": "controller_model",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "name": "implicit_default",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast",
+        "modelSelection": {
+          "kind": "pack",
+          "packId": "fast"
+        },
+        "modelScope": "user",
+        "defaultModelId": "openai/gpt-4o",
+        "personalThinkingLevel": "medium",
+        "models": []
+      }
+    },
+    {
+      "name": "wrong_thread",
+      "status": 409,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "error": "session_thread_mismatch",
+        "message": "This session moved to another thread. Reload it and pick the model again."
+      }
+    },
+    {
+      "name": "missing_pack",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "error": "model_pack_not_found",
+        "message": "That model pack no longer exists. Reopen the model menu to see the current packs."
+      }
+    },
+    {
+      "name": "named_pack",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelSelection": {
+          "kind": "pack",
+          "packId": "deep"
+        }
+      }
+    },
+    {
+      "name": "after_named",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast",
+        "modelSelection": {
+          "kind": "pack",
+          "packId": "deep"
+        },
+        "modelScope": "user",
+        "defaultModelId": "openai/gpt-4o",
+        "personalThinkingLevel": "medium",
+        "models": []
+      }
+    },
+    {
+      "name": "single_model",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelSelection": {
+          "kind": "model"
+        }
+      }
+    },
+    {
+      "name": "after_single",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast",
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": "openai/gpt-4o",
+        "personalThinkingLevel": "medium",
+        "models": []
+      }
+    },
+    {
+      "name": "default_pack",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelSelection": {
+          "kind": "pack",
+          "packId": "fast"
+        }
+      }
+    },
+    {
+      "name": "after_default",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast",
+        "modelSelection": {
+          "kind": "pack",
+          "packId": "fast"
+        },
+        "modelScope": "user",
+        "defaultModelId": "openai/gpt-4o",
+        "personalThinkingLevel": "medium",
+        "models": []
+      }
     }
   ],
-  "before": [],
-  "after": [
-    {
-      "orgId": "local",
-      "userId": "local",
-      "provider": "anthropic",
-      "type": "api_key",
-      "data": "encrypted",
-      "refreshFailed": false,
-      "createdAgo": true,
-      "updatedAgo": true,
-      "createdBeforeUpdated": true
+  "before": {
+    "credentials": [],
+    "session": null
+  },
+  "after": {
+    "credentials": [
+      {
+        "orgId": "local",
+        "userId": "local",
+        "provider": "anthropic",
+        "type": "api_key",
+        "data": "encrypted",
+        "refreshFailed": false,
+        "createdAgo": true,
+        "updatedAgo": true,
+        "createdBeforeUpdated": true
+      }
+    ],
+    "session": {
+      "selection": {
+        "kind": "default"
+      },
+      "model": "openai/gpt-4o",
+      "thinking": "medium"
     }
-  ]
+  }
 }

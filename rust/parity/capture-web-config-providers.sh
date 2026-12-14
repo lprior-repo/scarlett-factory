@@ -2,7 +2,15 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --rows ]]; then
-  exec bash "$root/capture-web-provider-key.sh" "$@"
+  credentials=$(bash "$root/capture-web-provider-key.sh" "$@")
+  selection=$(psql -XqAt -v ON_ERROR_STOP=1 "$2" <<'SQL'
+SELECT json_build_object('selection', metadata->'factoryModelSelection',
+  'model', metadata->'currentModelId', 'thinking', metadata->'thinkingLevel')
+FROM mastra_threads WHERE id='model-selection-thread' AND "resourceId"='local';
+SQL
+  )
+  jq -n --argjson credentials "$credentials" --argjson session "${selection:-null}" '{credentials:$credentials,session:$session}'
+  exit
 fi
 if [[ ${1:-} == --receipt ]]; then
   jq -cS '.requests[].body | objects | .models | arrays | select(length > 0)' "$2" |

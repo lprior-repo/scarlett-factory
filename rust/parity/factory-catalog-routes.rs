@@ -70,7 +70,7 @@ impl CustomProviders {
         &self,
         user: &str,
         scope: Option<CredentialScope>,
-    ) -> Result<(CredentialCatalog, serde_json::Value), ()> {
+    ) -> Result<(CredentialCatalog, Vec<reads::ProviderInfo>), ()> {
         if !self.ensure_model_catalog_ready().await {
             return Err(());
         }
@@ -96,9 +96,6 @@ impl CustomProviders {
             .map_err(|error| {
                 tracing::warn!(%error, "custom-provider catalog read failed");
             })?;
-        let providers = serde_json::to_value(providers).map_err(|error| {
-            tracing::warn!(%error, "custom-provider catalog serialization failed");
-        })?;
         Ok((credentials, providers))
     }
 

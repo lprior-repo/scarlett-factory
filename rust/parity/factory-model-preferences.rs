@@ -12,9 +12,11 @@ use tokio::sync::OnceCell;
 
 use super::{
     Original, ProjectReads, factory_health,
+    factory_mastra_api_agent_controller::{ModelSwitch, Registry},
     factory_pg_collection::{
         self as collection, CollectionSchema, Column, ColumnType, Index, Partial,
     },
+    factory_session_model_policy::Address,
     local_auth_host, native_json,
 };
 
@@ -76,6 +78,7 @@ struct Record {
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
     Extension(readiness): Extension<Arc<Readiness>>,
     request: Request,
 ) -> Response {
@@ -114,12 +117,6 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
-    if path == "/web/config/session-model" {
-        if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
-            return response;
-        }
-        return set_session_model(&storage.pool, request).await;
-    }
     if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
         return response;
     }
@@ -153,73 +150,94 @@ pub(super) async fn handle(
     let Ok(value) = serde_json::from_str::<Value>(parsed) else {
         return bad_body(&parts.headers, "Invalid JSON body", StatusCode::BAD_REQUEST);
     };
+    if path == "/web/config/session-model" {
+        return set_session_model(&storage, &registry, &parts.headers, &value).await;
+    }
     if path == "/web/config/default-model" {
         return set_default_model(&storage.pool, &parts.headers, &value).await;
     }
     set_model_packs(&storage.pool, &parts.headers, &value).await
 }
 
-async fn set_session_model(pool: &PgPool, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let headers = &parts.headers;
-    if body
-        .size_hint()
-        .upper()
-        .is_some_and(|size| size > BODY_LIMIT as u64)
-    {
-        return bad_body(
-            headers,
-            "Request body too large",
-            StatusCode::PAYLOAD_TOO_LARGE,
-        );
-    }
-    let bytes = match to_bytes(body, BODY_LIMIT).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return bad_body(
-                headers,
-                "Request body too large",
-                StatusCode::PAYLOAD_TOO_LARGE,
-            );
-        }
-    };
-    let parsed = String::from_utf8_lossy(&bytes);
-    let parsed = parsed.strip_prefix('\u{feff}').unwrap_or(&parsed);
-    let Ok(value) = serde_json::from_str::<Value>(parsed) else {
-        return bad_body(headers, "Invalid JSON body", StatusCode::BAD_REQUEST);
-    };
-    if let Some(message) = session_model_validation_error(&value) {
+async fn set_session_model(
+    storage: &ProjectReads,
+    registry: &Registry,
+    headers: &HeaderMap,
+    value: &Value,
+) -> Response {
+    if let Some(message) = session_model_validation_error(value) {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"invalid_session_model","message":message}),
             headers,
         );
     }
-    if value["resourceId"].as_str() != Some("local") {
+    let resource = value["resourceId"].as_str().unwrap_or_default();
+    let address = Address {
+        resource,
+        thread: value["threadId"].as_str().unwrap_or_default(),
+        session: value["sessionId"].as_str().unwrap_or(resource),
+    };
+    let policy = match super::factory_model_catalog::resolve(storage, address, headers).await {
+        Ok(policy) => policy,
+        Err(response) => return response,
+    };
+    let selection = &value["selection"];
+    let (head, stored, result) = if selection["kind"] == "model" {
+        (selection, json!({"kind":"model"}), json!({"kind":"model"}))
+    } else {
+        let Some((pack, head)) = policy
+            .requested_pack(selection)
+            .and_then(|p| Some((p, p["models"].get(0)?)))
+        else {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({
+                    "error":"model_pack_not_found",
+                    "message":"That model pack no longer exists. Reopen the model menu to see the current packs."
+                }),
+                headers,
+            );
+        };
+        let result = json!({"kind":"pack","packId":pack["id"]});
+        let stored = if selection["kind"] == "default" {
+            json!({"kind":"default"})
+        } else {
+            result.clone()
+        };
+        (head, stored, result)
+    };
+    let Some(model) = parse_model_id(&head["modelId"]) else {
         return native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error":"session_model_policy_unavailable"}),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"invalid stored model"}),
             headers,
         );
-    }
-    if value["selection"]["kind"] == "model" {
-        return session_not_running(headers);
-    }
-    let record = match load(pool, "local", "local").await {
-        Ok(record) => record,
-        Err(error) => return storage_error(error, headers),
     };
-    if !session_pack_exists(record, &value["selection"]) {
-        return native_json(
-            StatusCode::NOT_FOUND,
+    match registry
+        .switch_session_model(
+            &storage.pool,
+            address,
+            model,
+            head["thinkingLevel"].as_str(),
+            stored,
+        )
+        .await
+    {
+        Ok(ModelSwitch::Applied) => {
+            native_json(StatusCode::OK, json!({"modelSelection":result}), headers)
+        }
+        Ok(ModelSwitch::NotRunning) => session_not_running(headers),
+        Ok(ModelSwitch::ThreadMismatch) => native_json(
+            StatusCode::CONFLICT,
             json!({
-                "error":"model_pack_not_found",
-                "message":"That model pack no longer exists. Reopen the model menu to see the current packs."
+                "error":"session_thread_mismatch",
+                "message":"This session moved to another thread. Reload it and pick the model again."
             }),
             headers,
-        );
+        ),
+        Err(error) => storage_error(error, headers),
     }
-    session_not_running(headers)
 }
 
 fn session_model_host(request: &Request) -> bool {
@@ -255,27 +273,6 @@ fn session_not_running(headers: &HeaderMap) -> Response {
     )
 }
 
-fn session_pack_exists(record: Option<Record>, selection: &Value) -> bool {
-    let defaults = personal_defaults(record);
-    let pack_id = match selection["kind"].as_str() {
-        Some("default") => defaults.get("defaultModelPackId").and_then(Value::as_str),
-        Some("pack") => selection.get("packId").and_then(Value::as_str),
-        _ => return true,
-    };
-    defaults
-        .get("modelPacks")
-        .and_then(Value::as_array)
-        .is_some_and(|packs| {
-            packs.iter().any(|pack| {
-                pack.get("id").and_then(Value::as_str) == pack_id
-                    && pack
-                        .get("models")
-                        .and_then(Value::as_array)
-                        .is_some_and(|models| !models.is_empty())
-            })
-        })
-}
-
 fn session_model_validation_error(value: &Value) -> Option<&'static str> {
     let Some(object) = value.as_object() else {
         return Some(object_type_error(value));
@@ -287,9 +284,9 @@ fn session_model_validation_error(value: &Value) -> Option<&'static str> {
         return Some(message);
     }
     if let Some(session) = object.get("sessionId")
-        && !session.is_string()
+        && let Some(error) = required_nonempty_string_error(Some(session))
     {
-        return Some(string_type_error(Some(session)));
+        return Some(error);
     }
     let Some(selection_value) = object.get("selection") else {
         return Some("Invalid input: expected object, received undefined");

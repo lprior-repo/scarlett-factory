@@ -34,6 +34,7 @@ fn project_scope(project: &Value) -> CredentialScope {
 pub(super) async fn models(
     Extension(domain): Extension<Arc<CustomProviders>>,
     Extension(projects): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<super::factory_mastra_api_agent_controller::Registry>>,
     request: Request,
 ) -> Response {
     let params: super::QueryPairs<'_> =
@@ -50,7 +51,10 @@ pub(super) async fn models(
     let headers = request.headers();
     let local = factory_request_gate::local_request(&request);
     let session = if session_requested {
-        match super::factory_model_catalog::session_policy(&projects, local, headers, &params).await
+        match super::factory_model_catalog::session_policy(
+            &projects, &registry, local, headers, &params,
+        )
+        .await
         {
             Ok(policy) => Some(policy),
             Err(response) => return response,
@@ -88,7 +92,7 @@ pub(super) async fn models(
         .map(|(_, value)| value.as_ref())
         .filter(|factory_id| !factory_id.is_empty());
 
-    let (scopes, scoped) = if let Some(policy) = &session {
+    let (scopes, scoped) = if let Some((policy, _)) = &session {
         let scope = match policy.scope() {
             mastra_contracts::model_selection::CredentialScope::Factory => CredentialScope::Org,
             mastra_contracts::model_selection::CredentialScope::User => CredentialScope::User,
@@ -139,7 +143,7 @@ pub(super) async fn models(
     {
         return super::factory_model_catalog::unavailable(headers);
     }
-    let user = session.as_ref().map_or(LOCAL, |policy| policy.owner());
+    let user = session.as_ref().map_or(LOCAL, |(policy, _)| policy.owner());
     let scope = match scopes.as_slice() {
         [scope] => Some(*scope),
         _ => None,
@@ -208,8 +212,8 @@ pub(super) async fn models(
             );
         }
     };
-    let body = if let Some(policy) = session {
-        policy.catalog(models)
+    let body = if let Some((policy, metadata)) = session {
+        policy.catalog(models, metadata.as_ref())
     } else if scoped {
         let fallback_model_id = fallback.filter(|id| models.iter().any(|model| model["id"] == *id));
 
@@ -239,29 +243,26 @@ fn projected_models(input: projection::ProjectionInput) -> Option<Vec<Value>> {
 }
 
 fn custom_provider_facts(
-    value: Value,
+    providers: Vec<super::factory_catalog_custom_reads::ProviderInfo>,
     scopes: &[CredentialScope],
 ) -> Vec<projection::CustomProviderModels> {
-    value
-        .as_array()
+    providers
         .into_iter()
-        .flatten()
         .filter_map(|provider| {
-            let scope = match provider.get("scope").and_then(Value::as_str) {
-                Some("user") if scopes.contains(&CredentialScope::User) => CredentialScope::User,
-                Some("org") if scopes.contains(&CredentialScope::Org) => CredentialScope::Org,
-                _ => return None,
-            };
-            let provider_id = provider.get("id")?.as_str()?.to_owned();
+            let scope = custom_provider_scope(provider.scope, scopes)?;
             let models = provider
-                .get("models")?
-                .as_array()?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
+                .models
+                .into_iter()
+                .filter_map(|model| {
+                    if let Value::String(id) = model {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })
                 .collect();
             Some(projection::CustomProviderModels {
-                provider_id,
+                provider_id: provider.id,
                 user_id: (scope == CredentialScope::User).then(|| LOCAL.to_owned()),
                 models,
             })
@@ -269,23 +270,27 @@ fn custom_provider_facts(
         .collect()
 }
 
+fn custom_provider_scope(
+    scope: CredentialScope,
+    scopes: &[CredentialScope],
+) -> Option<CredentialScope> {
+    scopes.contains(&scope).then_some(scope)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CredentialScope, custom_provider_facts};
-    use serde_json::json;
+    use super::{CredentialScope, custom_provider_scope};
+    use CredentialScope as Scope;
 
     #[test]
     fn custom_provider_scope_is_filtered_before_projection() {
-        let providers = json!([
-            {"id":"user-provider","scope":"user","models":["user-model"]},
-            {"id":"org-provider","scope":"org","models":["org-model"]}
-        ]);
         assert_eq!(
-            custom_provider_facts(providers, &[CredentialScope::User])
-                .iter()
-                .map(|provider| provider.provider_id.as_str())
-                .collect::<Vec<_>>(),
-            ["user-provider"]
+            custom_provider_scope(Scope::User, &[CredentialScope::User]),
+            Some(CredentialScope::User)
+        );
+        assert_eq!(
+            custom_provider_scope(Scope::Org, &[CredentialScope::User]),
+            None
         );
     }
 }

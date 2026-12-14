@@ -1,7 +1,9 @@
 #[path = "factory-mastra-api-agent-controller-lifecycle.rs"]
 mod lifecycle;
 
-pub(super) use lifecycle::{Registry, build_model, ensure_thread, open_sandbox_thread};
+pub(super) use lifecycle::{
+    ModelSwitch, Registry, build_model, ensure_thread, open_sandbox_thread,
+};
 
 #[path = "factory-mastra-api-agent-controller-threads.rs"]
 mod threads;
