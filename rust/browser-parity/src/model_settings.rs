@@ -28,6 +28,7 @@ pub(super) fn verify_model_packs(
     project: &str,
 ) -> Res<()> {
     s.find("//h1[@id='settings-models']")?;
+    let before = read_model_settings(http, base, project)?;
     s.click(&button("New pack"))?;
     check_thinking(s, 1, "medium")?;
     s.fill(&field("Pack name"), "  Fixture first  ")?;
@@ -44,8 +45,32 @@ pub(super) fn verify_model_packs(
     s.click("//button[@aria-label='Move model 2 earlier']")?;
     check_thinking(s, 1, "high")?;
     check_thinking(s, 2, "medium")?;
+    s.block_request(&format!("*/web/factory/projects/{project}"))?;
+    s.click(&button("Save pack"))?;
+    s.find("//*[@id='factory-defaults']//p[@role='alert']")?;
+    s.find(&format!("{}[not(@disabled)]", button("Save pack")))?;
+    for (label, expected) in [
+        ("Pack name", "  Fixture first  "),
+        ("Model ID 1", "parity/second"),
+        ("Model ID 2", "parity/first"),
+    ] {
+        let id = s.find(&field(label))?;
+        let actual = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+        if actual != expected {
+            return Err(format!("{label} changed after failed save: {actual}").into());
+        }
+    }
+    check_thinking(s, 1, "high")?;
+    check_thinking(s, 2, "medium")?;
+    if read_model_settings(http, base, project)? != before {
+        return Err("failed pack save changed persisted factory settings".into());
+    }
+    s.clear_blocked_requests()?;
     s.click(&button("Save pack"))?;
     s.find("//button[@aria-label='Edit Fixture first']")?;
+    if s.count("//*[@id='factory-defaults']//p[@role='alert']")? != 0 {
+        return Err("pack save error remained after successful retry".into());
+    }
     let saved = read_model_settings(http, base, project)?;
     let first = saved["modelPacks"]
         .as_array()
