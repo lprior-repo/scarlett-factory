@@ -13,6 +13,8 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::timeout};
 
+const LISTING_SNAPSHOT: &str = include_str!("../factory-mastra-listing.json");
+
 use crate::units::{
     DispatchRuntime, Feed, Original, factory_mastra_api_agent_controller::test_support, router,
 };
@@ -235,6 +237,32 @@ async fn child() -> TestResult {
         3
     );
     assert!(events.iter().any(|event| event["type"] == "finish"));
+    let snapshot: Value = serde_json::from_str(LISTING_SNAPSHOT)?;
+    for name in ["list-available-tools", "list-available-classifiers"] {
+        let listed = json!({
+            "messages":[{"role":"user","content":"List this catalog."}],
+            "model":"anthropic/claude-sonnet-4-5",
+            "activeTools":[name]
+        });
+        let response = timeout(
+            WAIT,
+            client
+                .post(&url)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(listed.to_string())
+                .send(),
+        )
+        .await??;
+        assert_eq!(response.status(), StatusCode::OK);
+        let events = parse_events(&timeout(WAIT, response.text()).await??)?;
+        let result = events
+            .iter()
+            .find(|event| event["type"] == "tool-result")
+            .map(|event| &event["payload"]["result"])
+            .unwrap();
+        assert_eq!(result, &snapshot[name]);
+        assert!(events.iter().any(|event| event["type"] == "finish"));
+    }
     server.abort();
     let _ = server.await;
     Ok(())
@@ -261,12 +289,19 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
                 let mut requests = captured.lock().unwrap();
                 requests.push(body);
                 match requests.len() {
-                    1 | 3 => (
+                    1 | 3 | 12 | 14 => (
                         StatusCode::OK,
                         [(header::CONTENT_TYPE, "text/event-stream")],
-                        Body::from(TOOL_STREAM),
+                        Body::from(match requests.len() {
+                            12 => {
+                                TOOL_STREAM.replace("list-available-agents", "list-available-tools")
+                            }
+                            14 => TOOL_STREAM
+                                .replace("list-available-agents", "list-available-classifiers"),
+                            _ => TOOL_STREAM.to_owned(),
+                        }),
                     ),
-                    2 | 6 | 8 | 11 => (
+                    2 | 6 | 8 | 11 | 13 | 15 => (
                         StatusCode::OK,
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         Body::from(TEXT_STREAM),
@@ -340,7 +375,7 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     let requests = requests.lock().unwrap();
     assert_eq!(
         requests.len(),
-        11,
+        15,
         "denied and unsupported requests must not reach the provider"
     );
     for index in [0, 2] {
@@ -349,6 +384,30 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     }
     assert!(requests[5].get("tools").is_none());
     assert!(requests[5].get("tool_choice").is_none());
+    for (index, name) in [
+        (11, "list-available-tools"),
+        (13, "list-available-classifiers"),
+    ] {
+        assert_eq!(requests[index]["tools"][0]["name"], name);
+        assert_eq!(requests[index]["tool_choice"], json!({"type":"auto"}));
+    }
+    let snapshot: Value = serde_json::from_str(LISTING_SNAPSHOT)?;
+    for (index, name) in [
+        (12, "list-available-tools"),
+        (14, "list-available-classifiers"),
+    ] {
+        let result = requests[index]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|message| message["content"].as_array().into_iter().flatten())
+            .find(|part| part["type"] == "tool_result" && part["tool_use_id"] == "toolu_1")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(result["content"].as_str().unwrap())?,
+            snapshot[name]
+        );
+    }
     let messages = requests[7]["messages"].as_array().unwrap();
     let assistant = &messages[messages.len() - 2];
     assert_eq!(assistant["role"], "assistant");
