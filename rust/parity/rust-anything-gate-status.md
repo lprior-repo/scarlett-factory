@@ -10,6 +10,8 @@ The app's `factory_model_reasoning::tests::matches_every_installed_reasoning_loo
 
 `mastra-contracts::gateway_catalog::tests::matches_installed_gateway_catalog` failed while decoding its checked-in receipt (`invalid type: map, expected a string`). The recorder in `git show ace46d844^:rust/parity/factory-gateway-catalog-oracle.mjs` emits `differential[].input` fields `version`, `key`, `baseUrl`, `customFetch`, string `body`, and `status`. The checked-in three-case `factory-gateway-catalog-receipts.json` instead stores `config`, `env`, and a structured body, so it is not output from that recorder. No matching authentic receipt was found. Preserve this capture and assertion; the original request and response replay remains blocked until an authentic receipt is available.
 
+The credential-read receipt also conflicts with its historical recorder. The recorder inserts personal credentials before shared credentials, returns personal rows before shared rows and emits `refresh_failed` for every result. The saved receipt interleaves those scopes and omits false values. A disposable database replay seeded from the recorder reaches the assertions and exposes the mismatch. The receipt remains unchanged and its provenance requires resolution.
+
 In `/home/lewis/.cache/tmp/scarlett-native-checks.r2pKOd/results.tsv`, the app suite had 502 passes and nine failures, including the reasoning receipt failure; the `mastra-contracts` suite had 264 passes and the gateway receipt failure. The app failures also included five controller replays, credential reads, secret reads, and session model context. The full run reported 58 of 60 manifests passing, so these results do not satisfy the join gate or cutover evidence requirement.
 
 ## December 13, 2026 native inventory
