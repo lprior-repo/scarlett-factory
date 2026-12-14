@@ -26,6 +26,21 @@ SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY
 FROM mastra_threads WHERE id LIKE 'perm-write-%';
 SQL
   }
+  capture_phase() {
+    local phase=$1 requests="$LAB/$1.jsonl"
+    if [[ $phase == restarted ]]; then
+      requests="$root/capture-controller-permissions-write-5090-restarted.jsonl"
+    else
+      jq -c --arg phase "$phase" 'select($phase == "first" or (.originalOnly | not))' \
+        "$root/capture-controller-permissions-write-5090-inputs.jsonl" >"$requests"
+    fi
+    CAPTURE_HTTP_TIMEOUT=10 bash "$root/capture-controller-http.sh" "$requests" |
+      jq --slurpfile requests "$requests" '
+        INDEX($requests[]; .name) as $by_name |
+        {rows: map(($by_name[.name] | {name,method,path}) + {
+          status, keys:(.body | if type == "object" or type == "array" then keys_unsorted | map(tostring) else null end), body
+        })}'
+  }
   wait_ready() {
     local log=$1 deadline=$((SECONDS + 90))
     while (( SECONDS < deadline )); do
@@ -52,12 +67,12 @@ SQL
   start_original first
   "$root/sql/factory-controller-permissions-write-5090-fixtures.sh" "$db"
   dump seeded
-  node "$root/capture-controller-permissions-write-5090.mjs" first >"$LAB/first.json"
+  capture_phase first >"$LAB/first.json"
   session_dump seeded
   dump first-rules
   stop_app
   start_original restarted
-  node "$root/capture-controller-permissions-write-5090.mjs" restarted >"$LAB/restarted.json"
+  capture_phase restarted >"$LAB/restarted.json"
   stop_app
   dump persisted
   session_dump persisted
@@ -71,7 +86,7 @@ SQL
       "$BINARY" >"$log" 2>&1 &
     server=$!
     wait_ready "$log"
-    node "$root/capture-controller-permissions-write-5090.mjs" native >"$LAB/native.json"
+    capture_phase native >"$LAB/native.json"
     stop_app
     dump native-rules
   fi
@@ -79,15 +94,32 @@ SQL
   jq -n --slurpfile first "$LAB/first.json" --slurpfile restarted "$LAB/restarted.json" \
     --slurpfile seeded "$LAB/seeded.json" --slurpfile persisted "$LAB/persisted.json" \
     --slurpfile seededSessions "$LAB/seeded-sessions.json" --slurpfile persistedSessions "$LAB/persisted-sessions.json" \
-    --slurpfile native "$LAB/native.json" --slurpfile firstRules "$LAB/first-rules.json" --slurpfile nativeRules "$LAB/native-rules.json" -f "$root/controller-permissions-write-5090-report.jq" >"$LAB/report.json"
+    --slurpfile native "$LAB/native.json" --slurpfile firstRules "$LAB/first-rules.json" --slurpfile nativeRules "$LAB/native-rules.json" '
+    def comparable: map(select(.name != "create_live") | {key:.name, value:[.status, (.body|tostring)]}) | from_entries;
+    ($first[0].rows | comparable) as $expected |
+    ($firstRules[0] | INDEX(.id)) as $before |
+    ($nativeRules[0] | INDEX(.id)) as $after |
+    {
+      first: $first[0].rows, restarted: $restarted[0].rows,
+      seeded: $seeded[0], persisted: $persisted[0], native: $native[0].rows,
+      mismatches: [$native[0].rows | comparable | to_entries[] | select(.value != $expected[.key]) | .key],
+      rulesMismatches: [if $nativeRules[0] then
+        ($before + $after | keys[]) as $id | select($before[$id] != $after[$id]) | $id
+      else empty end],
+      firstRules: $firstRules[0], nativeRules: ($nativeRules[0] // []),
+      seededSessions: $seededSessions[0], persistedSessions: $persistedSessions[0]
+    }' >"$LAB/report.json"
   mismatches=$(jq '.mismatches | length' "$LAB/report.json")
   rules=$(jq '.rulesMismatches | length' "$LAB/report.json")
   matched=$(jq '[.native[]? | select(.name | startswith("create_") | not)] | length' "$LAB/report.json")
-  if [[ $mismatches -eq 0 && $rules -eq 0 ]]; then
+  cat "$LAB/report.json"
+  jq -e '(.first | INDEX(.name)) as $calls |
+    $calls.put_tool_same_origin.status == 200 and $calls.put_tool_foreign_origin.status == 401' "$LAB/report.json" >/dev/null
+  if [[ -n ${BINARY:-} ]]; then
+    (( matched > 0 && mismatches == 0 && rules == 0 )) || exit 1
     printf 'Matched %s permissions write cases against the original.\n' "$matched" >&2
   fi
-  cat "$LAB/report.json"
-  exit
+  exit 0
 fi
 app=$(realpath -e -- "${1:?usage: capture-controller-permissions-write-5090.sh SHIPPED_FACTORY_APP [NATIVE_BINARY]}")
 binary=${2:-}

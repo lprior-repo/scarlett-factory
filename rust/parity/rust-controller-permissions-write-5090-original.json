@@ -349,7 +349,7 @@
       }
     },
     {
-      "name": "put_tool_foreign_origin",
+      "name": "put_tool_same_origin",
       "method": "PUT",
       "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
       "status": 200,
@@ -358,6 +358,18 @@
       ],
       "body": {
         "ok": true
+      }
+    },
+    {
+      "name": "put_tool_foreign_origin",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 401,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "unauthorized"
       }
     },
     {
@@ -943,7 +955,7 @@
       }
     },
     {
-      "name": "put_tool_foreign_origin",
+      "name": "put_tool_same_origin",
       "method": "PUT",
       "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
       "status": 200,
@@ -952,6 +964,18 @@
       ],
       "body": {
         "ok": true
+      }
+    },
+    {
+      "name": "put_tool_foreign_origin",
+      "method": "PUT",
+      "path": "/api/agent-controller/code/sessions/perm-write-live/permissions/tool",
+      "status": 401,
+      "keys": [
+        "error"
+      ],
+      "body": {
+        "error": "unauthorized"
       }
     },
     {
