@@ -327,3 +327,143 @@ impl DecisionStore for PgDecisionStore<'_> {
         async move { write.await.map(|row| row.is_some()) }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct PgGitlabAuthoringRetryStore<'a> {
+    pub pool: &'a PgPool,
+}
+
+impl DecisionStore for PgGitlabAuthoringRetryStore<'_> {
+    type Error = sqlx::Error;
+
+    async fn renew(
+        &self,
+        identity: LeaseIdentity<'_>,
+        lease_expires_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r#"UPDATE factory_gitlab_authoring_retries
+                   SET lease_expires_at=to_timestamp($5::float8/1000),
+                       updated_at=to_timestamp($6::float8/1000)
+                   WHERE decision_id=$1::uuid AND org_id=$2 AND factory_project_id=$3
+                     AND status='leased' AND lease_owner=$4"#,
+        )
+        .bind(identity.id)
+        .bind(identity.org_id)
+        .bind(identity.factory_project_id)
+        .bind(identity.owner_id)
+        .bind(lease_expires_at_ms as f64)
+        .bind(now_ms as f64)
+        .execute(self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    fn propose(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
+        self.settle(identity, "proposed", now_ms)
+    }
+
+    fn complete(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
+        self.settle(identity, "succeeded", now_ms)
+    }
+
+    fn supersede(
+        &self,
+        identity: LeaseIdentity<'_>,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
+        self.settle(identity, "superseded", now_ms)
+    }
+
+    async fn postpone(
+        &self,
+        identity: LeaseIdentity<'_>,
+        available_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r#"UPDATE factory_gitlab_authoring_retries
+                   SET status='pending', attempts=GREATEST(0,attempts-1),
+                       available_at=to_timestamp($5::float8/1000), lease_owner=NULL,
+                       lease_expires_at=NULL, updated_at=to_timestamp($6::float8/1000)
+                   WHERE decision_id=$1::uuid AND org_id=$2 AND factory_project_id=$3
+                     AND status='leased' AND lease_owner=$4"#,
+        )
+        .bind(identity.id)
+        .bind(identity.org_id)
+        .bind(identity.factory_project_id)
+        .bind(identity.owner_id)
+        .bind(available_at_ms as f64)
+        .bind(now_ms as f64)
+        .execute(self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn fail(
+        &self,
+        identity: LeaseIdentity<'_>,
+        failure: DecisionFailure<'_>,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+                r#"UPDATE factory_gitlab_authoring_retries SET
+                    status=CASE WHEN $5::bool THEN 'failed' ELSE 'retry' END,
+                    delivery_generation=delivery_generation+CASE WHEN NOT $5::bool AND $6::bool THEN 1 ELSE 0 END,
+                    available_at=to_timestamp($7::float8/1000), lease_owner=NULL, lease_expires_at=NULL,
+                    last_error=$8, failure_code=$9,
+                    completed_at=CASE WHEN $5::bool THEN to_timestamp($10::float8/1000) END,
+                    failure_occurrence=failure_occurrence+CASE WHEN $5::bool THEN 1 ELSE 0 END,
+                    updated_at=to_timestamp($10::float8/1000)
+                 WHERE decision_id=$1::uuid AND org_id=$2 AND factory_project_id=$3
+                   AND status='leased' AND lease_owner=$4"#,
+            )
+            .bind(identity.id)
+            .bind(identity.org_id)
+            .bind(identity.factory_project_id)
+            .bind(identity.owner_id)
+            .bind(failure.terminal)
+            .bind(failure.advance_delivery_generation)
+            .bind(failure.available_at_ms as f64)
+            .bind(failure.last_error)
+            .bind(failure.failure_code)
+            .bind(failure.now_ms as f64)
+            .execute(self.pool)
+            .await?;
+        Ok(result.rows_affected() == 1)
+    }
+}
+
+impl PgGitlabAuthoringRetryStore<'_> {
+    async fn settle(
+        &self,
+        identity: LeaseIdentity<'_>,
+        status: &'static str,
+        now_ms: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            r#"UPDATE factory_gitlab_authoring_retries
+               SET status=$5, lease_owner=NULL, lease_expires_at=NULL,
+                   completed_at=to_timestamp($6::float8/1000), updated_at=to_timestamp($6::float8/1000)
+               WHERE decision_id=$1::uuid AND org_id=$2 AND factory_project_id=$3
+                 AND status='leased' AND lease_owner=$4"#,
+        )
+        .bind(identity.id)
+        .bind(identity.org_id)
+        .bind(identity.factory_project_id)
+        .bind(identity.owner_id)
+        .bind(status)
+        .bind(now_ms as f64)
+        .execute(self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+}

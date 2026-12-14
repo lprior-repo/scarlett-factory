@@ -4,9 +4,12 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const DECISIONS: &str = "SELECT id::text, idempotency_key, decision, status, created_at \
-    FROM factory_deferred_decisions WHERE org_id = $1 AND factory_project_id = $2 \
-    AND work_item_id = $3 ORDER BY created_at DESC, id DESC LIMIT 201";
+const DECISIONS: &str = "SELECT d.id::text, d.idempotency_key, d.decision, COALESCE(r.status,d.status) AS status, d.created_at \
+    FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id \
+      AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+      AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.work_item_id = $3 \
+    ORDER BY d.created_at DESC, d.id DESC LIMIT 201";
 const FOLDABLE: [&str; 4] = ["pending", "retry", "leased", "superseded"];
 const MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: auto-triaged"];
 

@@ -99,6 +99,71 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
 }
 
 #[tokio::test]
+async fn upgrades_a_complete_legacy_schema_without_changing_existing_decisions()
+-> Result<(), Box<dyn Error>> {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    assert_eq!(
+        super::authoring_retry_rollback_state(&pool).await?,
+        super::AuthoringRetryRollbackState::Compatible
+    );
+    for statement in sources::statements() {
+        sqlx::query(statement).execute(&pool).await?;
+    }
+    let decision_id = "7e000000-0000-4000-8000-000000000101";
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions \
+         (id,org_id,factory_project_id,evaluation_id,idempotency_key,causal_chain,decision,status,attempts,available_at,created_at,updated_at) \
+         VALUES ($1::uuid,'local','project','legacy-eval','legacy-row','[]','{}','succeeded',1,now(),now(),now())",
+    )
+    .bind(decision_id)
+    .execute(&pool)
+    .await?;
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT to_regclass('public.factory_gitlab_authoring_retries') IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await?
+    );
+    let mut connection = pool.acquire().await?;
+    assert_eq!(
+        ensure_public_schema(&mut connection).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let legacy_status: String =
+        sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE id=$1::uuid")
+            .bind(decision_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    assert_eq!(legacy_status, "succeeded");
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT to_regclass('public.factory_gitlab_authoring_retries') IS NOT NULL",
+        )
+        .fetch_one(&mut *connection)
+        .await?
+    );
+    connection.close().await?;
+    pool.close().await;
+    let restarted = PgPool::connect(&database.url()).await?;
+    let mut connection = restarted.acquire().await?;
+    assert_eq!(
+        ensure_public_schema(&mut connection).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    let status_after_restart: String =
+        sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE id=$1::uuid")
+            .bind(decision_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    assert_eq!(status_after_restart, "succeeded");
+    connection.close().await?;
+    restarted.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(), Box<dyn Error>> {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
@@ -136,7 +201,7 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
     );
 
     let actual: Vec<String> = sqlx::query_scalar(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'factory_gitlab_authoring_retries' ORDER BY tablename",
     )
     .fetch_all(&mut connection)
     .await?;
@@ -147,6 +212,12 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         .map(str::to_owned)
         .collect();
     assert_eq!(actual, expected);
+    let sidecar_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.factory_gitlab_authoring_retries') IS NOT NULL",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert!(sidecar_exists);
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)
@@ -221,7 +292,7 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
     );
 
     let actual: Vec<String> = sqlx::query_scalar(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'factory_gitlab_authoring_retries' ORDER BY tablename",
     )
     .fetch_all(&mut connection)
     .await?;

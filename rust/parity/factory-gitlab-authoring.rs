@@ -22,6 +22,50 @@ use super::super::{
 };
 use super::{OrderError, ProjectReads, delivery};
 
+const RETRY_BINDING_SQL: &str = r#"SELECT b.id::text,b.sessions->$4::text->>'branch'
+    FROM factory_deferred_decisions d
+    JOIN factory_rule_evaluations e ON e.id::text=d.evaluation_id
+    JOIN factory_rule_ingress i ON i.id::text=e.ingress_id
+      AND i.org_id=d.org_id AND i.factory_project_id=d.factory_project_id
+    JOIN factory_board_items b ON b.id::text=d.work_item_id
+      AND b.org_id=d.org_id AND b.factory_project_id=d.factory_project_id
+    LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id
+      AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id
+      AND r.evaluation_id=d.evaluation_id AND r.work_item_id=d.work_item_id
+      AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision
+    WHERE d.id=$1::uuid AND d.org_id=$2 AND d.factory_project_id=$3
+      AND b.board='work' AND i.result->>'itemId'=d.work_item_id
+      AND ((r.decision_id IS NOT NULL AND r.status='leased' AND r.lease_owner=$5
+            AND r.attempts=$6 AND r.tracking_revision=b.revision AND d.status='succeeded')
+        OR (r.decision_id IS NULL AND d.status='leased' AND d.lease_owner=$5 AND d.attempts=$6
+          AND ((d.idempotency_key LIKE 'gitlab:%:assess-work-completion'
+                AND i.result->'revision'=to_jsonb(b.revision-1))
+            OR (d.idempotency_key NOT LIKE 'gitlab:%:assess-work-completion'
+                AND i.result->'revision'=to_jsonb(b.revision)))))
+      AND i.result->'decisions'->0=d.decision
+      AND b.sessions->$4::text->>'branch' IS NOT NULL
+    FOR UPDATE OF b,d"#;
+
+async fn retry_binding(
+    connection: &mut PgConnection,
+    id: &str,
+    org: &str,
+    project: &str,
+    role: &str,
+    owner: &str,
+    attempts: i32,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(RETRY_BINDING_SQL)
+        .bind(id)
+        .bind(org)
+        .bind(project)
+        .bind(role)
+        .bind(owner)
+        .bind(attempts)
+        .fetch_optional(connection)
+        .await
+}
+
 pub(super) enum Target {
     Inactive,
     Offline,
@@ -280,25 +324,16 @@ pub(in crate::units) async fn retry(
     let project = &row.factory_project_id;
     let failed = |err: sqlx::Error| AttemptError::plain(err.to_string());
     let mut tx = storage.pool.begin().await.map_err(failed)?;
-    let Some((id, branch)) = sqlx::query_as::<_, (String,String)>(
-        "SELECT b.id::text,b.sessions->$4::text->>'branch'
-         FROM factory_deferred_decisions d
-         JOIN factory_rule_evaluations e ON e.id::text=d.evaluation_id
-         JOIN factory_rule_ingress i ON i.id::text=e.ingress_id AND i.org_id=d.org_id AND i.factory_project_id=d.factory_project_id
-         JOIN factory_board_items b ON b.id::text=d.work_item_id AND b.org_id=d.org_id AND b.factory_project_id=d.factory_project_id
-         WHERE d.id=$1::uuid AND d.org_id=$2 AND d.factory_project_id=$3 AND d.status='leased'
-           AND d.lease_owner=$5 AND d.attempts=$6 AND b.board='work'
-           AND i.result->>'itemId'=d.work_item_id
-           AND ((d.idempotency_key LIKE 'gitlab:%:assess-work-completion'
-                 AND i.result->'revision'=to_jsonb(b.revision-1))
-             OR (d.idempotency_key NOT LIKE 'gitlab:%:assess-work-completion'
-                 AND i.result->'revision'=to_jsonb(b.revision)))
-           AND i.result->'decisions'->0=d.decision AND b.sessions->$4::text->>'branch' IS NOT NULL
-         FOR UPDATE OF b,d"
-    ).bind(&row.id).bind(org).bind(project).bind(role).bind(&row.lease_owner).bind(row.attempts)
-        .fetch_optional(&mut *tx).await.map_err(failed)? else {
-            return Err(AttemptError::Superseded);
-        };
+    let Some(owner) = row.lease_owner.as_deref() else {
+        return Err(AttemptError::Superseded);
+    };
+    let Some((id, branch)) =
+        retry_binding(&mut tx, &row.id, org, project, role, owner, row.attempts)
+            .await
+            .map_err(failed)?
+    else {
+        return Err(AttemptError::Superseded);
+    };
     let target = target(&id, &mut tx, storage, org, project, &branch, role)
         .await
         .map_err(failed)?;
@@ -338,4 +373,111 @@ pub(in crate::units) async fn retry(
         .ok_or(AttemptError::Superseded)?;
     tx.commit().await.map_err(failed)?;
     active.respond(storage, &content).await.map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_binding;
+    use sqlx::postgres::PgPoolOptions;
+
+    #[tokio::test]
+    async fn no_op_retry_requires_the_exact_unmodified_board_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&database.url())
+            .await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let decision_id = "7e000000-0000-4000-8000-000000000001";
+        let evaluation_id = "7e000000-0000-4000-8000-000000000002";
+        let ingress_id = "7e000000-0000-4000-8000-000000000003";
+        let board_id = "7e000000-0000-4000-8000-000000000004";
+        let decision = serde_json::json!({
+            "type":"sendMessage",
+            "role":"work",
+            "idempotencyKey":"gitlab:99:assess-work-completion"
+        });
+        sqlx::query(
+            "INSERT INTO factory_rule_ingress (id,org_id,factory_project_id,identity,result,created_at) \
+             VALUES ($1::uuid,'local','project','delivery',$2,now())",
+        )
+        .bind(ingress_id)
+        .bind(serde_json::json!({"status":"accepted","itemId":board_id,"revision":7,"decisions":[decision]}))
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_rule_evaluations (id,ingress_id,created_at) VALUES ($1::uuid,$2,now())",
+        )
+        .bind(evaluation_id)
+        .bind(ingress_id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions \
+             (id,org_id,factory_project_id,evaluation_id,work_item_id,idempotency_key,causal_chain,actor,decision,status,attempts,available_at,completed_at,created_at,updated_at) \
+             VALUES ($1::uuid,'local','project',$2,$4,'gitlab:99:assess-work-completion','[]', \
+               '{\"type\":\"gitlab\",\"trusted\":true,\"factoryAuthored\":false}',$3,'succeeded',1,now(),now(),now(),now())",
+        )
+        .bind(decision_id)
+        .bind(evaluation_id)
+        .bind(&decision)
+        .bind(board_id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_items \
+             (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,revision,created_by,created_at,updated_at) \
+             VALUES ($1::uuid,'local','project','item','work','[]','[]',\
+               '{\"work\":{\"branch\":\"feature\"}}',7,'factory',now(),now())",
+        )
+        .bind(board_id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_gitlab_authoring_retries \
+             (decision_id,org_id,factory_project_id,evaluation_id,work_item_id,idempotency_key,decision,tracking_revision,status,attempts,available_at,lease_owner,lease_expires_at,created_at,updated_at) \
+             VALUES ($1::uuid,'local','project',$2,$4,'gitlab:99:assess-work-completion',$3,7,'leased',1,now(),'worker',now()+interval '1 minute',now(),now())",
+        )
+        .bind(decision_id)
+        .bind(evaluation_id)
+        .bind(&decision)
+        .bind(board_id)
+        .execute(&pool)
+        .await?;
+
+        let mut tx = pool.begin().await?;
+        assert_eq!(
+            retry_binding(
+                &mut tx,
+                decision_id,
+                "local",
+                "project",
+                "work",
+                "worker",
+                1
+            )
+            .await?,
+            Some((board_id.to_owned(), "feature".to_owned()))
+        );
+        sqlx::query("UPDATE factory_board_items SET revision=revision+1 WHERE id=$1::uuid")
+            .bind(board_id)
+            .execute(&mut *tx)
+            .await?;
+        assert!(
+            retry_binding(
+                &mut tx,
+                decision_id,
+                "local",
+                "project",
+                "work",
+                "worker",
+                1
+            )
+            .await?
+            .is_none()
+        );
+        tx.rollback().await?;
+        Ok(())
+    }
 }

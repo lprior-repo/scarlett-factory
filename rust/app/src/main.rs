@@ -200,12 +200,35 @@ fn is_js_whitespace(character: char) -> bool {
 }
 
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
+const RELEASE_CAPABILITIES: &str = "gitlab_authoring_retry_sidecar=1";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
         println!("{BUILD_MODE}");
         return Ok(());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--release-capabilities"))
+    {
+        println!("{RELEASE_CAPABILITIES}");
+        return Ok(());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--rollback-preflight")) {
+        let result = rollback_preflight().await;
+        match result {
+            Ok(fresh_schema::AuthoringRetryRollbackState::Compatible) => {
+                println!("authoring retry rollback preflight safe");
+                return Ok(());
+            }
+            Ok(fresh_schema::AuthoringRetryRollbackState::Blocked) => {
+                eprintln!("rollback blocked by pending GitLab authoring retry");
+                std::process::exit(2);
+            }
+            Err(()) => {
+                eprintln!("rollback preflight unavailable");
+                std::process::exit(3);
+            }
+        }
     }
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
@@ -543,6 +566,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
     custom_provider_result??;
     dispatch_result?;
     Ok(())
+}
+
+async fn rollback_preflight() -> Result<fresh_schema::AuthoringRetryRollbackState, ()> {
+    launch_environment::load(launch_root::root()).map_err(|_| ())?;
+    let url = database_url().map_err(|_| ())?;
+    let pool = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect(&url),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        fresh_schema::authoring_retry_rollback_state(&pool),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    pool.close().await;
+    Ok(result)
 }
 
 async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {

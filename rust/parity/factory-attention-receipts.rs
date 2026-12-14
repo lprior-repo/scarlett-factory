@@ -21,9 +21,13 @@ const AGENT_WAITING: &str = "agent-waiting";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const RECEIPT_TABLE: &str = "SELECT to_regclass('factory_attention_receipts') IS NOT NULL";
-const SOURCE_LOCK: &str = "SELECT status, COALESCE(failure_occurrence, 0)::bigint \
-    FROM factory_deferred_decisions \
-    WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3 FOR UPDATE";
+const SOURCE_LOCK: &str = "SELECT COALESCE(retry.status,d.status), \
+    COALESCE(retry.failure_occurrence,d.failure_occurrence,0)::bigint \
+    FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries retry \
+      ON retry.decision_id=d.id AND retry.org_id=d.org_id AND retry.factory_project_id=d.factory_project_id \
+      AND retry.evaluation_id=d.evaluation_id AND retry.work_item_id=d.work_item_id \
+      AND retry.idempotency_key=d.idempotency_key AND retry.decision=d.decision \
+    WHERE d.id = $1::uuid AND d.org_id = $2 AND d.factory_project_id = $3 FOR UPDATE OF d";
 const RECEIPT_LOCK: &str = "SELECT id::text, state, archived_at \
     FROM factory_attention_receipts \
     WHERE org_id = $1 AND factory_project_id = $2 AND user_id = $3 AND kind = $4 \

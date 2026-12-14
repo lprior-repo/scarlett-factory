@@ -10,10 +10,17 @@ use super::factory_projects::is_uuid;
 const WAITING_LIMIT: usize = 50;
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
-const DECISIONS: &str = "SELECT id::text, work_item_id, actor, causal_chain, decision, status, \
-    available_at, lease_expires_at, created_at, updated_at \
-    FROM factory_deferred_decisions WHERE org_id = $1 AND factory_project_id = $2 \
-    AND status IN ('pending', 'retry', 'leased') ORDER BY created_at ASC";
+const DECISIONS: &str = "SELECT d.id::text, d.work_item_id, d.actor, d.causal_chain, d.decision, \
+    COALESCE(r.status,d.status) AS status, COALESCE(r.available_at,d.available_at) AS available_at, \
+    COALESCE(r.lease_expires_at,d.lease_expires_at) AS lease_expires_at, d.created_at, \
+    COALESCE(r.updated_at,d.updated_at) AS updated_at \
+    FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries r \
+      ON r.decision_id=d.id AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id \
+      AND r.evaluation_id=d.evaluation_id AND r.work_item_id=d.work_item_id \
+      AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 \
+    AND COALESCE(r.status,d.status) IN ('pending', 'retry', 'leased') \
+    ORDER BY d.created_at ASC";
 const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id IS NOT NULL AS work_item_exists, \
     w.title, source.key, source.source_type, \
     CASE WHEN b.board = 'review' THEN EXISTS ( \
