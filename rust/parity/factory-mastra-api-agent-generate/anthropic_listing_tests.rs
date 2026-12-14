@@ -32,6 +32,40 @@ const TEXT_STREAM: &str = concat!(
     "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
     "data: {\"type\":\"message_stop\"}\n\n"
 );
+const MIXED_STREAM: &str = concat!(
+    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_multi\",\"content\":[],\"usage\":{\"input_tokens\":2}}}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"before\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_a\",\"name\":\"list-available-agents\",\"input\":{}}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"be\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"tween\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_b\",\"name\":\"list-available-workflows\",\"input\":{}}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"text_delta\",\"text\":\"after\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":4}\n\n",
+    "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n"
+);
+const EMPTY_STREAM: &str = concat!(
+    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_empty\",\"content\":[],\"usage\":{\"input_tokens\":2}}}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_c\",\"name\":\"list-available-agents\",\"input\":{}}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_d\",\"name\":\"list-available-workflows\",\"input\":{}}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+    "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n"
+);
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -150,6 +184,57 @@ async fn child() -> TestResult {
     let events = parse_events(&plain)?;
     assert!(events.iter().any(|event| event["type"] == "finish"));
     assert!(!events.iter().any(|event| event["type"] == "tool-call"));
+    let mixed = json!({"messages":[{"role":"user","content":"List agents and workflows."}],"model":"anthropic/claude-sonnet-4-5","activeTools":["list-available-agents","list-available-workflows"]});
+    let response = timeout(
+        WAIT,
+        client
+            .post(&url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(mixed.to_string())
+            .send(),
+    )
+    .await??;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = timeout(WAIT, response.text()).await??;
+    let events = parse_events(&text)?;
+    assert!(events.iter().any(|event| event["type"] == "finish"));
+    let step = events
+        .iter()
+        .find(|event| event["type"] == "step-finish")
+        .unwrap();
+    let parts = step["payload"]["output"]["steps"][0]["content"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|part| part["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["text", "tool-call", "text", "tool-call", "text"]
+    );
+    assert_eq!(parts[0]["text"], "before");
+    assert_eq!(parts[2]["text"], "between");
+    assert_eq!(parts[4]["text"], "after");
+    let response = timeout(
+        WAIT,
+        client
+            .post(&url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(mixed.to_string())
+            .send(),
+    )
+    .await??;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = timeout(WAIT, response.text()).await??;
+    let events = parse_events(&text)?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "step-finish")
+            .count(),
+        3
+    );
+    assert!(events.iter().any(|event| event["type"] == "finish"));
     server.abort();
     let _ = server.await;
     Ok(())
@@ -181,7 +266,7 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         Body::from(TOOL_STREAM),
                     ),
-                    2 | 6 => (
+                    2 | 6 | 8 | 11 => (
                         StatusCode::OK,
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         Body::from(TEXT_STREAM),
@@ -190,6 +275,16 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
                         StatusCode::OK,
                         [(header::CONTENT_TYPE, "text/event-stream")],
                         Body::from(TOOL_STREAM.replace("list-available-agents", "task_write")),
+                    ),
+                    7 | 9 => (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        Body::from(MIXED_STREAM),
+                    ),
+                    10 => (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        Body::from(EMPTY_STREAM),
                     ),
                     _ => (
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -245,7 +340,7 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     let requests = requests.lock().unwrap();
     assert_eq!(
         requests.len(),
-        6,
+        11,
         "denied and unsupported requests must not reach the provider"
     );
     for index in [0, 2] {
@@ -254,6 +349,37 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     }
     assert!(requests[5].get("tools").is_none());
     assert!(requests[5].get("tool_choice").is_none());
+    let messages = requests[7]["messages"].as_array().unwrap();
+    let assistant = &messages[messages.len() - 2];
+    assert_eq!(assistant["role"], "assistant");
+    assert_eq!(
+        assistant["content"],
+        json!([
+            {"type":"text","text":"before"},
+            {"type":"tool_use","id":"toolu_a","name":"list-available-agents","input":{}},
+            {"type":"text","text":"between"},
+            {"type":"tool_use","id":"toolu_b","name":"list-available-workflows","input":{}},
+            {"type":"text","text":"after"}
+        ])
+    );
+    assert_eq!(messages.last().unwrap()["role"], "user");
+    let results = messages.last().unwrap()["content"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["tool_use_id"], "toolu_a");
+    assert_eq!(results[1]["tool_use_id"], "toolu_b");
+    let messages = requests[10]["messages"].as_array().unwrap();
+    let assistant = &messages[messages.len() - 2];
+    assert_eq!(
+        assistant["content"],
+        json!([
+            {"type":"tool_use","id":"toolu_c","name":"list-available-agents","input":{}},
+            {"type":"tool_use","id":"toolu_d","name":"list-available-workflows","input":{}}
+        ])
+    );
+    let results = messages.last().unwrap()["content"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["tool_use_id"], "toolu_c");
+    assert_eq!(results[1]["tool_use_id"], "toolu_d");
     for index in [1, 3] {
         let messages = requests[index]["messages"].as_array().unwrap();
         let call = messages

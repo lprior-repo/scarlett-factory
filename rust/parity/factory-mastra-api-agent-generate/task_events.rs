@@ -23,7 +23,11 @@ impl Steps {
         provider: WireKind,
         ctx: &StreamContext,
         response: &Value,
-        TaskText { lead, tail }: TaskText<'_>,
+        TaskText {
+            lead,
+            tail,
+            segments,
+        }: TaskText<'_>,
         calls: &[Value],
         injected: Option<&str>,
     ) -> Value {
@@ -36,14 +40,37 @@ impl Steps {
         let mut step = payload["output"]["steps"][0].take();
         let text_part = |text: &str| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":ctx.timestamp}}});
         let mut finalized = Vec::new();
-        if !lead.is_empty() {
+        if segments.is_none() && !lead.is_empty() {
             finalized.push(text_part(lead));
         }
-        let last = (!tail.is_empty()).then(|| {
+        if !tail.is_empty() {
             payload["output"]["text"] = format!("{lead}{tail}").into();
-            text_part(tail)
-        });
+        }
+        let last = (segments.is_none() && !tail.is_empty()).then(|| text_part(tail));
         let [mut assistant, mut tool] = pair(calls, finalized.clone());
+        let mut call_indices = Vec::new();
+        let mut text_indices = Vec::new();
+        if let Some(segments) = segments {
+            let mut ordered = Vec::new();
+            for (index, call) in calls.iter().enumerate() {
+                if let Some(text) = segments.get(index).filter(|text| !text.is_empty()) {
+                    text_indices.push((ordered.len(), *text));
+                    ordered.push(text_part(text));
+                }
+                call_indices.push(ordered.len());
+                ordered.push(call_part(call));
+            }
+            if let Some(text) = segments.last().filter(|text| !text.is_empty()) {
+                text_indices.push((ordered.len(), *text));
+                ordered.push(text_part(text));
+            }
+            assistant["content"] = Value::Array(ordered);
+        } else {
+            if !lead.is_empty() {
+                text_indices.push((0, lead));
+            }
+            call_indices.extend(finalized.len()..finalized.len() + calls.len());
+        }
         let mut content = assistant["content"].as_array().cloned().unwrap_or_default();
         for part in &mut content {
             part["providerOptions"]["mastra"] = json!({"createdAt":ctx.timestamp});
@@ -66,19 +93,27 @@ impl Steps {
         new.extend(trailing.iter());
         self.project(ctx, &mut payload, &mut step, &new);
 
-        let offset = finalized.len();
-        if self.stored && !lead.is_empty() {
-            assistant["content"][0]["providerOptions"]["mastra"]["tokenEstimate"] =
-                memory::token_estimate("text", lead);
+        if self.stored {
+            for (index, text) in text_indices {
+                assistant["content"][index]["providerOptions"]["mastra"]["tokenEstimate"] =
+                    memory::token_estimate("text", text);
+            }
         }
         for (i, call) in calls.iter().enumerate() {
+            if let Some(text) = segments
+                .and_then(|parts| parts.get(i))
+                .filter(|text| !text.is_empty())
+            {
+                finalized.push(text_part(text));
+            }
             if self.stored {
                 let estimates = call_token_estimates(call);
-                assistant["content"][offset + i]["providerOptions"]["mastra"] = estimates.clone();
+                assistant["content"][call_indices[i]]["providerOptions"]["mastra"] =
+                    estimates.clone();
                 tool["content"][i]["providerOptions"]["mastra"] = estimates;
             }
             finalized.push(match provider {
-                WireKind::OpenAi => assistant["content"][offset + i].clone(),
+                WireKind::OpenAi => assistant["content"][call_indices[i]].clone(),
                 WireKind::Anthropic => call_part(call),
             });
             let mut result = tool["content"][i].clone();
@@ -86,6 +121,12 @@ impl Steps {
                 fields.shift_remove("providerOptions");
             }
             finalized.push(result);
+        }
+        if let Some(text) = segments
+            .and_then(|parts| parts.last())
+            .filter(|text| !text.is_empty())
+        {
+            finalized.push(text_part(text));
         }
         finalized.extend(last);
         if self.stored
@@ -173,7 +214,7 @@ pub(super) fn pair(calls: &[Value], mut content: Vec<Value>) -> [Value; 2] {
     ]
 }
 
-fn call_part(call: &Value) -> Value {
+pub(super) fn call_part(call: &Value) -> Value {
     let mut part = json!({"type":"tool-call","toolCallId":call["toolCallId"],"toolName":call["toolName"],"input":call["args"]});
     if let Some(options) = call.get("providerMetadata") {
         part["providerOptions"] = options.clone();
