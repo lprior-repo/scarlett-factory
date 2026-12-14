@@ -11,7 +11,7 @@ while IFS= read -r request; do
   method=$(jq -r .method <<<"$request")
   path=$(jq -r .path <<<"$request")
   args=(-sS --max-time "${CAPTURE_HTTP_TIMEOUT:-5}" --path-as-is -X "$method" -D "$work/headers" -o "$work/body" -w "%{http_code}")
-  while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | (if .value == "" then "\(.key);" else "\(.key): \(.value)" end) + "\u0000"' <<<"$request")
+  while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j --arg base "$base" '(.headers // {}) | to_entries[] | (if .value == "{{BASE}}" then "\(.key): \($base)" elif .value == "" then "\(.key);" else "\(.key): \(.value)" end) + "\u0000"' <<<"$request")
   if jq -e 'has("body") or has("body_repeat")' <<<"$request" >/dev/null; then
     if jq -e 'has("body_repeat")' <<<"$request" >/dev/null; then
       byte=$(jq -er '.body_repeat.byte | select(type == "number" and floor == . and . >= 0 and . <= 255)' <<<"$request")
@@ -42,9 +42,13 @@ while IFS= read -r request; do
     ($request.response_headers // ["content-type","vary"] | map(. as $key | {($key):($headers[$key] // null)}) | add) as $selected_headers |
     (($headers["content-type"] // "") | startswith("application/json")) as $json |
     {name:$request.name,status:$status} +
-    (if $request.response=="headers" then {headers:$selected_headers}
-     elif $request.response=="cors" then {headers:({"content-type":null,vary:null,"access-control-allow-origin":null} + ($headers | with_entries(select(.key=="content-type" or .key=="vary" or .key=="access-control-allow-origin"))))}
-     elif $request.response=="body" then {} else {contentType:$headers["content-type"]} end) +
-    {body:(if $json then ($body|fromjson) else $body end)} +
-    (if $request.response then {} else {raw:(if $json then null else $body end)} end)' <<<"$request"
+    (if $request.response=="capture" then
+       {contentType:$headers["content-type"],bodyText:$body,body:($body|try fromjson catch null)}
+     else
+       (if $request.response=="headers" then {headers:$selected_headers}
+        elif $request.response=="cors" then {headers:($selected_headers + {"access-control-allow-origin":$headers["access-control-allow-origin"]})}
+        elif $request.response=="body" then {} else {contentType:$headers["content-type"]} end) +
+       {body:(if $json then ($body|fromjson) else $body end)} +
+       (if $request.response then {} else {raw:(if $json then null else $body end)} end)
+     end)' <<<"$request"
 done < "$requests" | jq -s .

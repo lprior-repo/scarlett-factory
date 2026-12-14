@@ -3,7 +3,7 @@ set -euo pipefail
 suite=$1
 shift
 case "$suite" in
-  abort|active-run|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch)
+  abort|active-run|model-select|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch)
     name=controller-$suite-glm
     output=rust-$name-original.json ;;
   web-config-providers|web-provider-key|web-custom-providers)
@@ -67,11 +67,13 @@ if [[ ${1:-} == --inner ]]; then
     fi
     start "$kind"
     stop
-    if [[ $suite != web-config-providers ]]; then
+    if [[ $suite == model-select ]]; then
+      bash "$driver.sh" --seed "$db"
+    elif [[ $suite != web-config-providers ]]; then
       "$root/sql/factory-$name-fixtures.sh" "$db"
     fi
     printf '{}\n' >"$LAB/initial.json"
-    if [[ $suite == om-overview || $suite == web-* ]]; then
+    if [[ $suite == om-overview || $suite == model-select || $suite == web-* ]]; then
       bash "$driver.sh" --rows "$db" | jq '{before:.}' >"$LAB/initial.json"
     fi
     start "$kind"
@@ -93,9 +95,10 @@ if [[ ${1:-} == --inner ]]; then
          after:$rows[0]}' "$LAB/http.json" >"$LAB/$kind.json"
       return
     fi
-    jq --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
-      '{requests:$http[0]} as $requests |
-       (if has("setup") then . + $requests else $requests + . end) + {after:$rows[0]}' \
+    jq --arg suite "$suite" --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
+      'if $suite == "model-select" then {requests:$http[0], threads_before:.before, threads_after:$rows[0]} else
+       {requests:$http[0]} as $requests |
+       (if has("setup") then . + $requests else $requests + . end) + {after:$rows[0]} end' \
       "$LAB/initial.json" >"$LAB/$kind.json"
   }
   capture original
