@@ -71,7 +71,7 @@ fake_pid=
 fake_port=${SCARLETT_DISPATCH_FAKE_PROVIDER_PORT:-4131}
 if [[ $model_routing != no && $model_routing != yes ]]; then exit 2; fi
 handoff_mode=no
-case $mode in --handoff|--handoff-no-selection|--handoff-no-credentials) handoff_mode=yes ;; esac
+case $mode in --handoff|--handoff-no-selection|--handoff-no-credentials|--handoff-missing-session|--handoff-denied-session|--handoff-mismatched-session) handoff_mode=yes ;; esac
 if [[ $model_routing == yes && ( $handoff_mode != yes || -n ${SCARLETT_TURN_PROVIDER_URL:-} ) ]]; then
   echo 'Scoped dispatch routing requires a handoff mode and the built-in loopback provider.' >&2
   exit 2
@@ -83,7 +83,7 @@ case $mode in
     mode=--progression
     filing='{"title":"[vb-123] Test the fixture","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-123"}}'
     ;;
-  --handoff|--handoff-no-selection|--handoff-no-credentials) outcome=advance ;;
+  --handoff|--handoff-no-selection|--handoff-no-credentials|--handoff-missing-session|--handoff-denied-session|--handoff-mismatched-session) outcome=advance ;;
   --publish|--deny-publish|--unverified-publish|--conflict-publish|--branch-race|--revoke-publish)
     [[ $mode == --publish || $mode == --deny-publish || $mode == --revoke-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
     source "$repo/rust/parity/git-remote-lab.sh"
@@ -309,7 +309,7 @@ decision=$(sql "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$i
 if [[ $model_routing == yes && $mode == --handoff-no-selection ]]; then
   sql "UPDATE factory_projects SET default_model_id=NULL, default_model_pack_id=NULL, model_packs='[]'::jsonb WHERE id='$project'"
 fi
-if [[ $model_routing == yes && $mode == --handoff-no-credentials ]]; then
+if [[ $model_routing == yes && ( $mode == --handoff-no-credentials || $mode == --handoff-missing-session || $mode == --handoff-denied-session || $mode == --handoff-mismatched-session ) ]]; then
   sql "DELETE FROM model_provider_credentials WHERE org_id='local' AND user_id IS NULL AND provider='openai-codex'"
 fi
 if [[ -n $browser ]]; then
@@ -320,7 +320,7 @@ fi
 await_sql "SELECT count(*) FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'" 1
 session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
 if [[ $handoff_mode == yes ]]; then [[ $session == "$prior" ]]; fi
-if [[ $model_routing == yes && ( $mode == --handoff-no-selection || $mode == --handoff-no-credentials ) ]]; then
+if [[ $model_routing == yes && ( $mode == --handoff-no-selection || $mode == --handoff-no-credentials || $mode == --handoff-missing-session || $mode == --handoff-denied-session || $mode == --handoff-mismatched-session ) ]]; then
   binding_id=$(sql "SELECT id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
   await_sql "SELECT status || ':' || attempts FROM factory_pending_starts WHERE binding_id='$binding_id'" 'pending:0'
   [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE binding_id='$binding_id'") == 0 ]]
@@ -330,8 +330,36 @@ if [[ $model_routing == yes && ( $mode == --handoff-no-selection || $mode == --h
     sql "UPDATE factory_projects SET default_model_id='openai/gpt-4o', default_model_pack_id='dispatch-routing', \
       model_packs='[{\"id\":\"dispatch-routing\",\"name\":\"Dispatch routing\",\"models\":[{\"modelId\":\"openai/gpt-5-mini\",\"thinkingLevel\":\"low\"}]}]'::jsonb WHERE id='$project'"
     sql "UPDATE mastra_threads SET metadata=jsonb_set(metadata, '{factoryModelSelection}', '{\"kind\":\"pack\",\"packId\":\"dispatch-routing\"}'::jsonb) || '{\"currentModelId\":\"openai/gpt-4o\"}'::jsonb WHERE id='$prior'"
+  elif [[ $mode == --handoff-missing-session || $mode == --handoff-denied-session || $mode == --handoff-mismatched-session ]]; then
+    if [[ $mode == --handoff-missing-session ]]; then
+      sql "DELETE FROM source_control_sessions WHERE session_id='$session'"
+      sql "DELETE FROM mastra_messages WHERE thread_id='$session'"
+      sql "DELETE FROM mastra_threads WHERE id='$session'"
+      [[ $(sql "SELECT count(*) FROM source_control_sessions WHERE session_id='$session'") == 0 ]]
+      [[ $(sql "SELECT count(*) FROM mastra_threads WHERE id='$session'") == 0 ]]
+      [[ $(sql "SELECT count(*) FROM factory_run_bindings WHERE session_id='$session' AND status='active'") == 1 ]]
+    elif [[ $mode == --handoff-denied-session ]]; then
+      sql "UPDATE source_control_sessions SET visibility='private', user_id='unauthorized-fixture-owner' WHERE session_id='$session'"
+      [[ $(sql "SELECT count(*) FROM source_control_sessions WHERE session_id='$session' AND visibility='private' AND user_id='unauthorized-fixture-owner'") == 1 ]]
+    else
+      sql "UPDATE factory_run_bindings SET thread_id='mismatched-fixture-thread' WHERE session_id='$session' AND status='active'"
+      [[ $(sql "SELECT count(*) FROM factory_run_bindings WHERE session_id='$session' AND thread_id='mismatched-fixture-thread' AND status='active'") == 1 ]]
+    fi
+    sql "UPDATE factory_projects SET default_model_id='openai/gpt-4o', default_model_pack_id='dispatch-routing', \
+      model_packs='[{\"id\":\"dispatch-routing\",\"name\":\"Dispatch routing\",\"models\":[{\"modelId\":\"openai/gpt-5-mini\",\"thinkingLevel\":\"low\"}]}]'::jsonb WHERE id='$project'"
+    sql "UPDATE mastra_threads SET metadata=jsonb_set(metadata, '{factoryModelSelection}', '{\"kind\":\"pack\",\"packId\":\"dispatch-routing\"}'::jsonb) || '{\"currentModelId\":\"openai/gpt-4o\"}'::jsonb WHERE id='$prior'"
+    slice_lab_stop_app
+    slice_lab_start_app
   else
     curl -fsS -X PUT -H "Origin: $base" --json '{"key":"synthetic-hybrid-org-key","scope":"org"}' "$base/web/config/providers/openai/key" >/dev/null
+  fi
+  if [[ $mode == --handoff-missing-session || $mode == --handoff-denied-session || $mode == --handoff-mismatched-session ]]; then
+    sql "UPDATE factory_pending_starts SET available_at=now() WHERE binding_id='$binding_id' AND status='pending'"
+    await_sql "SELECT status || ':' || attempts FROM factory_pending_starts WHERE binding_id='$binding_id'" 'retry:1'
+    [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE binding_id='$binding_id'") == 0 ]]
+    [[ ! -s $fake_log ]]
+    printf 'Passed %s with no provider call or run opened. lab=%s\n' "$mode" "$lab"
+    exit 0
   fi
   sql "UPDATE factory_pending_starts SET available_at=now() WHERE binding_id='$binding_id' AND status='pending'"
 fi

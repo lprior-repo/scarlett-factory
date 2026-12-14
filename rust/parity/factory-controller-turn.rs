@@ -153,17 +153,19 @@ impl TurnRuntime {
         registry: &Registry,
         storage: &ProjectReads,
         binding: &factory_run_start::session::RunBinding,
-    ) -> Result<bool, TurnReadinessError> {
+    ) -> Result<(), TurnReadinessError> {
         let session_id = hono_decode_component(&binding.session_id);
         let mut sessions = registry.shard(session_id.as_ref()).lock().await;
         let session = match resume_session(&mut sessions, storage, session_id.as_ref()).await {
             Ok(Some(session)) => session,
-            Ok(None) | Err(CreateError::Denied) => return Ok(false),
+            Ok(None) | Err(CreateError::Denied) => {
+                return Err(TurnReadinessError::SessionUnavailable);
+            }
             Err(CreateError::Policy(_)) => return Err(TurnReadinessError::ModelUnavailable),
             Err(_) => return Err(TurnReadinessError::Internal),
         };
         if session.thread != binding.thread_id || session.resource != binding.resource_id {
-            return Ok(false);
+            return Err(TurnReadinessError::SessionUnavailable);
         }
         self.turn_model(
             storage,
@@ -174,7 +176,7 @@ impl TurnRuntime {
             },
         )
         .await
-        .map(|_| true)
+        .map(|_| ())
         .map_err(readiness_error)
     }
 
@@ -648,6 +650,7 @@ enum TurnStartError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::units) enum TurnReadinessError {
+    SessionUnavailable,
     ModelUnavailable,
     CredentialUnavailable,
     Internal,
