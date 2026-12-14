@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 14 updated native inventory
+
+At `b9e6ff3de0c639cd92b1f0fdb7f4296b328ea8dc`, the isolated Rust-only inventory ran all 60 manifests and exited 1: 58 passed, with 2,893 tests passed, five failed and none ignored or filtered. The four app receipt replays and the gateway receipt replay remain failing. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.uwZGWH/results.tsv` and the log is `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/b9e-native-full.log`. The runner SHA-256 was `72030263e36ec788ca858814661a7b37008a0323a70f1c20e3bf3a552176a0ce`. This is not a passing release gate.
+
 ## December 14 Node-masked lift diagnostic
 
 In the isolated lab at `/home/lewis/.cache/tmp/scarlett-app-lift.B7d6cI`, candidate `c949c969037ab9236dea14795dcbcff139abbac5` was built and replayed with Node and npm unavailable, vendor JavaScript masked and synthetic GitHub, GitLab and MCP configuration. The current Dioxus UI was supplied from a cached bundle whose web source and build-script hashes match the candidate; rebuilding that bundle offline failed because the pinned wasm-bindgen tool was unavailable in the lab. `app lift` exited 1: the front-door replay passed 147 of 148 cases with zero fallback, while `factory-ui` differed from the recorded original Factory HTML, and the obligations check rejected 18 stale bindings. The original and Dioxus shells are different; this is a byte-level mismatch, not proof of browser equivalence. A separate 148/148 diagnostic served the captured original HTML as a static fixture and is not release evidence. Reports are `evidence/app-lift-rust-dioxus-ui.json`, `evidence/replay-report-rust-dioxus-ui.md` and their `static-capture-ui` counterparts in the lab directory. These results predate later code and do not establish cutover.
