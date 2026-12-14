@@ -82,6 +82,7 @@ None remaining from the original audit list. The previously unbuilt `/signin`, g
 | Onboarding variants | **Implemented** (two-step onboarding flow). |
 | Theme switching | **Implemented** via `Theme` select in preferences. |
 | Session sharing popover | **Implemented** (`ui::SessionSharingPopover` with share URL, wired in `sessions.rs`). |
+| Session model picker | Chromium on a registered workspace session verified the effective Deep pack, factory default, explicit gateway model, saved Fast pack, reload, failed save with an unchanged catalog, and retry. The selector checks the controller overview against the current route. A different or missing address requires a reload or retry. |
 | Session layout | **Implemented** (session-page-header layout). |
 
 ## Implementation plan

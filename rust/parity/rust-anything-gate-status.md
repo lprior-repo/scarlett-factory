@@ -1,5 +1,17 @@
 # Rust Anything gate status
 
+## December 13, 2026 staged candidate `31cba9965`
+
+The staged `scarlett-native` SHA-256 was `c7bb2c6e978b8a7a661c499d51c4d24d5a61c65d5862c05ccb437985269cff44`. The offline service, UI and workers staged in a Rust-only source tree without an executable Node or npm, installed packages or the original Factory archives. The first app test run failed to start two temporary PostgreSQL instances. Mounting the same disk-backed space at a shorter path for Unix sockets allowed the unchanged release suite to pass 523 tests with 38 ignored.
+
+On a restored copy with 3 projects, 45 board items and 7,186 messages, the staged service started twice, rolled back to `ed13d4e593af26613006ad0f0d7e98dabcf064536c7261d74f0d0a60b287d39e` and returned to the candidate. Each boot passed health, readiness, local identity, UI, project and data checks and exited cleanly on SIGTERM. This was a rehearsal in isolation. Production remains unverified.
+
+The eight-turn selector replay, Chromium retry and missed-update recovery, scoped hybrid dispatch and all three live local Qwen runs passed. Publish and refusal used a disposable HTTPS Git remote. Six paired worker scenarios checked startup and restart, with a two-second observation window for unexpected repeated work. Full polling intervals and production systemd operation remain open.
+
+The language check failed on 553 of 4,590 files, including 464 in standalone `rust/mastra-settings` and 238 under its protected vendor tree. The plugin runtime still consumes the bundled sources. The obligations check exited zero with six attestations. The separate app lift and 174-invocation replay inventory were still running at this checkpoint. Earlier totals cannot certify this binary.
+
+Local evidence under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/candidate-31cba996/` includes `native/output`, `native/retest-pinned`, `release-restore`, `selector-result`, `picker-ui/result`, `release-live-status`, `worker.log`, `lang-summary`, `language.tsv`, `obligations`, `lift.log`, `join/digest` and `join/shard-*/summary.tsv`.
+
 ## December 13, 2026 verification
 
 After the voice recorder migration, the language scan flagged 554 of 4,583 files, including 464 in standalone `rust/mastra-settings` and 238 in its protected vendor directory. The obligations check passed with six attestations. These results leave production cutover open.

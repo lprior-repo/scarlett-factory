@@ -26,23 +26,23 @@ The installed `@mastra/factory/dist/routes` tree contains 118 `registerApiRoute`
 - Deployer-owned `/health` and custom mounts are separate from the Factory API (`@mastra/deployer/node_modules/@mastra/server/dist/index.js:5152-5156`; deployer `dist/server/index.js`).
 
 The Rust router has native entries for many of these paths, while unregistered paths fall through at `factory-router.rs:1161`. Route families and branch-level fallback conditions must still be read together; the call-site inventory below is not a claim that every registered route is native.
-## Registered paths with no Rust route
+## Native route audit at `31cba9965`
 
-These Factory routes do not appear in the Rust router, so requests for their registered methods fall through to the router's original-service fallback. Trigger: matching the listed path/method, independent of request body. They remain inventory gaps, not accepted parity:
+The following entries supersede the missing-route list from `54a597794`. Registration alone gives no evidence about response or provider parity.
 
-- Config/provider auth: `/web/config/providers`, `/web/config/providers/:provider/key` (`GET`, `PUT`, `DELETE`), `/web/config/providers/:provider/oauth/{start,complete,poll}`, `/web/config/providers/:provider/oauth/session/:sessionId`, `/web/config/providers/:provider/oauth` (`DELETE`), `/web/config/custom-providers/:id` (`DELETE`), and Mastra Gateway connect/credits (`routes/config.js:831-989,1149-1160`; `routes/oauth.js:218-434`).
-- Intake: `/web/intake/label-routes`, `/web/intake/sources`, `/web/intake/items` (`routes/intake.js:357-389`).
-- Voice: `/web/voice/transcribe` and `/web/voice/live-session` (`routes/voice.js:177-220`).
-- Channel/auth flows: POST/DELETE `/web/channel-accounts`, `/web/channel-accounts/default-factory`, `/connect/slack`, `/connect/slack/oidc/start`, Slack OIDC callback (`routes/connect-route.js:48-173`); `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`, `/auth/api/*` (`routes/auth.js:472-616`).
-- Integrations: `/web/jira/projects`, `/web/jira/issues/:identifier` (`integrations/jira/routes.js:90-108`); `/web/linear/{teams,projects,issues/:identifier}`, `/auth/linear/{connect,callback}` (`integrations/linear/routes.js:157-243`); `/web/github/repos`, `/web/github/projects/:id/issues/:number`, `/web/github/projects/:id/prs/:number`, `/web/github/pat`, `/auth/github/{connect,callback}` (`integrations/github/routes.js:318-547`); `/web/gitlab/*`, `/web/incidentio/*`, `/web/vanta/status`, and `/web/audit/portal-link` (`integrations/{gitlab,incidentio,vanta}/...`, WorkOS integration `:61`).
-- Platform integration connect/link and migration paths are registered in `integrations/platform/connect/routes.js:57-231` and `integrations/platform/linear/integration.js:337`. Webhooks and OAuth callbacks are mounted conditionally by integration registration (`factory.js:1432-1610`).
+| Surface | Native handlers and limits |
+|---|---|
+| Provider settings | `factory-router.rs` mounts provider listing, key reads and writes, OAuth start, complete, poll, cancellation and deletion, custom-provider deletion, and Mastra connect and credits. The session catalog can still return 501 when the configured catalog state cannot serve models and cold mode is off. |
+| Intake and voice | `factory_intake_catalog` handles label routes, sources and items. `factory_web_voice::routes()` mounts transcription and live sessions. Provider-backed success and failure cases need separate replays. |
+| Local user and integrations | The router handles `/auth/me`, GitHub connect, callback, repositories and PAT, GitLab status, projects, registration, subscriptions, issues and merge requests. These handlers do not establish general hosted OAuth, Slack, Linear or Jira parity. |
+| Agent generation | `factory-mastra-api-agent-generate/request.rs` can return `Turns::Unsupported` for unrecognized content parts such as files. The handler also returns 501 for unsupported tool projections. A text part followed by a base64 `text/plain` file named `greeting.txt` returned 200 on both original generate and stream. The original sent `[Attachment unavailable: greeting.txt]` as a second `input_text` to `/v1/responses`. Native returned 501 in both probes. |
+| Webhooks | `factory-webhooks.rs` still forwards `GithubIngress::Proxy` and the remaining ingress branch to `route_to_ingress`. With the original disabled, those paths return 501. |
 
-The peer-owned exclusions below still belong in the total registration census; they are excluded only from implementation attribution in this run.
+A text scan of the top-level `rust/parity/factory-*.rs` files found 149 matching lines across 38 files. They included 113 references to `original::proxy`, 31 to `Original::Disabled` and five to `native_route_unavailable`. The counts include tests, helpers and native guard branches. They cannot measure the number of reachable fallback routes. In particular, `factory-units.rs` returns 501 for a disabled original when a handler calls the proxy.
 
+## Historical branch observations at `54a597794`
 
-## Proxy branch audit status
-
-`rust/parity/factory-router.rs:1161` has an original-service fallback. Across tracked `rust/parity/factory-*.rs`, there are 264 textual `original::proxy` / `Original::Disabled` references in 45 files; each call site must be classified by its surrounding branch before calling it a parity gap. This includes many explicitly peer-owned route families and branches whose operation requires external provider/controller state. The proxy count is not a unique route count.
+Line numbers and conditions in this table describe the original audit revision.
 
 | Family / route source | Native registration | Remaining proxy behavior |
 |---|---|---|
@@ -58,8 +58,6 @@ The peer-owned exclusions below still belong in the total registration census; t
 | Invalid project path decoding (`%FF`) across project GET/PATCH, environment, build history, audit, thresholds, and metrics | `factory-router.rs:84-122,162-226,229-261,451-478,532-584` | Axum `PathRejection` now returns the original `404 {"error":"Project not found"}` instead of `native_route_unavailable`. Original project UUID validation/404 branches: `contracts.js:19,1126-1130,1214-1227`; `projects.js:213-216,230-233,250-253,283-290,367-383`. Seven differential cases cover these paths and both project GET/PATCH.
 
 
-## Exclusions
+## Coverage limits
 
-Do not count or implement peer-owned source-control connection/repository/settings POST, parked approval, session lifecycle/sandbox, telemetry, knowledge graph/events, skills prepare/invoke, GitHub/GitLab webhooks, GitHub PR projection, Jira JQL/ADF, or Linear assignee routes. Integration/OAuth success paths requiring a real external provider are outside the deterministic no-provider setup.
-
-This audit remains incomplete: some integration/custom route declarations and several proxy-call conditions remain unenumerated or unverified. The status/voice oracle currently passes 32/32 cases; other listed proxy branches remain work items.
+The initial audit divided work by owner. Source-control mutations, parked approvals, session lifecycle and sandbox, telemetry, knowledge, skills, integration webhooks and PR projections all remain in the cutover scope. Their individual evidence is in [the migration ledger](../MAP.md). A local fixture cannot establish a hosted integration's successful operation.
