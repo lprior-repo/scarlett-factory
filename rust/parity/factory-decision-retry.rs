@@ -32,7 +32,7 @@ const DELETE_FAILURE_RECEIPTS: &str = "DELETE FROM factory_attention_receipts \
     WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'automation-failed' \
     AND source_id = $3 AND occurrence = $4";
 const RETRY_SIDECAR: &str = "UPDATE factory_gitlab_authoring_retries r SET status='retry', attempts=0, \
-    delivery_generation=delivery_generation+1, available_at=date_trunc('milliseconds',statement_timestamp()), \
+    delivery_generation=r.delivery_generation+1, available_at=date_trunc('milliseconds',statement_timestamp()), \
     lease_owner=NULL, lease_expires_at=NULL, last_error=NULL, failure_code=NULL, completed_at=NULL, \
     updated_at=date_trunc('milliseconds',statement_timestamp()) FROM factory_deferred_decisions d \
     WHERE r.decision_id=d.id AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id \
@@ -40,11 +40,15 @@ const RETRY_SIDECAR: &str = "UPDATE factory_gitlab_authoring_retries r SET statu
       AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
       AND d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid AND d.status='succeeded' \
       AND r.status='failed'";
-const RELOAD_DECISION: &str = "SELECT {DECISION_LIST_COLUMNS} FROM factory_deferred_decisions d \
-    LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id AND r.org_id=d.org_id \
-      AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
-      AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
-    WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid";
+static RELOAD_DECISION: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {DECISION_LIST_COLUMNS} FROM factory_deferred_decisions d \
+         LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id AND r.org_id=d.org_id \
+           AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+           AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+         WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid"
+    )
+});
 
 pub(super) enum RetryRefusal {
     NotRetryable,
@@ -82,7 +86,7 @@ pub(super) async fn retry(
             .execute(&mut *connection)
             .await?;
         if result.rows_affected() == 1 {
-            sqlx::query_as::<_, Decision>(RELOAD_DECISION)
+            sqlx::query_as::<_, Decision>(&RELOAD_DECISION)
                 .bind(org)
                 .bind(project)
                 .bind(decision_id)

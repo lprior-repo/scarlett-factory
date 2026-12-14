@@ -106,6 +106,9 @@ mod factory_feed_events;
 mod factory_filter_options;
 #[path = "factory-github-pat.rs"]
 mod factory_github_pat;
+#[cfg(test)]
+#[path = "factory-gitlab-decision-actions-tests.rs"]
+mod factory_gitlab_decision_actions_tests;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
