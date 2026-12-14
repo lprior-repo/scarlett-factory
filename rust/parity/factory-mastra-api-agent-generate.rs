@@ -482,7 +482,7 @@ pub(super) async fn handle(
             &headers,
         ),
         AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
-            let Some(mut body) = text_completion::generate_body(
+            let mut body = match text_completion::generate_body(
                 provider,
                 model_id,
                 &wire.body,
@@ -490,8 +490,18 @@ pub(super) async fn handle(
                 &provider_response,
                 &provider_headers,
                 warnings,
-            ) else {
-                return invalid_response();
+            ) {
+                Ok(body) => body,
+                Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
+                    return invalid_response();
+                }
+                Err(error) => {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":error}),
+                        &headers,
+                    );
+                }
             };
             if let Some((thread, resource)) = ephemeral {
                 body = memory::attach_ids(body, &thread, &resource);

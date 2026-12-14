@@ -29,31 +29,15 @@ pub(super) fn generate_body(
     provider_response: &Value,
     response_headers: &HeaderMap,
     cache_warnings: Vec<Value>,
-) -> Option<Value> {
+) -> Result<Value, &'static str> {
     let (text, finish_reason) = match provider {
-        AgentProvider::Chat(_) => {
-            let choice = &provider_response["choices"][0];
-            let message = &choice["message"];
-            if provider_response["object"] != "chat.completion"
-                || message["role"] != "assistant"
-                || !message["tool_calls"].is_null()
-                || !["prompt_tokens", "completion_tokens", "total_tokens"]
-                    .iter()
-                    .all(|key| provider_response["usage"][*key].is_number())
-            {
-                return None;
-            }
-            (
-                message["content"].as_str()?.to_owned(),
-                chat_finish_reason(choice["finish_reason"].as_str()),
-            )
-        }
+        AgentProvider::Chat(chat) => chat_text(chat, provider_response)?,
         _ => (anthropic_text(provider_response), "stop"),
     };
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let usage = result_usage(provider, provider_response);
+    let usage = result_usage(provider, provider_response, false);
     let warnings = match provider {
         AgentProvider::Native(WireKind::Anthropic) => anthropic_warnings(model_id, cache_warnings),
         _ => cache_warnings,
@@ -149,7 +133,52 @@ pub(super) fn generate_body(
     if let Some(metadata) = provider_meta {
         body["providerMetadata"] = metadata;
     }
-    Some(body)
+    Ok(body)
+}
+
+fn chat_text(chat: ChatProvider, response: &Value) -> Result<(String, &'static str), &'static str> {
+    const INVALID: &str = "Invalid JSON response";
+    let choice = &response["choices"][0];
+    let message = &choice["message"];
+    let usage = &response["usage"];
+    let required =
+        chat == ChatProvider::Mistral || (chat == ChatProvider::OpenRouter && !usage.is_null());
+    if response["object"] != "chat.completion"
+        || message["role"] != "assistant"
+        || !message["tool_calls"].is_null()
+        || !(usage.is_object() || usage.is_null())
+        || ["prompt_tokens", "completion_tokens", "total_tokens"]
+            .iter()
+            .any(|key| !usage[*key].is_number() && (required || !usage[*key].is_null()))
+    {
+        return Err(INVALID);
+    }
+    let text = match &message["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts)
+            if matches!(
+                chat,
+                ChatProvider::Cerebras | ChatProvider::DeepInfra | ChatProvider::Together
+            ) =>
+        {
+            let mut text = String::new();
+            for part in parts {
+                if part["type"] != "text" {
+                    return Err(INVALID);
+                }
+                text.push_str(part["text"].as_str().ok_or(INVALID)?);
+            }
+            text
+        }
+        _ => return Err(INVALID),
+    };
+    let reason = chat_finish_reason(chat, choice["finish_reason"].as_str());
+    if reason == "error" {
+        return Err(
+            r#"Agent stream finished with finishReason "error" (provider reported "insufficient_system_resource") but no error payload was provided"#,
+        );
+    }
+    Ok((text, reason))
 }
 
 pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Vec<Value> {
@@ -178,7 +207,7 @@ pub(super) fn stream_payload(
         AgentProvider::Chat(_) => provider_response["choices"][0]["finish_reason"].as_str(),
         _ => provider_response["stop_reason"].as_str(),
     };
-    let usage = result_usage(provider, provider_response);
+    let usage = result_usage(provider, provider_response, true);
     let model_provider = provider.name();
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":model_provider});
@@ -269,8 +298,11 @@ pub(super) fn stream_payload(
     })
 }
 
-fn result_usage(provider: AgentProvider, response: &Value) -> Value {
+fn result_usage(provider: AgentProvider, response: &Value, stream: bool) -> Value {
     match provider {
+        AgentProvider::Chat(ChatProvider::OpenRouter) if !stream && response["usage"].is_null() => {
+            json!({"inputTokens":0,"outputTokens":0,"totalTokens":0,"raw":{"inputTokens":{"total":0},"outputTokens":{"total":0}}})
+        }
         AgentProvider::Chat(_) if response["usage"].is_null() => {
             json!({"raw":{"inputTokens":{},"outputTokens":{}}})
         }
@@ -299,6 +331,8 @@ fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<V
             ] {
                 if let Some(value) = usage.get(field) {
                     result["usage"][key] = value.clone();
+                } else if !stream {
+                    result["usage"][key] = json!(0);
                 }
             }
             result
@@ -338,7 +372,7 @@ fn chat_usage(chat: ChatProvider, response: &Value) -> Value {
 
 fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
     match provider {
-        AgentProvider::Chat(_) => chat_finish_reason(Some(reason)),
+        AgentProvider::Chat(chat) => chat_finish_reason(chat, Some(reason)),
         _ => match reason {
             "end_turn" | "stop_sequence" => "stop",
             "max_tokens" | "model_context_window_exceeded" => "length",
@@ -349,11 +383,15 @@ fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
     }
 }
 
-fn chat_finish_reason(reason: Option<&str>) -> &'static str {
+fn chat_finish_reason(chat: ChatProvider, reason: Option<&str>) -> &'static str {
     match reason {
         Some("stop") => "stop",
-        Some("length" | "model_length") => "length",
+        Some("length") => "length",
+        Some("model_length") if chat == ChatProvider::Mistral => "length",
         Some("tool_calls") => "tool-calls",
-        _ => "unknown",
+        _ if chat == ChatProvider::Mistral => "unknown",
+        Some("content_filter") => "content-filter",
+        Some("insufficient_system_resource") if chat == ChatProvider::DeepSeek => "error",
+        _ => "other",
     }
 }

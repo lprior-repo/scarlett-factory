@@ -855,6 +855,8 @@ CHAT_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/chat" \
   bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
 ```
 
+Use `CHAT_ORACLE=edges` with a separate artifact directory to replay 30 captured unary responses. These cover missing or incomplete usage, content filtering, text arrays and resource exhaustion. Each upstream HTTP response succeeds. Five payloads cause the original agent to return an error. The driver checks the saved results and compares the full normalized original and native responses.
+
 ## Interrupted provider streams
 
 Run these checks separately in the loopback-only lab with the shipped reference app and the Rust release binary. Use a fresh artifact directory for each run.

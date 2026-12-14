@@ -17,7 +17,7 @@ run_inner() {
   if [[ ${MISTRAL_ORACLE:-no} == yes ]]; then
     provider_env+=(MISTRAL_API_KEY=oracle MISTRAL_BASE_URL=http://127.0.0.1:4131/v1)
   fi
-  if [[ $CHAT_ORACLE == yes ]]; then
+  if [[ $CHAT_ORACLE != no ]]; then
     local name
     for name in DEEPSEEK GROQ OPENROUTER CEREBRAS TOGETHERAI DEEPINFRA; do
       provider_env+=("${name%AI}_API_KEY=oracle" "${name}_BASE_URL=http://127.0.0.1:4131/v1")
@@ -252,11 +252,19 @@ SQL
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
     provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
-    if [[ $CHAT_ORACLE == yes ]]; then
+    if [[ $CHAT_ORACLE != no ]]; then
+      local count=66
+      if [[ $CHAT_ORACLE == edges ]]; then
+        count=30
+        jq -es --slurpfile captured "$ROOT/../app/tests/fixtures/agent-chat-replies.jsonl" '
+          map({name,result:{status,body:(.body|{text,finishReason,usage,providerMetadata,error}|with_entries(select(.value!=null)))}})
+          == ($captured | map({name,result}))' "$LAB/native.jsonl" >/dev/null
+      else
+        jq -es 'length == 66 and all(.[]; .status == 200)' "$LAB/native.jsonl" >/dev/null
+      fi
       for kind in original native; do
-        jq -es 'length == 66 and all(.[]; .response.status == 200)' "$LAB/$kind.provider.jsonl" >/dev/null
+        jq -es --argjson n "$count" 'length == $n and all(.[]; .response.status == 200)' "$LAB/$kind.provider.jsonl" >/dev/null
       done
-      jq -es 'length == 66 and all(.[]; .status == 200)' "$LAB/native.jsonl" >/dev/null
     fi
     if [[ $STORED_SIGN_IN == no-key ]]; then
       (( provider_calls == 0 ))
@@ -335,11 +343,13 @@ else
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   endpoint_mode=${PROVIDER_ENDPOINTS:-loopback}
-  if [[ ${CHAT_ORACLE:-no} == yes ]]; then
+  if [[ ${CHAT_ORACLE:-no} != no ]]; then
+    [[ $CHAT_ORACLE == yes || $CHAT_ORACLE == edges ]] || exit 2
     [[ $endpoint_mode == loopback && ${MISTRAL_ORACLE:-no} == no && ${STREAM_MEMORY_ORACLE:-no} == no &&
        ${STREAM_CANCEL_ORACLE:-no} == no && ${STREAM_OBSERVER_ORACLE:-no} == no && -z ${ORACLE_INPUTS:-} ]] || exit 2
     ORACLE_INPUTS="$LAB/chat.jsonl"
-    jq -c '
+    jq -c --arg mode "$CHAT_ORACLE" '
+      select($mode != "edges" or (.path | endswith("/generate"))) |
       ({deepseek:["deepseek-chat","deepseek-v4-flash"],groq:["llama-3.3-70b-versatile","llama-3.1-8b-instant"],
        openrouter:["openai/gpt-4o-mini","mistralai/mistral-small"],cerebras:["llama3.1-8b","gpt-oss-120b"],
        togetherai:["meta-llama/Llama-3.3-70B-Instruct-Turbo","Qwen/Qwen3-32B"],
@@ -347,7 +357,11 @@ else
       | to_entries[]) as $p | .name |= gsub("mistral";$p.key) |
       .body |= (fromjson | .model = ($p.key + "/" + $p.value[if .model|contains("large") then 1 else 0 end]) | tojson)
     ' "$ROOT/factory-mastra-api-agent-mistral-inputs.jsonl" >"$ORACLE_INPUTS"
-    if [[ -z ${FAKE_PROVIDER_SCRIPT:-} ]]; then
+    if [[ $CHAT_ORACLE == edges ]]; then
+      FAKE_PROVIDER_SCRIPT="$LAB/chat-responses.json"
+      jq -s 'map({kind:"error",status:200,body:.providerResponse,expectHeaders:{authorization:"Bearer oracle"}})' \
+        "$ROOT/../app/tests/fixtures/agent-chat-replies.jsonl" >"$FAKE_PROVIDER_SCRIPT"
+    elif [[ -z ${FAKE_PROVIDER_SCRIPT:-} ]]; then
       FAKE_PROVIDER_SCRIPT="$LAB/chat-responses.json"
       jq -s 'to_entries | map({kind:"text",text:"authenticated-\(.key)",expectHeaders:{authorization:"Bearer oracle"}})' \
         "$ORACLE_INPUTS" >"$FAKE_PROVIDER_SCRIPT"
