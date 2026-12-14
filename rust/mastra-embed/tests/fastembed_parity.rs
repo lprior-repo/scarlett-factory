@@ -13,6 +13,16 @@ fn path_or_home_default(key: &str, default: &str) -> Result<PathBuf, Box<dyn std
     Ok(PathBuf::from(home).join(default))
 }
 
+fn required_native_library(key: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let path = std::env::var_os(key).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{key} must point to a native ONNX Runtime shared library"),
+        )
+    })?;
+    Ok(PathBuf::from(path))
+}
+
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/parity/fastembed_small.json");
     let text = std::fs::read_to_string(path)?;
@@ -36,10 +46,7 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
             "MASTRA_EMBED_MODEL_DIR",
             ".cache/mastra/fastembed-models/fast-bge-small-en-v1.5",
         )?,
-        &path_or_home_default(
-            "MASTRA_EMBED_ORT_DYLIB",
-            "src/Scarlett/node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1",
-        )?,
+        &required_native_library("MASTRA_EMBED_ORT_DYLIB")?,
     )?;
 
     let doc = oracle()?;
