@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 14, 2026 native inventory
+
+At `c6ccc02fd`, the Rust-only inventory ran 60 manifests in an isolated PostgreSQL lab with the live local Rig provider and pgvector. It reported 58 passing and two failing manifests, with 2,873 tests passed, 10 failed and none ignored or filtered. The app had nine failures and the gateway catalog receipt test had one. The static UI smoke binary passed. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.r2pKOd/results.tsv`; the runner output and checksum are under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/candidate2-native-full.log` and `candidate2-script.sha256`. Rust Anything obligations still fails on bindings to removed source. This run is not final release evidence.
+
 ## December 13, 2026 native inventory
 
 At `9487c4b8d`, the Rust-only inventory ran 60 manifests with ignored tests enabled in an isolated PostgreSQL lab. It reported 57 passing and three failing manifests, with 2,870 tests passed, 12 failed and none ignored or filtered. The failures were 11 app tests, the gateway catalog receipt test and `static-ui-smoke`, whose Cargo manifest has no test target. The Rig live-provider smoke and the pgvector embedding test passed. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.DHGBcS/results.tsv`; the runner output and checksum are under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/candidate-native-full.log` and `candidate-run-script.sha256`. This run predates subsequent commits and is not final release evidence.
