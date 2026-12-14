@@ -32,7 +32,7 @@ pub(super) async fn providers(
     }
     let local = factory_request_gate::local_request(&request);
     let (credentials, custom_providers) = if local {
-        let Ok(data) = domain.model_catalog_data().await else {
+        let Ok(data) = domain.model_catalog_data("local", None).await else {
             return native_json(
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({"error": "model_catalog_unavailable"}),

@@ -20,6 +20,26 @@
       }
     },
     {
+      "name": "session_providers_empty",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [],
+        "defaultModelPackId": null,
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": null,
+        "personalThinkingLevel": null,
+        "models": []
+      }
+    },
+    {
       "name": "providers_query",
       "status": 200,
       "headers": {
@@ -546,6 +566,29 @@
       }
     },
     {
+      "name": "session_providers_after_mastra",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [],
+        "defaultModelPackId": null,
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": null,
+        "personalThinkingLevel": null,
+        "models": {
+          "length": 373,
+          "sha256": "9d94d4f2f3b5f023f0bf91232aaa97daf38fe84da757c970a1576849114561fc"
+        }
+      }
+    },
+    {
       "name": "connect_after_mastra",
       "status": 200,
       "headers": {
@@ -631,6 +674,53 @@
           }
         ],
         "orgKeyAdmin": true
+      }
+    },
+    {
+      "name": "session_providers_after_org",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [],
+        "defaultModelPackId": null,
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": null,
+        "personalThinkingLevel": null,
+        "models": {
+          "length": 373,
+          "sha256": "9d94d4f2f3b5f023f0bf91232aaa97daf38fe84da757c970a1576849114561fc"
+        }
+      }
+    },
+    {
+      "name": "session_providers_after_org_foreign",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://example.com"
+      },
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "name": "session_missing_policy",
+      "status": 403,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "error": "session_model_policy_unavailable"
       }
     },
     {
@@ -849,6 +939,26 @@
           }
         ],
         "orgKeyAdmin": true
+      }
+    },
+    {
+      "name": "session_providers_after_user_delete",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Origin",
+        "access-control-allow-origin": "http://127.0.0.1:4127"
+      },
+      "body": {
+        "modelPacks": [],
+        "defaultModelPackId": null,
+        "modelSelection": {
+          "kind": "model"
+        },
+        "modelScope": "user",
+        "defaultModelId": null,
+        "personalThinkingLevel": null,
+        "models": []
       }
     },
     {

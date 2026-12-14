@@ -1,4 +1,5 @@
 {"name":"providers_empty","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"session_providers_empty","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"providers_query","method":"GET","path":"/web/config/providers?scope=invalid","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"providers_post","method":"POST","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
 {"name":"providers_put","method":"PUT","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
@@ -39,11 +40,15 @@
 {"name":"connect_after_anthropic","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
 {"name":"put_mastra_key","method":"PUT","path":"/web/config/providers/mastra/key","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{"key":"mskv2_capture_gateway"}}
 {"name":"providers_after_mastra","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"session_providers_after_mastra","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"connect_after_mastra","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
 {"name":"connect_after_mastra_org","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{"scope":"org"}}
 {"name":"credits_after_mastra","method":"GET","path":"/web/config/providers/mastra/credits","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"put_mastra_org","method":"PUT","path":"/web/config/providers/mastra/key","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{"key":"mskv2_capture_org","scope":"org"}}
 {"name":"providers_after_org","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"session_providers_after_org","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"session_providers_after_org_foreign","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
+{"name":"session_missing_policy","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"providers_foreign_with_credentials","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
 {"name":"models_saved_foreign","method":"GET","path":"/web/config/models","response":"cors","headers":{"content-type":"application/json","origin":"http://example.com"}}
 {"name":"models_saved_empty_origin","method":"GET","path":"/web/config/models","response":"cors","headers":{"content-type":"application/json","origin":""}}
@@ -58,6 +63,7 @@
 {"name":"delete_mastra_user","method":"DELETE","path":"/web/config/providers/mastra/key","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"connect_after_user_delete","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
 {"name":"providers_after_user_delete","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
+{"name":"session_providers_after_user_delete","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"delete_mastra_org","method":"DELETE","path":"/web/config/providers/mastra/key?scope=org","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
 {"name":"connect_after_all_delete","method":"POST","path":"/web/config/providers/mastra/connect","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"},"body":{}}
 {"name":"providers_after_all_delete","method":"GET","path":"/web/config/providers","response":"cors","headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}

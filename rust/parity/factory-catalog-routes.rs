@@ -21,6 +21,7 @@ use super::{
     factory_health,
     factory_model_credential_readiness::{self as credential_readiness, ReadinessGate},
     factory_model_credential_reads::CredentialCatalog,
+    factory_model_projection::CredentialScope,
     local_auth_host, native_json, original,
 };
 
@@ -67,17 +68,30 @@ impl CustomProviders {
     #[tracing::instrument(skip(self))]
     pub(super) async fn model_catalog_data(
         &self,
+        user: &str,
+        scope: Option<CredentialScope>,
     ) -> Result<(CredentialCatalog, serde_json::Value), ()> {
         if !self.ensure_model_catalog_ready().await {
             return Err(());
         }
         let credentials =
-            credential_readiness::list_initialized(&self.pool, LOCAL, LOCAL, &self.key)
+            credential_readiness::list_initialized(&self.pool, LOCAL, user, &self.key)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "model credential catalog read failed");
                 })?;
-        let providers = reads::list_settings(&self.pool, LOCAL, LOCAL, self.hosted, &self.key)
+        let scope = match scope {
+            Some(CredentialScope::User) => reads::ReadScope::User {
+                org_id: LOCAL,
+                user_id: user,
+            },
+            Some(CredentialScope::Org) => reads::ReadScope::Org { org_id: LOCAL },
+            None => reads::ReadScope::Both {
+                org_id: LOCAL,
+                user_id: user,
+            },
+        };
+        let providers = reads::list_initialized(&self.pool, scope, self.hosted, &self.key)
             .await
             .map_err(|error| {
                 tracing::warn!(%error, "custom-provider catalog read failed");

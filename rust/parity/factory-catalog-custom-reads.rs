@@ -24,13 +24,11 @@ enum Scope {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReadScope<'a> {
-    #[cfg(test)]
+pub(super) enum ReadScope<'a> {
     User {
         org_id: &'a str,
         user_id: &'a str,
     },
-    #[cfg(test)]
     Org {
         org_id: &'a str,
     },
@@ -110,20 +108,18 @@ pub(super) async fn list_settings(
     list_initialized(pool, ReadScope::Both { org_id, user_id }, hosted, key).await
 }
 
-async fn list_initialized(
+pub(super) async fn list_initialized(
     pool: &PgPool,
     scope: ReadScope<'_>,
     hosted: bool,
     key: &SecretKey,
 ) -> Result<Vec<ProviderInfo>, ReadError> {
     let (user, org, org_scope) = match scope {
-        #[cfg(test)]
         ReadScope::User { org_id, user_id } => (
             query_user(pool, org_id, user_id).await?,
             Vec::new(),
             Scope::Org,
         ),
-        #[cfg(test)]
         ReadScope::Org { org_id } => (Vec::new(), query_org(pool, org_id).await?, Scope::Org),
         ReadScope::Both { org_id, user_id } => {
             let (user, org) =

@@ -36,38 +36,40 @@ pub(super) async fn models(
     Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.uri().query().is_some_and(|query| {
-        form_urlencoded::parse(query.as_bytes())
-            .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"))
-    }) {
-        return super::factory_model_catalog::handle(Extension(projects), request).await;
-    }
-    if request.method() == Method::OPTIONS {
+    let params: super::QueryPairs<'_> =
+        form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).collect();
+    let session_requested = params
+        .iter()
+        .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"));
+    if !session_requested && request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
     if request.method() != Method::GET {
         return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers();
-    let params = match request.uri().query() {
-        Some(query) => form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>(),
-        None => Vec::new(),
+    let local = factory_request_gate::local_request(&request);
+    let session = if session_requested {
+        match super::factory_model_catalog::session_policy(&projects, local, headers, &params).await
+        {
+            Ok(policy) => Some(policy),
+            Err(response) => return response,
+        }
+    } else {
+        None
     };
     let scope_param = params
         .iter()
-        .find(|(key, _)| key.as_ref() == "scope")
-        .map(|(_, value)| value.clone().into_owned());
-    if scope_param
-        .as_deref()
-        .is_some_and(|scope| scope != "user" && scope != "org")
-    {
+        .find(|(key, _)| session.is_none() && key.as_ref() == "scope")
+        .map(|(_, value)| value.as_ref());
+    if scope_param.is_some_and(|scope| scope != "user" && scope != "org") {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "invalid_model_scope"}),
             headers,
         );
     }
-    if !factory_request_gate::local_request(&request) {
+    if !local {
         let models = match cold_models() {
             Some(models) => models,
             None => {
@@ -83,10 +85,16 @@ pub(super) async fn models(
     let factory_id = params
         .iter()
         .find(|(key, _)| key.as_ref() == "factoryId")
-        .map(|(_, value)| value.clone().into_owned())
+        .map(|(_, value)| value.as_ref())
         .filter(|factory_id| !factory_id.is_empty());
 
-    let (scopes, scoped) = if let Some(scope) = scope_param.as_deref() {
+    let (scopes, scoped) = if let Some(policy) = &session {
+        let scope = match policy.scope() {
+            mastra_contracts::model_selection::CredentialScope::Factory => CredentialScope::Org,
+            mastra_contracts::model_selection::CredentialScope::User => CredentialScope::User,
+        };
+        (vec![scope], false)
+    } else if let Some(scope) = scope_param {
         (
             vec![if scope == "user" {
                 CredentialScope::User
@@ -95,7 +103,7 @@ pub(super) async fn models(
             }],
             true,
         )
-    } else if let Some(factory_id) = factory_id.as_deref() {
+    } else if let Some(factory_id) = factory_id {
         let project = match factory_projects::get(&projects.pool, LOCAL, factory_id).await {
             Ok(Some(project)) => project,
             Ok(None) => {
@@ -131,7 +139,12 @@ pub(super) async fn models(
     {
         return super::factory_model_catalog::unavailable(headers);
     }
-    let (credentials, custom_providers) = match domain.model_catalog_data().await {
+    let user = session.as_ref().map_or(LOCAL, |policy| policy.owner());
+    let scope = match scopes.as_slice() {
+        [scope] => Some(*scope),
+        _ => None,
+    };
+    let (credentials, custom_providers) = match domain.model_catalog_data(user, scope).await {
         Ok(data) => data,
         Err(_) => {
             return native_json(
@@ -195,7 +208,9 @@ pub(super) async fn models(
             );
         }
     };
-    let body = if scoped {
+    let body = if let Some(policy) = session {
+        policy.catalog(models)
+    } else if scoped {
         let fallback_model_id = fallback.filter(|id| models.iter().any(|model| model["id"] == *id));
 
         json!({"fallbackModelId": fallback_model_id, "models": models})
