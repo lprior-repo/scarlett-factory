@@ -177,7 +177,7 @@ pub(crate) fn KnowledgePage(project_id: String) -> Element {
             }
             SearchPane { project_id: project_id.clone(), selected }
             div { class: "knowledge-layout",
-                TreePane { project_id: project_id.clone(), selected }
+                TreePane { key: "{project_id}", project_id: project_id.clone(), selected }
                 PagePane { project_id: project_id.clone(), selected }
             }
             ActivityPane { project_id, selected }
@@ -257,47 +257,60 @@ fn parent_id(path: &[Page]) -> Option<String> {
 }
 
 #[component]
-fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element {
+fn TreePane(project_id: String, selected: Signal<Option<String>>) -> Element {
     let mut path = use_signal(Vec::<Page>::new);
-    let mut refresh = use_signal(|| 0u64);
     let mut more = use_signal(TreeMore::default);
+    let generation = use_memo(move || more.read().generation);
     let level = use_resource(use_reactive!(|project_id| {
         let parent = parent_id(&path.read());
-        let _ = refresh();
-        async move { load_tree(&project_id, parent.as_deref(), None).await }
+        let generation = generation();
+        async move {
+            (
+                generation,
+                load_tree(&project_id, parent.as_deref(), None).await,
+            )
+        }
     }));
+    let browse = move |page: Page| {
+        path.write().push(page);
+        more.write().reset();
+    };
 
     let depth = path.read().len();
     let extra = more.read().clone();
     let trail = path.read().clone();
     let body = match &*level.read() {
-        None => rsx! { p { role: "status", "Loading knowledge tree…" } },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        Some(Ok(first)) => {
-            let next = extra.cursor.clone().or_else(|| first.next_cursor.clone());
+        Some((loaded_for, Err(error))) if *loaded_for == extra.generation => {
+            rsx! { ErrorNotice { message: error.to_string() } }
+        }
+        Some((loaded_for, Ok(first))) if *loaded_for == extra.generation => {
+            let loaded_for = *loaded_for;
+            let initial_cursor = first.next_cursor.clone();
+            let parent = parent_id(&trail);
+            let next = extra
+                .next_cursor(first.next_cursor.as_deref())
+                .map(str::to_owned);
             let project_id = project_id.clone();
             rsx! {
                 if first.pages.is_empty() && extra.pages.is_empty() { p { class: "muted", "No pages at this level." } }
                 if first.truncated { p { class: "warning", "Some child scopes could not be fully counted." } }
                 ul { class: "knowledge-tree",
                     for page in first.pages.iter().chain(extra.pages.iter()) {
-                        TreeRow { key: "{page.id}", page: page.clone(), path, selected }
+                        TreeRow { key: "{page.id}", page: page.clone(), on_browse: EventHandler::new(browse), selected }
                     }
                 }
                 if let Some(error) = &extra.error { ErrorNotice { message: error.clone() } }
                 if let Some(cursor) = next {
-                    button { r#type: "button",
+                    button { r#type: "button", disabled: extra.pending.is_some(),
                         onclick: move |_| {
+                            let Some(ticket) = more.write().begin(loaded_for, initial_cursor.as_deref(), &cursor) else { return; };
                             let project_id = project_id.clone();
-                            let parent = parent_id(&path.read());
+                            let parent = parent.clone();
                             let cursor = cursor.clone();
                             spawn(async move {
-                                let result = load_tree(&project_id, parent.as_deref(), Some(&cursor)).await;
-                                if parent_id(&path.read()) != parent { return; }
-                                match result {
-                                    Ok(level) => more.write().extend(level),
-                                    Err(error) => more.write().error = Some(error.to_string()),
-                                }
+                                let result = load_tree(&project_id, parent.as_deref(), Some(&cursor))
+                                    .await.map_err(|error| error.to_string());
+                                more.write().complete(ticket, result);
                             });
                         },
                         "Load more"
@@ -305,6 +318,7 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
                 }
             }
         }
+        _ => rsx! { p { role: "status", "Loading knowledge tree…" } },
     };
 
     rsx! {
@@ -312,23 +326,23 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
             div { class: "knowledge-breadcrumb",
                 button { r#type: "button", disabled: depth == 0,
                     aria_current: if depth == 0 { "location" } else { "false" },
-                    onclick: move |_| { path.write().clear(); more.set(TreeMore::default()); },
+                    onclick: move |_| { path.write().clear(); more.write().reset(); },
                     "Root"
                 }
                 for (index, page) in trail.iter().enumerate() {
                     button { key: "{page.id}", r#type: "button", disabled: index + 1 == depth,
                         aria_current: if index + 1 == depth { "location" } else { "false" },
-                        onclick: move |_| { path.write().truncate(index + 1); more.set(TreeMore::default()); },
+                        onclick: move |_| { path.write().truncate(index + 1); more.write().reset(); },
                         "{page.title()}"
                     }
                 }
                 if depth > 0 {
                     button { r#type: "button",
-                        onclick: move |_| { path.write().pop(); more.set(TreeMore::default()); },
+                        onclick: move |_| { path.write().pop(); more.write().reset(); },
                         "Up"
                     }
                 }
-                button { r#type: "button", onclick: move |_| refresh += 1, "Refresh" }
+                button { r#type: "button", onclick: move |_| more.write().reset(), "Refresh" }
             }
             {body}
         }
@@ -338,22 +352,173 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TreeMore {
     pages: Vec<Page>,
-    cursor: Option<String>,
+    cursor: TreeCursor,
     error: Option<String>,
+    generation: u64,
+    last_ticket: u64,
+    pending: Option<TreeTicket>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TreeTicket {
+    generation: u64,
+    serial: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum TreeCursor {
+    #[default]
+    Initial,
+    Next(String),
+    Exhausted,
 }
 
 impl TreeMore {
+    fn reset(&mut self) {
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
+    fn begin(
+        &mut self,
+        generation: u64,
+        initial: Option<&str>,
+        cursor: &str,
+    ) -> Option<TreeTicket> {
+        if generation != self.generation
+            || self.pending.is_some()
+            || self.next_cursor(initial) != Some(cursor)
+        {
+            return None;
+        }
+        self.last_ticket = self.last_ticket.wrapping_add(1);
+        let ticket = TreeTicket {
+            generation,
+            serial: self.last_ticket,
+        };
+        self.pending = Some(ticket);
+        self.error = None;
+        Some(ticket)
+    }
+
+    fn complete(&mut self, ticket: TreeTicket, result: Result<TreeLevel, String>) {
+        if self.pending != Some(ticket) {
+            return;
+        }
+        self.pending = None;
+        match result {
+            Ok(level) => self.extend(level),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn next_cursor<'a>(&'a self, initial: Option<&'a str>) -> Option<&'a str> {
+        match &self.cursor {
+            TreeCursor::Initial => initial,
+            TreeCursor::Next(cursor) => Some(cursor),
+            TreeCursor::Exhausted => None,
+        }
+    }
+
     fn extend(&mut self, level: TreeLevel) {
         self.pages.extend(level.pages);
-        self.cursor = level.next_cursor;
+        self.cursor = level
+            .next_cursor
+            .map_or(TreeCursor::Exhausted, TreeCursor::Next);
         self.error = None;
+    }
+}
+
+#[cfg(test)]
+mod tree_pagination_tests {
+    use super::{Page, TreeLevel, TreeMore};
+
+    fn level(next_cursor: Option<&str>) -> TreeLevel {
+        TreeLevel {
+            pages: vec![Page {
+                id: "child".into(),
+                is_scope: false,
+                address: None,
+                display_label: None,
+                name: "Child".into(),
+                description: None,
+                body: None,
+                child_count: None,
+                child_count_capped: None,
+            }],
+            next_cursor: next_cursor.map(str::to_owned),
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn refresh_clears_exhaustion_and_invalidates_stale_first_page() {
+        let mut more = TreeMore::default();
+        let old = more.begin(0, Some("old"), "old").unwrap();
+        more.complete(old, Ok(level(None)));
+        assert_eq!(more.next_cursor(Some("old")), None);
+        assert_eq!(more.pages.len(), 1);
+        assert_eq!(more.pages[0].id, "child");
+
+        more.reset();
+        assert!(more.pages.is_empty());
+        assert_eq!(more.next_cursor(Some("fresh")), Some("fresh"));
+        assert!(more.begin(0, Some("old"), "old").is_none());
+        assert!(more.begin(1, Some("fresh"), "fresh").is_some());
+    }
+
+    #[test]
+    fn overlapping_clicks_and_stale_json_do_not_replace_current_request() {
+        let mut more = TreeMore::default();
+        let old = more.begin(0, Some("same"), "same").unwrap();
+        assert!(more.begin(0, Some("same"), "same").is_none());
+        more.reset();
+        assert!(more.pages.is_empty());
+        let current = more.begin(1, Some("same"), "same").unwrap();
+        more.complete(old, Ok(level(Some("stale"))));
+        more.complete(old, Err("old error".into()));
+        assert_eq!(more.pending, Some(current));
+        assert_eq!(more.error, None);
+        more.complete(current, Err("current error".into()));
+        assert_eq!(more.pending, None);
+        assert_eq!(more.error.as_deref(), Some("current error"));
+        let retry = more.begin(1, Some("same"), "same").unwrap();
+        more.complete(current, Err("previous ticket".into()));
+        assert_eq!(more.pending, Some(retry));
+        assert_eq!(more.error, None);
+        more.complete(retry, Ok(level(Some("new"))));
+        assert_eq!(more.next_cursor(Some("same")), Some("new"));
+        assert_eq!(more.pages.len(), 1);
+        assert!(more.begin(1, Some("same"), "same").is_none());
+    }
+
+    #[test]
+    fn terminal_page_does_not_reuse_first_cursor() {
+        let mut more = TreeMore::default();
+        let initial = Some("page-2");
+        assert_eq!(more.next_cursor(initial), initial);
+        more.extend(TreeLevel {
+            pages: Vec::new(),
+            next_cursor: Some("page-3".into()),
+            truncated: false,
+        });
+        assert_eq!(more.next_cursor(initial), Some("page-3"));
+        more.extend(TreeLevel {
+            pages: Vec::new(),
+            next_cursor: None,
+            truncated: false,
+        });
+        assert_eq!(more.next_cursor(initial), None);
+        assert_eq!(TreeMore::default().next_cursor(initial), initial);
     }
 }
 
 #[component]
 fn TreeRow(
     page: Page,
-    mut path: Signal<Vec<Page>>,
+    on_browse: EventHandler<Page>,
     mut selected: Signal<Option<String>>,
 ) -> Element {
     let open_id = page.id.clone();
@@ -368,7 +533,7 @@ fn TreeRow(
             }
             button { r#type: "button", onclick: move |_| selected.set(Some(open_id.clone())), "Open" }
             if page.can_browse() {
-                button { r#type: "button", onclick: move |_| { path.write().push(browse.clone()); }, "Browse" }
+                button { r#type: "button", onclick: move |_| on_browse.call(browse.clone()), "Browse" }
             }
         }
     }
