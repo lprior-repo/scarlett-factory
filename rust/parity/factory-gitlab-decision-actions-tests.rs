@@ -462,6 +462,15 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
     assert_eq!(session_activity["cardStatuses"][ITEM_A], "waiting");
     assert_eq!(session_activity["cards"]["waiting"], 1);
 
+    let (status, starters) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/work-items/starters"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{starters}");
+    assert_eq!(starters["failed"], 1, "{starters}");
+
     for (id, action, expected_status) in [
         (DECISION_APPROVE, "approve", "pending"),
         (DECISION_DISMISS, "dismiss", "dismissed"),
