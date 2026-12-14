@@ -169,6 +169,8 @@ pub(super) enum CreateError {
     OwnershipMismatch(String),
     #[error("thread ID {0} is already assigned to a different resource")]
     ThreadScopeConflict(String),
+    #[error("source-control session ID {0} already exists")]
+    SessionIdConflict(String),
     #[error(transparent)]
     Thread(#[from] mastra_pg::mastra_memory::MemoryError),
     #[error(transparent)]
@@ -198,7 +200,7 @@ pub(super) async fn create(
     new: &NewSession<'_>,
     now: DateTime<Utc>,
 ) -> Result<Session, CreateError> {
-    create_inner(pool, new, now, None).await
+    create_inner(pool, new, now, None, false).await
 }
 
 pub(super) async fn create_with_thread(
@@ -206,8 +208,9 @@ pub(super) async fn create_with_thread(
     new: &NewSession<'_>,
     now: DateTime<Utc>,
     thread_metadata: &serde_json::Value,
+    requested_session_id: bool,
 ) -> Result<Session, CreateError> {
-    create_inner(pool, new, now, Some(thread_metadata)).await
+    create_inner(pool, new, now, Some(thread_metadata), requested_session_id).await
 }
 
 async fn create_inner(
@@ -215,6 +218,7 @@ async fn create_inner(
     new: &NewSession<'_>,
     now: DateTime<Utc>,
     thread_metadata: Option<&serde_json::Value>,
+    requested_session_id: bool,
 ) -> Result<Session, CreateError> {
     let mut transaction = pool.begin().await?;
     if let Some(existing) = by_branch(&mut transaction, new).await? {
@@ -260,6 +264,9 @@ async fn create_inner(
     .fetch_optional(&mut *transaction)
     .await?
     {
+        if !requested_session_id {
+            return Err(CreateError::SessionIdConflict(existing.session_id));
+        }
         transaction.commit().await?;
         return Ok(existing);
     }

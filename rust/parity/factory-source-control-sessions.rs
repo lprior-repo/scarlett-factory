@@ -350,14 +350,15 @@ pub(super) async fn create_source_control_session(
         &super::factory_mastra_api_agent_controller::build_model(),
         detect_project_root(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))).await,
     );
-    let session = match create_with_thread(&storage.pool, &new, Utc::now(), &metadata).await {
-        Err(CreateError::ThreadScopeConflict(_)) => return conflict(headers),
-        Ok(session) => session,
-        Err(error) => {
-            eprintln!("Native source-control session create failed: {error}");
-            return internal_error(headers);
-        }
-    };
+    let session =
+        match create_with_thread(&storage.pool, &new, Utc::now(), &metadata, requested).await {
+            Err(CreateError::ThreadScopeConflict(_)) => return conflict(headers),
+            Ok(session) => session,
+            Err(error) => {
+                eprintln!("Native source-control session create failed: {error}");
+                return internal_error(headers);
+            }
+        };
     if requested && (differs(&session, &repository.id, branch) || session.session_id != session_id)
     {
         return conflict(headers);
@@ -503,6 +504,9 @@ fn session_thread_metadata(owner: &str, model: &str, project_path: PathBuf) -> V
 
 #[cfg(test)]
 mod tests {
+    use super::super::factory_source_control_session_create::{
+        CreateError, NewSession, create_with_thread,
+    };
     use super::{detect_project_root, detect_project_root_with_git, session_thread_metadata};
     use axum::{Extension, body::Body, extract::Path, http::Request};
     use serde_json::Value;
@@ -715,6 +719,100 @@ mod tests {
             .await?;
             assert_eq!(conflicting_thread.1, "local");
             assert_eq!(conflicting_thread.2, conflicting_metadata);
+
+            let other_owner: (String, String, String, String) = sqlx::query_as(
+                "SELECT session_id, org_id, user_id, project_repository_id FROM source_control_sessions WHERE session_id=$1",
+            )
+            .bind("sess-other-private")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mastra_threads WHERE id=$1")
+                    .bind("sess-other-private")
+                    .fetch_one(&pool)
+                    .await?,
+                0
+            );
+            let collision_metadata = json!({"must-not-appear":true});
+            let colliding_generated = create_with_thread(
+                &pool,
+                &NewSession {
+                    session_id: "sess-other-private",
+                    project_repository_id: "e1000000-0000-4000-8000-000000000001",
+                    factory_project_id: "a1000000-0000-4000-8000-000000000001",
+                    org_id: "local",
+                    user_id: "local",
+                    branch: "feature/generated-id-collision",
+                    base_branch: "main",
+                    title: None,
+                    visibility: "org",
+                },
+                chrono::Utc::now(),
+                &collision_metadata,
+                false,
+            )
+            .await;
+            assert!(matches!(
+                colliding_generated,
+                Err(CreateError::SessionIdConflict(ref id)) if id == "sess-other-private"
+            ));
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM source_control_sessions WHERE session_id=$1")
+                    .bind("sess-other-private")
+                    .fetch_one(&pool)
+                    .await?,
+                1
+            );
+            let after_collision: (String, String, String, String) = sqlx::query_as(
+                "SELECT session_id, org_id, user_id, project_repository_id FROM source_control_sessions WHERE session_id=$1",
+            )
+            .bind("sess-other-private")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(after_collision, other_owner);
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mastra_threads WHERE id=$1")
+                    .bind("sess-other-private")
+                    .fetch_one(&pool)
+                    .await?,
+                0
+            );
+
+            let shared_thread_metadata = json!({
+                "ownerId":"someone-else",
+                "createdBy":"someone-else",
+                "preserved":"shared-resource-thread"
+            });
+            sqlx::query(
+                "INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") VALUES ($1,$2,'Shared thread',$3,NOW(),NOW())",
+            )
+            .bind("52000000-0000-4000-8000-000000000004")
+            .bind("a1000000-0000-4000-8000-000000000001")
+            .bind(&shared_thread_metadata)
+            .execute(&pool)
+            .await?;
+            let shared_resource = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000001",
+                json!({
+                    "sessionId":"52000000-0000-4000-8000-000000000004",
+                    "branch":"feature/owner-metadata"
+                })
+                .to_string(),
+            )
+            .await?;
+            assert_eq!(shared_resource.0, axum::http::StatusCode::OK);
+            assert_eq!(
+                shared_resource.1["session"]["sessionId"],
+                "52000000-0000-4000-8000-000000000004"
+            );
+            let retained_metadata: Value = sqlx::query_scalar(
+                "SELECT metadata FROM mastra_threads WHERE id=$1",
+            )
+            .bind("52000000-0000-4000-8000-000000000004")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(retained_metadata, shared_thread_metadata);
 
             sqlx::raw_sql(
                 "CREATE FUNCTION source_session_thread_race() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(5200, 3); RETURN NEW; END $$; CREATE TRIGGER source_session_thread_race BEFORE INSERT ON source_control_sessions FOR EACH ROW EXECUTE FUNCTION source_session_thread_race()",
