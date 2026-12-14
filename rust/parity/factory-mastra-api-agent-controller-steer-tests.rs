@@ -349,14 +349,8 @@ struct Receipts {
 async fn replay_captured_steer_receipts() {
     use sqlx::postgres::PgPoolOptions;
 
-    assert_eq!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
-        Ok("yes")
-    );
-    assert_eq!(
-        std::env::var("DATABASE_URL").ok().as_deref(),
-        Some(db_url().as_str())
-    );
+    super::super::test_support::assert_disposable_database_url(&db_url());
+    super::super::test_support::ensure_schema().await;
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .connect(&db_url())

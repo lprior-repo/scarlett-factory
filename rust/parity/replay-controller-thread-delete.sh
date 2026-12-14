@@ -3,6 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --inner ]]; then
   db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  export DATABASE_URL=$db SCARLETT_PARITY_DISPOSABLE_DB=yes
   cleanup() {
     pg_ctl -D "$LAB/pgdata" -m fast -w stop >/dev/null 2>&1 || true
   }

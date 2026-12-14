@@ -229,6 +229,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
     async fn failures_match_the_pinned_thread_delete() {
+        super::super::test_support::assert_disposable_database_url(
+            "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",
+        );
+        super::super::test_support::ensure_schema().await;
         let rows = rows();
         let registry = registry();
         let storage = storage();
@@ -275,6 +279,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
     async fn bound_and_unbound_match_the_pinned_thread_delete() {
+        super::super::test_support::assert_disposable_database_url(
+            "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",
+        );
+        super::super::test_support::ensure_schema().await;
         let rows = rows();
         let registry = registry();
         let storage = storage();

@@ -244,14 +244,8 @@ fn pinned_rows(pin: &Value) -> Vec<Value> {
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL oracle and its exact receipts"]
 async fn replay_captured_thread_create_receipts() {
-    assert_eq!(
-        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
-        Ok("yes")
-    );
-    assert_eq!(
-        std::env::var("DATABASE_URL").ok().as_deref(),
-        Some(db_url().as_str())
-    );
+    super::super::test_support::assert_disposable_database_url(&db_url());
+    super::super::test_support::ensure_schema().await;
     let registry = registry();
     let storage = storage();
     let setup: Value = serde_json::from_str(

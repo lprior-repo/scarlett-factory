@@ -1103,7 +1103,8 @@ mod tests {
             std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
             Ok("yes")
         );
-        assert_eq!(std::env::var("DATABASE_URL").ok().as_deref(), Some(DB_URL));
+        super::super::test_support::assert_disposable_database_url(DB_URL);
+        super::super::test_support::ensure_schema().await;
         let registry = registry();
         let storage = storage();
         sqlx::query("DELETE FROM mastra_threads WHERE id LIKE 'lifecycle-%'")

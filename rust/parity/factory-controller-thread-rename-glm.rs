@@ -291,6 +291,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn replay_captured_thread_rename_receipts() {
+        let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
+        super::super::test_support::assert_disposable_database_url(&format!(
+            "postgres://factory@127.0.0.1:{port}/scarlett_rust_parity"
+        ));
+        super::super::test_support::ensure_schema().await;
         let storage = storage();
         seed(&storage.pool).await;
         let rows = rows();

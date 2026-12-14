@@ -1001,6 +1001,33 @@ mod state_write_replay_tests {
 #[cfg(test)]
 mod test_support {
     use super::{ProjectReads, Registry};
+    use sqlx::Connection;
+
+    pub(super) async fn ensure_schema() {
+        let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity".to_owned()
+        });
+        let mut connection = sqlx::PgConnection::connect(&database_url)
+            .await
+            .expect("connect to disposable controller database");
+        crate::fresh_schema::ensure_public_schema(&mut connection)
+            .await
+            .expect("initialize controller test schema");
+    }
+
+    pub(super) fn assert_disposable_database_url(expected: &str) {
+        assert_eq!(
+            std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+            Ok("yes")
+        );
+        let actual = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+        let password_url =
+            expected.replacen("postgres://factory@", "postgres://factory:factory@", 1);
+        assert!(
+            actual == expected || actual == password_url,
+            "unexpected test database URL"
+        );
+    }
 
     pub(super) fn registry() -> Registry {
         let (_shutdown, receiver) = tokio::sync::watch::channel(false);

@@ -790,6 +790,10 @@ mod tests {
     #[ignore]
     #[tokio::test]
     async fn om_overview_states_match_the_pin() {
+        super::super::test_support::assert_disposable_database_url(
+            "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",
+        );
+        super::super::test_support::ensure_schema().await;
         assert_case("missing", "code", "glm-state-missing", "", None).await;
         assert_case("foreign_thread", "code", "glm-state-foreign", "", None).await;
         assert_case(
