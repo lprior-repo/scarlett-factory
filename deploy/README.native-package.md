@@ -26,6 +26,25 @@ release and retains the previous one. This package contains the server and
 UI only. The user service installer also builds both workers. Both paths
 use `scripts/build-web.sh`.
 
+Packaged releases record the exact `gitlab_authoring_retry_sidecar=0|1`
+capability emitted by the binary. `package-native.sh` permits forward
+activation to a sidecar-capable release and same-capability replacement. It
+rejects sidecar downgrades because this standalone path cannot quiesce the
+systemd workers or run the database compatibility preflight. Use
+`deploy/install-native-user-service.sh --rollback` for that transition.
+
+The systemd installer only guards its three registered user services. For a
+sidecar-capable to unsupported rollback it checks capability metadata, applies
+a runtime mask, stops the server and both workers, verifies they stopped,
+checks for lingering processes inside the release tree, then runs the current
+binary's database preflight before changing symlinks. It restores service
+activation state on failure. A downgrade target without a verifiable
+capability manifest is rejected; a sidecar-capable forward activation can
+proceed from a legacy current release. Independently launched processes
+outside the managed release tree cannot be excluded by this guard;
+deployments using them must be stopped separately and are not covered by the
+installer guarantee.
+
 The following receipt checklist describes a separate offline review bundle.
 
 ## Inputs and build receipt

@@ -6,6 +6,7 @@ root="$HOME/.local/lib/scarlett-native"
 unit_dir="$HOME/.config/systemd/user"
 native_env="$HOME/.config/scarlett/native.env"
 units=(scarlett-native.service scarlett-native-velvet-feeder.service scarlett-native-velvet-merge.service)
+source "$repo_root/deploy/native-release-guard.sh"
 
 fail() {
   printf '%s\n' "$*" >&2
@@ -42,6 +43,8 @@ stage() {
   for bin in dev velvet-feeder velvet-merge; do
     install -m 0755 "$CARGO_TARGET_DIR/release/$bin" "$release/scarlett-${bin/dev/native}"
   done
+  native_release_capability "$release/scarlett-native" > "$release/release-capabilities" \
+    || fail "Release does not report a recognized sidecar capability."
   mkdir "$release/systemd"
   for unit in "${units[@]}"; do
     install -m 0644 "deploy/systemd/$unit" "$release/systemd/$unit"
@@ -82,20 +85,96 @@ for unit in "${units[@]}"; do
   [[ -s "$release/systemd/$unit" && ! -L "$release/systemd/$unit" ]] || fail "Missing unit $unit"
 done
 
+release_capability=$(native_release_manifest "$release") \
+  || fail "Release capability manifest is missing, invalid, or does not match its binary."
+old_capability=""
+if [[ -n "$old" ]]; then
+  old_capability=$(native_release_manifest "$old" 2>/dev/null || true)
+  old_capability=${old_capability:-unknown}
+fi
+active_units=()
+masked=0
+guarded=0
+mask_attempted=0
+backup=""
+changed=()
+restore_activation() {
+  local rc=$?
+  local restore_links=1
+  if [[ "$rc" -ne 0 && ${#changed[@]} -gt 0 ]]; then
+    if [[ "$guarded" == 1 && "$masked" == 0 ]]; then
+      if systemctl --user mask --runtime -- "${units[@]}" >/dev/null 2>&1 \
+        && systemctl --user stop "${units[@]}" >/dev/null 2>&1; then
+        masked=1
+      else
+        restore_links=0
+        printf '%s\n' 'release guard: could not quiesce selected services; leaving selected release in place' >&2
+      fi
+    fi
+  fi
+  if [[ "$rc" -ne 0 && "$restore_links" == 1 ]]; then
+    for path in "${changed[@]}"; do
+      if [[ -n "$backup" && ( -e "$backup/${path##*/}" || -L "$backup/${path##*/}" ) ]]; then
+        mv -Tf -- "$backup/${path##*/}" "$path"
+      else
+        rm -f -- "$path"
+      fi
+    done
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  if [[ "$guarded" == 1 && "$mask_attempted" == 1 ]]; then
+    systemctl --user unmask --runtime -- "${units[@]}" >/dev/null 2>&1 || true
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  if [[ "$rc" -ne 0 && "$restore_links" == 1 && ${#active_units[@]} -gt 0 ]]; then
+    systemctl --user start "${active_units[@]}" >/dev/null 2>&1 || true
+  fi
+  [[ -z "$backup" ]] || rm -rf -- "$backup"
+  return "$rc"
+}
+if [[ "$release_capability" == gitlab_authoring_retry_sidecar=0 \
+    && "$old_capability" == unknown ]]; then
+  fail "Current release capability is unknown; refusing a sidecar downgrade."
+fi
+if [[ "$old_capability" == gitlab_authoring_retry_sidecar=1 \
+    && "$release_capability" == gitlab_authoring_retry_sidecar=0 ]]; then
+  for unit in "${units[@]}"; do
+    enabled=$(systemctl --user is-enabled "$unit" 2>/dev/null || true)
+    case "$enabled" in
+      enabled|enabled-runtime|linked|linked-runtime|alias|static|indirect|disabled|generated|transient) ;;
+      masked|masked-runtime) fail "A Scarlett unit is already masked; refusing downgrade." ;;
+      *) fail "Could not determine Scarlett unit enablement; refusing downgrade." ;;
+    esac
+    state=$(systemctl --user is-active "$unit" 2>/dev/null || true)
+    case "$state" in
+      active) active_units+=("$unit") ;;
+      inactive|failed) ;;
+      *) fail "Could not determine Scarlett service state; refusing downgrade." ;;
+    esac
+  done
+  guarded=1
+  trap restore_activation EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mask_attempted=1
+  systemctl --user mask --runtime -- "${units[@]}" >/dev/null \
+    || fail "Could not block Scarlett service starts; refusing downgrade."
+  masked=1
+  systemctl --user stop "${units[@]}" >/dev/null \
+    || fail "Could not stop Scarlett services; refusing downgrade."
+  for unit in "${units[@]}"; do
+    state=$(systemctl --user is-active "$unit" 2>/dev/null || true)
+    [[ "$state" == inactive || "$state" == failed ]] \
+      || fail "A Scarlett service remains active; refusing downgrade."
+  done
+  native_processes_under "$root" && fail "A Scarlett process remains outside the managed service set; refusing downgrade."
+  native_release_preflight "$old/scarlett-native" || fail "Current release is not safe to downgrade."
+fi
+
 mkdir -p "$unit_dir"
 backup=$(mktemp -d "$root/.activate.XXXXXXXX")
-changed=()
-restore() {
-  for path in "${changed[@]}"; do
-    if [[ -e "$backup/${path##*/}" || -L "$backup/${path##*/}" ]]; then
-      mv -Tf -- "$backup/${path##*/}" "$path"
-    else
-      rm -f -- "$path"
-    fi
-  done
-  rm -rf -- "$backup"
-}
-trap restore EXIT
+trap restore_activation EXIT
 link_release() {
   local target=$1 path=$2
   if [[ -L "$path" && $(readlink "$path") == "$target" ]]; then return; fi
@@ -109,6 +188,22 @@ for unit in "${units[@]}"; do
 done
 if [[ -n "$old" && $old != "$release" ]]; then link_release "$old" "$previous"; fi
 link_release "$release" "$current"
+if [[ "$masked" == 1 ]]; then
+  systemctl --user daemon-reload >/dev/null \
+    || fail "Could not reload the selected release units."
+  systemctl --user unmask --runtime -- "${units[@]}" >/dev/null \
+    || fail "Could not restore Scarlett service masks."
+  masked=0
+  if [[ ${#active_units[@]} -gt 0 ]]; then
+    systemctl --user start "${active_units[@]}" \
+      || fail "Selected release failed to start; restoring the previous release."
+  fi
+fi
 trap - EXIT
+trap - HUP INT TERM
 rm -rf -- "$backup"
-printf 'Activated %s. Service state is unchanged. Run systemctl --user daemon-reload before restarting services.\n' "$release"
+if [[ "$guarded" == 1 ]]; then
+  printf 'Activated %s. Previously active services were restarted.\n' "$release"
+else
+  printf 'Activated %s. Service state is unchanged. Run systemctl --user daemon-reload before restarting services.\n' "$release"
+fi

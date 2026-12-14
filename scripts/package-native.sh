@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$root/deploy/native-release-guard.sh"
 die() { printf 'package-native: %s\n' "$*" >&2; exit 1; }
 
 prefix=""
@@ -25,6 +26,8 @@ check_mode() {
   [ "$out" = "$marker" ] || die "$1 reports build mode '$out', expected '$marker'"
 }
 check_mode "$bin"
+capabilities=$(native_release_capability "$bin") \
+  || die "binary does not report a recognized release capability"
 
 install -d -m 0755 -- "$prefix"
 exec 9>"$prefix/.package-native.lock"
@@ -36,6 +39,9 @@ if [ -e "$prefix/current" ] || [ -L "$prefix/current" ]; then
   prev=$(readlink -- "$prefix/current")
   [[ "$prev" =~ $id_re ]] || die "$prefix/current points at '$prev', not a releases/<id> this tool made"
   [ -x "$prefix/$prev/bin/dev" ] || die "$prefix/current points at $prev, which has no bin/dev"
+  current_capabilities=$(native_release_capability "$prefix/$prev/bin/dev" 2>/dev/null || true)
+  native_package_replacement_allowed "$capabilities" "${current_capabilities:-unknown}" \
+    || die "package-native cannot activate a sidecar-unsupported or unknown release over a sidecar-capable release; use deploy/install-native-user-service.sh"
 else
   prev=""
 fi
@@ -87,6 +93,8 @@ trap rollback EXIT
 install -d -m 0755 -- "$stage/bin"
 install -m 0755 -- "$bin" "$stage/bin/dev"
 check_mode "$stage/bin/dev"
+native_release_capability "$stage/bin/dev" > "$stage/release-capabilities" \
+  || die "staged binary does not report a recognized release capability"
 "$root/scripts/build-web.sh" "$stage/share/scarlett/studio"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
