@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use rquickjs::module::{Declarations, Exports, ModuleDef};
-use rquickjs::{Ctx, Error, FromJs, Function, Result, Runtime, Value, promise::PromiseHookType};
+use rquickjs::{
+    Ctx, Error, FromJs, Function, Object, Result, Runtime, Symbol, Value, promise::PromiseHookType,
+};
 
 use super::node_builtins;
 
@@ -22,6 +24,8 @@ impl ModuleDef for NodeHost {
         declare.declare("isNativeError")?;
         declare.declare("promiseDetails")?;
         declare.declare("builtinSource")?;
+        declare.declare("builtinExists")?;
+        declare.declare("builtinValue")?;
         declare.declare("setPromiseHooks")?;
         declare.declare("monotonicMs")?;
         declare.declare("drainMicrotasks")?;
@@ -54,6 +58,11 @@ impl ModuleDef for NodeHost {
         exports.export(
             "builtinSource",
             Function::new(ctx.clone(), |c: Ctx<'js>, id: String| builtin_source(c, id))?,
+        )?;
+        exports.export("builtinExists", Function::new(ctx.clone(), builtin_exists)?)?;
+        exports.export(
+            "builtinValue",
+            Function::new(ctx.clone(), |c: Ctx<'js>, id: String| builtin_value(c, id))?,
         )?;
         exports.export(
             "setPromiseHooks",
@@ -133,6 +142,22 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
         Some(source) => rquickjs::String::from_str(ctx, source).map(Value::from),
         None => Ok(Value::new_undefined(ctx)),
     }
+}
+
+fn builtin_exists(id: String) -> bool {
+    id == "internal/events/symbols"
+}
+
+fn builtin_value<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
+    if id != "internal/events/symbols" {
+        return Ok(Value::new_undefined(ctx));
+    }
+    let exports = Object::new(ctx.clone())?;
+    exports.set(
+        "kFirstEventParam",
+        Symbol::with_description(ctx, "kFirstEventParam")?,
+    )?;
+    Ok(exports.into_value())
 }
 
 type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;

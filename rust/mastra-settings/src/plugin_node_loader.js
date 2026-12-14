@@ -538,7 +538,7 @@ function primordialsObject() {
 
 const realm = {
   BuiltinModule: {
-    exists: (id) => host.builtinSource(id) !== undefined,
+    exists: (id) => host.builtinSource(id) !== undefined || host.builtinExists(id),
   },
 };
 
@@ -548,6 +548,11 @@ function requireBuiltin(id) {
   if (cached !== undefined) return cached.exports;
   const source = host.builtinSource(id);
   if (source === undefined) {
+    const native = host.builtinValue(id);
+    if (native !== undefined) {
+      modules.set(id, { exports: native, id });
+      return native;
+    }
     throw new Error(`Cannot find module '${id}'`);
   }
   const module = { exports: {}, id };

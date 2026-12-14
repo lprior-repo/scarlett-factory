@@ -273,3 +273,42 @@ fn describe_thrown(thrown: rquickjs::Value<'_>) -> String {
         .and_then(|text| text.to_string().ok())
         .unwrap_or_else(|| "unknown plugin error".to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{LOADER_MODULE, NODE_LOADER_SOURCE, NodeLoader, NodeResolver};
+    use crate::node_host::{install_promise_dispatcher, prepare_host_slots};
+    use rquickjs::{Context, Function, Module, Object, Runtime};
+
+    #[test]
+    fn internal_event_symbol_require_is_cached_with_expected_symbol() -> Result<(), String> {
+        let runtime = Runtime::new().map_err(|err| err.to_string())?;
+        runtime.set_loader(NodeResolver, NodeLoader);
+        install_promise_dispatcher(&runtime);
+        let context = Context::full(&runtime).map_err(|err| err.to_string())?;
+        let outcome = context.with(|ctx| {
+            prepare_host_slots(&ctx)
+                .map_err(|err| rquickjs::Exception::throw_message(&ctx, &err))?;
+            let loader = Module::declare(ctx.clone(), LOADER_MODULE, NODE_LOADER_SOURCE)?;
+            let (loader, promise) = loader.eval()?;
+            promise.finish::<()>()?;
+            let namespace = loader.namespace()?;
+            let load: Function = namespace.get("loadNodeBuiltin")?;
+            let first: Object = load.call(("internal/events/symbols",))?;
+            let second: Object = load.call(("internal/events/symbols",))?;
+            let first_symbol: rquickjs::Value = first.get("kFirstEventParam")?;
+            let second_symbol: rquickjs::Value = second.get("kFirstEventParam")?;
+            ctx.globals().set("firstEventParam", first_symbol)?;
+            ctx.globals().set("secondEventParam", second_symbol)?;
+            let same: bool = ctx.eval("firstEventParam === secondEventParam")?;
+            let is_symbol: bool = ctx.eval("typeof firstEventParam === 'symbol'")?;
+            let description: String = ctx.eval("firstEventParam.description")?;
+            Ok::<_, rquickjs::Error>((same, is_symbol, description))
+        });
+        assert_eq!(
+            outcome.map_err(|err| err.to_string())?,
+            (true, true, "kFirstEventParam".to_owned())
+        );
+        Ok(())
+    }
+}

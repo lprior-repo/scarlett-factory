@@ -109,7 +109,6 @@ pub fn source(id: &str) -> Option<&'static str> {
         "internal/events/abort_listener" => {
             include_str!("../node-lib/internal/events/abort_listener.js")
         }
-        "internal/events/symbols" => include_str!("../node-lib/internal/events/symbols.js"),
         "internal/fixed_queue" => include_str!("../node-lib/internal/fixed_queue.js"),
         "internal/freelist" => include_str!("../node-lib/internal/freelist.js"),
         "internal/freeze_intrinsics" => include_str!("../node-lib/internal/freeze_intrinsics.js"),
