@@ -6,7 +6,7 @@ case "$suite" in
   abort|active-run|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch)
     name=controller-$suite-glm
     output=rust-$name-original.json ;;
-  web-config-providers|web-provider-key)
+  web-config-providers|web-provider-key|web-custom-providers)
     name=$suite
     output=$name-original.json ;;
   *) exit 2 ;;
@@ -58,6 +58,13 @@ if [[ ${1:-} == --inner ]]; then
   capture() {
     local kind=$1 driver="$root/capture-$name"
     createdb -h 127.0.0.1 -p "$CAPTURE_PG_PORT" -U factory scarlett_rust_parity
+    if [[ $suite == web-custom-providers ]]; then
+      start "$kind"
+      bash "$driver.sh" --capture "$kind"
+      stop
+      bash "$driver.sh" --snapshot "$kind" "$db"
+      return
+    fi
     start "$kind"
     stop
     if [[ $suite != web-config-providers ]]; then
@@ -95,6 +102,7 @@ if [[ ${1:-} == --inner ]]; then
   if [[ -n $BINARY ]]; then
     dropdb -h 127.0.0.1 -p "$CAPTURE_PG_PORT" -U factory scarlett_rust_parity
     capture native
+    if [[ $suite == web-custom-providers ]]; then exit 0; fi
     compare=.
     if [[ $suite == active-run ]]; then compare='del(.run_setup)'; fi
     diff -u <(jq -cS "$compare" "$LAB/original.json") <(jq -cS "$compare" "$LAB/native.json")
@@ -116,7 +124,10 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 lab=$(mktemp -d "${TMPDIR:?}/pg.XXXXXX")
 chmod 700 "$lab"
-trap 'rm -rf -- "$lab"' EXIT
+if [[ $suite != web-custom-providers || -z ${CAPTURE_KEEP_LAB:-} ]]; then trap 'rm -rf -- "$lab"' EXIT; fi
+if [[ $suite == web-custom-providers ]]; then
+  rustc --edition=2024 "$root/provider-check-fixture.rs" -o "$lab/provider-check-fixture"
+fi
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
 tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
   -cf - -C "$app" . | tar -xf - -C "$lab/app"
@@ -127,6 +138,12 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --t
   --setenv LAB "$lab" --setenv BINARY "$binary" \
   --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" \
   /bin/bash "$root/capture-controller-lab.sh" "$suite" --inner
-if [[ $suite != web-* || -z $binary ]]; then
+if [[ $suite == web-custom-providers ]]; then
+  if [[ -z $binary ]]; then
+    cp "$lab/original-http.json" "$root/$output"
+    cp "$lab/original-rows.json" "$root/web-custom-providers-original-rows.json"
+    cp "$lab/original-wire.json" "$root/web-custom-providers-original-wire.json"
+  fi
+elif [[ $suite != web-* || -z $binary ]]; then
   cp "$lab/original.json" "$root/$output"
 fi
