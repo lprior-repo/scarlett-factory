@@ -411,6 +411,18 @@ mod tests {
             .connect(&database)
             .await
             .expect("connect to disposable catalog PostgreSQL");
+        let mut connection = pool
+            .acquire()
+            .await
+            .expect("acquire catalog schema connection");
+        crate::fresh_schema::ensure_public_schema(&mut connection)
+            .await
+            .expect("initialize disposable catalog schema");
+        drop(connection);
+        sqlx::raw_sql(include_str!("factory-models-http-seed.sql"))
+            .execute(&pool)
+            .await
+            .expect("seed the checked-in catalog replay rows");
         let key = SecretKey::from_config(KEY).expect("32-byte synthetic key");
         use crate::units::factory_custom_provider_readiness::{
             FactorySecretCrypto, ReadinessOwner, init,

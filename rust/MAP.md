@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Provider fixture tests | Isolated Rust database replays | Catalog tests load the existing SQL seed and readiness tests embed the existing fixture. Both targeted PostgreSQL tests passed. The remaining inventory failures are recorded in the gate report. |
 | Controller approval receipts | Rust fixture replay | The saved approval and suspension decision receipts replay in Rust. The retired JavaScript capture covered a wider live session, stream and restart workflow that this replay does not replace. |
 | Controller replay setup | Disposable database initialization | Controller replay tests initialize the native schema before loading captured receipts. Lifecycle, steer, thread creation, deletion, rename, model selection and observational-memory overview replays passed in isolated PostgreSQL labs. This fixes replay setup and does not establish all controller routes as native. |
 | Plugin event symbol | Rust-hosted QuickJS value | The event symbol shim is provided by Rust and the original JavaScript module was removed. A QuickJS test verifies the symbol value and identity across repeated loads. The remaining JavaScript loader was adjusted to use the Rust host and still needs replacement. |
