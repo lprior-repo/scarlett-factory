@@ -1,4 +1,4 @@
-use factory_board_engine::card_facts::card_rule_facts;
+use factory_board_engine::card_facts::{CardFactsError, card_rule_facts};
 use factory_board_engine::factory_contract::has_pull_request;
 use factory_board_engine::intake_routes::IntakeRoute;
 use factory_board_engine::requested_decision::RequestedDecision;
@@ -31,18 +31,20 @@ pub fn resume_routed_card(
     board: &Board,
     route_id: &str,
     route_phase: Option<&str>,
-) -> RequestedDecision {
-    let facts = existing
-        .as_object()
-        .map_or_else(serde_json::Map::new, card_rule_facts);
+) -> Result<RequestedDecision, CardFactsError> {
+    let facts = if existing.is_object() {
+        card_rule_facts(existing)?
+    } else {
+        serde_json::Map::new()
+    };
     let source_kind = facts.get("source.kind").and_then(Value::as_str);
     let stage = resume_landing_phase(board, route_phase, source_kind, has_pull_request(existing));
     let mut metadata = decision.metadata.clone().unwrap_or_default();
     metadata.insert(INTAKE_ROUTE_METADATA_KEY.to_owned(), json!(route_id));
-    RequestedDecision {
+    Ok(RequestedDecision {
         board: board.id().to_owned(),
         stage: stage.to_owned(),
         metadata: Some(metadata),
         ..decision
-    }
+    })
 }

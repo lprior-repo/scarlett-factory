@@ -1,5 +1,6 @@
 use std::error::Error;
 
+use factory_board_engine::card_facts::CardFactsError;
 use factory_board_engine::intake_routes::IntakeRoute;
 use factory_board_engine::requested_decision::RequestedDecision;
 use factory_boards::{compile_stored_board, work_seed_with_triage};
@@ -52,7 +53,7 @@ fn resume(scenario: &Value) -> Result<RequestedDecision, Box<dyn Error>> {
     let phase = route_phase(&routes, route_id, CARD_BOARD);
     Ok(resume_routed_card(
         decision, existing, &board, route_id, phase,
-    ))
+    )?)
 }
 
 #[test]
@@ -78,5 +79,22 @@ fn resumes_routed_card_at_the_first_phase_once_the_route_is_disabled() -> TestRe
     let resumed = resume(&fixture)?;
     assert_eq!(resumed.board, text(&fixture["resumed"], "board")?);
     assert_eq!(resumed.stage, text(&fixture["resumed"], "stage")?);
+    Ok(())
+}
+
+#[test]
+fn malformed_existing_work_item_sources_propagate_the_card_facts_error() -> TestResult {
+    let mut fixture = scenario("resume-routed")?;
+    fixture["existing"]["workItem"]["sources"] = serde_json::json!("invalid");
+    let decision: RequestedDecision = serde_json::from_value(fixture["decision"].clone())?;
+    let existing = &fixture["existing"];
+    let routes = routes_of(&fixture)?;
+    let board = compile_stored_board(&work_seed_with_triage(), None)?;
+    let route_id = route_id_of(existing).ok_or("card is not placed by an intake route")?;
+    let phase = route_phase(&routes, route_id, CARD_BOARD);
+    assert!(matches!(
+        resume_routed_card(decision, existing, &board, route_id, phase),
+        Err(CardFactsError::SourcesNotList)
+    ));
     Ok(())
 }
