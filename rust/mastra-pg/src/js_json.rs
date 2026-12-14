@@ -58,7 +58,9 @@ impl Parser<'_> {
     fn number(&mut self) -> Option<JsValue> {
         let start = self.pos;
         self.eat(b'-');
-        self.digits()?;
+        if !self.eat(b'0') {
+            self.digits()?;
+        }
         if self.eat(b'.') {
             self.digits()?;
         }
@@ -74,12 +76,8 @@ impl Parser<'_> {
 
     fn digits(&mut self) -> Option<()> {
         let start = self.pos;
-        if self.peek() == Some(b'0') {
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
             self.pos += 1;
-        } else {
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
         }
         (self.pos > start).then_some(())
     }
@@ -179,6 +177,41 @@ impl Parser<'_> {
             if !self.eat(b',') {
                 return None;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_js;
+    use crate::js_value::JsValue;
+
+    #[test]
+    fn accepts_leading_zeroes_in_fraction_and_exponent() -> Result<(), String> {
+        let cases = [
+            ("0.05", 0.05),
+            ("0.00", 0.0),
+            ("1e01", 10.0),
+            ("-1e-02", -0.01),
+            ("0.05E+02", 5.0),
+            ("0", 0.0),
+        ];
+        for (literal, expected) in cases {
+            let text = format!(r#"{{"format":2,"n":{literal}}}"#);
+            let record = parse_js(&text).ok_or_else(|| format!("rejected {literal}"))?;
+            let Some(JsValue::Number(value)) = record.get("n") else {
+                return Err(format!("expected number for {literal}"));
+            };
+            assert_eq!(value.as_f64(), Some(expected), "{literal}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_json_number_grammar() {
+        for literal in ["01", "-01", "00.5", "1.", "1e", "1e+", "1e-", "1e+-01"] {
+            let text = format!(r#"{{"format":2,"n":{literal}}}"#);
+            assert!(parse_js(&text).is_none(), "accepted {literal}");
         }
     }
 }
