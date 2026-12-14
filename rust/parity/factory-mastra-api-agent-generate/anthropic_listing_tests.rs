@@ -80,6 +80,9 @@ fn parse_events(body: &str) -> Result<Vec<Value>, serde_json::Error> {
 }
 
 async fn child() -> TestResult {
+    if std::env::var_os("SCARLETT_OPENAI_LISTING_CHILD").is_some() {
+        return openai_child().await;
+    }
     let storage =
         test_support::storage_at("postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity");
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
@@ -268,6 +271,37 @@ async fn child() -> TestResult {
     Ok(())
 }
 
+async fn openai_child() -> TestResult {
+    let storage =
+        test_support::storage_at("postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity");
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown);
+    let app = router(
+        storage,
+        Arc::new(Feed::default()),
+        Arc::new(tokio::sync::Notify::new()),
+        Original::Disabled,
+        runtime,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+    let response = timeout(WAIT, client.post(format!("http://{addr}/api/agents/workflow-builder/generate"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"messages":[{"role":"user","content":"List available agents and tools."}],"model":"openai/gpt-4o-mini","activeTools":["list-available-agents","list-available-tools"]}).to_string()).send()).await??;
+    let status = response.status();
+    let body = timeout(WAIT, response.text()).await??;
+    assert_eq!(status, StatusCode::OK, "OpenAI front door returned {body}");
+    let body: Value = serde_json::from_str(&body)?;
+    assert_eq!(body["text"], "Finished.");
+    assert_eq!(body["toolCalls"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["toolResults"].as_array().map(Vec::len), Some(2));
+    server.abort();
+    let _ = server.await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     if std::env::var_os("SCARLETT_ANTHROPIC_LISTING_CHILD").is_some() {
@@ -364,14 +398,14 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
         }
     })
     .await??;
-    server.abort();
-    let _ = server.await;
     assert!(
         output.status.success(),
         "child stdout: {}\nchild stderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    server.abort();
+    let _ = server.await;
     let requests = requests.lock().unwrap();
     assert_eq!(
         requests.len(),
@@ -454,5 +488,89 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
                 .is_some_and(|agents| agents.iter().any(|agent| agent["id"] == "code-agent"))
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
+    if std::env::var_os("SCARLETT_ANTHROPIC_LISTING_CHILD").is_some() {
+        return child().await;
+    }
+    let provider_requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = Arc::clone(&provider_requests);
+    let provider = Router::new().route("/v1/responses", post(move |Json(body): Json<Value>| {
+        let captured = Arc::clone(&captured);
+        async move {
+            let mut requests = captured.lock().unwrap();
+            requests.push(body);
+            match requests.len() {
+                1 => Json(json!({"id":"tool_response","output":[
+                    {"type":"function_call","id":"fc_1","call_id":"call_1","name":"list-available-agents","arguments":"{}"},
+                    {"type":"function_call","id":"fc_2","call_id":"call_2","name":"list-available-tools","arguments":"{}"}
+                ]})),
+                _ => Json(json!({"id":"response","output":[{"type":"message","id":"message","role":"assistant","content":[{"type":"output_text","text":"Finished."}]}]}))
+            }
+        }
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await });
+    let executable = std::env::current_exe()?;
+    let test_name = format!(
+        "{}::openai_listing_front_door_preserves_multi_tool_order",
+        module_path!().split_once("::").unwrap().1
+    );
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(executable)
+            .arg("--exact")
+            .arg(test_name)
+            .arg("--nocapture")
+            .env_clear()
+            .env("SCARLETT_ANTHROPIC_LISTING_CHILD", "yes")
+            .env("SCARLETT_OPENAI_LISTING_CHILD", "yes")
+            .env("OPENAI_BASE_URL", format!("http://{addr}/v1"))
+            .env("OPENAI_API_KEY", "synthetic")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if child.try_wait()?.is_some() {
+                return child.wait_with_output();
+            }
+            if Instant::now() >= deadline {
+                child.kill()?;
+                let _ = child.wait();
+                return Err(std::io::Error::other("OpenAI child timed out"));
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    })
+    .await??;
+    assert!(
+        output.status.success(),
+        "OpenAI child stdout: {}\nOpenAI child stderr: {}\nprovider requests: {:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        *provider_requests.lock().unwrap()
+    );
+    server.abort();
+    let _ = server.await;
+    let provider_requests = provider_requests.lock().unwrap();
+    assert_eq!(provider_requests.len(), 2);
+    let continuation = provider_requests[1]["input"].as_array().unwrap();
+    let pairs = continuation
+        .iter()
+        .filter(|item| item["type"] == "function_call" || item["type"] == "function_call_output")
+        .collect::<Vec<_>>();
+    assert_eq!(pairs.len(), 4);
+    assert_eq!(pairs[0]["type"], "function_call");
+    assert_eq!(pairs[0]["call_id"], "call_1");
+    assert_eq!(pairs[1]["type"], "function_call_output");
+    assert_eq!(pairs[1]["call_id"], "call_1");
+    assert_eq!(pairs[2]["type"], "function_call");
+    assert_eq!(pairs[2]["call_id"], "call_2");
+    assert_eq!(pairs[3]["type"], "function_call_output");
+    assert_eq!(pairs[3]["call_id"], "call_2");
     Ok(())
 }

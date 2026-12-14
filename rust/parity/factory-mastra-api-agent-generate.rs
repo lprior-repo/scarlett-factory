@@ -771,6 +771,60 @@ mod tool_failure_tests {
     }
 
     #[tokio::test]
+    async fn rig_loopback_continuation_preserves_call_result_pairs() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sent, received) = oneshot::channel();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Some(sent)));
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move |Json(body): Json<Value>| {
+                let sent = sent.clone();
+                async move {
+                    if let Some(sent) = sent.lock().unwrap().take() {
+                        let _ = sent.send(body);
+                    }
+                    Json(json!({"id":"resp_final","output":[]}))
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let response = tool_run_result(
+            &RigHttp::new(format!("http://{addr}")).unwrap(),
+            &wire(),
+            json!({"output":[
+                {"type":"function_call","id":"fc_1","call_id":"call_1","name":"list-available-agents","arguments":"{}"},
+                {"type":"function_call","id":"fc_2","call_id":"call_2","name":"list-available-tools","arguments":"{}"}
+            ]}),
+            &HeaderMap::new(),
+            "gpt-4o-mini",
+            &[],
+            &["list-available-agents", "list-available-tools"],
+            &["list-available-agents", "list-available-tools"],
+            None,
+            &HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), received)
+            .await
+            .unwrap()
+            .unwrap();
+        let input = sent["input"].as_array().unwrap();
+        assert_eq!(input.len(), 5);
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(input[3]["type"], "function_call");
+        assert_eq!(input[3]["call_id"], "call_2");
+        assert_eq!(input[4]["type"], "function_call_output");
+        assert_eq!(input[4]["call_id"], "call_2");
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
     async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
         let response = tool_run_result(
             &RigHttp::new("http://127.0.0.1:1").unwrap(),

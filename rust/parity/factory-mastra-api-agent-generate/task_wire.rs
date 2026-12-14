@@ -206,6 +206,45 @@ mod tests {
     }
 
     #[test]
+    fn openai_single_tool_tail_matches_captured_original_request() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../factory-turn/tests/data/original_openai_tool_order.json"
+        ))
+        .expect("captured OpenAI provider request");
+        assert_eq!(
+            fixture["provenance"]["sha256"],
+            "b431deab74a5e256ad930b607d18d714934eac6f7950507d2d42382f31008bec"
+        );
+        let captured = fixture["singleToolTail"].as_array().unwrap();
+        let call = &captured[0];
+        let result: serde_json::Value =
+            serde_json::from_str(captured[1]["output"].as_str().unwrap()).unwrap();
+        let args: serde_json::Value =
+            serde_json::from_str(call["arguments"].as_str().unwrap()).unwrap();
+        let invocation = json!({
+            "toolCallId":call["call_id"],
+            "toolName":call["name"],
+            "args":args,
+            "result":result,
+            "state":"result"
+        });
+        let text = captured[2]["content"][0]["text"].as_str().unwrap();
+        let mut actual = Vec::new();
+        continue_turn(
+            WireKind::OpenAi,
+            &mut actual,
+            TaskText {
+                lead: "",
+                tail: "",
+                segments: None,
+            },
+            &[invocation],
+            Some(text),
+        );
+        assert_eq!(actual, captured[..3]);
+    }
+
+    #[test]
     fn attaches_openai_and_anthropic_tools() {
         let tools = vec![json!({
             "type": "function",

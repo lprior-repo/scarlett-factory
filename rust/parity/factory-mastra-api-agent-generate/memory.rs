@@ -1667,6 +1667,27 @@ mod ordered_tool_tests {
         );
         assert_eq!(history[1]["content"][0]["tool_use_id"], "toolu_a");
         assert_eq!(history[1]["content"][1]["tool_use_id"], "toolu_b");
+        let responses =
+            super::openai_input(&[], &after, &[], false).ok_or("OpenAI history failed")?;
+        assert_eq!(
+            responses
+                .iter()
+                .map(|item| item["type"].as_str().unwrap_or("message"))
+                .collect::<Vec<_>>(),
+            [
+                "message",
+                "function_call",
+                "function_call_output",
+                "message",
+                "function_call",
+                "function_call_output",
+                "message"
+            ]
+        );
+        assert_eq!(responses[1]["call_id"], "toolu_a");
+        assert_eq!(responses[2]["call_id"], "toolu_a");
+        assert_eq!(responses[4]["call_id"], "toolu_b");
+        assert_eq!(responses[5]["call_id"], "toolu_b");
         pool.close().await;
         database.stop().await?;
         Ok(())
