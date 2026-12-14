@@ -281,6 +281,51 @@ mod tests {
     use rquickjs::{Context, Function, Module, Object, Runtime};
 
     #[test]
+    fn fixed_queue_matches_recorded_module_behavior() -> Result<(), String> {
+        let runtime = Runtime::new().map_err(|err| err.to_string())?;
+        runtime.set_loader(NodeResolver, NodeLoader);
+        install_promise_dispatcher(&runtime);
+        let context = Context::full(&runtime).map_err(|err| err.to_string())?;
+        let outcome = context.with(|ctx| {
+            prepare_host_slots(&ctx)
+                .map_err(|err| rquickjs::Exception::throw_message(&ctx, &err))?;
+            let loader = Module::declare(ctx.clone(), LOADER_MODULE, NODE_LOADER_SOURCE)?;
+            let (loader, promise) = loader.eval()?;
+            promise.finish::<()>()?;
+            let namespace = loader.namespace()?;
+            let load: Function = namespace.get("loadNodeBuiltin")?;
+            let queue: Function = load.call(("internal/fixed_queue",))?;
+            ctx.globals().set("Queue", queue)?;
+            ctx.eval::<String, _>(r#"(() => {
+                const q = new Queue();
+                const proto = Object.getPrototypeOf(q);
+                const ctorDescriptors = Object.getOwnPropertyDescriptors(Queue);
+                const methodDescriptors = Object.getOwnPropertyDescriptors(proto);
+                const flags = d => [d.writable ?? null, d.enumerable, d.configurable];
+                const descriptor = obj => Object.fromEntries(Object.entries(obj).map(([name,d]) => [name, flags(d)]));
+                const buffer = q.tail;
+                const empty = [q.isEmpty(), q.shift(), q.isEmpty()];
+                for (let i = 0; i < 2048; i++) q.push(i);
+                const filled = [q.head !== q.tail, q.tail === buffer, q.head.list.length, q.tail.list.length];
+                const seen = [];
+                for (let i = 0; i < 2048; i++) seen.push(q.shift());
+                const reused = new Queue().head === buffer;
+                let withoutNew = '';
+                try { Queue(); } catch (e) { withoutNew = e.name; }
+                return JSON.stringify({name:Queue.name,length:Queue.length,ctorKeys:Reflect.ownKeys(Queue),ctor:descriptor(ctorDescriptors),
+                    protoKeys:Reflect.ownKeys(proto),proto:descriptor(methodDescriptors),
+                    instanceKeys:Reflect.ownKeys(q),bufferKeys:Reflect.ownKeys(buffer),empty,filled,
+                    ordered:seen.every((n,i)=>n===i),after:q.isEmpty(),reused,withoutNew});
+            })()"#)
+        }).map_err(|err| err.to_string())?;
+        assert_eq!(
+            outcome,
+            include_str!("../tests/fixtures/node_fixed_queue.json").trim()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn internal_constants_match_original_exports() -> Result<(), String> {
         let runtime = Runtime::new().map_err(|err| err.to_string())?;
         runtime.set_loader(NodeResolver, NodeLoader);

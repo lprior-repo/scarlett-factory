@@ -74,3 +74,41 @@ fn nextick_matches_node_24_14() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn nextick_preserves_order_across_multiple_queue_chunks() -> Result<(), String> {
+    let source = r#"
+const count = 4097;
+const seen = [];
+await new Promise(resolve => {
+  for (let i = 0; i < count; i++) {
+    process.nextTick(() => {
+      seen.push(i);
+      if (i === 0) process.nextTick(() => seen.push('nested'));
+      if (i === count - 1) process.nextTick(resolve);
+    });
+  }
+});
+const again = [];
+await new Promise(resolve => {
+  for (let i = 0; i < 2050; i++) {
+    process.nextTick(() => {
+      again.push(i);
+      if (i === 2049) resolve();
+    });
+  }
+});
+globalThis.__result = {
+  count: seen.length,
+  ordered: seen.slice(0, count).every((value, index) => value === index),
+  nested: seen[count],
+  secondBatch: again.length === 2050 && again.every((value, index) => value === index),
+};
+"#;
+    let actual = observe("chunked", source)?;
+    assert_eq!(
+        actual,
+        json!({"count":4098,"ordered":true,"nested":"nested","secondBatch":true})
+    );
+    Ok(())
+}

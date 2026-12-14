@@ -74,3 +74,32 @@ fn node_events_matches_node_24_14() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn event_iterator_preserves_order_across_multiple_queue_chunks() -> Result<(), String> {
+    let source = r#"
+import { EventEmitter, on } from 'node:events';
+const emitter = new EventEmitter();
+const events = on(emitter, 'data');
+const count = 4097;
+for (let i = 0; i < count; i++) emitter.emit('data', i);
+const seen = [];
+for (let i = 0; i < count; i++) seen.push((await events.next()).value[0]);
+for (let i = 0; i < 2050; i++) emitter.emit('data', i);
+const again = [];
+for (let i = 0; i < 2050; i++) again.push((await events.next()).value[0]);
+await events.return();
+globalThis.__result = {
+  count: seen.length,
+  ordered: seen.every((value, index) => value === index),
+  secondBatch: again.length === 2050 && again.every((value, index) => value === index),
+  listeners: emitter.listenerCount('data'),
+};
+"#;
+    let actual = observe("chunked", source)?;
+    assert_eq!(
+        actual,
+        json!({"count":4097,"ordered":true,"secondBatch":true,"listeners":0})
+    );
+    Ok(())
+}
