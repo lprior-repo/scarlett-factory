@@ -1,7 +1,7 @@
 use super::factory_request_gate::local_request;
 use super::factory_source_control_reads::date_string;
 use super::factory_source_control_session_create::{
-    CreateError, NewSession, by_session_id, create, parse_create_body,
+    CreateError, NewSession, by_session_id, create_with_thread, parse_create_body,
 };
 use super::{ProjectReads, native_json};
 use axum::{
@@ -12,8 +12,10 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use dev::session_runtime::{SessionError, SessionRegistry, SessionSpec};
+use factory_live_sessions::session_sandbox_start::HostError;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgExecutor, PgPool};
+use std::path::PathBuf;
 
 pub(super) struct Tenant {
     pub(super) org: &'static str,
@@ -308,9 +310,28 @@ pub(super) async fn create_source_control_session(
             Ok(Some(existing)) if differs(&existing, &repository.id, branch) => {
                 return conflict(headers);
             }
-            Ok(Some(existing)) => return answer(&storage.sessions, &existing, headers).await,
+            Ok(Some(existing)) => {
+                return answer(&storage.pool, &storage.sessions, &existing, headers).await;
+            }
             Ok(None) => {}
             Err(error) => return database_failure(&error, headers),
+        }
+    }
+    if requested {
+        let expected_resource = if draft.visibility == "private" {
+            LOCAL_TENANT.user
+        } else {
+            repository.factory_project_id.as_str()
+        };
+        match mastra_pg::mastra_memory::get_thread_resource_id(&storage.pool, session_id).await {
+            Ok(Some(existing_resource)) if existing_resource != expected_resource => {
+                return conflict(headers);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("Native source-control thread scope lookup failed: {error}");
+                return internal_error(headers);
+            }
         }
     }
     let new = NewSession {
@@ -324,15 +345,14 @@ pub(super) async fn create_source_control_session(
         title: draft.title.as_deref(),
         visibility: draft.visibility,
     };
-    let session = match create(&storage.pool, &new, Utc::now()).await {
+    let metadata = session_thread_metadata(
+        LOCAL_TENANT.user,
+        &super::factory_mastra_api_agent_controller::build_model(),
+        detect_project_root(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))).await,
+    );
+    let session = match create_with_thread(&storage.pool, &new, Utc::now(), &metadata).await {
+        Err(CreateError::ThreadScopeConflict(_)) => return conflict(headers),
         Ok(session) => session,
-        Err(CreateError::UniqueViolation(error)) if requested => {
-            match by_session_id(&storage.pool, session_id).await {
-                Ok(Some(conflict_row)) => conflict_row,
-                Ok(None) => return database_failure(&error, headers),
-                Err(lookup) => return database_failure(&lookup, headers),
-            }
-        }
         Err(error) => {
             eprintln!("Native source-control session create failed: {error}");
             return internal_error(headers);
@@ -342,7 +362,7 @@ pub(super) async fn create_source_control_session(
     {
         return conflict(headers);
     }
-    answer(&storage.sessions, &session, headers).await
+    answer(&storage.pool, &storage.sessions, &session, headers).await
 }
 
 fn differs(session: &Session, repository_id: &str, branch: &str) -> bool {
@@ -365,8 +385,13 @@ fn database_failure(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     internal_error(headers)
 }
 
-async fn answer(registry: &SessionRegistry, session: &Session, headers: &HeaderMap) -> Response {
-    if let Err(error) = start_conversation(registry, session).await {
+async fn answer(
+    pool: &PgPool,
+    registry: &SessionRegistry,
+    session: &Session,
+    headers: &HeaderMap,
+) -> Response {
+    if let Err(error) = start_conversation(pool, registry, session).await {
         eprintln!("Native source-control session start failed: {error}");
         return internal_error(headers);
     }
@@ -380,6 +405,7 @@ async fn answer(registry: &SessionRegistry, session: &Session, headers: &HeaderM
 }
 
 async fn start_conversation(
+    pool: &PgPool,
     registry: &SessionRegistry,
     session: &Session,
 ) -> Result<(), SessionError> {
@@ -388,13 +414,26 @@ async fn start_conversation(
         Some(factory) if !is_private(session) => factory,
         _ => session.user_id.as_str(),
     };
+    let metadata = session_thread_metadata(
+        &session.user_id,
+        &super::factory_mastra_api_agent_controller::build_model(),
+        detect_project_root(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))).await,
+    );
+    mastra_pg::mastra_memory::ensure_thread_with_metadata(
+        pool,
+        &session.session_id,
+        resource_id,
+        &metadata,
+    )
+    .await
+    .map_err(|error| SessionError::Host(HostError(error.to_string())))?;
     let live = registry.create_session(SessionSpec {
         id: session.session_id.clone(),
         owner_id: session.user_id.clone(),
         resource_id: resource_id.to_owned(),
-        resource_explicit: false,
+        resource_explicit: true,
         org_id: Some(session.org_id.clone()),
-        thread_id: None,
+        thread_id: Some(session.session_id.clone()),
         project_id: None,
         initial_state: Map::new(),
     })?;
@@ -407,4 +446,368 @@ async fn start_conversation(
         live.state().merge(updates);
     }
     Ok(())
+}
+
+async fn detect_project_root(cwd: PathBuf) -> PathBuf {
+    detect_project_root_with_git(cwd, PathBuf::from("git")).await
+}
+
+async fn detect_project_root_with_git(cwd: PathBuf, git: PathBuf) -> PathBuf {
+    let absolute = if cwd.is_absolute() {
+        cwd
+    } else {
+        std::env::current_dir()
+            .map(|current| current.join(&cwd))
+            .unwrap_or(cwd)
+    };
+    let fallback = absolute.clone();
+    tokio::task::spawn_blocking(move || {
+        let output = |args: &[&str]| {
+            std::process::Command::new(&git)
+                .args(args)
+                .current_dir(&absolute)
+                .output()
+                .ok()
+                .filter(|result| result.status.success())
+                .map(|result| String::from_utf8_lossy(&result.stdout).trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        if output(&["rev-parse", "--git-dir"]).is_some() {
+            output(&["rev-parse", "--show-toplevel"])
+                .map(PathBuf::from)
+                .unwrap_or(absolute)
+        } else {
+            absolute
+        }
+    })
+    .await
+    .unwrap_or(fallback)
+}
+
+fn session_thread_metadata(owner: &str, model: &str, project_path: PathBuf) -> Value {
+    Value::Object(Map::from_iter([
+        (
+            "currentModeId".to_owned(),
+            Value::String("build".to_owned()),
+        ),
+        ("currentModelId".to_owned(), Value::String(model.to_owned())),
+        ("modelPersistenceVersion".to_owned(), json!(2)),
+        ("ownerId".to_owned(), Value::String(owner.to_owned())),
+        ("createdBy".to_owned(), Value::String(owner.to_owned())),
+        (
+            "projectPath".to_owned(),
+            Value::String(project_path.to_string_lossy().into_owned()),
+        ),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect_project_root, detect_project_root_with_git, session_thread_metadata};
+    use axum::{Extension, body::Body, extract::Path, http::Request};
+    use serde_json::Value;
+    use serde_json::json;
+    use sqlx::{ConnectOptions, Connection, PgConnection, postgres::PgPoolOptions};
+    use std::{
+        error::Error,
+        path::PathBuf,
+        str::FromStr,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn source_derived_thread_metadata_keeps_factory_identity_and_model_keys() {
+        let metadata = session_thread_metadata(
+            "user-a",
+            "openai/gpt-5.6-sol",
+            PathBuf::from("/workspace/project"),
+        );
+        assert_eq!(
+            metadata,
+            json!({
+                "currentModeId":"build",
+                "currentModelId":"openai/gpt-5.6-sol",
+                "modelPersistenceVersion":2,
+                "ownerId":"user-a",
+                "createdBy":"user-a",
+                "projectPath":"/workspace/project"
+            })
+        );
+        assert!(metadata.get("factorySessionId").is_none());
+    }
+
+    #[tokio::test]
+    async fn project_path_matches_nested_git_root_and_non_repository_cwd()
+    -> Result<(), Box<dyn Error>> {
+        let temporary = tempfile::tempdir()?;
+        let repository = temporary.path().join("repository");
+        let nested = repository.join("nested").join("project");
+        std::fs::create_dir_all(&nested)?;
+        let initialized = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&repository)
+            .status()?;
+        assert!(initialized.success());
+        assert_eq!(
+            detect_project_root(nested).await,
+            repository.canonicalize()?
+        );
+
+        let outside = temporary.path().join("outside");
+        std::fs::create_dir_all(&outside)?;
+        assert_eq!(detect_project_root(outside.clone()).await, outside);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn project_path_falls_back_when_git_is_unavailable() -> Result<(), Box<dyn Error>> {
+        let temporary = tempfile::tempdir()?;
+        let cwd = temporary.path().to_path_buf();
+        let unavailable_git = temporary.path().join("missing-git");
+        assert_eq!(
+            detect_project_root_with_git(cwd.clone(), unavailable_git).await,
+            cwd
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SCARLETT_PG_TEST_URL pointing to the authorized disposable PostgreSQL lab"]
+    async fn source_control_creation_persists_scoped_thread_and_retries_idempotently()
+    -> Result<(), Box<dyn Error + Send + Sync>> {
+        let base_url = std::env::var("SCARLETT_PG_TEST_URL")?;
+        let options = sqlx::postgres::PgConnectOptions::from_str(&base_url)?;
+        let database = format!(
+            "scratch_source_control_session_{}_{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        );
+        let mut admin = PgConnection::connect_with(&options.clone().database("postgres")).await?;
+        sqlx::query(&format!("CREATE DATABASE \"{database}\""))
+            .execute(&mut admin)
+            .await?;
+        let db_url = options.database(&database).to_url_lossy().to_string();
+        let outcome = async {
+            let pool = PgPoolOptions::new()
+                .max_connections(4)
+                .connect(&db_url)
+                .await?;
+            let mut connection = PgConnection::connect(&db_url).await?;
+            crate::fresh_schema::ensure_public_schema(&mut connection).await?;
+            sqlx::raw_sql(include_str!("project-storage-fixtures.sql"))
+                .execute(&pool)
+                .await?;
+            sqlx::raw_sql(include_str!("source-control-sessions-fixtures.sql"))
+                .execute(&pool)
+                .await?;
+
+            let mut storage =
+                super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+                    &db_url,
+                );
+            storage.integrations = &["github", "gitlab"];
+            let requested =
+                json!({"sessionId":"52000000-0000-4000-8000-000000000001","title":"Requested"})
+                    .to_string();
+            let first = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000001",
+                requested.clone(),
+            )
+            .await?;
+            assert_eq!(first.0, axum::http::StatusCode::OK);
+            assert_eq!(
+                first.1["session"]["sessionId"],
+                "52000000-0000-4000-8000-000000000001"
+            );
+            let retry = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000001",
+                json!({"sessionId":"52000000-0000-4000-8000-000000000001"}).to_string(),
+            )
+            .await?;
+            assert_eq!(retry, first);
+            let changed_visibility = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000001",
+                json!({"sessionId":"52000000-0000-4000-8000-000000000001","visibility":"private"}).to_string(),
+            )
+            .await?;
+            assert_eq!(changed_visibility, first);
+
+            let thread = sqlx::query_as::<_, (String, String, Value)>(
+                "SELECT id, \"resourceId\", metadata FROM mastra_threads WHERE id = $1",
+            )
+            .bind("52000000-0000-4000-8000-000000000001")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(thread.0, "52000000-0000-4000-8000-000000000001");
+            assert_eq!(thread.1, "a1000000-0000-4000-8000-000000000001");
+            assert_eq!(thread.2["currentModeId"], "build");
+            assert_eq!(thread.2["ownerId"], "local");
+            assert_eq!(thread.2["createdBy"], "local");
+            assert_eq!(
+                thread.2["projectPath"],
+                detect_project_root(std::env::current_dir()?)
+                    .await
+                    .to_string_lossy()
+                    .to_string()
+            );
+            let thread_count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM mastra_threads WHERE id = $1")
+                    .bind("52000000-0000-4000-8000-000000000001")
+                    .fetch_one(&pool)
+                    .await?;
+            assert_eq!(thread_count, 1);
+
+            let denied = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000004",
+                json!({"sessionId":"52000000-0000-4000-8000-000000000001"}).to_string(),
+            )
+            .await?;
+            assert_eq!(denied.0, axum::http::StatusCode::CONFLICT);
+            let after_denial: (String, String, Value) = sqlx::query_as(
+                "SELECT id, \"resourceId\", metadata FROM mastra_threads WHERE id = $1",
+            )
+            .bind("52000000-0000-4000-8000-000000000001")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(after_denial, thread);
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM source_control_sessions WHERE session_id=$1"
+                )
+                .bind("52000000-0000-4000-8000-000000000001")
+                .fetch_one(&pool)
+                .await?,
+                1
+            );
+
+            let conflicting_metadata = json!({"keep":true});
+            sqlx::query(
+                "INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") VALUES ($1,$2,'Existing',$3,NOW(),NOW())",
+            )
+            .bind("52000000-0000-4000-8000-000000000002")
+            .bind("local")
+            .bind(&conflicting_metadata)
+            .execute(&pool)
+            .await?;
+            let cross_resource = create_request(
+                &storage,
+                "e1000000-0000-4000-8000-000000000001",
+                json!({"sessionId":"52000000-0000-4000-8000-000000000002"}).to_string(),
+            )
+            .await?;
+            assert_eq!(cross_resource.0, axum::http::StatusCode::CONFLICT);
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM source_control_sessions WHERE session_id=$1")
+                    .bind("52000000-0000-4000-8000-000000000002")
+                    .fetch_one(&pool)
+                    .await?,
+                0
+            );
+            let conflicting_thread: (String, String, Value) = sqlx::query_as(
+                "SELECT id, \"resourceId\", metadata FROM mastra_threads WHERE id = $1",
+            )
+            .bind("52000000-0000-4000-8000-000000000002")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(conflicting_thread.1, "local");
+            assert_eq!(conflicting_thread.2, conflicting_metadata);
+
+            sqlx::raw_sql(
+                "CREATE FUNCTION source_session_thread_race() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(5200, 3); RETURN NEW; END $$; CREATE TRIGGER source_session_thread_race BEFORE INSERT ON source_control_sessions FOR EACH ROW EXECUTE FUNCTION source_session_thread_race()",
+            )
+            .execute(&pool)
+            .await?;
+            let mut lock_connection = PgConnection::connect(&db_url).await?;
+            sqlx::query("SELECT pg_advisory_lock(5200, 3)")
+                .execute(&mut lock_connection)
+                .await?;
+            let raced_storage = storage.clone();
+            let route = tokio::spawn(async move {
+                create_request(
+                    &raced_storage,
+                    "e1000000-0000-4000-8000-000000000001",
+                    json!({"sessionId":"52000000-0000-4000-8000-000000000003"}).to_string(),
+                )
+                .await
+            });
+            let mut blocked = false;
+            for _ in 0..500 {
+                blocked = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=$1 AND wait_event='advisory' AND query ILIKE '%source_control_sessions%')",
+                )
+                .bind(&database)
+                .fetch_one(&pool)
+                .await?;
+                if blocked {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            sqlx::query(
+                "INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") VALUES ($1,$2,'Concurrent owner',$3,NOW(),NOW())",
+            )
+            .bind("52000000-0000-4000-8000-000000000003")
+            .bind("local")
+            .bind(json!({"race":true}))
+            .execute(&pool)
+            .await?;
+            sqlx::query("SELECT pg_advisory_unlock(5200, 3)")
+                .execute(&mut lock_connection)
+                .await?;
+            let raced = route.await??;
+            assert!(blocked, "route insert never reached the advisory lock");
+            assert_eq!(raced.0, axum::http::StatusCode::CONFLICT);
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM source_control_sessions WHERE session_id=$1")
+                    .bind("52000000-0000-4000-8000-000000000003")
+                    .fetch_one(&pool)
+                    .await?,
+                0
+            );
+            let raced_thread = sqlx::query_as::<_, (String, String, Value)>(
+                "SELECT id, \"resourceId\", metadata FROM mastra_threads WHERE id=$1",
+            )
+            .bind("52000000-0000-4000-8000-000000000003")
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(raced_thread.1, "local");
+            assert_eq!(raced_thread.2, json!({"race":true}));
+            pool.close().await;
+            Ok::<(), Box<dyn Error + Send + Sync>>(())
+        }
+        .await;
+        sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"
+        ))
+        .execute(&mut admin)
+        .await?;
+        outcome
+    }
+
+    async fn create_request(
+        storage: &super::super::ProjectReads,
+        repository: &str,
+        body: String,
+    ) -> Result<(axum::http::StatusCode, Value), Box<dyn Error + Send + Sync>> {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/web/source-control/projects/sessions")
+            .header("host", "127.0.0.1")
+            .header("origin", "http://127.0.0.1")
+            .header("content-type", "application/json")
+            .body(Body::from(body))?;
+        let response = super::create_source_control_session(
+            Extension(storage.clone()),
+            Path(repository.to_owned()),
+            request,
+        )
+        .await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
 }

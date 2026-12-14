@@ -55,6 +55,8 @@ stored_sessions() {
     psql "$expected_db" -XqAt -v ON_ERROR_STOP=1 <<'SQL'
 SELECT jsonb_build_array(id,"resourceId",metadata::jsonb) FROM mastra_threads
   WHERE id IN ('sess-org','session-migration-pending','session-migration-peer') ORDER BY id;
+SELECT jsonb_build_array(t.id,t."resourceId",t.metadata::jsonb) FROM mastra_threads t
+  JOIN source_control_sessions s ON s.session_id=t.id ORDER BY t.id;
 SELECT jsonb_build_array(id,"resourceId") FROM mastra_messages WHERE id='session-migration-message';
 SQL
 }

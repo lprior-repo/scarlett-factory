@@ -1,7 +1,7 @@
 use super::factory_source_control_sessions::{SESSION_COLUMNS, Session};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 pub(super) const USER_SESSION_BRANCH_PREFIX: &str = "user/session-";
 
@@ -129,7 +129,10 @@ pub(super) async fn by_session_id(
     .await
 }
 
-async fn by_branch(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<Session>> {
+async fn by_branch(
+    connection: &mut PgConnection,
+    new: &NewSession<'_>,
+) -> sqlx::Result<Option<Session>> {
     sqlx::query_as::<_, Session>(&format!(
         "SELECT {SESSION_COLUMNS} FROM source_control_sessions s \
          WHERE s.project_repository_id = $1 AND s.user_id = $2 AND s.branch = $3"
@@ -137,11 +140,14 @@ async fn by_branch(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<S
     .bind(new.project_repository_id)
     .bind(new.user_id)
     .bind(new.branch)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *connection)
     .await
 }
 
-async fn branch_held(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<String>> {
+async fn branch_held(
+    connection: &mut PgConnection,
+    new: &NewSession<'_>,
+) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar::<_, String>(
         "SELECT session_id FROM source_control_sessions \
          WHERE factory_project_id = $1 AND user_id = $2 AND branch = $3 LIMIT 1",
@@ -149,20 +155,22 @@ async fn branch_held(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option
     .bind(new.factory_project_id)
     .bind(new.user_id)
     .bind(new.branch)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *connection)
     .await
 }
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CreateError {
-    #[error(transparent)]
-    UniqueViolation(sqlx::Error),
     #[error(
         "Branch {branch} is already held by session {session_id} on another repository of this factory. Session branches are unique per user across a factory: name the branch per card, or delete that session."
     )]
     BranchHeld { branch: String, session_id: String },
     #[error("Session {0} already holds this branch but does not belong to this factory.")]
     OwnershipMismatch(String),
+    #[error("thread ID {0} is already assigned to a different resource")]
+    ThreadScopeConflict(String),
+    #[error(transparent)]
+    Thread(#[from] mastra_pg::mastra_memory::MemoryError),
     #[error(transparent)]
     Database(sqlx::Error),
 }
@@ -171,13 +179,6 @@ impl From<sqlx::Error> for CreateError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
     }
-}
-
-fn is_unique_violation(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|database| database.code())
-        .is_some_and(|code| code == "23505")
 }
 
 pub(super) struct NewSession<'a> {
@@ -197,25 +198,80 @@ pub(super) async fn create(
     new: &NewSession<'_>,
     now: DateTime<Utc>,
 ) -> Result<Session, CreateError> {
-    if let Some(existing) = by_branch(pool, new).await? {
-        return reuse(existing, new);
+    create_inner(pool, new, now, None).await
+}
+
+pub(super) async fn create_with_thread(
+    pool: &PgPool,
+    new: &NewSession<'_>,
+    now: DateTime<Utc>,
+    thread_metadata: &serde_json::Value,
+) -> Result<Session, CreateError> {
+    create_inner(pool, new, now, Some(thread_metadata)).await
+}
+
+async fn create_inner(
+    pool: &PgPool,
+    new: &NewSession<'_>,
+    now: DateTime<Utc>,
+    thread_metadata: Option<&serde_json::Value>,
+) -> Result<Session, CreateError> {
+    let mut transaction = pool.begin().await?;
+    if let Some(existing) = by_branch(&mut transaction, new).await? {
+        let result = reuse(existing, new);
+        transaction.commit().await?;
+        return result;
     }
-    match insert(pool, new, now).await {
-        Ok(row) => Ok(row),
-        Err(error) if is_unique_violation(&error) => {
-            if let Some(existing) = by_branch(pool, new).await? {
-                return reuse(existing, new);
-            }
-            match branch_held(pool, new).await? {
-                Some(session_id) => Err(CreateError::BranchHeld {
-                    branch: new.branch.to_owned(),
-                    session_id,
-                }),
-                None => Err(CreateError::UniqueViolation(error)),
+    if let Some(row) = insert(&mut transaction, new, now).await? {
+        if let Some(thread_metadata) = thread_metadata {
+            let resource_id = if new.visibility == "private" {
+                new.user_id
+            } else {
+                new.factory_project_id
+            };
+            match mastra_pg::mastra_memory::ensure_thread_with_metadata_in_transaction(
+                &mut transaction,
+                new.session_id,
+                resource_id,
+                thread_metadata,
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(mastra_pg::mastra_memory::MemoryError::ThreadNotFound(_)) => {
+                    return Err(CreateError::ThreadScopeConflict(new.session_id.to_owned()));
+                }
+                Err(error) => return Err(CreateError::Thread(error)),
             }
         }
-        Err(error) => Err(CreateError::Database(error)),
+        transaction.commit().await?;
+        return Ok(row);
     }
+    if let Some(existing) = by_branch(&mut transaction, new).await? {
+        let result = reuse(existing, new);
+        transaction.commit().await?;
+        return result;
+    }
+    if let Some(existing) = sqlx::query_as::<_, Session>(&format!(
+        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.session_id = $1 \
+         AND EXISTS (SELECT 1 FROM factory_project_repositories pr WHERE pr.id::text = s.project_repository_id)"
+    ))
+    .bind(new.session_id)
+    .fetch_optional(&mut *transaction)
+    .await?
+    {
+        transaction.commit().await?;
+        return Ok(existing);
+    }
+    if let Some(session_id) = branch_held(&mut transaction, new).await? {
+        return Err(CreateError::BranchHeld {
+            branch: new.branch.to_owned(),
+            session_id,
+        });
+    }
+    Err(CreateError::Database(sqlx::Error::Protocol(
+        "session insert conflicted without a matching source-control row".to_owned(),
+    )))
 }
 
 fn reuse(existing: Session, new: &NewSession<'_>) -> Result<Session, CreateError> {
@@ -227,12 +283,16 @@ fn reuse(existing: Session, new: &NewSession<'_>) -> Result<Session, CreateError
     Ok(existing)
 }
 
-async fn insert(pool: &PgPool, new: &NewSession<'_>, now: DateTime<Utc>) -> sqlx::Result<Session> {
+async fn insert(
+    connection: &mut PgConnection,
+    new: &NewSession<'_>,
+    now: DateTime<Utc>,
+) -> sqlx::Result<Option<Session>> {
     sqlx::query_as::<_, Session>(&format!(
         "WITH inserted AS (INSERT INTO source_control_sessions (id, session_id, project_repository_id, \
          factory_project_id, org_id, user_id, branch, title, visibility, base_branch, \
          resources_migrated_at, visibility_checked_at, created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $10) RETURNING *) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $10) ON CONFLICT DO NOTHING RETURNING *) \
          SELECT {SESSION_COLUMNS} FROM inserted s"
     ))
     .bind(new.session_id)
@@ -245,7 +305,7 @@ async fn insert(pool: &PgPool, new: &NewSession<'_>, now: DateTime<Utc>) -> sqlx
     .bind(new.visibility)
     .bind(new.base_branch)
     .bind(now)
-    .fetch_one(pool)
+    .fetch_optional(&mut *connection)
     .await
 }
 

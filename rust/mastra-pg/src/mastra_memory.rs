@@ -87,6 +87,62 @@ pub async fn ensure_thread(
     thread_exists(pool, thread_id, resource_id).await
 }
 
+pub async fn ensure_thread_with_metadata(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+    metadata: &Value,
+) -> Result<bool, MemoryError> {
+    ensure_thread_inner(pool, thread_id, resource_id, metadata).await
+}
+
+pub async fn ensure_thread_with_metadata_in_transaction(
+    connection: &mut sqlx::PgConnection,
+    thread_id: &str,
+    resource_id: &str,
+    metadata: &Value,
+) -> Result<bool, MemoryError> {
+    let inserted = sqlx::query(
+        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+           VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(thread_id)
+    .bind(resource_id)
+    .bind(metadata)
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    if inserted != 0 {
+        return Ok(true);
+    }
+    let exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id = $1 AND "resourceId" = $2)"#,
+    )
+    .bind(thread_id)
+    .bind(resource_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    if exists {
+        Ok(false)
+    } else {
+        Err(MemoryError::ThreadNotFound(thread_id.to_owned()))
+    }
+}
+
+async fn ensure_thread_inner(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+    metadata: &Value,
+) -> Result<bool, MemoryError> {
+    let mut tx = pool.begin().await?;
+    let ensured =
+        ensure_thread_with_metadata_in_transaction(&mut tx, thread_id, resource_id, metadata)
+            .await?;
+    tx.commit().await?;
+    Ok(ensured)
+}
+
 pub async fn get_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -101,6 +157,18 @@ pub async fn get_thread(
     .fetch_optional(pool)
     .await
     .map_err(Into::into)
+}
+
+pub async fn get_thread_resource_id(
+    pool: &PgPool,
+    thread_id: &str,
+) -> Result<Option<String>, MemoryError> {
+    Ok(
+        sqlx::query_scalar::<_, String>(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#)
+            .bind(thread_id)
+            .fetch_optional(pool)
+            .await?,
+    )
 }
 
 pub async fn thread_exists(
