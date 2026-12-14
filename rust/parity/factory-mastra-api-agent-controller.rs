@@ -858,19 +858,42 @@ pub(super) async fn handle(
             session,
             "messages",
         ] = segments.as_slice()
+        && *controller == "code"
         && let Some(runtime) = parts.extensions.get::<Arc<turn::TurnRuntime>>().cloned()
-        && runtime.enabled()
     {
-        return turn::handle_message(
-            &runtime,
-            &registry,
-            &storage,
-            controller,
-            session,
-            parsed_body.as_ref(),
-            &parts.headers,
-        )
-        .await;
+        match runtime
+            .ready_for_session(&registry, &storage, session)
+            .await
+        {
+            Ok(true) => {
+                return turn::handle_message(
+                    &runtime,
+                    &registry,
+                    &storage,
+                    controller,
+                    session,
+                    parsed_body.as_ref(),
+                    &parts.headers,
+                )
+                .await;
+            }
+            Ok(false) => {}
+            Err(turn::TurnReadinessError::ModelUnavailable) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"session model unavailable"}),
+                    &parts.headers,
+                );
+            }
+            Err(turn::TurnReadinessError::Internal) => {
+                tracing::error!(session = %session, "controller model readiness failed");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error resolving controller model"}),
+                    &parts.headers,
+                );
+            }
+        }
     }
     if matches!(parts.method, Method::POST | Method::PUT)
         && let [

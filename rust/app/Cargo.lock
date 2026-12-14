@@ -966,6 +966,7 @@ dependencies = [
  "factory-turn",
  "futures",
  "rig-core",
+ "rig-reqwest",
  "serde",
  "serde_json",
  "thiserror",

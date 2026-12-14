@@ -92,6 +92,27 @@ pub(super) async fn lookup(
         .await?)
 }
 
+pub(super) async fn lookup_owner(
+    pool: &PgPool,
+    personal: bool,
+    owner: &str,
+    id: &str,
+) -> Result<Option<ProviderRow>, SaveError> {
+    let row = if personal {
+        sqlx::query_as(select_row_owner())
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(pool)
+            .await?
+    } else {
+        sqlx::query_as(select_row(personal))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+    };
+    Ok(row)
+}
+
 fn select_row(personal: bool) -> &'static str {
     if personal {
         concat!(
@@ -108,6 +129,15 @@ fn select_row(personal: bool) -> &'static str {
             "WHERE org_id = 'local' AND provider_id = $1"
         )
     }
+}
+
+fn select_row_owner() -> &'static str {
+    concat!(
+        "SELECT ",
+        columns!(),
+        ", true AS personal FROM user_custom_providers ",
+        "WHERE org_id = 'local' AND user_id = $2 AND provider_id = $1"
+    )
 }
 
 pub(super) fn last_check(failure: Option<&str>) -> Value {
