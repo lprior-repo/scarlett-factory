@@ -10,9 +10,11 @@ use rig_core::completion::message::ToolChoice;
 use rig_core::completion::{Effort, GenerationOptions, Reasoning};
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::anthropic::AnthropicConfig;
-use rig_core::providers::openai::OpenAIConfig;
 use rig_core::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
+use rig_core::providers::openai::{OpenAIConfig, wire::Auth};
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
+use rig_reqwest::ReqwestClient;
+use rig_reqwest::reqwest::{self, header::HeaderMap};
 use serde_json::{Value, json};
 
 use factory_sandbox::AllowedRoots;
@@ -20,6 +22,9 @@ use factory_turn::FactoryError;
 use factory_turn::controller_chat::CancelFlag;
 use factory_turn::controller_turn::ToolRunner;
 use factory_turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
+
+type ErrorRedactor = Arc<dyn Fn(&str) -> String + Send + Sync>;
+type StreamRedactorFactory = Arc<dyn Fn() -> Box<dyn StreamingTextRedactor> + Send + Sync>;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -192,10 +197,19 @@ pub struct RigChatProvider {
 
 enum RigChatRoute {
     Chat,
+    Custom {
+        headers: HeaderMap,
+        redactor: Option<ErrorRedactor>,
+        stream_redactor: Option<StreamRedactorFactory>,
+    },
     Selected {
         kind: WireKind,
         thinking: Option<String>,
     },
+}
+
+pub trait StreamingTextRedactor: Send {
+    fn push(&mut self, text: &str, flush: bool) -> String;
 }
 
 impl RigChatProvider {
@@ -226,6 +240,42 @@ impl RigChatProvider {
             },
         })
     }
+
+    pub fn custom(base_url: &str, headers: HeaderMap) -> Result<Self, FactoryError> {
+        if base_url.trim().is_empty() {
+            return Err(FactoryError::new(
+                "rig chat provider has no base URL".to_owned(),
+            ));
+        }
+        Ok(Self {
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            api_key: String::new(),
+            route: RigChatRoute::Custom {
+                headers,
+                redactor: None,
+                stream_redactor: None,
+            },
+        })
+    }
+
+    pub fn custom_with_error_redactor(
+        base_url: &str,
+        headers: HeaderMap,
+        redactor: ErrorRedactor,
+        stream_redactor: StreamRedactorFactory,
+    ) -> Result<Self, FactoryError> {
+        let mut provider = Self::custom(base_url, headers)?;
+        if let RigChatRoute::Custom {
+            redactor: destination,
+            stream_redactor: stream_destination,
+            ..
+        } = &mut provider.route
+        {
+            *destination = Some(redactor);
+            *stream_destination = Some(stream_redactor);
+        }
+        Ok(provider)
+    }
 }
 
 impl ChatProvider for RigChatProvider {
@@ -243,12 +293,37 @@ impl ChatProvider for RigChatProvider {
             .enable_all()
             .build()
             .map_err(|error| FactoryError::new(format!("rig runtime failed: {error}")))?;
+        let error_redactor = match &self.route {
+            RigChatRoute::Custom { redactor, .. } => redactor.clone(),
+            _ => None,
+        };
+        let stream_redactor = match &self.route {
+            RigChatRoute::Custom {
+                stream_redactor, ..
+            } => stream_redactor.as_ref().map(|factory| factory()),
+            _ => None,
+        };
         let streamed = match &self.route {
             RigChatRoute::Chat => OpenAIConfig::new(self.api_key.clone())
                 .with_base_url(self.base_url.clone())
                 .client()
                 .chat(model_name)
                 .stream(request),
+            RigChatRoute::Custom { headers, .. } => {
+                let client = reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .default_headers(headers.clone())
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))?;
+                OpenAIConfig::new("")
+                    .with_auth(Auth::OptionalBearer)
+                    .with_base_url(self.base_url.clone())
+                    .connect(ReqwestClient::from(client))
+                    .chat(model_name)
+                    .stream(request)
+            }
             RigChatRoute::Selected {
                 kind: WireKind::OpenAi,
                 thinking,
@@ -272,12 +347,16 @@ impl ChatProvider for RigChatProvider {
                     .stream(request)
             }
         }
-        .map_err(|error| FactoryError::new(error.to_string()))?;
+        .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
         Ok(ChatReply::Stream(Box::new(RigChatStream {
             runtime,
             streamed,
             cancel: Arc::clone(cancel),
             cancelled: false,
+            error_redactor,
+            stream_redactor,
+            pending_output: std::collections::VecDeque::new(),
+            finished: false,
         })))
     }
 }
@@ -349,6 +428,10 @@ struct RigChatStream {
     streamed: rig_core::streaming::CompletionStream,
     cancel: CancelFlag,
     cancelled: bool,
+    error_redactor: Option<ErrorRedactor>,
+    stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
+    pending_output: std::collections::VecDeque<Value>,
+    finished: bool,
 }
 
 impl Iterator for RigChatStream {
@@ -356,6 +439,12 @@ impl Iterator for RigChatStream {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
+            if let Some(output) = self.pending_output.pop_front() {
+                return Some(Ok(output));
+            }
+            if self.finished {
+                return None;
+            }
             if self.cancelled {
                 return None;
             }
@@ -371,18 +460,69 @@ impl Iterator for RigChatStream {
             });
             match next {
                 None => continue,
-                Some(None) => return None,
+                Some(None) => {
+                    self.finished = true;
+                    if let Some(redactor) = &mut self.stream_redactor {
+                        let text = redactor.push("", true);
+                        if !text.is_empty() {
+                            return Some(Ok(chunk(json!({"content": text}))));
+                        }
+                    }
+                    return None;
+                }
                 Some(Some(Err(error))) => {
-                    return Some(Err(FactoryError::new(error.to_string())));
+                    self.finished = true;
+                    return Some(Err(FactoryError::new(sanitize_error(
+                        &self.error_redactor,
+                        &error.to_string(),
+                    ))));
                 }
                 Some(Some(Ok(Item::Event(event)))) => {
                     if let Some(delta) = stream_delta(event) {
+                        if let Some(text) = delta.get("content").and_then(Value::as_str) {
+                            if let Some(redactor) = &mut self.stream_redactor {
+                                let text = redactor.push(text, false);
+                                if !text.is_empty() {
+                                    return Some(Ok(chunk(json!({"content": text}))));
+                                }
+                                continue;
+                            }
+                        } else if let Some(redactor) = &mut self.stream_redactor {
+                            let text = redactor.push("", true);
+                            if !text.is_empty() {
+                                let mut delta = delta;
+                                sanitize_value(&self.error_redactor, &mut delta);
+                                self.pending_output.push_back(chunk(delta));
+                                return Some(Ok(chunk(json!({"content": text}))));
+                            }
+                        }
+                        let mut delta = delta;
+                        sanitize_value(&self.error_redactor, &mut delta);
                         return Some(Ok(chunk(delta)));
                     }
                 }
                 Some(Some(Ok(Item::Unknown(_)))) => {}
             }
         }
+    }
+}
+
+fn sanitize_error(redactor: &Option<ErrorRedactor>, message: &str) -> String {
+    redactor
+        .as_ref()
+        .map_or_else(|| message.to_owned(), |redactor| redactor(message))
+}
+
+fn sanitize_value(redactor: &Option<ErrorRedactor>, value: &mut Value) {
+    match value {
+        Value::String(text) => *text = sanitize_error(redactor, text),
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| sanitize_value(redactor, value)),
+        Value::Object(values) => values
+            .values_mut()
+            .for_each(|value| sanitize_value(redactor, value)),
+        _ => {}
     }
 }
 
@@ -559,6 +699,234 @@ fn rig_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestStreamRedactor;
+
+    impl StreamingTextRedactor for TestStreamRedactor {
+        fn push(&mut self, text: &str, _flush: bool) -> String {
+            text.replace("direct-header", "[redacted]")
+                .replace("scoped-header", "[redacted]")
+        }
+    }
+
+    #[test]
+    fn rig_custom_transport_preserves_prebuilt_auth_and_headers() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+            Ok(listener) => listener,
+            Err(error) => panic!("loopback listener failed: {error}"),
+        };
+        let address = match listener.local_addr() {
+            Ok(address) => address,
+            Err(error) => panic!("loopback address unavailable: {error}"),
+        };
+        let server = thread::spawn(move || {
+            let (mut socket, _) = match listener.accept() {
+                Ok(accepted) => accepted,
+                Err(error) => panic!("loopback accept failed: {error}"),
+            };
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 2048];
+            let body_end = loop {
+                let count = match socket.read(&mut buffer) {
+                    Ok(count) => count,
+                    Err(error) => panic!("loopback request read failed: {error}"),
+                };
+                assert_ne!(count, 0);
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(head_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let head = String::from_utf8_lossy(&request[..head_end]);
+                    let content_length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or_default();
+                    let expected = head_end + 4 + content_length;
+                    while request.len() < expected {
+                        let count = match socket.read(&mut buffer) {
+                            Ok(count) => count,
+                            Err(error) => panic!("loopback body read failed: {error}"),
+                        };
+                        assert_ne!(count, 0);
+                        request.extend_from_slice(&buffer[..count]);
+                    }
+                    break head_end + 4;
+                }
+            };
+            let body = String::from_utf8_lossy(&request[body_end..]);
+            assert!(body.contains("selected-custom-model"), "{body}");
+            let response = concat!(
+                "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"model\":\"selected-custom-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong direct-header scoped-header\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"model\":\"selected-custom-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let headers = String::from_utf8_lossy(&request[..body_end]);
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer direct-header"),
+                "{headers}"
+            );
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("x-turn-trace: scoped-header"),
+                "{headers}"
+            );
+            let response_head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response.len()
+            );
+            if let Err(error) = socket.write_all(response_head.as_bytes()) {
+                panic!("loopback response header write failed: {error}");
+            }
+            if let Err(error) = socket.write_all(response.as_bytes()) {
+                panic!("loopback response body write failed: {error}");
+            }
+            String::from_utf8_lossy(&request).into_owned()
+        });
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            reqwest::header::HeaderValue::from_static("Bearer direct-header"),
+        );
+        headers.insert(
+            "x-turn-trace",
+            reqwest::header::HeaderValue::from_static("scoped-header"),
+        );
+        let provider = match RigChatProvider::custom_with_error_redactor(
+            &format!("http://{address}/v1"),
+            headers,
+            Arc::new(|message| {
+                message
+                    .replace("direct-header", "[redacted]")
+                    .replace("scoped-header", "[redacted]")
+            }),
+            Arc::new(|| Box::new(TestStreamRedactor)),
+        ) {
+            Ok(provider) => provider,
+            Err(error) => panic!("custom provider configuration failed: {error}"),
+        };
+        let body = serde_json::json!({
+            "model": "selected-custom-model",
+            "messages": [{"role": "user", "content": "Say pong."}],
+            "stream": true
+        });
+        let chunks = match provider.stream(
+            &body,
+            &std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ) {
+            Ok(ChatReply::Stream(chunks)) => chunks.collect::<Result<Vec<_>, _>>(),
+            Ok(ChatReply::Status { status, .. }) => panic!("unexpected status reply: {status}"),
+            Err(error) => panic!("custom provider stream failed: {error}"),
+        };
+        let chunks = match chunks {
+            Ok(chunks) => chunks,
+            Err(error) => panic!("custom provider stream chunk failed: {error}"),
+        };
+        assert!(chunks.iter().any(|chunk| {
+            chunk["choices"][0]["delta"]["content"] == "pong [redacted] [redacted]"
+        }));
+        match server.join() {
+            Ok(_) => {}
+            Err(_) => panic!("loopback provider server panicked"),
+        }
+    }
+
+    #[test]
+    fn rig_custom_transport_redacts_status_errors_before_returning_them() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        for status in [401, 500] {
+            let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+                Ok(listener) => listener,
+                Err(error) => panic!("loopback listener failed: {error}"),
+            };
+            let address = match listener.local_addr() {
+                Ok(address) => address,
+                Err(error) => panic!("loopback address unavailable: {error}"),
+            };
+            let server = thread::spawn(move || {
+                let (mut socket, _) = match listener.accept() {
+                    Ok(accepted) => accepted,
+                    Err(error) => panic!("loopback accept failed: {error}"),
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let count = match socket.read(&mut buffer) {
+                        Ok(count) => count,
+                        Err(error) => panic!("loopback request read failed: {error}"),
+                    };
+                    assert_ne!(count, 0);
+                    request.extend_from_slice(&buffer[..count]);
+                }
+                let body = r#"{"error":{"message":"direct-header scoped-header"}}"#;
+                let reason = if status == 401 {
+                    "Unauthorized"
+                } else {
+                    "Internal Server Error"
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                if let Err(error) = socket.write_all(response.as_bytes()) {
+                    panic!("loopback response write failed: {error}");
+                }
+            });
+            let provider = match RigChatProvider::custom_with_error_redactor(
+                &format!("http://{address}/v1"),
+                HeaderMap::new(),
+                Arc::new(|message| {
+                    message
+                        .replace("direct-header", "[redacted]")
+                        .replace("scoped-header", "[redacted]")
+                }),
+                Arc::new(|| Box::new(TestStreamRedactor)),
+            ) {
+                Ok(provider) => provider,
+                Err(error) => panic!("custom provider configuration failed: {error}"),
+            };
+            let request = json!({
+                "model": "selected-custom-model",
+                "messages": [{"role": "user", "content": "Say pong."}],
+                "stream": true
+            });
+            let result = provider.stream(
+                &request,
+                &Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            );
+            let error = match result {
+                Err(error) => error.to_string(),
+                Ok(ChatReply::Stream(chunks)) => match chunks.collect::<Result<Vec<_>, _>>() {
+                    Err(error) => error.to_string(),
+                    Ok(_) => panic!("upstream status unexpectedly streamed a reply"),
+                },
+                Ok(ChatReply::Status { status, .. }) => {
+                    panic!("unexpected status reply: {status}")
+                }
+            };
+            assert!(!error.contains("direct-header"), "{error}");
+            assert!(!error.contains("scoped-header"), "{error}");
+            assert!(error.contains("[redacted]"), "{error}");
+            match server.join() {
+                Ok(()) => {}
+                Err(_) => panic!("loopback provider server panicked"),
+            }
+        }
+    }
 
     fn write_fixture(root: &std::path::Path) -> std::io::Result<PathBuf> {
         let worktree = root.join("worktree");

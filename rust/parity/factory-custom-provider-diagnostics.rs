@@ -1,5 +1,6 @@
 use super::draft::{Header, js_trim, js_whitespace};
 use serde_json::Value;
+use std::sync::Arc;
 
 const MIN_SECRET_UNITS: usize = 4;
 const MAX_MODEL_ID_UNITS: usize = 256;
@@ -7,14 +8,13 @@ const MAX_DETAIL_UNITS: usize = 1_000;
 const DETAIL_SCAN_UNITS: usize = 32_768;
 const MAX_REPLY_UNITS: usize = 4_000;
 
-pub(super) struct Secrets<'a> {
+pub struct Secrets {
     redacted: Vec<String>,
     too_short: Vec<String>,
-    _source: std::marker::PhantomData<&'a str>,
 }
 
-impl<'a> Secrets<'a> {
-    pub(super) fn new(key: Option<&'a str>, headers: &[Header<'a>]) -> Self {
+impl Secrets {
+    pub(super) fn new(key: Option<&str>, headers: &[Header<'_>]) -> Self {
         let forms = key
             .map(js_trim)
             .filter(|value| !value.is_empty())
@@ -35,7 +35,6 @@ impl<'a> Secrets<'a> {
         Self {
             redacted,
             too_short,
-            _source: std::marker::PhantomData,
         }
     }
 
@@ -120,6 +119,26 @@ impl<'a> Secrets<'a> {
         redact(raw, &self.redacted)
     }
 
+    pub(super) fn safe_message(&self, raw: &str) -> String {
+        if self
+            .too_short
+            .iter()
+            .any(|secret| !secret.is_empty() && raw.contains(secret))
+            || has_json_escaped_secret(raw, self.redacted.iter().chain(self.too_short.iter()))
+        {
+            return "custom provider request failed".to_owned();
+        }
+        self.message(raw)
+    }
+
+    fn stream_message(&self, raw: &str) -> String {
+        self.too_short
+            .iter()
+            .fold(self.message(raw), |value, secret| {
+                value.replace(secret, "[redacted]")
+            })
+    }
+
     fn finish_detail(&self, raw: &str, cut: bool) -> Option<String> {
         let cleaned = one_line(&redact(raw, &self.redacted));
         if self
@@ -154,6 +173,104 @@ impl<'a> Secrets<'a> {
             .get(..text.len().saturating_sub(count))
             .map_or(text, |safe| safe);
         js_trim(safe)
+    }
+}
+
+fn has_json_escaped_secret<'a>(raw: &str, secrets: impl Iterator<Item = &'a String>) -> bool {
+    let secrets = secrets
+        .filter(|secret| !secret.is_empty())
+        .cloned()
+        .collect::<Vec<_>>();
+    if secrets.is_empty() {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index += 1;
+        let mut escaped = false;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            index += 1;
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                if let Some(token) = raw.get(start..index)
+                    && let Ok(decoded) = serde_json::from_str::<String>(token)
+                    && token.contains('\\')
+                    && secrets.iter().any(|secret| decoded.contains(secret))
+                {
+                    return true;
+                }
+                break;
+            }
+        }
+    }
+    false
+}
+
+pub struct StreamingSecrets {
+    secrets: Arc<Secrets>,
+    pending: String,
+}
+
+impl StreamingSecrets {
+    pub fn new(secrets: Arc<Secrets>) -> Self {
+        Self {
+            secrets,
+            pending: String::new(),
+        }
+    }
+
+    pub fn push(&mut self, text: &str, flush: bool) -> String {
+        self.pending.push_str(text);
+        if flush {
+            return self
+                .secrets
+                .stream_message(&std::mem::take(&mut self.pending));
+        }
+        let chars = self.pending.chars().collect::<Vec<_>>();
+        let mut cut = chars.len().saturating_sub(self.max_secret_chars());
+        let candidate_starts = cut;
+        for start in 0..candidate_starts {
+            for secret in self.all_secrets() {
+                let pattern = secret.chars().collect::<Vec<_>>();
+                let available = chars.len().saturating_sub(start);
+                let compared = available.min(pattern.len());
+                if compared > 0
+                    && chars.get(start..start + compared) == pattern.get(..compared)
+                    && (start + pattern.len() > cut || available < pattern.len())
+                {
+                    cut = cut.min(start);
+                }
+            }
+        }
+        let output = chars[..cut].iter().collect::<String>();
+        self.pending = chars[cut..].iter().collect();
+        self.secrets.stream_message(&output)
+    }
+
+    fn max_secret_chars(&self) -> usize {
+        self.all_secrets()
+            .map(|secret| secret.chars().count())
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn all_secrets(&self) -> impl Iterator<Item = &str> {
+        self.secrets
+            .redacted
+            .iter()
+            .chain(self.secrets.too_short.iter())
+            .map(String::as_str)
+            .filter(|secret| !secret.is_empty())
     }
 }
 
@@ -386,7 +503,7 @@ fn without_trailing_partial_entity(text: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn secrets<'a>(key: Option<&'a str>, headers: &[Header<'a>]) -> Secrets<'a> {
+    fn secrets(key: Option<&str>, headers: &[Header<'_>]) -> Secrets {
         Secrets::new(key, headers)
     }
 
@@ -447,5 +564,104 @@ mod tests {
             secret.stream_detail("provider long-secret error"),
             Some("provider [redacted] error".to_owned())
         );
+    }
+
+    #[test]
+    fn provider_errors_redact_api_keys_and_secret_headers() {
+        let headers = [Header {
+            name: "x-secret",
+            value: "private-header-value",
+            secret: true,
+        }];
+        let secret = secrets(Some("private-api-key"), &headers);
+        assert_eq!(
+            secret.safe_message("401: private-api-key private-header-value"),
+            "401: [redacted] [redacted]"
+        );
+    }
+
+    #[test]
+    fn provider_errors_with_short_secrets_are_suppressed() {
+        let headers = [Header {
+            name: "x-secret",
+            value: "abc",
+            secret: true,
+        }];
+        let secret = secrets(None, &headers);
+        assert_eq!(
+            secret.safe_message("500: provider echoed abc"),
+            "custom provider request failed"
+        );
+        assert_eq!(
+            secrets(Some("turn-private-key"), &[])
+                .safe_message(r#"401: {"error":{"message":"turn\u002dprivate\u002dkey"}}"#),
+            "custom provider request failed"
+        );
+        let escaped_header = [Header {
+            name: "x-secret",
+            value: "private-header",
+            secret: true,
+        }];
+        assert_eq!(
+            secrets(Some("turn-private-key"), &escaped_header).safe_message(
+                r#"401: turn-private-key {"error":{"message":"private\u002dheader"}}"#
+            ),
+            "custom provider request failed"
+        );
+        assert_eq!(
+            secret.safe_message("500: provider failed"),
+            "500: provider failed"
+        );
+    }
+
+    #[test]
+    fn provider_errors_suppress_escaped_secret_even_when_raw_form_also_appears() {
+        let secret = secrets(Some("turn-private-key"), &[]);
+        assert_eq!(
+            secret.safe_message(
+                r#"500: turn-private-key {"first":"turn-private-key","nested":{"echo":"turn\u002dprivate-key"}}"#
+            ),
+            "custom provider request failed"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_every_split_of_unicode_and_overlapping_secrets() {
+        let secret = "clé🔐secret";
+        let overlapping = [
+            Header {
+                name: "x-first",
+                value: "abcdefgh",
+                secret: true,
+            },
+            Header {
+                name: "x-second",
+                value: "bcdefghij",
+                secret: true,
+            },
+            Header {
+                name: "x-short",
+                value: "z9",
+                secret: true,
+            },
+        ];
+        let secrets = Arc::new(Secrets::new(Some(secret), &overlapping));
+        let full = format!("before {secret} abcdefghij z9 after");
+        for split in 0..=full.chars().count() {
+            let boundary = full
+                .char_indices()
+                .nth(split)
+                .map_or(full.len(), |(at, _)| at);
+            let mut stream = StreamingSecrets::new(Arc::clone(&secrets));
+            let mut output = stream.push(&full[..boundary], false);
+            output.push_str(&stream.push(&full[boundary..], false));
+            output.push_str(&stream.push("", true));
+            assert!(!output.contains(secret), "split {split}: {output}");
+            assert!(!output.contains("abcdefgh"), "split {split}: {output}");
+            assert!(!output.contains("bcdefghij"), "split {split}: {output}");
+            assert!(!output.contains("z9"), "split {split}: {output}");
+            assert!(output.starts_with("before "), "split {split}: {output}");
+            assert!(output.ends_with(" after"), "split {split}: {output}");
+        }
     }
 }

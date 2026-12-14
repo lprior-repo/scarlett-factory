@@ -26,7 +26,7 @@ use sqlx::PgPool;
 use tokio::runtime::Handle;
 use tokio::time::{Duration, timeout};
 
-use super::lifecycle::{Registry, resume_session};
+use super::lifecycle::{CreateError, Registry, resume_session};
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_model_credential_reads::{missing_key, provider_key};
@@ -89,6 +89,40 @@ impl TurnRuntime {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
 
+    pub(super) async fn ready_for_session(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<bool, TurnReadinessError> {
+        let session_id = hono_decode_component(session_id);
+        let session_id = session_id.as_ref();
+        let binding = {
+            let mut sessions = registry.shard(session_id).lock().await;
+            match resume_session(&mut sessions, storage, session_id).await {
+                Ok(Some(session)) => (session.resource.clone(), session.thread.clone()),
+                Ok(None) | Err(CreateError::Denied) => return Ok(false),
+                Err(CreateError::Policy(_)) => {
+                    return Err(TurnReadinessError::ModelUnavailable);
+                }
+                Err(_) => {
+                    return Err(TurnReadinessError::Internal);
+                }
+            }
+        };
+        self.turn_model(
+            storage,
+            Address {
+                resource: &binding.0,
+                thread: &binding.1,
+                session: session_id,
+            },
+        )
+        .await
+        .map(|_| true)
+        .map_err(readiness_error)
+    }
+
     pub(in crate::units) fn title_provider(&self) -> Option<(&str, &str, &str)> {
         self.enabled()
             .then_some((&self.provider_url, &self.api_key, &self.model))
@@ -125,7 +159,15 @@ impl TurnRuntime {
         &self,
         storage: &ProjectReads,
         address: Address<'_>,
-    ) -> Result<(String, String, RigChatProvider), TurnStartError> {
+    ) -> Result<
+        (
+            String,
+            String,
+            RigChatProvider,
+            Option<super::super::factory_custom_providers::TurnErrorRedactor>,
+        ),
+        TurnStartError,
+    > {
         let selection = sqlx::query_scalar::<_, Value>(
             r#"SELECT metadata FROM mastra_threads WHERE id=$1 AND "resourceId"=$2
               AND metadata->'factoryModelSelection'->>'kind' IN ('model','pack','default')"#,
@@ -135,15 +177,19 @@ impl TurnRuntime {
         .fetch_optional(&storage.pool)
         .await?;
         let Some(metadata) = selection else {
+            if !self.enabled() {
+                return Err(TurnStartError::ModelUnavailable);
+            }
             return Ok((
                 "openai".to_owned(),
                 self.model.clone(),
                 RigChatProvider::new(&self.provider_url, &self.api_key)?,
+                None,
             ));
         };
         let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
             .await?
-            .ok_or(TurnStartError::MissingSession)?;
+            .ok_or(TurnStartError::ModelUnavailable)?;
         let head = policy
             .selected_pack(Some(&metadata))
             .and_then(|pack| pack["models"].get(0));
@@ -154,25 +200,59 @@ impl TurnRuntime {
             .filter(|(_, model)| !model.is_empty())
             .ok_or_else(|| TurnStartError::Failed("invalid session model".to_owned()))?;
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
-        let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
-            .await
-            .map_err(|_| TurnStartError::Failed("session model credential unavailable".to_owned()))?
-            .ok_or_else(|| TurnStartError::Failed(missing_key(owner, provider, model)))?;
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
-        let client = match provider {
-            "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
-            "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
-            "mastra" => RigChatProvider::new(
-                &factory_turn::provider_endpoint::mastra_gateway_base()?,
-                &key,
-            )?,
-            _ => {
-                return Err(TurnStartError::Failed(
-                    "unsupported session model provider".to_owned(),
-                ));
+        let (client, redactor) = if matches!(provider, "openai" | "anthropic" | "mastra") {
+            let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
+                .await
+                .map_err(|_| {
+                    TurnStartError::Failed("session model credential unavailable".to_owned())
+                })?
+                .ok_or_else(|| TurnStartError::Failed(missing_key(owner, provider, model)))?;
+            let client = match provider {
+                "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
+                "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
+                "mastra" => RigChatProvider::new(
+                    &factory_turn::provider_endpoint::mastra_gateway_base()?,
+                    &key,
+                )?,
+                _ => {
+                    return Err(TurnStartError::Failed(
+                        "unsupported session model provider".to_owned(),
+                    ));
+                }
+            };
+            (client, None)
+        } else {
+            let custom =
+                super::super::factory_custom_providers::turn_provider(storage, provider, owner)
+                    .await
+                    .map_err(|error| {
+                        match error {
+                super::super::factory_custom_providers::TurnProviderError::HostedUnsupported => {
+                    TurnStartError::ModelUnavailable
+                }
+                super::super::factory_custom_providers::TurnProviderError::UnavailableScope => {
+                    TurnStartError::ModelUnavailable
+                }
+                super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
+                    TurnStartError::Storage(error)
+                }
+                super::super::factory_custom_providers::TurnProviderError::Invalid => {
+                    TurnStartError::Failed("custom provider configuration unavailable".to_owned())
+                }
             }
+                    })?;
+            let provider_redactor = custom.redactor.clone();
+            let stream_redactor = custom.redactor.clone();
+            let client = RigChatProvider::custom_with_error_redactor(
+                &custom.url,
+                custom.headers,
+                Arc::new(move |message| provider_redactor.message(message)),
+                Arc::new(move || Box::new(stream_redactor.streaming())),
+            )?;
+            (client, Some(custom.redactor))
         };
-        Ok((provider.to_owned(), model.to_owned(), client))
+        Ok((provider.to_owned(), model.to_owned(), client, redactor))
     }
 
     async fn start(
@@ -185,11 +265,6 @@ impl TurnRuntime {
         text: &str,
     ) -> Result<impl Future<Output = Result<(), String>> + Send + 'static + use<>, TurnStartError>
     {
-        if !self.enabled() {
-            return Err(TurnStartError::Failed(
-                "controller provider is disabled".to_owned(),
-            ));
-        }
         let (thread, resource, events, hub, reservation, route) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
@@ -297,7 +372,7 @@ impl TurnRuntime {
             outcome,
             repository,
         };
-        let (provider, model, client) = route;
+        let (provider, model, client, redactor) = route;
         let config = TurnConfig {
             model,
             provider,
@@ -335,7 +410,11 @@ impl TurnRuntime {
             let join = tokio::task::spawn_blocking(move || {
                 let mut run_guard = run_guard;
                 let mut failure = None;
-                let mut emit = |event: Value| {
+                let redactor = redactor.as_ref();
+                let mut emit = |mut event: Value| {
+                    if let Some(redactor) = redactor {
+                        redactor.event(&mut event);
+                    }
                     let changed = matches!(
                         event["type"].as_str(),
                         Some("tool_approval_required" | "tool_end" | "agent_end")
@@ -370,6 +449,7 @@ impl TurnRuntime {
                     history,
                     &run_id,
                     turn_cancel,
+                    redactor,
                     &mut emit,
                 );
                 match outcome {
@@ -440,13 +520,6 @@ pub(super) async fn handle_message(
             headers,
         );
     }
-    if !runtime.enabled() {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            session_not_started(&hono_decode_component(session)),
-            headers,
-        );
-    }
     let session_id = hono_decode_component(session).into_owned();
     let Some(text) = body
         .and_then(|body| body.get("message"))
@@ -505,11 +578,30 @@ enum TurnStartError {
     Provider(#[from] FactoryError),
     #[error("controller session not found")]
     MissingSession,
+    #[error("selected session model is unavailable")]
+    ModelUnavailable,
     #[error("thread already has blocking run {0}")]
     Conflict(String),
     #[error("{0}")]
     Failed(String),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnReadinessError {
+    ModelUnavailable,
+    Internal,
+}
+
+fn readiness_error(error: TurnStartError) -> TurnReadinessError {
+    match error {
+        TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
+        _ => TurnReadinessError::Internal,
+    }
+}
+
+#[cfg(test)]
+#[path = "factory-controller-turn-tests.rs"]
+mod tests;
 
 #[allow(clippy::too_many_arguments)]
 fn run_turn(
@@ -523,6 +615,7 @@ fn run_turn(
     history: impl ThreadHistory,
     run_id: &str,
     cancel: Arc<AtomicBool>,
+    redactor: Option<&super::super::factory_custom_providers::TurnErrorRedactor>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<(), FactoryError> {
     let mut ids = UuidIds;
@@ -543,8 +636,13 @@ fn run_turn(
         history: &history,
         sink: &mut sink,
     };
-    send_streaming(config, text, deps, emit)?;
-    Ok(())
+    match send_streaming(config, text, deps, emit) {
+        Ok(_) => Ok(()),
+        Err(error) => match redactor {
+            Some(redactor) => Err(FactoryError::new(redactor.message(&error.to_string()))),
+            None => Err(error),
+        },
+    }
 }
 
 struct CancelOnDrop {

@@ -24,7 +24,7 @@ const BAD_PORTS: [u16; 82] = [
     6669, 6679, 6697, 10080,
 ];
 
-fn bad_port(url: &Url) -> bool {
+pub(super) fn bad_port(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
         && url.port().is_some_and(|port| BAD_PORTS.contains(&port))
 }
@@ -92,14 +92,14 @@ pub(super) struct Reply {
     finish_reason: Option<&'static str>,
 }
 
-struct Check<'a> {
+struct Check {
     url: String,
-    secrets: Secrets<'a>,
+    secrets: Secrets,
     timeout: Duration,
 }
 
-impl<'a> Check<'a> {
-    fn new(url: &str, route: &str, connection: &Resolved<'a>, timeout: Duration) -> Self {
+impl Check {
+    fn new(url: &str, route: &str, connection: &Resolved<'_>, timeout: Duration) -> Self {
         Self {
             url: format!("{}{route}", js_trim(url).trim_end_matches('/')),
             secrets: Secrets::new(connection.api_key, &connection.headers),
@@ -122,17 +122,7 @@ impl<'a> Check<'a> {
         connection: &Resolved<'_>,
         model: Option<&str>,
     ) -> Result<Response, Failure> {
-        let url = Url::parse(&self.url)
-            .map_err(|_| self.failure("network", "Invalid provider endpoint URL".to_owned()))?;
-        if bad_port(&url) {
-            return Err(self.failure("network", format!("Could not reach {}: bad port", self.url)));
-        }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(self.failure(
-                "network",
-                "Provider endpoint URLs cannot contain credentials".to_owned(),
-            ));
-        }
+        let url = validate_url(&self.url).map_err(|message| self.failure("network", message))?;
         let method = if model.is_some() {
             Method::POST
         } else {
@@ -239,7 +229,7 @@ fn latin1(value: &str) -> Option<HeaderValue> {
     HeaderValue::from_bytes(&bytes).ok()
 }
 
-fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<HeaderMap> {
+pub(super) fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<HeaderMap> {
     let mut headers = HeaderMap::new();
     if chat {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -265,6 +255,17 @@ fn request_headers(connection: &Resolved<'_>, chat: bool) -> Option<HeaderMap> {
         headers.insert(HeaderName::from_static(auth.header()), value);
     }
     Some(headers)
+}
+
+pub(super) fn validate_url(url: &str) -> Result<Url, String> {
+    let parsed = Url::parse(url).map_err(|_| "Invalid provider endpoint URL".to_owned())?;
+    if bad_port(&parsed) {
+        return Err(format!("Could not reach {url}: bad port"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Provider endpoint URLs cannot contain credentials".to_owned());
+    }
+    Ok(parsed)
 }
 
 struct Body {
@@ -311,7 +312,7 @@ pub(super) async fn list(
 async fn list_once(
     client: &Client,
     connection: &Resolved<'_>,
-    check: &Check<'_>,
+    check: &Check,
 ) -> Result<Models, Failure> {
     let mut response = check.send(client, connection, None).await?;
     let status = response.status();
@@ -370,7 +371,7 @@ async fn complete_once(
     client: &Client,
     connection: &Resolved<'_>,
     model: &str,
-    check: &Check<'_>,
+    check: &Check,
 ) -> Result<Reply, Failure> {
     let mut response = check.send(client, connection, Some(model)).await?;
     if !response.status().is_success() {

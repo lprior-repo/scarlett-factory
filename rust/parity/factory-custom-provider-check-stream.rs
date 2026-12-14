@@ -19,7 +19,7 @@ struct Stream {
     refusal: bool,
 }
 
-pub(super) async fn read(response: &mut Response, check: &Check<'_>) -> Result<Reply, Failure> {
+pub(super) async fn read(response: &mut Response, check: &Check) -> Result<Reply, Failure> {
     let mut stream = Stream {
         first_line: true,
         ..Stream::default()
@@ -50,7 +50,7 @@ enum End {
     BodyCap,
 }
 
-fn stream_failure(check: &Check<'_>, detail: String) -> Failure {
+fn stream_failure(check: &Check, detail: String) -> Failure {
     Failure {
         detail: check.secrets.stream_detail(&detail),
         ..check.failure(
@@ -169,7 +169,7 @@ impl Stream {
         self.reply_units >= MAX_REPLY_UNITS
     }
 
-    fn complete(self, check: &Check<'_>, end: End) -> Result<Reply, Failure> {
+    fn complete(self, check: &Check, end: End) -> Result<Reply, Failure> {
         if end == End::BodyCap && self.reply.is_empty() {
             return Err(check.failure(
                 "invalid_response",

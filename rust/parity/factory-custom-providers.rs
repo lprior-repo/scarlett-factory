@@ -6,6 +6,7 @@ use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
+use rig_reqwest::reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use super::factory_catalog_custom_reads::url_problem;
@@ -48,6 +49,103 @@ fn reserved_id(id: &str) -> bool {
 
 pub(super) fn hosted_on_platform() -> bool {
     std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
+}
+
+pub(super) struct TurnProvider {
+    pub(super) url: String,
+    pub(super) headers: HeaderMap,
+    pub(super) redactor: TurnErrorRedactor,
+}
+
+pub(super) enum TurnProviderError {
+    HostedUnsupported,
+    UnavailableScope,
+    Storage(sqlx::Error),
+    Invalid,
+}
+
+fn ensure_custom_turn_supported(hosted: bool) -> Result<(), TurnProviderError> {
+    if hosted {
+        Err(TurnProviderError::HostedUnsupported)
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct TurnErrorRedactor(std::sync::Arc<diagnostics::Secrets>);
+
+#[cfg(test)]
+#[path = "factory-custom-provider-turn-tests.rs"]
+mod turn_tests;
+
+impl TurnErrorRedactor {
+    pub(super) fn message(&self, raw: &str) -> String {
+        self.0.safe_message(raw)
+    }
+
+    pub(super) fn event(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => *text = self.message(text),
+            Value::Array(values) => values.iter_mut().for_each(|value| self.event(value)),
+            Value::Object(values) => values.values_mut().for_each(|value| self.event(value)),
+            _ => {}
+        }
+    }
+
+    pub(super) fn streaming(&self) -> diagnostics::StreamingSecrets {
+        diagnostics::StreamingSecrets::new(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl factory_rig::StreamingTextRedactor for diagnostics::StreamingSecrets {
+    fn push(&mut self, text: &str, flush: bool) -> String {
+        diagnostics::StreamingSecrets::push(self, text, flush)
+    }
+}
+
+pub(super) async fn turn_provider(
+    storage: &ProjectReads,
+    provider_id: &str,
+    owner: Option<&str>,
+) -> Result<TurnProvider, TurnProviderError> {
+    ensure_custom_turn_supported(hosted_on_platform())?;
+    let personal = owner.is_some();
+    let row = persist::lookup_owner(
+        &storage.pool,
+        personal,
+        owner.unwrap_or_default(),
+        provider_id,
+    )
+    .await
+    .map_err(|error| match error {
+        persist::SaveError::Storage(error) => TurnProviderError::Storage(error),
+        _ => TurnProviderError::Invalid,
+    })?
+    .ok_or(TurnProviderError::UnavailableScope)?;
+    if url_problem(&row.url, hosted_on_platform()).is_some() {
+        return Err(TurnProviderError::Invalid);
+    }
+    let connection =
+        draft::ConnectionDraft::stored(&row.url).map_err(|_| TurnProviderError::Invalid)?;
+    let decoded = row
+        .decode(&storage.sandbox_env_key)
+        .map_err(|_| TurnProviderError::Invalid)?;
+    let saved = decoded.saved(&row);
+    let resolved = connection
+        .resolve(Some(&saved))
+        .map_err(|_| TurnProviderError::Invalid)?;
+    let headers =
+        check_client::request_headers(&resolved, true).ok_or(TurnProviderError::Invalid)?;
+    check_client::validate_url(&row.url).map_err(|_| TurnProviderError::Invalid)?;
+    Ok(TurnProvider {
+        url: row.url.clone(),
+        headers,
+        redactor: TurnErrorRedactor(std::sync::Arc::new(diagnostics::Secrets::new(
+            resolved.api_key,
+            &resolved.headers,
+        ))),
+    })
 }
 
 pub(super) fn unauthorized(request: &Request) -> Response {
