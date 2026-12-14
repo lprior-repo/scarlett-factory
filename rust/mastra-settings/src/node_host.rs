@@ -148,13 +148,19 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
 fn builtin_exists(id: String) -> bool {
     matches!(
         id.as_str(),
-        "internal/events/symbols" | "internal/linkedlist"
+        "internal/events/symbols" | "internal/linkedlist" | "internal/modules/esm/shared_constants"
     )
 }
 
 fn builtin_value<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
     if id == "internal/linkedlist" {
         return node_linkedlist::builtin_value(ctx);
+    }
+    if id == "internal/modules/esm/shared_constants" {
+        let exports = Object::new(ctx)?;
+        exports.set("WORKER_TO_MAIN_THREAD_NOTIFICATION", 0)?;
+        exports.set("SHARED_MEMORY_BYTE_LENGTH", 4)?;
+        return Ok(exports.into_value());
     }
     if id != "internal/events/symbols" {
         return Ok(Value::new_undefined(ctx));

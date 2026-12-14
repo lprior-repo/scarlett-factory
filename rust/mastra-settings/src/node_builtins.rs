@@ -175,9 +175,6 @@ pub fn source(id: &str) -> Option<&'static str> {
         "internal/modules/esm/resolve" => {
             include_str!("../node-lib/internal/modules/esm/resolve.js")
         }
-        "internal/modules/esm/shared_constants" => {
-            include_str!("../node-lib/internal/modules/esm/shared_constants.js")
-        }
         "internal/modules/esm/translators" => {
             include_str!("../node-lib/internal/modules/esm/translators.js")
         }
