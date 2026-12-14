@@ -4,6 +4,8 @@ The legacy reroute replay uses the committed original JSON and schema fixtures d
 
 The approval capture driver has also been retired. `bash rust/parity/replay-controller-approval.sh` runs the retained Rust decision replay against `factory-controller-approval-original.json`. It covers the recorded pending, unknown, suspension and not-pending decisions. It does not recreate the former live session, stream, tool-call and restart differential, and it cannot refresh the original receipt.
 
+The controller-mode capture driver has also been retired. `bash rust/parity/replay-controller-mode.sh` runs a disposable-database Rust replay against `factory-controller-mode-original.json`; the full suite reuses its prebuilt app test binary through `UNITS_TEST`. The replay checks every recorded HTTP status and body text, state before and after the successful and rejected switches, the streamed mode event and the persisted thread row. It uses the request inputs established by the retired capture driver. It no longer refreshes the receipt or compares against a live Factory reference.
+
 Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
 
 On Linux, the full suite, standalone replay scripts, Factory oracle runners,
