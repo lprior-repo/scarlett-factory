@@ -1,11 +1,13 @@
 use axum::{
     Json,
+    body::to_bytes,
     extract::{Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{Router, get},
 };
 use serde_json::{Value, json};
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use std::borrow::Cow;
@@ -27,6 +29,37 @@ use tower::ServiceExt;
 
 const CREATED_AT: i64 = 1_700_000_000;
 const MAX_BODY: usize = 4 * 1024 * 1024;
+
+#[derive(Clone)]
+struct SpeechState {
+    log_path: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct SpeechPart {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha1: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct SpeechLogEntry<'a> {
+    method: &'a str,
+    path: &'a str,
+    authorization: Option<&'a str>,
+    #[serde(rename = "userAgent")]
+    user_agent: Option<&'a str>,
+    #[serde(rename = "type")]
+    content_type: &'a str,
+    parts: &'a [SpeechPart],
+}
 
 #[derive(Clone)]
 struct ProviderState {
@@ -905,12 +938,16 @@ async fn respond(
 }
 
 async fn append_entry(path: impl AsRef<std::path::Path>, entry: Value) -> std::io::Result<()> {
+    append_line(path, format!("{entry}")).await
+}
+
+async fn append_line(path: impl AsRef<std::path::Path>, line: String) -> std::io::Result<()> {
     OpenOptions::new()
         .append(true)
         .create(true)
         .open(path)
         .await?
-        .write_all(format!("{entry}\n").as_bytes())
+        .write_all(format!("{line}\n").as_bytes())
         .await
 }
 
@@ -949,8 +986,163 @@ async fn tls_request(
     app.oneshot(request).await
 }
 
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn multipart_parts(content_type: &str, body: &[u8]) -> Vec<SpeechPart> {
+    let boundary = content_type.split(';').find_map(|parameter| {
+        let (name, value) = parameter.trim().split_once('=')?;
+        name.eq_ignore_ascii_case("boundary")
+            .then(|| value.trim().trim_matches('"'))
+    });
+    let Some(boundary) = boundary.filter(|value| !value.is_empty()) else {
+        return Vec::new();
+    };
+    let delimiter = format!("--{boundary}");
+    let delimiters = body
+        .windows(delimiter.len())
+        .enumerate()
+        .filter_map(|(index, window)| (window == delimiter.as_bytes()).then_some(index))
+        .collect::<Vec<_>>();
+    delimiters
+        .windows(2)
+        .filter_map(|pair| {
+            let start = pair[0] + delimiter.len();
+            let mut section = body.get(start..pair[1])?;
+            section = section.strip_prefix(b"\r\n").unwrap_or(section);
+            let header_end = find_bytes(section, b"\r\n\r\n")?;
+            let headers = std::str::from_utf8(section.get(..header_end)?).ok()?;
+            let disposition = headers.lines().next()?;
+            let mut value = section.get(header_end + 4..)?;
+            value = value.strip_suffix(b"\r\n").unwrap_or(value);
+            let name = disposition
+                .split(';')
+                .find_map(|field| field.trim().strip_prefix("name=\"")?.strip_suffix('"'));
+            let filename = disposition
+                .split(';')
+                .find_map(|field| field.trim().strip_prefix("filename=\"")?.strip_suffix('"'));
+            let name = name.map(str::to_owned);
+            if let Some(filename) = filename {
+                let digest = Sha1::digest(value);
+                let sha1 = digest
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                Some(SpeechPart {
+                    name,
+                    value: None,
+                    filename: Some(filename.to_owned()),
+                    length: Some(value.len()),
+                    sha1: Some(sha1),
+                })
+            } else {
+                let value = value
+                    .iter()
+                    .map(|byte| char::from(*byte))
+                    .collect::<String>();
+                Some(SpeechPart {
+                    name,
+                    value: Some(value),
+                    filename: None,
+                    length: None,
+                    sha1: None,
+                })
+            }
+        })
+        .collect()
+}
+
+async fn speech_request(State(state): State<SpeechState>, request: Request) -> Response {
+    let (head, body) = request.into_parts();
+    let path = head.uri.path();
+    if path == "/health" {
+        return (StatusCode::OK, "ok").into_response();
+    }
+    let content_type = head
+        .headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let body = match to_bytes(body, MAX_BODY).await {
+        Ok(body) => body,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    let parts = multipart_parts(content_type, &body);
+    if let Some(log_path) = state.log_path.as_deref() {
+        let header = |name: &str| head.headers.get(name).and_then(|value| value.to_str().ok());
+        let path = head.uri.to_string();
+        let entry = SpeechLogEntry {
+            method: head.method.as_str(),
+            path: &path,
+            authorization: header("authorization"),
+            user_agent: header("user-agent"),
+            content_type,
+            parts: &parts,
+        };
+        let serialized = match serde_json::to_string(&entry) {
+            Ok(serialized) => serialized,
+            Err(error) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+            }
+        };
+        if let Err(error) = append_line(log_path, serialized).await {
+            return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
+    }
+    let model = parts
+        .iter()
+        .find(|part| part.name.as_deref() == Some("model"))
+        .and_then(|part| part.value.as_deref())
+        .unwrap_or_default();
+    let (status, body) = match (path, model) {
+        ("/v1/audio/transcriptions", "gpt-4o-transcribe") => (
+            StatusCode::UNAUTHORIZED,
+            json!({"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}),
+        ),
+        ("/v1/audio/transcriptions", "gpt-4o-mini-transcribe") => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":{"message":"internal server error"}}),
+        ),
+        ("/v1/audio/transcriptions", _) => {
+            (StatusCode::OK, json!({"text":"  fixture transcript  "}))
+        }
+        _ => (
+            StatusCode::NOT_FOUND,
+            json!({"error":"unsupported fake speech path"}),
+        ),
+    };
+    (status, Json(body)).into_response()
+}
+
+async fn serve_speech() -> Result<(), Box<dyn std::error::Error>> {
+    let port = env::var("FAKE_SPEECH_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(4133);
+    let state = SpeechState {
+        log_path: env::var("FAKE_SPEECH_LOG").ok(),
+    };
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .fallback(speech_request)
+        .with_state(state);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    println!("fake speech provider listening on {addr}");
+    Ok(axum::serve(listener, app).await?)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("speech") {
+        return serve_speech().await;
+    }
     let port: u16 = env::var("FAKE_PROVIDER_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -1018,7 +1210,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::tls_host_matches;
+    use super::{multipart_parts, tls_host_matches};
+
+    #[test]
+    fn speech_multipart_parts_match_the_recorded_file_metadata() {
+        let body = [
+            b"--boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n".as_slice(),
+            b"--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.ogg\"\r\nContent-Type: application/octet-stream\r\n\r\n".as_slice(),
+            b"\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\r\n--boundary--\r\n".as_slice(),
+        ]
+        .concat();
+        let parts = multipart_parts("multipart/form-data; boundary=\"boundary\"", &body);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].name.as_deref(), Some("model"));
+        assert_eq!(parts[0].value.as_deref(), Some("whisper-1"));
+        assert_eq!(parts[1].name.as_deref(), Some("file"));
+        assert_eq!(parts[1].filename.as_deref(), Some("audio.ogg"));
+        assert_eq!(parts[1].length, Some(12));
+        assert_eq!(
+            parts[1].sha1.as_deref(),
+            Some("5d14db2ad2a98b19684056f10ad4c76f4a3b876d")
+        );
+        assert_eq!(
+            serde_json::to_string(&parts).ok().as_deref(),
+            Some(
+                r#"[{"name":"model","value":"whisper-1"},{"name":"file","filename":"audio.ogg","length":12,"sha1":"5d14db2ad2a98b19684056f10ad4c76f4a3b876d"}]"#
+            )
+        );
+    }
 
     #[test]
     fn tls_requires_matching_allowlisted_host_and_server_name() {

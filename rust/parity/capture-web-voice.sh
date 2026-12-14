@@ -36,7 +36,7 @@ if [[ ${1:-} == --inner ]]; then
     local kind=$1
     : >"$LAB/$kind.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$HOME" FAKE_SPEECH_PORT=4133 FAKE_SPEECH_LOG="$LAB/$kind.provider.jsonl" \
-      node "$root/web-voice-fake-speech-provider.mjs" >"$LAB/$kind.provider.log" 2>&1 &
+      "$FAKE_PROVIDER" speech >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     wait_ready 4133 "$fake" "$LAB/$kind.provider.log"
   }
@@ -69,7 +69,11 @@ if [[ ${1:-} == --inner ]]; then
   }
   run() {
     local kind=$1
-    start original
+    if [[ ${NATIVE_ONLY:-no} == yes ]]; then
+      start native
+    else
+      start original
+    fi
     stop
     "$root/sql/web-voice-fixtures.sh" "$db"
     dump_rows "$db" >"$LAB/$kind-before.json"
@@ -94,21 +98,30 @@ if [[ ${1:-} == --inner ]]; then
       --slurpfile after "$LAB/$kind-after.json" --slurpfile provider "$LAB/$kind.provider.jsonl" \
       '{requests:$http[0], provider:$provider, before:$before[0], after:$after[0]}' >"$LAB/$kind.json"
   }
-  run original
-  if [[ -n $BINARY ]]; then
+  normalise() {
+    jq -r '
+      .requests |= map(if .headers["retry-after"] != null then .headers["retry-after"] = "<1-60>" else . end)
+      | .provider |= (map(.type |= (split(";")[0])) | sort_by(.method, .path, .parts))
+      | (.requests[] | "request " + tostring),
+        (.provider[] | "provider " + tostring),
+        ("before " + (.before | tostring)),
+        ("after " + (.after | tostring))
+    ' "$1"
+  }
+  if [[ ${NATIVE_ONLY:-no} == yes ]]; then
+    [[ -n $BINARY ]] || { printf 'Native-only replay requires a binary.\n' >&2; exit 2; }
+    run native
+    diff -u <(normalise "$root/web-voice-original.json") <(normalise "$LAB/native.json")
+    touch "$LAB/matched"
+    printf 'Matched %s native web voice cases against the recorded original fixture.\n' \
+      "$(jq 'length' "$LAB/native-http.json")"
+  else
+    run original
+  fi
+  if [[ ${NATIVE_ONLY:-no} != yes && -n $BINARY ]]; then
     dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     run native
-    normalise() {
-      jq -r '
-        .requests |= map(if .headers["retry-after"] != null then .headers["retry-after"] = "<1-60>" else . end)
-        | .provider |= (map(.type |= (split(";")[0])) | sort_by(.method, .path, .parts))
-        | (.requests[] | "request " + tostring),
-          (.provider[] | "provider " + tostring),
-          ("before " + (.before | tostring)),
-          ("after " + (.after | tostring))
-      ' "$1"
-    }
     diff -u <(normalise "$LAB/original.json") <(normalise "$LAB/native.json")
     touch "$LAB/matched"
     printf "Matched %s web voice cases against the original.\n" \
@@ -118,18 +131,29 @@ if [[ ${1:-} == --inner ]]; then
 fi
 app=$(realpath -e -- "${1:?usage: capture-web-voice.sh <Scarlett app checkout> [native binary]}")
 binary=${2:-}
+native_only=${3:-no}
+if [[ $native_only == --native-only ]]; then
+  native_only=yes
+fi
 if [[ -n $binary ]]; then
   binary=$(realpath -e -- "$binary")
   [[ -x $binary ]]
 fi
+fake_provider=${SCARLETT_FAKE_PROVIDER_SERVER:-$("$root/build-fake-provider.sh")}
+fake_provider=$(realpath -e -- "$fake_provider")
+[[ -x $fake_provider ]]
+export SCARLETT_FAKE_PROVIDER_SERVER=$fake_provider
 for file in "$app"/.env*; do
   [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
 done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  replay_args=("$app")
+  [[ -z $binary ]] || replay_args+=("$binary")
+  [[ $native_only != yes ]] || replay_args+=(--native-only)
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- \
-    /bin/bash "$root/capture-web-voice.sh" "$app" ${binary:+"$binary"}
+    /bin/bash "$root/capture-web-voice.sh" "${replay_args[@]}"
 fi
-lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+lab=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 if [[ -n ${KEEP_LAB:-} ]]; then
   trap 'echo "$lab" >&2' EXIT
@@ -137,19 +161,22 @@ else
   trap 'rm -rf -- "$lab"' EXIT
 fi
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
-tar -C "$app" -cf - \
-  --exclude=node_modules --exclude=.beads --exclude=.cargo --exclude=target \
-  --exclude=.git --exclude=.jj --exclude=.direnv --exclude=.worktrees \
-  --exclude='*.log' --exclude='.env' --exclude='.env.*' \
-  --exclude=__pycache__ --exclude=.pytest_cache --exclude=.DS_Store \
-  . | tar -xf - -C "$lab/app"
-ln -s "$app/node_modules" "$lab/app/node_modules"
+if [[ $native_only != yes ]]; then
+  tar -C "$app" -cf - \
+    --exclude=node_modules --exclude=.beads --exclude=.cargo --exclude=target \
+    --exclude=.git --exclude=.jj --exclude=.direnv --exclude=.worktrees \
+    --exclude='*.log' --exclude='.env' --exclude='.env.*' \
+    --exclude=__pycache__ --exclude=.pytest_cache --exclude=.DS_Store \
+    . | tar -xf - -C "$lab/app"
+  ln -s "$app/node_modules" "$lab/app/node_modules"
+fi
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
-  --setenv LAB "$lab" --setenv BINARY "$binary" \
+  --setenv LAB "$lab" --setenv BINARY "$binary" --setenv FAKE_PROVIDER "$fake_provider" \
+  --setenv NATIVE_ONLY "$native_only" \
   /bin/bash "$root/capture-web-voice.sh" --inner
-if [[ -z $binary || -e $lab/matched ]]; then
+if [[ ${native_only:-no} != yes && ( -z $binary || -e $lab/matched ) ]]; then
   cp "$lab/original.json" "$root/web-voice-original.json"
   cp "$lab/provider-probe.json" "$root/web-voice-provider-original.json"
 fi
