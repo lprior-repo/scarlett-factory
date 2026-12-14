@@ -236,6 +236,7 @@ async fn prepare_run_start_matches_the_original_capture() -> TestResult {
         .ok_or("SCARLETT_PG_TEST_URL must point to a disposable PostgreSQL database")?;
     sqlx::raw_sql(DDL).execute(&pool).await?;
     let fixture: Value = serde_json::from_str(FIXTURE)?;
+    assert_eq!(fixture["cases"].as_array().map(Vec::len), Some(3));
     let base_item = NewWorkItem {
         board: None,
         external_source: None,
@@ -288,6 +289,7 @@ async fn prepare_run_start_matches_the_original_capture() -> TestResult {
         Err(mastra_pg::factory_run_start::PrepareRunStartError::Superseded)
     ));
     let expected = &fixture["cases"][2];
+    assert_eq!(expected["name"], "superseded-expected-binding");
     assert_eq!(expected["error"], "superseded");
     assert_eq!(snapshot(&pool).await?, expected["db"]);
 
