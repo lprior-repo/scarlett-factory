@@ -32,7 +32,7 @@ if [[ ${1:-} == --inner ]]; then
   }
   wait_ready 4131 "$fake" "$LAB/provider.log"
   wait_ready 4127 "$server" "$LAB/original.log"
-  if ! node "$ROOT/capture-live-controller-http.mjs" >"$LAB/http.json"; then
+  if ! "$HTTP_HELPER" >"$LAB/http.json"; then
     cat "$LAB/original.log" >&2
     exit 1
   fi
@@ -63,8 +63,13 @@ done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$ROOT/capture-live-controller-http.sh" "$APP_SOURCE"
 fi
+if [[ -z ${CARGO_TARGET_DIR:-} ]]; then CARGO_TARGET_DIR="$TARGET_REAPER_RUN_ROOT/cargo-target"; fi
+mkdir -p -- "$CARGO_TARGET_DIR"
+export CARGO_TARGET_DIR
+cargo build --locked --manifest-path "$ROOT/../app/Cargo.toml" --bin capture-live-controller-http
+HTTP_HELPER=$(realpath -e -- "$CARGO_TARGET_DIR/debug/capture-live-controller-http")
 FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh")
-LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+LAB=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/pg.XXXXXX")
 trap 'rm -rf -- "$LAB"' EXIT
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
 tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
@@ -74,4 +79,5 @@ initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$LAB" "$LAB" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$LAB/app" \
   --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
+  --setenv HTTP_HELPER "$HTTP_HELPER" \
   /bin/bash "$ROOT/capture-live-controller-http.sh" --inner
