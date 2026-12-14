@@ -16,7 +16,7 @@ jq '[ "deep","changed","deleted","explicit","default","isolated" ] | map({
 setsid env -i HOME="$root" FAKE_PROVIDER_PORT=4131 FAKE_PROVIDER_LOG="$wire" \
   FAKE_PROVIDER_SCRIPT="$root/script.json" "$("$here/build-fake-provider.sh")" >"$root/fake.log" 2>&1 &
 hold_track "$!"
-setsid env -i PATH=/nonexistent HOME="$root" TMPDIR="$root" DATABASE_URL="$DATABASE_URL" \
+setsid env -i PATH=/nonexistent MASTRACODE_UI_DIST="${MASTRACODE_UI_DIST:-}" HOME="$root" TMPDIR="$root" DATABASE_URL="$DATABASE_URL" \
   SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_DISPOSABLE_DB=yes PORT=4127 \
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL="$provider/v1" ANTHROPIC_BASE_URL="$provider/v1" \
@@ -24,7 +24,7 @@ setsid env -i PATH=/nonexistent HOME="$root" TMPDIR="$root" DATABASE_URL="$DATAB
   SCARLETT_TURN_MODEL=oracle-model "$2" >"$root/native.log" 2>&1 &
 hold_track "$!"
 for url in "$provider" "$base"; do
-  curl -fs --retry-connrefused --retry 6 --retry-delay 1 --max-time 5 "$url/health" >/dev/null || { cat "$root/native.log" "$root/fake.log" >&2; exit 1; }
+  curl -fs --retry-connrefused --retry 45 --retry-delay 1 --max-time 5 "$url/health" >/dev/null || { cat "$root/native.log" "$root/fake.log" >&2; exit 1; }
 done
 request() {
   local code=$1 filter=$2 actual
@@ -77,6 +77,13 @@ jq -es --slurpfile ref "$fixture" '
     {path,model:.body.model,reasoning:.body.reasoning,stream:.body.stream,status:.response.status,
      completed:(.response.body|contains("response.completed"))}==$r.user)
 ' "$wire" >/dev/null
+if [[ -n ${SCARLETT_BROWSER_PARITY:-} ]]; then
+  request 200 '.seed_openai | .path |= sub("openai";"mastra") | .body.key="synthetic-gateway"'
+  project=$(curl -fsS --json '{"name":"Model selector"}' "$base/web/factory/projects" | jq -er .project.id)
+  jq -c --arg project "$project" '.requests.create_session.body + {
+    projectId:$project,workspaceId:.requests.create_session.body.sessionId,explicitModelId:"mastra/openai/gpt-4o"
+  }' "$fixture" | "$SCARLETT_BROWSER_PARITY" 4127 --session-selector-fixture
+fi
 request 200 '.save_packs | .body.modelPacks[1].models[0].modelId="openai/gpt-5.1"'
 turn changed gpt-5.1
 request 200 '.save_packs | del(.body.modelPacks[1])'

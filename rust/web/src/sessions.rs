@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 mod approvals;
+mod model_picker;
 mod title;
 
 use crate::api::{PROJECTS, encode};
@@ -805,6 +806,11 @@ pub(super) fn SessionPage(
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
+            model_picker::SessionModelPicker {
+                key: "{controller}-{thread_id}",
+                controller_id: controller.clone(),
+                thread_id: thread_id.clone(),
+            }
             approvals::ToolApprovals {
                 key: "{share_url}",
                 session_id: controller,

@@ -1,5 +1,6 @@
 mod model_settings;
 mod provider_settings;
+mod session_selector;
 
 use base64::Engine as _;
 use reqwest::blocking::Client;
@@ -1959,6 +1960,11 @@ fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
 
 fn main() -> Res<()> {
     let (port, shot) = guard()?;
+    let session_selector_fixture = if shot.as_deref() == Some("--session-selector-fixture") {
+        Some(session_selector::read_fixture()?)
+    } else {
+        None
+    };
     let tool_decision = if shot.as_deref() == Some("--tool-decision-fixture") {
         Some(read_tool_decision_fixture()?)
     } else {
@@ -2009,6 +2015,14 @@ fn main() -> Res<()> {
         Some("--link-repository-fixture") => verify_repository_link(&session, &base),
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--session-title-fixture") => verify_session_title(&session, &base),
+        Some("--session-selector-fixture") => session_selector::verify(
+            &http,
+            &session,
+            &base,
+            session_selector_fixture
+                .as_ref()
+                .ok_or("missing session selector fixture")?,
+        ),
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
         Some("--tool-decision-fixture") => verify_tool_decision(
             &session,
