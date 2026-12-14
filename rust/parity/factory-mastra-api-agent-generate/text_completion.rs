@@ -143,8 +143,11 @@ fn chat_text(chat: ChatProvider, response: &Value) -> Result<(String, &'static s
     let usage = &response["usage"];
     let required =
         chat == ChatProvider::Mistral || (chat == ChatProvider::OpenRouter && !usage.is_null());
-    if response["object"] != "chat.completion"
-        || message["role"] != "assistant"
+    if (response["object"] != "chat.completion"
+        && (chat == ChatProvider::Mistral || !response["object"].is_null()))
+        || (message["role"] != "assistant"
+            && (matches!(chat, ChatProvider::Mistral | ChatProvider::OpenRouter)
+                || !message["role"].is_null()))
         || !message["tool_calls"].is_null()
         || !(usage.is_object() || usage.is_null())
         || ["prompt_tokens", "completion_tokens", "total_tokens"]
@@ -315,10 +318,23 @@ fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<V
     let usage = &response["usage"];
     let metadata = match chat {
         ChatProvider::Mistral | ChatProvider::Groq => return None,
-        ChatProvider::DeepSeek => json!({
-            "responseObject": if stream { "chat.completion.chunk" } else { "chat.completion" },
-            "choiceIndex":0,"messageRole":"assistant"
+        ChatProvider::DeepSeek if stream => json!({
+            "responseObject":"chat.completion.chunk","choiceIndex":0,"messageRole":"assistant"
         }),
+        ChatProvider::DeepSeek => {
+            let choice = &response["choices"][0];
+            let mut result = json!({});
+            for (key, value) in [
+                ("responseObject", &response["object"]),
+                ("choiceIndex", &choice["index"]),
+                ("messageRole", &choice["message"]["role"]),
+            ] {
+                if !value.is_null() {
+                    result[key] = value.clone();
+                }
+            }
+            result
+        }
         ChatProvider::OpenRouter => {
             let mut result = json!({"usage":{},"reasoning_details":[]});
             if !stream {
@@ -391,6 +407,7 @@ fn chat_finish_reason(chat: ChatProvider, reason: Option<&str>) -> &'static str 
         Some("tool_calls") => "tool-calls",
         _ if chat == ChatProvider::Mistral => "unknown",
         Some("content_filter") => "content-filter",
+        Some("function_call") if chat != ChatProvider::DeepSeek => "tool-calls",
         Some("insufficient_system_resource") if chat == ChatProvider::DeepSeek => "error",
         _ => "other",
     }

@@ -255,7 +255,7 @@ SQL
     if [[ $CHAT_ORACLE != no ]]; then
       local count=66
       if [[ $CHAT_ORACLE == edges ]]; then
-        count=30
+        count=60
         jq -es --slurpfile captured "$ROOT/../app/tests/fixtures/agent-chat-replies.jsonl" '
           map({name,result:{status,body:(.body|{text,finishReason,usage,providerMetadata,error}|with_entries(select(.value!=null)))}})
           == ($captured | map({name,result}))' "$LAB/native.jsonl" >/dev/null
@@ -358,6 +358,8 @@ else
       .body |= (fromjson | .model = ($p.key + "/" + $p.value[if .model|contains("large") then 1 else 0 end]) | tojson)
     ' "$ROOT/factory-mastra-api-agent-mistral-inputs.jsonl" >"$ORACLE_INPUTS"
     if [[ $CHAT_ORACLE == edges ]]; then
+      jq -c '.name += "-fields"' "$ORACLE_INPUTS" >"$LAB/chat-fields.jsonl"
+      cat "$LAB/chat-fields.jsonl" >>"$ORACLE_INPUTS"
       FAKE_PROVIDER_SCRIPT="$LAB/chat-responses.json"
       jq -s 'map({kind:"error",status:200,body:.providerResponse,expectHeaders:{authorization:"Bearer oracle"}})' \
         "$ROOT/../app/tests/fixtures/agent-chat-replies.jsonl" >"$FAKE_PROVIDER_SCRIPT"
