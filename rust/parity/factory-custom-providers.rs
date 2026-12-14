@@ -99,8 +99,12 @@ impl TurnErrorRedactor {
 }
 
 impl factory_rig::StreamingTextRedactor for diagnostics::StreamingSecrets {
-    fn push(&mut self, text: &str, flush: bool) -> String {
+    fn push(&mut self, text: &str, flush: bool) -> Result<String, String> {
         diagnostics::StreamingSecrets::push(self, text, flush)
+    }
+
+    fn cancel(&mut self) {
+        diagnostics::StreamingSecrets::cancel(self);
     }
 }
 
