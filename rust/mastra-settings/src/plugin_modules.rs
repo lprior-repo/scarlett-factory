@@ -281,6 +281,41 @@ mod tests {
     use rquickjs::{Context, Function, Module, Object, Runtime};
 
     #[test]
+    fn internal_constants_match_original_exports() -> Result<(), String> {
+        let runtime = Runtime::new().map_err(|err| err.to_string())?;
+        runtime.set_loader(NodeResolver, NodeLoader);
+        install_promise_dispatcher(&runtime);
+        let context = Context::full(&runtime).map_err(|err| err.to_string())?;
+        let outcome = context
+            .with(|ctx| {
+                prepare_host_slots(&ctx)
+                    .map_err(|err| rquickjs::Exception::throw_message(&ctx, &err))?;
+                let loader = Module::declare(ctx.clone(), LOADER_MODULE, NODE_LOADER_SOURCE)?;
+                let (loader, promise) = loader.eval()?;
+                promise.finish::<()>()?;
+                let namespace = loader.namespace()?;
+                let load: Function = namespace.get("loadNodeBuiltin")?;
+                let first: Object = load.call(("internal/constants",))?;
+                let second: Object = load.call(("internal/constants",))?;
+                ctx.globals().set("constantsFirst", first)?;
+                ctx.globals().set("constantsSecond", second)?;
+                ctx.eval::<String, _>(
+                    r#"JSON.stringify({
+                same: constantsFirst === constantsSecond,
+                proto: Object.getPrototypeOf(constantsFirst) === Object.prototype,
+                descriptors: Object.getOwnPropertyDescriptors(constantsFirst)
+            })"#,
+                )
+            })
+            .map_err(|err| err.to_string())?;
+        assert_eq!(
+            outcome,
+            include_str!("../tests/fixtures/node_internal_constants.json").trim()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn internal_esm_shared_constants_match_original_exports() -> Result<(), String> {
         let runtime = Runtime::new().map_err(|err| err.to_string())?;
         runtime.set_loader(NodeResolver, NodeLoader);

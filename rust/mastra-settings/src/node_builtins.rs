@@ -47,7 +47,6 @@ pub fn source(id: &str) -> Option<&'static str> {
             include_str!("../node-lib/internal/console/constructor.js")
         }
         "internal/console/global" => include_str!("../node-lib/internal/console/global.js"),
-        "internal/constants" => include_str!("../node-lib/internal/constants.js"),
         "internal/crypto/aes" => include_str!("../node-lib/internal/crypto/aes.js"),
         "internal/crypto/argon2" => include_str!("../node-lib/internal/crypto/argon2.js"),
         "internal/crypto/certificate" => include_str!("../node-lib/internal/crypto/certificate.js"),
