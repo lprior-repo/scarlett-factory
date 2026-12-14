@@ -15,14 +15,15 @@ if [[ ${1:-} == --inner ]]; then
   done
   "$root/sql/factory-controller-thread-delete-glm-fixtures.sh" "$db"
   "$TEST_BINARY" thread_delete --ignored --test-threads=1 --nocapture | tee "$LAB/tests.log"
-  grep -q -E '^test result: ok\. 2 passed; 0 failed' "$LAB/tests.log"
+  grep -q -E '^test result: ok\. 3 passed; 0 failed' "$LAB/tests.log"
   exit
 fi
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}"
 fi
 test_binary=$("$root/replay-test-binary.sh")
-lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+: "${TMPDIR:?TMPDIR must name disk-backed scratch}"
+lab=$(mktemp -d "$TMPDIR/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
 mkdir -p "$lab/home" "$lab/pgsock"

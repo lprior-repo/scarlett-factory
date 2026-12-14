@@ -183,47 +183,145 @@ mod tests {
     use crate::units::factory_mastra_api_agent_controller::BODY_LIMIT;
     use axum::{
         body::{Body, to_bytes},
-        http::{Method, Request},
+        extract::{Extension, State},
+        http::{Method, Request, header},
     };
     use serde_json::Value;
+    use std::sync::Arc;
 
     const PIN: &[u8] = include_bytes!("rust-controller-thread-delete-glm-original.json");
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
+    fn capture() -> Value {
+        serde_json::from_slice(PIN).expect("pin parses")
     }
 
-    async fn replay_with(
-        registry: &Registry,
-        storage: &ProjectReads,
-        controller_id: &str,
-        session_id: &str,
-        thread_id: &str,
-    ) -> (u64, Value) {
-        let request = Request::builder()
+    fn rows() -> Vec<Value> {
+        capture()["requests"].as_array().expect("requests").clone()
+    }
+
+    async fn route_response(registry: &Arc<Registry>, uri: &str, origin: Option<&str>) -> Response {
+        let mut builder = Request::builder()
             .method(Method::DELETE)
-            .uri(format!(
-                "/api/agent-controller/{controller_id}/sessions/{session_id}/threads/{thread_id}"
-            ))
-            .body(Body::from("{}"))
-            .expect("request builds");
-        let (parts, _body) = request.into_parts();
-        let response = handle(
-            registry,
-            storage,
-            controller_id,
-            session_id,
-            thread_id,
-            &parts.headers,
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:4127");
+        if let Some(origin) = origin {
+            builder = builder.header(header::ORIGIN, origin);
+        }
+        super::super::handle(
+            State(super::super::Original::Disabled),
+            Extension(storage()),
+            Extension(Arc::clone(registry)),
+            builder.body(Body::empty()).expect("request builds"),
         )
-        .await;
-        let status = u64::from(response.status().as_u16());
+        .await
+    }
+
+    async fn assert_response_receipt(name: &str, response: Response) {
+        let expected = rows()
+            .iter()
+            .find(|row| row["name"] == name)
+            .cloned()
+            .expect("pinned case");
+        assert_eq!(
+            u64::from(response.status().as_u16()),
+            expected["status"],
+            "{name}"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .expect("content type"),
+            expected["contentType"],
+            "{name} content type"
+        );
         let bytes = to_bytes(response.into_body(), BODY_LIMIT)
             .await
             .expect("body reads");
-        let value = serde_json::from_slice(&bytes).expect("json body");
-        (status, value)
+        let body = String::from_utf8(bytes.to_vec()).expect("body is utf-8");
+        if let Some(raw) = expected["raw"].as_str() {
+            assert_eq!(body, raw, "{name} raw body");
+        } else {
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).expect("JSON body"),
+                expected["body"],
+                "{name} body"
+            );
+        }
+    }
+
+    async fn assert_route_receipt(
+        registry: &Arc<Registry>,
+        name: &str,
+        uri: &str,
+        origin: Option<&str>,
+    ) {
+        assert_response_receipt(name, route_response(registry, uri, origin).await).await;
+    }
+
+    async fn next_stream_value(
+        subscription: &mut factory_stream::session_sse::SessionSseSubscription,
+    ) -> Value {
+        let frame = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            std::future::poll_fn(|context| {
+                subscription.poll_frame(std::time::Instant::now(), context)
+            }),
+        )
+        .await
+        .expect("captured stream frame arrives")
+        .expect("captured stream remains open");
+        let frame = frame.as_str().trim_end_matches("\n\n");
+        if frame == ": connected" {
+            Value::String(frame.to_owned())
+        } else {
+            serde_json::from_str(
+                frame
+                    .strip_prefix("data: ")
+                    .expect("captured stream data frame"),
+            )
+            .expect("captured stream event parses")
+        }
+    }
+
+    async fn assert_stream_prefix(
+        subscription: &mut factory_stream::session_sse::SessionSseSubscription,
+        expected: &[Value],
+    ) {
+        for expected in expected {
+            assert_eq!(next_stream_value(subscription).await, *expected);
+        }
+    }
+
+    async fn database_snapshot(pool: &sqlx::PgPool, omit_active: bool) -> Value {
+        let mut snapshot = sqlx::query_scalar::<_, Value>(
+            r#"SELECT json_build_object(
+                'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'td-glm-%' AND (NOT $1 OR id NOT LIKE 'td-glm-active%')),
+                'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM mastra_messages WHERE thread_id LIKE 'td-glm-%' AND (NOT $1 OR thread_id NOT LIKE 'td-glm-active%')),
+                'states',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM mastra_thread_state WHERE "threadId" LIKE 'td-glm-%' AND (NOT $1 OR "threadId" NOT LIKE 'td-glm-active%')) )"#,
+        )
+        .bind(omit_active)
+        .fetch_one(pool)
+        .await
+        .expect("thread delete snapshot reads");
+        let vectors = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT to_regclass('public.memory_messages')::text",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("vector table lookup");
+        let vector_rows = if vectors.is_some() {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',metadata->>'thread_id') ORDER BY id),'[]'::json) FROM memory_messages WHERE metadata->>'thread_id' LIKE 'td-glm-%' AND (NOT $1 OR metadata->>'thread_id' NOT LIKE 'td-glm-active%')",
+            )
+            .bind(omit_active)
+            .fetch_one(pool)
+            .await
+            .expect("vector rows snapshot reads")
+        } else {
+            Value::Array(Vec::new())
+        };
+        snapshot["vectors"] = vector_rows;
+        snapshot
     }
 
     #[tokio::test]
@@ -233,9 +331,7 @@ mod tests {
             "factory-controller-thread-delete-glm-fixtures.sh",
         )
         .await;
-        let rows = rows();
-        let registry = registry();
-        let storage = storage();
+        let registry = Arc::new(registry());
         let cases = [
             (
                 "delete_unknown_controller",
@@ -265,15 +361,21 @@ mod tests {
             ("delete_resume", "code", "td-glm-resume", "td-glm-resume"),
         ];
         for (name, controller_id, session_id, thread_id) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) =
-                replay_with(&registry, &storage, controller_id, session_id, thread_id).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
+            let uri = format!(
+                "/api/agent-controller/{controller_id}/sessions/{session_id}/threads/{thread_id}"
+            );
+            assert_route_receipt(&registry, name, &uri, None).await;
         }
+        let thread_count = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM mastra_threads WHERE id LIKE 'td-glm-%'",
+        )
+        .fetch_one(&storage().pool)
+        .await
+        .expect("thread snapshot reads");
+        assert_eq!(
+            thread_count, 5,
+            "only the recoverable thread is removed by the successful delete"
+        );
     }
 
     #[tokio::test]
@@ -284,39 +386,199 @@ mod tests {
         )
         .await;
         let rows = rows();
-        let registry = registry();
+        let registry = Arc::new(registry());
         let storage = storage();
-        let unbound = rows
-            .iter()
-            .find(|row| row["name"] == "delete_unbound")
-            .expect("pinned case");
-        let (status, value) =
-            replay_with(&registry, &storage, "code", "td-glm-multi", "td-glm-extra").await;
         assert_eq!(
-            status,
-            unbound["status"].as_u64().expect("status"),
-            "unbound"
+            database_snapshot(&storage.pool, false).await,
+            capture()["before"]
         );
-        assert_eq!(value, unbound["body"], "unbound");
-        let events = registry
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            "application/json".parse().expect("header"),
+        );
+        for (name, session_id, thread_id, receipt_name) in [
+            (
+                "td-glm-live",
+                "td-glm-live",
+                "td-glm-live",
+                "delete_setup_live",
+            ),
+            (
+                "td-glm-multi",
+                "td-glm-multi",
+                "td-glm-multi",
+                "delete_setup_multi",
+            ),
+            (
+                "td-glm-active",
+                "td-glm-active",
+                "td-glm-active",
+                "delete_active_setup",
+            ),
+        ] {
+            let body = serde_json::json!({"resourceId":"local","sessionId":session_id,"threadId":thread_id});
+            let response = super::super::lifecycle::handle(
+                &registry,
+                &storage,
+                "code",
+                Some(&body),
+                false,
+                &headers,
+            )
+            .await;
+            assert_response_receipt(receipt_name, response).await;
+            assert_eq!(name, session_id);
+        }
+        let live_events = registry
+            .open_stream(&storage, "td-glm-live")
+            .await
+            .expect("live stream opens")
+            .expect("live stream created");
+        let mut live_subscription = live_events
+            .subscribe(
+                factory_stream::session_sse::SseView::Full,
+                std::time::Instant::now(),
+            )
+            .expect("live stream subscribes");
+        let multi_events = registry
             .open_stream(&storage, "td-glm-multi")
             .await
-            .expect("stream opens")
-            .expect("stream created");
+            .expect("multi stream opens")
+            .expect("multi stream created");
+        let mut multi_subscription = multi_events
+            .subscribe(
+                factory_stream::session_sse::SseView::Full,
+                std::time::Instant::now(),
+            )
+            .expect("multi stream subscribes");
+        let live_stream = rows
+            .iter()
+            .find(|row| row["name"] == "delete_bound_stream")
+            .expect("live stream receipt");
+        let multi_stream = rows
+            .iter()
+            .find(|row| row["name"] == "delete_unbound_stream")
+            .expect("multi stream receipt");
+        assert_eq!(
+            next_stream_value(&mut live_subscription).await,
+            live_stream["body"][0]
+        );
+        assert_route_receipt(
+            &registry,
+            "delete_bound",
+            "/api/agent-controller/code/sessions/td-glm-live/threads/td-glm-live",
+            None,
+        )
+        .await;
+        assert_stream_prefix(
+            &mut live_subscription,
+            &[
+                live_stream["body"][1].clone(),
+                live_stream["body"][2].clone(),
+            ],
+        )
+        .await;
+        assert_eq!(registry.thread_for("td-glm-live").await, None);
+        assert_eq!(
+            next_stream_value(&mut multi_subscription).await,
+            multi_stream["body"][0]
+        );
+        assert_route_receipt(
+            &registry,
+            "delete_unbound",
+            "/api/agent-controller/code/sessions/td-glm-multi/threads/td-glm-extra",
+            None,
+        )
+        .await;
+        assert_stream_prefix(
+            &mut multi_subscription,
+            &[
+                multi_stream["body"][1].clone(),
+                multi_stream["body"][2].clone(),
+            ],
+        )
+        .await;
         assert_eq!(
             registry.thread_for("td-glm-multi").await.as_deref(),
             Some("td-glm-multi")
         );
-        let bound = rows
-            .iter()
-            .find(|row| row["name"] == "delete_bound")
-            .expect("pinned case");
-        let (status, value) =
-            replay_with(&registry, &storage, "code", "td-glm-multi", "td-glm-multi").await;
-        assert_eq!(status, bound["status"].as_u64().expect("status"), "bound");
-        assert_eq!(value, bound["body"], "bound");
-        assert_eq!(registry.thread_for("td-glm-multi").await, None);
         assert!(registry.stream_for("td-glm-multi").await.is_some());
-        drop(events);
+        assert_route_receipt(
+            &registry,
+            "delete_active_thread",
+            "/api/agent-controller/code/sessions/td-glm-active/threads/td-glm-active",
+            None,
+        )
+        .await;
+        assert_route_receipt(
+            &registry,
+            "delete_active_redelete",
+            "/api/agent-controller/code/sessions/td-glm-active/threads/td-glm-active",
+            None,
+        )
+        .await;
+        assert_route_receipt(
+            &registry,
+            "delete_resume",
+            "/api/agent-controller/code/sessions/td-glm-resume/threads/td-glm-resume",
+            None,
+        )
+        .await;
+        let remaining = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id='td-glm-active')",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .expect("active thread snapshot reads");
+        let messages = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM mastra_messages WHERE thread_id='td-glm-active'",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .expect("active message snapshot reads");
+        assert!(!remaining);
+        assert_eq!(messages, 0);
+        assert_eq!(
+            registry.thread_for("td-glm-active").await,
+            None,
+            "a bound delete clears the active session thread"
+        );
+        assert_eq!(
+            database_snapshot(&storage.pool, true).await,
+            capture()["after"]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
+    async fn route_guards_match_the_pinned_thread_delete() {
+        super::super::test_support::isolate_controller_fixture(
+            "factory-controller-thread-delete-glm-fixtures.sh",
+        )
+        .await;
+        let registry = Arc::new(registry());
+        let sessions = "/api/agent-controller/code/sessions";
+        assert_route_receipt(
+            &registry,
+            "delete_removed_scope",
+            &format!("{sessions}/td-glm-multi/threads/td-glm-multi?sessionScope=retired"),
+            None,
+        )
+        .await;
+        assert_route_receipt(
+            &registry,
+            "delete_remote_origin",
+            &format!("{sessions}/td-glm-multi/threads/td-glm-multi"),
+            Some("http://evil.example"),
+        )
+        .await;
+        assert_route_receipt(
+            &registry,
+            "delete_empty_thread",
+            &format!("{sessions}/td-glm-live/threads/"),
+            None,
+        )
+        .await;
     }
 }

@@ -293,6 +293,24 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    if request.method() == Method::DELETE
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            "code",
+            "sessions",
+            _,
+            "threads",
+            "",
+        ] = segments.as_slice()
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+            .body(Body::from("404 Not Found"))
+            .expect("thread route response builds");
+    }
     let create_controller = match segments.as_slice() {
         ["", "api", "agent-controller", controller, "sessions"]
             if request.method() == Method::POST =>
