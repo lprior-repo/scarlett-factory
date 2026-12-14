@@ -12,6 +12,7 @@ pub(super) mod multipart;
 const STT_TIMEOUT: Duration = Duration::from_secs(60);
 const STT_MAX_RETRIES: u8 = 1;
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+const DEEPGRAM_LISTEN_URL: &str = "https://api.deepgram.com/v1/listen";
 const CLIENT_SESSIONS_URL: &str = "https://api.mistral.ai/v1/client/sessions";
 const MISTRAL_TRANSCRIPTIONS_URL: &str = "https://api.mistral.ai/v1/audio/transcriptions";
 const REALTIME_URL: &str = "wss://api.mistral.ai/v1/audio/transcriptions/realtime";
@@ -27,12 +28,12 @@ pub(super) enum Resolver {
 
 impl Resolver {
     pub(super) fn supports(self) -> bool {
-        !matches!(self, Resolver::Deepgram)
+        true
     }
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Failure(Value);
+pub(super) struct Failure(pub(super) Value);
 
 impl Failure {
     fn unknown() -> Self {
@@ -195,6 +196,55 @@ async fn transcribe_openai(
     }
 }
 
+pub(super) async fn transcribe_deepgram_at(
+    client: &reqwest::Client,
+    listen_url: &str,
+    api_key: &str,
+    model: &str,
+    audio: &[u8],
+) -> Result<String, Failure> {
+    let mut url = reqwest::Url::parse(listen_url).map_err(|_| Failure::unknown())?;
+    url.query_pairs_mut().append_pair("model", model);
+    let response = client
+        .post(url)
+        .header(reqwest::header::CONTENT_TYPE, "deepgram/audio+video")
+        .header(reqwest::header::AUTHORIZATION, format!("Token {api_key}"))
+        .timeout(STT_TIMEOUT)
+        .body(audio.to_vec())
+        .send()
+        .await
+        .map_err(|error| connection(&error))?;
+    let status = response.status().as_u16();
+    let body = response.text().await.map_err(|error| connection(&error))?;
+    if !(200..300).contains(&status) {
+        let parsed = serde_json::from_str::<Value>(&body).ok();
+        let message = parsed
+            .as_ref()
+            .and_then(|value| {
+                ["msg", "message", "error"]
+                    .into_iter()
+                    .find_map(|key| value.get(key).and_then(Value::as_str))
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| parsed.map_or(body.clone(), |value| value.to_string()));
+        return Err(Failure(json!({
+            "name": "DeepgramApiError",
+            "message": message,
+            "status": status,
+            "__dgError": true
+        })));
+    }
+    let transcript = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value["results"]["channels"][0]["alternatives"][0]["transcript"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    Ok(transcript.trim().to_owned())
+}
+
 pub(super) async fn transcribe(
     client: &reqwest::Client,
     resolver: Resolver,
@@ -209,7 +259,10 @@ pub(super) async fn transcribe(
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| OPENAI_BASE_URL.to_owned()),
         Resolver::OpenAiCompatible(base_url) => base_url.to_owned(),
-        Resolver::Deepgram => return Err(Failure::unknown()),
+        Resolver::Deepgram => {
+            return transcribe_deepgram_at(client, DEEPGRAM_LISTEN_URL, api_key, model, audio)
+                .await;
+        }
         Resolver::Mistral => {
             return transcribe_mistral(client, api_key, model, audio, filetype).await;
         }

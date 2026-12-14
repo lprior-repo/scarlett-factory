@@ -202,6 +202,101 @@ fn provider_rows() -> Vec<Value> {
     serde_json::from_str(PROVIDER).expect("valid provider recording")
 }
 
+#[tokio::test]
+async fn deepgram_saved_cases_match_the_native_loopback_transport() {
+    use axum::extract::{Request, State};
+    use axum::routing::any;
+    use axum::{Router, body::to_bytes};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Seen(Arc<Mutex<Option<(String, String, String, String, Vec<u8>)>>>);
+
+    async fn record(State((seen, status)): State<(Seen, u16)>, request: Request) -> Response {
+        let method = request.method().to_string();
+        let uri = request.uri().to_string();
+        let content_type = request
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let authorization = request
+            .headers()
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let body = to_bytes(request.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+        *seen.0.lock().unwrap() = Some((method, uri, content_type, authorization.clone(), body));
+        let body = if status == 401 {
+            (
+                401,
+                r#"{"err_code":"INVALID_AUTHORIZATION","message":"Invalid authorization"}"#,
+            )
+        } else {
+            (200, r#"{"text":"  hello  "}"#)
+        };
+        let (status, body) = body;
+        Response::builder()
+            .status(status)
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    }
+
+    for name in ["deepgram_ok", "deepgram_rejected_key"] {
+        let row = provider_rows()
+            .into_iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("missing saved case {name}"));
+        let seen = Seen::default();
+        let expected_status = if name == "deepgram_ok" { 200 } else { 401 };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/v1/listen", any(record))
+            .with_state((seen.clone(), expected_status));
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let result = provider::transcribe_deepgram_at(
+            &rig_reqwest::reqwest::Client::new(),
+            &format!("http://{address}/v1/listen"),
+            "synthetic-key",
+            "nova-3",
+            &[1u8; 12],
+        )
+        .await;
+        task.abort();
+        let (method, uri, content_type, authorization, body) =
+            seen.0.lock().unwrap().take().expect("request");
+        let recorded_request = &row["requests"][0];
+        assert_eq!(method, recorded_request["method"], "{name}");
+        assert_eq!(uri, "/v1/listen?model=nova-3", "{name}");
+        assert_eq!(content_type, recorded_request["contentType"], "{name}");
+        assert_eq!(body, vec![1u8; 12], "{name}");
+        assert_eq!(authorization, recorded_request["authorization"], "{name}");
+        match row["outcome"].get("ok") {
+            Some(expected) => assert_eq!(result, Ok(expected["text"].as_str().unwrap().to_owned())),
+            None => {
+                let expected = &row["outcome"]["error"];
+                let actual = result.expect_err("rejected-key case must fail");
+                assert_eq!(actual.0["name"], expected["name"], "{name}");
+                assert_eq!(actual.0["message"], expected["fields"]["message"], "{name}");
+                assert_eq!(actual.0["status"], expected["fields"]["status"], "{name}");
+                assert_eq!(
+                    actual.0["__dgError"], expected["fields"]["__dgError"],
+                    "{name}"
+                );
+                assert_eq!(actual.reason(), row["outcome"]["reason"], "{name}");
+            }
+        }
+    }
+}
+
 #[test]
 fn transcript_normalisation_matches_the_original() {
     for row in provider_rows() {
