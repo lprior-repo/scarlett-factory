@@ -70,8 +70,10 @@ model_routing=${SCARLETT_DISPATCH_MODEL_ROUTING:-no}
 fake_pid=
 fake_port=${SCARLETT_DISPATCH_FAKE_PROVIDER_PORT:-4131}
 if [[ $model_routing != no && $model_routing != yes ]]; then exit 2; fi
-if [[ $model_routing == yes && ( $mode != --handoff || -n ${SCARLETT_TURN_PROVIDER_URL:-} ) ]]; then
-  echo 'Scoped dispatch routing requires --handoff and the built-in loopback provider.' >&2
+handoff_mode=no
+case $mode in --handoff|--handoff-no-selection|--handoff-no-credentials) handoff_mode=yes ;; esac
+if [[ $model_routing == yes && ( $handoff_mode != yes || -n ${SCARLETT_TURN_PROVIDER_URL:-} ) ]]; then
+  echo 'Scoped dispatch routing requires a handoff mode and the built-in loopback provider.' >&2
   exit 2
 fi
 publish=no
@@ -81,7 +83,7 @@ case $mode in
     mode=--progression
     filing='{"title":"[vb-123] Test the fixture","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-123"}}'
     ;;
-  --handoff) outcome=advance ;;
+  --handoff|--handoff-no-selection|--handoff-no-credentials) outcome=advance ;;
   --publish|--deny-publish|--unverified-publish|--conflict-publish|--branch-race|--revoke-publish)
     [[ $mode == --publish || $mode == --deny-publish || $mode == --revoke-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
     source "$repo/rust/parity/git-remote-lab.sh"
@@ -158,6 +160,18 @@ if [[ $model_routing == yes ]]; then
     sleep .05
   done
   curl -fsS --max-time 1 "http://127.0.0.1:$fake_port/health" >/dev/null
+  filtered_env=()
+  for assignment in "${native_env[@]}"; do
+    case $assignment in
+      SCARLETT_TURN_PROVIDER_URL=*|SCARLETT_TURN_PROVIDER_KEY=*|SCARLETT_TURN_MODEL=*) ;;
+      *) filtered_env+=("$assignment") ;;
+    esac
+  done
+  native_env=("${filtered_env[@]}")
+  if printf '%s\n' "${native_env[@]}" | rg -q '^SCARLETT_TURN_(PROVIDER_URL|PROVIDER_KEY|MODEL)='; then
+    echo 'Fallback provider configuration leaked into scoped dispatch replay.' >&2
+    exit 1
+  fi
   native_env+=("OPENAI_BASE_URL=http://127.0.0.1:$fake_port/v1")
 fi
 if [[ ${SCARLETT_REPLAY_VENDOR:-} == yes ]]; then
@@ -176,7 +190,16 @@ fi
 slice_lab_start_app
 base="http://127.0.0.1:$port"
 sql() { psql -XqAt -v ON_ERROR_STOP=1 "$db" -c "$1"; }
-post() { curl -fsS --max-time 15 --json "$2" "$base$1"; }
+post() {
+  local response="$lab/post-response" status
+  status=$(curl -sS --max-time 15 --json "$2" -o "$response" -w '%{http_code}' "$base$1")
+  if [[ ! $status =~ ^2[0-9][0-9]$ ]]; then
+    printf 'POST %s returned %s: ' "$1" "$status" >&2
+    cat "$response" >&2
+    return 1
+  fi
+  cat "$response"
+}
 await_sql() {
   for ((i=0; i<${3:-150}; i++)); do
     if [[ $(sql "$1") == "$2" ]]; then return; fi
@@ -253,7 +276,7 @@ if [[ $publish == yes ]]; then
 fi
 card=$(post "$path/work-items" "$filing" | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
-if [[ $mode == --handoff ]]; then
+if [[ $handoff_mode == yes ]]; then
   prior=71000000-0000-4000-8000-000000000123
   sql "INSERT INTO source_control_sessions (id, session_id, factory_project_id, project_repository_id,
     org_id, user_id, branch, base_branch, visibility, created_at, updated_at, resources_migrated_at, visibility_checked_at)
@@ -265,6 +288,9 @@ if [[ $mode == --handoff ]]; then
     sql "INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") \
       VALUES ('$prior','$project','Scoped dispatch routing',\
       '{\"ownerId\":\"mastra-code\",\"createdBy\":\"mastra-code\",\"factorySessionId\":\"$prior\",\"factoryProjectRepositoryId\":\"$link_id\",\"factoryModelSelection\":{\"kind\":\"pack\",\"packId\":\"dispatch-routing\"},\"currentModelId\":\"openai/gpt-4o\"}'::jsonb,now(),now())"
+    if [[ $mode == --handoff-no-selection ]]; then
+      sql "UPDATE mastra_threads SET metadata=metadata-'factoryModelSelection'-'currentModelId' WHERE id='$prior'"
+    fi
   fi
 fi
 request=$(jq -c --arg instructions "$instructions" '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:$instructions}' <<<"$card")
@@ -280,6 +306,12 @@ fi
 await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item'" proposed
 [[ $(sql "SELECT count(*) FROM factory_pending_starts") == 0 ]]
 decision=$(sql "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$item'")
+if [[ $model_routing == yes && $mode == --handoff-no-selection ]]; then
+  sql "UPDATE factory_projects SET default_model_id=NULL, default_model_pack_id=NULL, model_packs='[]'::jsonb WHERE id='$project'"
+fi
+if [[ $model_routing == yes && $mode == --handoff-no-credentials ]]; then
+  sql "DELETE FROM model_provider_credentials WHERE org_id='local' AND user_id IS NULL AND provider='openai-codex'"
+fi
 if [[ -n $browser ]]; then
   jq -cn --args '$ARGS.positional' "$project" "$decision" "$item" | browser_decision --run-decision-fixture
 else
@@ -287,7 +319,22 @@ else
 fi
 await_sql "SELECT count(*) FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'" 1
 session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
-if [[ $mode == --handoff ]]; then [[ $session == "$prior" ]]; fi
+if [[ $handoff_mode == yes ]]; then [[ $session == "$prior" ]]; fi
+if [[ $model_routing == yes && ( $mode == --handoff-no-selection || $mode == --handoff-no-credentials ) ]]; then
+  binding_id=$(sql "SELECT id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
+  await_sql "SELECT status || ':' || attempts FROM factory_pending_starts WHERE binding_id='$binding_id'" 'pending:0'
+  [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE binding_id='$binding_id'") == 0 ]]
+  [[ $(sql "SELECT status FROM factory_run_bindings WHERE id='$binding_id'") == active ]]
+  [[ ! -s $fake_log ]]
+  if [[ $mode == --handoff-no-selection ]]; then
+    sql "UPDATE factory_projects SET default_model_id='openai/gpt-4o', default_model_pack_id='dispatch-routing', \
+      model_packs='[{\"id\":\"dispatch-routing\",\"name\":\"Dispatch routing\",\"models\":[{\"modelId\":\"openai/gpt-5-mini\",\"thinkingLevel\":\"low\"}]}]'::jsonb WHERE id='$project'"
+    sql "UPDATE mastra_threads SET metadata=jsonb_set(metadata, '{factoryModelSelection}', '{\"kind\":\"pack\",\"packId\":\"dispatch-routing\"}'::jsonb) || '{\"currentModelId\":\"openai/gpt-4o\"}'::jsonb WHERE id='$prior'"
+  else
+    curl -fsS -X PUT -H "Origin: $base" --json '{"key":"synthetic-hybrid-org-key","scope":"org"}' "$base/web/config/providers/openai/key" >/dev/null
+  fi
+  sql "UPDATE factory_pending_starts SET available_at=now() WHERE binding_id='$binding_id' AND status='pending'"
+fi
 verify_session() {
   [[ $(sql "SELECT count(*) FROM source_control_sessions s JOIN factory_run_bindings b
     ON b.session_id=s.session_id AND b.thread_id=s.session_id AND b.branch=s.branch
@@ -440,7 +487,7 @@ fi
 sed -n 's/^data: *//p' "$lab/events" | jq -e -Rs --arg id "$first_call" 'split("\n") | map(fromjson?) | any(.[]; .type=="tool_end" and .toolCallId==$id and .result.exit_code==0 and .result.status=="succeeded") and any(.[]; .type=="agent_end")' >/dev/null
 if [[ $tool == run_cargo_check ]]; then
   [[ $(sql "SELECT status FROM factory_run_bindings WHERE session_id='$session'") == revoked ]]
-  if [[ $mode == --handoff ]]; then
+  if [[ $handoff_mode == yes ]]; then
     [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item' AND metadata->'phaseOutcome'->>'outcome'='advance'") == execute ]]
     await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item' AND decision->>'skillName'='factory-build'" proposed
     if [[ $model_routing == yes ]]; then

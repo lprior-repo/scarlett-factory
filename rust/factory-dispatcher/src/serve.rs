@@ -29,9 +29,15 @@ pub trait PendingHandler: Clone + Send + Sync + 'static {
     fn run(
         &self,
         record: PendingStart,
-    ) -> impl Future<Output = Result<(), factory_run_start::StartError>> + Send;
+    ) -> impl Future<Output = Result<PendingStartDisposition, factory_run_start::StartError>> + Send;
 
     fn changed(&self, _project: &str) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingStartDisposition {
+    Complete,
+    Defer { available_at_ms: i64 },
 }
 
 pub struct Serve<'a, DE, H> {
@@ -140,8 +146,20 @@ fn spawn_settlements<DE, H>(
                 }
             };
             let worked = match outcome {
-                Some(Ok(())) => {
+                Some(Ok(PendingStartDisposition::Complete)) => {
                     if pending_store.complete(&record).await.unwrap_or(false) {
+                        handler.changed(&record.factory_project_id);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
+                    if pending_store
+                        .defer(&record, available_at_ms, SystemClock::now_ms())
+                        .await
+                        .unwrap_or(false)
+                    {
                         handler.changed(&record.factory_project_id);
                         true
                     } else {

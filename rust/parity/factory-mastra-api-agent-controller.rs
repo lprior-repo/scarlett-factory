@@ -67,6 +67,7 @@ mod approval;
 #[path = "factory-controller-turn.rs"]
 mod turn;
 
+pub(in crate::units) use turn::TurnReadinessError;
 pub(super) use turn::TurnRuntime;
 
 use std::sync::Arc;
@@ -882,6 +883,14 @@ pub(super) async fn handle(
                 return native_json(
                     StatusCode::FORBIDDEN,
                     json!({"error":"session model unavailable"}),
+                    &parts.headers,
+                );
+            }
+            Err(turn::TurnReadinessError::CredentialUnavailable) => {
+                tracing::error!(session = %session, "controller model readiness failed");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error resolving controller model"}),
                     &parts.headers,
                 );
             }

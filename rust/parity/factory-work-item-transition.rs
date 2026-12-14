@@ -181,9 +181,21 @@ pub(super) async fn handle(
             .iter()
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
+    let working_model_configured =
+        if input.board == "work" && phase_kind(input.stage) == Some("working") {
+            match turns
+                .project_has_model_configuration(&storage, &project)
+                .await
+            {
+                Ok(ready) => ready,
+                Err(failure) => return internal(failure, headers),
+            }
+        } else {
+            false
+        };
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let runner = match phase_kind(input.stage) {
-        Some("working") if input.board == "work" && turns.enabled() => {
+        Some("working") if input.board == "work" && working_model_configured => {
             let Some(runner) = board.definition["phases"]
                 .as_array()
                 .into_iter()

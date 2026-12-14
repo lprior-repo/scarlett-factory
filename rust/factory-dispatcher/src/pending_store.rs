@@ -4,8 +4,8 @@ use factory_run_start::pending_start::{
 use factory_run_start::session::RunBinding;
 use mastra_contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure, retry_at_ms};
 use mastra_pg::factory_dispatch_leases::{
-    LeaseIdentity, PendingStartFailure, complete_pending_start, fail_pending_start,
-    renew_pending_start,
+    LeaseIdentity, PendingStartFailure, complete_pending_start, defer_pending_start,
+    fail_pending_start, renew_pending_start,
 };
 use sqlx::PgPool;
 
@@ -18,6 +18,15 @@ pub struct PgPendingStartStore {
 }
 
 impl PgPendingStartStore {
+    pub async fn defer(
+        &self,
+        record: &PendingStart,
+        available_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<bool, sqlx::Error> {
+        defer_pending_start(&self.pool, identity(self, record), available_at_ms, now_ms).await
+    }
+
     pub async fn renew(&self, record: &PendingStart, until_ms: i64) -> Result<bool, sqlx::Error> {
         renew_pending_start(
             &self.pool,

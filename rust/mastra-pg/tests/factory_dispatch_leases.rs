@@ -9,8 +9,9 @@ use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
     PendingStartFailure, claim_deferred_decisions, claim_gitlab_authoring, claim_pending_starts,
     claim_supported_decisions, complete_deferred_decision, complete_pending_start,
-    fail_deferred_decision, fail_pending_start, next_claimable_at_ms, postpone_deferred_decision,
-    propose_deferred_decision, renew_deferred_decision, supersede_leased_decision,
+    defer_pending_start, fail_deferred_decision, fail_pending_start, next_claimable_at_ms,
+    postpone_deferred_decision, propose_deferred_decision, renew_deferred_decision,
+    supersede_leased_decision,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -691,6 +692,55 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
             .await?
             .is_empty()
     );
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn pending_start_defer_releases_lease_without_consuming_attempt() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("pending-start-defer").await? else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts,
+            available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'binding-1', 'kick-defer', 'hello', 'pending', 0,
+                 to_timestamp($4::float8 / 1000.0), to_timestamp($4::float8 / 1000.0),
+                 to_timestamp($4::float8 / 1000.0))",
+    )
+    .bind(uuid(2))
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(T0 as f64)
+    .execute(&pool)
+    .await?;
+    let id = uuid(2);
+    let started = claim_pending_starts(&pool, claim("owner-a", T0, 3)).await?;
+    assert_eq!(started[0].attempts, 1);
+    let defer_until = T0 + 5_000;
+    let (wrong_owner, owner) = tokio::join!(
+        defer_pending_start(&pool, identity(&id, "owner-b"), defer_until, T0 + 1),
+        defer_pending_start(&pool, identity(&id, "owner-a"), defer_until, T0 + 1),
+    );
+    assert!(!wrong_owner?);
+    assert!(owner?);
+    let row = sqlx::query_as::<_, (String, i32, i64)>(
+        "SELECT status, attempts, (extract(epoch FROM available_at) * 1000)::bigint
+         FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(row, ("pending".to_owned(), 0, defer_until));
+    assert!(
+        claim_pending_starts(&pool, claim("owner-a", defer_until - 1, 3))
+            .await?
+            .is_empty()
+    );
+    let retried = claim_pending_starts(&pool, claim("owner-a", defer_until, 3)).await?;
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].attempts, 1);
     drop_schema(pool, &schema).await
 }
 

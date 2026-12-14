@@ -29,7 +29,9 @@ use tokio::time::{Duration, timeout};
 use super::lifecycle::{CreateError, Registry, resume_session};
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
-use crate::units::factory_model_credential_reads::{missing_key, provider_key};
+use crate::units::factory_model_credential_reads::{
+    CredentialReadError, missing_key, provider_key,
+};
 use crate::units::factory_model_projection::get_auth_provider_id;
 use crate::units::factory_session_model_policy::{self as policy, Address};
 use crate::units::factory_turn_repository::{self as repository, Repository};
@@ -89,6 +91,29 @@ impl TurnRuntime {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
 
+    pub(in crate::units) async fn project_has_model_configuration(
+        &self,
+        storage: &ProjectReads,
+        project_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        if self.enabled() {
+            return Ok(true);
+        }
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM factory_projects
+                WHERE org_id='local' AND id=$1::uuid
+                  AND (NULLIF(default_model_id,'') IS NOT NULL
+                    OR NULLIF(default_model_pack_id,'') IS NOT NULL
+                    OR CASE WHEN jsonb_typeof(model_packs)='array'
+                      THEN jsonb_array_length(model_packs)>0 ELSE false END)
+            )",
+        )
+        .bind(project_id)
+        .fetch_one(&storage.pool)
+        .await
+    }
+
     pub(super) async fn ready_for_session(
         &self,
         registry: &Registry,
@@ -116,6 +141,36 @@ impl TurnRuntime {
                 resource: &binding.0,
                 thread: &binding.1,
                 session: session_id,
+            },
+        )
+        .await
+        .map(|_| true)
+        .map_err(readiness_error)
+    }
+
+    pub(in crate::units) async fn ready_for_binding(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        binding: &factory_run_start::session::RunBinding,
+    ) -> Result<bool, TurnReadinessError> {
+        let session_id = hono_decode_component(&binding.session_id);
+        let mut sessions = registry.shard(session_id.as_ref()).lock().await;
+        let session = match resume_session(&mut sessions, storage, session_id.as_ref()).await {
+            Ok(Some(session)) => session,
+            Ok(None) | Err(CreateError::Denied) => return Ok(false),
+            Err(CreateError::Policy(_)) => return Err(TurnReadinessError::ModelUnavailable),
+            Err(_) => return Err(TurnReadinessError::Internal),
+        };
+        if session.thread != binding.thread_id || session.resource != binding.resource_id {
+            return Ok(false);
+        }
+        self.turn_model(
+            storage,
+            Address {
+                resource: &session.resource,
+                thread: &session.thread,
+                session: session_id.as_ref(),
             },
         )
         .await
@@ -204,10 +259,13 @@ impl TurnRuntime {
         let (client, redactor) = if matches!(provider, "openai" | "anthropic" | "mastra") {
             let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
                 .await
-                .map_err(|_| {
-                    TurnStartError::Failed("session model credential unavailable".to_owned())
+                .map_err(|error| match error {
+                    CredentialReadError::Storage(error) => TurnStartError::Storage(error),
+                    _ => TurnStartError::Failed("session model credential unavailable".to_owned()),
                 })?
-                .ok_or_else(|| TurnStartError::Failed(missing_key(owner, provider, model)))?;
+                .ok_or_else(|| {
+                    TurnStartError::CredentialUnavailable(missing_key(owner, provider, model))
+                })?;
             let client = match provider {
                 "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
                 "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
@@ -580,6 +638,8 @@ enum TurnStartError {
     MissingSession,
     #[error("selected session model is unavailable")]
     ModelUnavailable,
+    #[error("{0}")]
+    CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
     #[error("{0}")]
@@ -587,14 +647,16 @@ enum TurnStartError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TurnReadinessError {
+pub(in crate::units) enum TurnReadinessError {
     ModelUnavailable,
+    CredentialUnavailable,
     Internal,
 }
 
 fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
+        TurnStartError::CredentialUnavailable(_) => TurnReadinessError::CredentialUnavailable,
         _ => TurnReadinessError::Internal,
     }
 }

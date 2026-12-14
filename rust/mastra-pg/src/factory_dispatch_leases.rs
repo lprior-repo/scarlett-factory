@@ -304,6 +304,32 @@ pub async fn renew_pending_start(
     .await
 }
 
+pub async fn defer_pending_start(
+    pool: &PgPool,
+    identity: LeaseIdentity<'_>,
+    available_at_ms: i64,
+    now_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE factory_pending_starts
+         SET status = 'pending', attempts = GREATEST(0, attempts - 1),
+             available_at = to_timestamp($5::float8 / 1000.0),
+             lease_owner = NULL, lease_expires_at = NULL,
+             updated_at = to_timestamp($6::float8 / 1000.0)
+         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+           AND status = 'leased' AND lease_owner = $4",
+    )
+    .bind(identity.id)
+    .bind(identity.org_id)
+    .bind(identity.factory_project_id)
+    .bind(identity.owner_id)
+    .bind(available_at_ms as f64)
+    .bind(now_ms as f64)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 async fn renew(
     pool: &PgPool,
     sql: &str,
