@@ -12,19 +12,19 @@ wire=$root/wire.jsonl
 trap hold_cleanup EXIT
 jq '[ "deep","changed","deleted","explicit","default","isolated" ] | map({
   kind:"text",text:("reply-"+.),expectHeaders:{authorization:("Bearer "+(if .=="isolated" then "runtime" else "synthetic-oracle-only" end))}
-})' -n > "$root/script.json"
+}) + [{kind:"text",text:"reply-anthropic",expectHeaders:{"x-api-key":"personal-anthropic"}}]' -n > "$root/script.json"
 setsid env -i HOME="$root" FAKE_PROVIDER_PORT=4131 FAKE_PROVIDER_LOG="$wire" \
   FAKE_PROVIDER_SCRIPT="$root/script.json" "$("$here/build-fake-provider.sh")" >"$root/fake.log" 2>&1 &
 hold_track "$!"
 setsid env -i PATH=/nonexistent HOME="$root" TMPDIR="$root" DATABASE_URL="$DATABASE_URL" \
   SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_DISPOSABLE_DB=yes PORT=4127 \
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-  FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL="$provider/v1" \
+  FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL="$provider/v1" ANTHROPIC_BASE_URL="$provider/v1" \
   SCARLETT_TURN_PROVIDER_URL="$provider/v1" SCARLETT_TURN_PROVIDER_KEY=runtime \
   SCARLETT_TURN_MODEL=oracle-model "$2" >"$root/native.log" 2>&1 &
 hold_track "$!"
 for url in "$provider" "$base"; do
-  curl -fsS --retry-connrefused --retry 6 --retry-delay 1 --max-time 5 "$url/health" >/dev/null
+  curl -fs --retry-connrefused --retry 6 --retry-delay 1 --max-time 5 "$url/health" >/dev/null || { cat "$root/native.log" "$root/fake.log" >&2; exit 1; }
 done
 request() {
   local code=$1 filter=$2 actual
@@ -38,6 +38,7 @@ pg() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 state() { pg "SELECT metadata FROM mastra_threads WHERE id='model-selection-thread'"; }
 turn() {
   local label=$1 model=$2 thread=${3:-model-selection-thread} path=/v1/responses
+  if [[ $label == anthropic ]]; then path=/v1/messages; fi
   if [[ $label == isolated ]]; then
     path=/v1/chat/completions
     request 200 '.message | .path |= sub("model-selection-session";"isolated")'
@@ -51,7 +52,7 @@ turn() {
         map(select(.body.stream == true)) | last |
         .path==$path and .body.model==$model and .response.status==200 and
         (.response.body | contains("reply-"+$label)) and
-        (if $path=="/v1/responses" then (.response.body|contains("response.completed")) else true end)
+        (if $path=="/v1/responses" then (.response.body|contains("response.completed")) elif $path=="/v1/messages" then (.response.body|contains("message_stop")) else true end)
       ' "$wire" >/dev/null
       echo "PASS $label $model"
       return
@@ -90,4 +91,10 @@ turn isolated oracle-model isolated-thread
 [[ $(state) == "$before" ]]
 request 200 '.seed_openai | .method="DELETE" | .body={}'
 request 500 '.message'
-jq -es 'map(select(.method=="POST"))|length==6' "$wire" >/dev/null
+request 200 '.seed_openai | .path |= sub("openai";"anthropic") | .body.key="personal-anthropic"'
+request 200 '.named_pack | .body.selection={kind:"model",modelId:"anthropic/claude-sonnet-4-5"}'
+turn anthropic claude-sonnet-4-5
+jq -es --slurpfile ref "$fixture" '
+  map(select(.method=="POST")) | length==7 and (last |
+    {path,model:.body.model,maxTokens:.body.max_tokens,thinking:.body.thinking,stream:.body.stream,status:.response.status}==$ref[0].anthropic)
+' "$wire" >/dev/null

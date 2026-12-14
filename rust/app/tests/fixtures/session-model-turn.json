@@ -82,5 +82,16 @@
     "model": "gpt-6-luna",
     "stream": null,
     "status": 200
+  },
+  "anthropic": {
+    "path": "/v1/messages",
+    "model": "claude-sonnet-4-5",
+    "maxTokens": 64000,
+    "thinking": {
+      "budget_tokens": 8192,
+      "type": "enabled"
+    },
+    "stream": true,
+    "status": 200
   }
 }

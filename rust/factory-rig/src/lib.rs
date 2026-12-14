@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use rig_core::catalog::ModelFacts;
 use rig_core::completion::CompletionRequest;
 use rig_core::completion::message::ToolChoice;
 use rig_core::completion::{Effort, GenerationOptions, Reasoning};
@@ -264,7 +265,7 @@ impl ChatProvider for RigChatProvider {
                 kind: WireKind::Anthropic,
                 thinking,
             } => {
-                let request = session_request(request, thinking.as_deref());
+                let request = anthropic_session_request(request, model_name, thinking.as_deref());
                 AnthropicConfig::new(self.api_key.clone())
                     .with_base_url(&self.base_url)
                     .client()
@@ -284,11 +285,36 @@ impl ChatProvider for RigChatProvider {
     }
 }
 
-fn session_request(request: CompletionRequest, thinking: Option<&str>) -> CompletionRequest {
-    let Some(reasoning) = thinking.and_then(reasoning) else {
+fn anthropic_session_request(
+    request: CompletionRequest,
+    model: &str,
+    thinking: Option<&str>,
+) -> CompletionRequest {
+    let Some(level) = thinking else {
         return request;
     };
-    request.options(GenerationOptions::new().reasoning(reasoning))
+    let facts = ModelFacts::default();
+    let spec = facts.for_model("anthropic", model);
+    let option = match spec.map(|s| &s.reasoning) {
+        Some(support) if !support.supported() => return request,
+        Some(support)
+            if support.budget().is_some() && support.levels().is_some_and(<[_]>::is_empty) =>
+        {
+            let tokens = match level {
+                "low" => 4096,
+                "medium" => 8192,
+                "high" => 16384,
+                "xhigh" | "max" => 24576,
+                _ => return request,
+            };
+            Reasoning::Budget { tokens }
+        }
+        _ => match reasoning(level) {
+            Some(value) => value,
+            None => return request,
+        },
+    };
+    request.options(GenerationOptions::new().reasoning(option))
 }
 
 fn openai_session_request(
@@ -299,7 +325,10 @@ fn openai_session_request(
     if !model_name.starts_with("gpt-5") {
         return request;
     }
-    let request = session_request(request, thinking);
+    let Some(value) = thinking.and_then(reasoning) else {
+        return request;
+    };
+    let request = request.options(GenerationOptions::new().reasoning(value));
     if thinking == Some("high") {
         request.provider_option(OpenAiOptions::new().reasoning_summary(ReasoningSummary::Detailed))
     } else {
@@ -309,7 +338,6 @@ fn openai_session_request(
 
 fn reasoning(level: &str) -> Option<Reasoning> {
     Some(match level {
-        "off" => Reasoning::Off,
         "low" => Reasoning::Effort(Effort::Low),
         "medium" => Reasoning::Effort(Effort::Medium),
         "high" => Reasoning::Effort(Effort::High),
