@@ -17,6 +17,10 @@ const PROJECT_FOREIGN: &str = "d0000000-0000-4000-8000-000000000003";
 const ITEM_A: &str = "d1000000-0000-4000-8000-000000000001";
 const ITEM_B: &str = "d1000000-0000-4000-8000-000000000002";
 const ITEM_FOREIGN: &str = "d1000000-0000-4000-8000-000000000003";
+const SESSION_A: &str = "gitlab-sidecar-session-a";
+const SESSION_THREAD_A: &str = "gitlab-sidecar-thread-a";
+const REPOSITORY_CONNECTION_A: &str = "d3000000-0000-4000-8000-000000000001";
+const REPOSITORY_LINK_A: &str = "d3000000-0000-4000-8000-000000000002";
 const DECISION_APPROVE: &str = "d2000000-0000-4000-8000-000000000001";
 const DECISION_DISMISS: &str = "d2000000-0000-4000-8000-000000000002";
 const DECISION_RETRY: &str = "d2000000-0000-4000-8000-000000000003";
@@ -33,7 +37,7 @@ fn project_reads(pool: PgPool) -> ProjectReads {
         pool,
         sessions: Arc::new(dev::session_runtime::test_registry()),
         split_window: super::factory_metrics_storage::SplitWindow::default(),
-        integrations: &[],
+        integrations: &["github"],
         session_repository_registered: false,
         version_control_configured: false,
         native_features: false,
@@ -89,6 +93,49 @@ async fn seed_item(pool: &PgPool, org: &str, project: &str, item: &str) -> Resul
     .bind(org)
     .bind(project)
     .bind(item)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_factory_session(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE factory_board_items SET stages='[\"planning\"]', sessions=$2 \
+         WHERE id=$1::uuid",
+    )
+    .bind(ITEM_A)
+    .bind(json!({"work":{"sessionId":SESSION_A,"threadId":SESSION_THREAD_A}}))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_project_source_control_connections \
+         (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at) \
+         VALUES ($1::uuid,$2,'github','sidecar-installation','local',now())",
+    )
+    .bind(REPOSITORY_CONNECTION_A)
+    .bind(PROJECT_A)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_project_repositories \
+         (id,connection_id,repository_id,branch,position,in_environment,last_build_status,created_at,updated_at) \
+         VALUES ($1::uuid,$2,'sidecar-repository','main',0,true,'configured',now(),now())",
+    )
+    .bind(REPOSITORY_LINK_A)
+    .bind(REPOSITORY_CONNECTION_A)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO source_control_sessions \
+         (id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,title,visibility, \
+          resources_migrated_at,visibility_checked_at,created_at,updated_at) \
+         VALUES ('d4000000-0000-4000-8000-000000000001',$1,$2,$3,'local',$4,'factory/sidecar','main', \
+          'Sidecar run','org',now(),now(),now(),now())",
+    )
+    .bind(SESSION_A)
+    .bind(REPOSITORY_LINK_A)
+    .bind(PROJECT_A)
+    .bind(format!("factory-project:{PROJECT_A}"))
     .execute(pool)
     .await?;
     Ok(())
@@ -182,6 +229,7 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
     seed_item(&pool, "local", PROJECT_A, ITEM_A).await?;
     seed_item(&pool, "local", PROJECT_B, ITEM_B).await?;
     seed_item(&pool, "other-tenant", PROJECT_FOREIGN, ITEM_FOREIGN).await?;
+    seed_factory_session(&pool).await?;
     seed_sidecar(
         &pool,
         DECISION_APPROVE,
@@ -291,6 +339,40 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["receipt"]["state"], "read");
 
+    let (status, archived_receipt) = request(
+        &mut app,
+        "POST",
+        &format!(
+            "/web/factory/projects/{PROJECT_A}/attention/automation-proposed/{DECISION_APPROVE}/0/archive"
+        ),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{archived_receipt}");
+    assert_eq!(archived_receipt["receipt"]["state"], "archived");
+    let (status, archived_attention) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/attention?view=archived"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{archived_attention}");
+    assert_eq!(
+        archived_attention["items"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(archived_attention["items"][0]["archived"], true);
+
+    let (status, restored_receipt) = request(
+        &mut app,
+        "POST",
+        &format!(
+            "/web/factory/projects/{PROJECT_A}/attention/automation-proposed/{DECISION_APPROVE}/0/restore"
+        ),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{restored_receipt}");
+    assert_eq!(restored_receipt["receipt"]["state"], "read");
+
     let (status, unread_attention) = request(
         &mut app,
         "GET",
@@ -348,6 +430,37 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
         format!("factory:{PROJECT_B}:attention:automation-proposed:{DECISION_OTHER_PROJECT}:0"),
         "{other_attention}"
     );
+
+    let (status, session_rows) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/session-rows?sort=activity"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{session_rows}");
+    let rows: Vec<&Value> = session_rows["groups"]
+        .as_array()
+        .ok_or("session row groups absent")?
+        .iter()
+        .flat_map(|group| group["rows"].as_array().into_iter().flatten())
+        .collect();
+    let session_row = rows
+        .into_iter()
+        .find(|row| row["session"]["sessionId"] == SESSION_A)
+        .ok_or("factory session row missing")?;
+    assert_eq!(session_row["status"], "waiting");
+    assert_eq!(session_row["itemId"], ITEM_A);
+    assert_eq!(session_row["threadId"], SESSION_THREAD_A);
+
+    let (status, session_activity) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_A}/session-activity"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{session_activity}");
+    assert_eq!(session_activity["cardStatuses"][ITEM_A], "waiting");
+    assert_eq!(session_activity["cards"]["waiting"], 1);
 
     for (id, action, expected_status) in [
         (DECISION_APPROVE, "approve", "pending"),
@@ -437,6 +550,16 @@ async fn public_gitlab_sidecar_actions_project_and_tenant_scope_and_update_proje
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_queue}");
+
+    let (status, other_queue) = request(
+        &mut app,
+        "GET",
+        &format!("/web/factory/projects/{PROJECT_B}/run-queue"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other_queue}");
+    assert_eq!(other_queue["queuedCount"], 0);
+    assert_eq!(other_queue["queued"].as_array().map(Vec::len), Some(0));
 
     let (status, other_projection) = request(
         &mut app,
