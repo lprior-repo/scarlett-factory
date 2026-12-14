@@ -37,7 +37,7 @@ chmod +x "$native"
 record() {
     mkdir -- "$recording"
     "$recorder" app record "$recording" --name factory-intake-order --http --no-traps \
-        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 "$@" -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+        --inputs "$inputs" --ready 'GET /health' --ready-timeout "$original_ready_seconds" "$@" -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 replay() {

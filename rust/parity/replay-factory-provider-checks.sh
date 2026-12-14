@@ -60,11 +60,9 @@ start_fixture() {
     provider=$!
     ready http://127.0.0.1:43932/health "$provider" "$recording/fixture-$name.log"
 }
-start_fixture record
-setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/original-start.log" 2>&1 &
-server=$!
 base=http://127.0.0.1:$PORT
-ready "$base/health" "$server" "$recording/original-start.log"
+start_fixture record
+start_replay_server "$recording/original-start.log" "$base"
 stop_group "$server"
 server=
 
@@ -72,7 +70,7 @@ inputs=$source_dir/provider-check-inputs.jsonl
 hooks=$source_dir/provider-check-effects.sh
 printf -v hook 'bash %q' "$hooks"
 "$recorder" app record "$recording" --name factory-provider-checks --http --no-traps \
-    --inputs "$inputs" --port "$PORT" --ready 'GET /health' --ready-timeout 32 \
+    --inputs "$inputs" --port "$PORT" --ready 'GET /health' --ready-timeout "$original_ready_seconds" \
     --normalize timestamps --normalize 'latency="latencyMs":[[:space:]]*[0-9]+' \
     --db-reset "$hook reset" --db-dump "$hook dump" --json \
     -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/record.json"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 
 run_inner() {
   local server=''
@@ -25,7 +26,7 @@ run_inner() {
   createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
   start_app() {
-    local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
+    local log="$LAB/$1.app.log" deadline=$((SECONDS + original_ready_seconds))
     env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
@@ -37,7 +38,7 @@ run_inner() {
       kill -0 "$server" || { cat "$log" >&2; return 1; }
       sleep .2
     done
-    printf 'Factory did not become ready within 60 seconds (%s)\n' "$1" >&2
+    printf 'Factory did not become ready within %s seconds (%s)\n' "$original_ready_seconds" "$1" >&2
     cat "$log" >&2
     return 1
   }
