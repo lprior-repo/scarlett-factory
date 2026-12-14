@@ -209,7 +209,8 @@ enum RigChatRoute {
 }
 
 pub trait StreamingTextRedactor: Send {
-    fn push(&mut self, text: &str, flush: bool) -> String;
+    fn push(&mut self, text: &str, flush: bool) -> Result<String, String>;
+    fn cancel(&mut self) {}
 }
 
 impl RigChatProvider {
@@ -450,6 +451,9 @@ impl Iterator for RigChatStream {
             }
             if self.cancel.load(Ordering::Relaxed) {
                 self.cancelled = true;
+                if let Some(redactor) = &mut self.stream_redactor {
+                    redactor.cancel();
+                }
                 return Some(Err(FactoryError::new("chat stream cancelled".to_owned())));
             }
             let next = self.runtime.block_on(async {
@@ -463,7 +467,13 @@ impl Iterator for RigChatStream {
                 Some(None) => {
                     self.finished = true;
                     if let Some(redactor) = &mut self.stream_redactor {
-                        let text = redactor.push("", true);
+                        let text = match redactor.push("", true) {
+                            Ok(text) => text,
+                            Err(error) => {
+                                redactor.cancel();
+                                return Some(Err(FactoryError::new(error)));
+                            }
+                        };
                         if !text.is_empty() {
                             return Some(Ok(chunk(json!({"content": text}))));
                         }
@@ -481,23 +491,48 @@ impl Iterator for RigChatStream {
                     if let Some(delta) = stream_delta(event) {
                         if let Some(text) = delta.get("content").and_then(Value::as_str) {
                             if let Some(redactor) = &mut self.stream_redactor {
-                                let text = redactor.push(text, false);
+                                let text = match redactor.push(text, false) {
+                                    Ok(text) => text,
+                                    Err(error) => {
+                                        self.finished = true;
+                                        redactor.cancel();
+                                        return Some(Err(FactoryError::new(error)));
+                                    }
+                                };
                                 if !text.is_empty() {
                                     return Some(Ok(chunk(json!({"content": text}))));
                                 }
                                 continue;
                             }
                         } else if let Some(redactor) = &mut self.stream_redactor {
-                            let text = redactor.push("", true);
+                            let text = match redactor.push("", true) {
+                                Ok(text) => text,
+                                Err(error) => {
+                                    self.finished = true;
+                                    redactor.cancel();
+                                    return Some(Err(FactoryError::new(error)));
+                                }
+                            };
                             if !text.is_empty() {
                                 let mut delta = delta;
-                                sanitize_value(&self.error_redactor, &mut delta);
+                                if let Err(error) = sanitize_value(&self.error_redactor, &mut delta)
+                                {
+                                    self.finished = true;
+                                    redactor.cancel();
+                                    return Some(Err(error));
+                                }
                                 self.pending_output.push_back(chunk(delta));
                                 return Some(Ok(chunk(json!({"content": text}))));
                             }
                         }
                         let mut delta = delta;
-                        sanitize_value(&self.error_redactor, &mut delta);
+                        if let Err(error) = sanitize_value(&self.error_redactor, &mut delta) {
+                            self.finished = true;
+                            if let Some(redactor) = &mut self.stream_redactor {
+                                redactor.cancel();
+                            }
+                            return Some(Err(error));
+                        }
                         return Some(Ok(chunk(delta)));
                     }
                 }
@@ -513,17 +548,30 @@ fn sanitize_error(redactor: &Option<ErrorRedactor>, message: &str) -> String {
         .map_or_else(|| message.to_owned(), |redactor| redactor(message))
 }
 
-fn sanitize_value(redactor: &Option<ErrorRedactor>, value: &mut Value) {
-    match value {
-        Value::String(text) => *text = sanitize_error(redactor, text),
-        Value::Array(values) => values
-            .iter_mut()
-            .for_each(|value| sanitize_value(redactor, value)),
-        Value::Object(values) => values
-            .values_mut()
-            .for_each(|value| sanitize_value(redactor, value)),
-        _ => {}
+fn sanitize_value(redactor: &Option<ErrorRedactor>, value: &mut Value) -> Result<(), FactoryError> {
+    let Some(redactor) = redactor else {
+        return Ok(());
+    };
+    let Some(calls) = value.get("tool_calls").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for call in calls {
+        let id = call.get("id").and_then(Value::as_str).unwrap_or_default();
+        let name = call
+            .pointer("/function/name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let arguments = call
+            .pointer("/function/arguments")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if redactor(id) != id || redactor(name) != name || redactor(arguments) != arguments {
+            return Err(FactoryError::new(
+                "custom provider tool call contained a configured secret".to_owned(),
+            ));
+        }
     }
+    Ok(())
 }
 
 fn stream_delta(event: StreamEvent) -> Option<Value> {
@@ -703,9 +751,10 @@ mod tests {
     struct TestStreamRedactor;
 
     impl StreamingTextRedactor for TestStreamRedactor {
-        fn push(&mut self, text: &str, _flush: bool) -> String {
-            text.replace("direct-header", "[redacted]")
-                .replace("scoped-header", "[redacted]")
+        fn push(&mut self, text: &str, _flush: bool) -> Result<String, String> {
+            Ok(text
+                .replace("direct-header", "[redacted]")
+                .replace("scoped-header", "[redacted]"))
         }
     }
 
@@ -925,6 +974,168 @@ mod tests {
                 Ok(()) => {}
                 Err(_) => panic!("loopback provider server panicked"),
             }
+        }
+    }
+
+    #[test]
+    fn custom_tool_identity_and_arguments_are_preserved_without_secret_overlap() {
+        let redact = Arc::new(|value: &str| value.replace("xy", "[redacted]"));
+        let redactor: Option<ErrorRedactor> = Some(redact);
+        let mut delta = json!({
+            "tool_calls": [{
+                "index": 0,
+                "id": "call_123",
+                "type": "function",
+                "function": {"name":"apply_patch", "arguments":"{\"path\":\"src/lib.rs\"}"}
+            }]
+        });
+        let before = delta.to_string();
+        assert!(sanitize_value(&redactor, &mut delta).is_ok());
+        assert_eq!(delta.to_string(), before);
+    }
+
+    #[test]
+    fn custom_tool_identity_or_arguments_with_secret_overlap_fail_closed() {
+        let redactor: Option<ErrorRedactor> =
+            Some(Arc::new(|value: &str| value.replace("xy", "[redacted]")));
+        for delta in [
+            json!({"tool_calls":[{"id":"call_xy","function":{"name":"apply_patch","arguments":"{}"}}]}),
+            json!({"tool_calls":[{"id":"call_123","function":{"name":"xylophone","arguments":"{}"}}]}),
+            json!({"tool_calls":[{"id":"call_123","function":{"name":"apply_patch","arguments":"{\"value\":\"xy\"}"}}]}),
+        ] {
+            let mut delta = delta;
+            let error = match sanitize_value(&redactor, &mut delta) {
+                Ok(()) => panic!("secret-bearing tool call was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert_eq!(
+                error,
+                "custom provider tool call contained a configured secret"
+            );
+        }
+    }
+
+    struct ShortSecretStreamRedactor {
+        pending: String,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl StreamingTextRedactor for ShortSecretStreamRedactor {
+        fn push(&mut self, text: &str, flush: bool) -> Result<String, String> {
+            self.pending.push_str(text);
+            if flush {
+                if self.pending.contains("xy") {
+                    return Err("short configured secret overlap".to_owned());
+                }
+                return Ok(std::mem::take(&mut self.pending));
+            }
+            let cut = self.pending.len().saturating_sub(2);
+            let output = self.pending[..cut].to_owned();
+            self.pending = self.pending[cut..].to_owned();
+            if output.contains("xy") {
+                Err("short configured secret overlap".to_owned())
+            } else {
+                Ok(output)
+            }
+        }
+
+        fn cancel(&mut self) {
+            self.pending.clear();
+            self.cancelled
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn short_secret_at_completed_tool_boundary_fails_stream_and_terminates_iteration() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+            Ok(listener) => listener,
+            Err(error) => panic!("loopback listener failed: {error}"),
+        };
+        let address = match listener.local_addr() {
+            Ok(address) => address,
+            Err(error) => panic!("loopback address unavailable: {error}"),
+        };
+        let server = thread::spawn(move || {
+            let (mut socket, _) = match listener.accept() {
+                Ok(accepted) => accepted,
+                Err(error) => panic!("loopback accept failed: {error}"),
+            };
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 2048];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = match socket.read(&mut buffer) {
+                    Ok(count) => count,
+                    Err(error) => panic!("loopback request read failed: {error}"),
+                };
+                assert_ne!(count, 0);
+                request.extend_from_slice(&buffer[..count]);
+            }
+            let body = concat!(
+                "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"model\":\"selected\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"safe xy\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"model\":\"selected\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-safe\",\"type\":\"function\",\"function\":{\"name\":\"apply_patch\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"model\":\"selected\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if let Err(error) = socket.write_all(response.as_bytes()) {
+                panic!("loopback response write failed: {error}");
+            }
+        });
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let redactor_cancelled = Arc::clone(&cancelled);
+        let provider = match RigChatProvider::custom_with_error_redactor(
+            &format!("http://{address}/v1"),
+            HeaderMap::new(),
+            Arc::new(str::to_owned),
+            Arc::new(move || {
+                Box::new(ShortSecretStreamRedactor {
+                    pending: String::new(),
+                    cancelled: Arc::clone(&redactor_cancelled),
+                })
+            }),
+        ) {
+            Ok(provider) => provider,
+            Err(error) => panic!("custom provider configuration failed: {error}"),
+        };
+        let request = json!({
+            "model":"selected",
+            "messages":[{"role":"user","content":"run the tool"}],
+            "tools":[{"type":"function","function":{"name":"apply_patch","parameters":{"type":"object","properties":{}}}}],
+            "stream":true
+        });
+        let mut chunks = match provider.stream(
+            &request,
+            &Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ) {
+            Ok(ChatReply::Stream(chunks)) => chunks,
+            Ok(ChatReply::Status { status, .. }) => panic!("unexpected status reply: {status}"),
+            Err(error) => panic!("custom provider stream failed: {error}"),
+        };
+        let safe = match chunks.next() {
+            Some(Ok(chunk)) => chunk,
+            Some(Err(error)) => panic!("safe prefix failed unexpectedly: {error}"),
+            None => panic!("safe prefix was missing"),
+        };
+        assert_eq!(safe["choices"][0]["delta"]["content"], "safe ");
+        let error = match chunks.next() {
+            Some(Err(error)) => error.to_string(),
+            Some(Ok(chunk)) => panic!("completed tool call escaped: {chunk}"),
+            None => panic!("short secret did not fail before the tool call"),
+        };
+        assert_eq!(error, "short configured secret overlap");
+        assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(chunks.next().is_none());
+        match server.join() {
+            Ok(()) => {}
+            Err(_) => panic!("loopback provider server panicked"),
         }
     }
 

@@ -135,12 +135,15 @@ impl Secrets {
         self.message(raw)
     }
 
-    fn stream_message(&self, raw: &str) -> String {
-        self.too_short
+    fn stream_message(&self, raw: &str) -> Result<String, String> {
+        if self
+            .too_short
             .iter()
-            .fold(self.message(raw), |value, secret| {
-                value.replace(secret, "[redacted]")
-            })
+            .any(|secret| !secret.is_empty() && raw.contains(secret))
+        {
+            return Err("custom provider output contains a short configured secret".to_owned());
+        }
+        Ok(self.message(raw))
     }
 
     fn finish_detail(&self, raw: &str, cut: bool) -> Option<String> {
@@ -233,7 +236,7 @@ impl StreamingSecrets {
         }
     }
 
-    pub fn push(&mut self, text: &str, flush: bool) -> String {
+    pub fn push(&mut self, text: &str, flush: bool) -> Result<String, String> {
         self.pending.push_str(text);
         if flush {
             return self
@@ -259,6 +262,10 @@ impl StreamingSecrets {
         let output = chars[..cut].iter().collect::<String>();
         self.pending = chars[cut..].iter().collect();
         self.secrets.stream_message(&output)
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending.clear();
     }
 
     fn max_secret_chars(&self) -> usize {
@@ -662,29 +669,67 @@ mod tests {
                 value: "bcdefghij",
                 secret: true,
             },
-            Header {
-                name: "x-short",
-                value: "z9",
-                secret: true,
-            },
         ];
         let secrets = Arc::new(Secrets::new(Some(secret), &overlapping));
-        let full = format!("before {secret} abcdefghij z9 after");
+        let full = format!("before {secret} abcdefghij after");
         for split in 0..=full.chars().count() {
             let boundary = full
                 .char_indices()
                 .nth(split)
                 .map_or(full.len(), |(at, _)| at);
             let mut stream = StreamingSecrets::new(Arc::clone(&secrets));
-            let mut output = stream.push(&full[..boundary], false);
-            output.push_str(&stream.push(&full[boundary..], false));
-            output.push_str(&stream.push("", true));
+            let mut output = push_stream(&mut stream, &full[..boundary], false);
+            output.push_str(&push_stream(&mut stream, &full[boundary..], false));
+            output.push_str(&push_stream(&mut stream, "", true));
             assert!(!output.contains(secret), "split {split}: {output}");
             assert!(!output.contains("abcdefgh"), "split {split}: {output}");
             assert!(!output.contains("bcdefghij"), "split {split}: {output}");
-            assert!(!output.contains("z9"), "split {split}: {output}");
             assert!(output.starts_with("before "), "split {split}: {output}");
             assert!(output.ends_with(" after"), "split {split}: {output}");
+        }
+    }
+
+    #[test]
+    fn streaming_redaction_preserves_safe_bytes_at_eos_and_drops_pending_bytes_on_cancel() {
+        let secrets = Arc::new(Secrets::new(Some("private-key"), &[]));
+        let mut stream = StreamingSecrets::new(Arc::clone(&secrets));
+        let mut output = push_stream(&mut stream, "unchanged bytes private-", false);
+        output.push_str(&push_stream(&mut stream, "key", true));
+        assert_eq!(output, "unchanged bytes [redacted]");
+
+        let mut stream = StreamingSecrets::new(secrets);
+        let emitted = push_stream(&mut stream, "unchanged bytes private-", false);
+        assert!(emitted.starts_with("unchanged "));
+        assert!(!emitted.contains("private"));
+        stream.cancel();
+        assert_eq!(push_stream(&mut stream, "", true), "");
+    }
+
+    #[test]
+    fn short_secret_overlap_fails_closed_without_rewriting_ordinary_text() {
+        let mut safe = StreamingSecrets::new(Arc::new(Secrets::new(Some("xy"), &[])));
+        let mut safe_output = push_stream(&mut safe, "ordinary output", false);
+        safe_output.push_str(&push_stream(&mut safe, "", true));
+        assert_eq!(safe_output, "ordinary output");
+
+        let mut overlap = StreamingSecrets::new(Arc::new(Secrets::new(Some("xy"), &[])));
+        assert!(overlap.push("x", false).is_ok());
+        assert_eq!(
+            overlap.push("y", true),
+            Err("custom provider output contains a short configured secret".to_owned())
+        );
+
+        let mut common_overlap = StreamingSecrets::new(Arc::new(Secrets::new(Some("xy"), &[])));
+        assert_eq!(
+            common_overlap.push("xylophone", true),
+            Err("custom provider output contains a short configured secret".to_owned())
+        );
+    }
+
+    fn push_stream(stream: &mut StreamingSecrets, text: &str, flush: bool) -> String {
+        match stream.push(text, flush) {
+            Ok(output) => output,
+            Err(error) => panic!("unexpected streaming redaction error: {error}"),
         }
     }
 }
