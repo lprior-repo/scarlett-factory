@@ -208,10 +208,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs the disposable lab started by replay-controller-model-select.sh"]
     async fn model_select_matches_pinned_capture() {
-        super::super::test_support::assert_disposable_database_url(
-            "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",
-        );
-        super::super::test_support::ensure_schema().await;
+        super::super::test_support::isolate_controller_fixture(
+            "factory-controller-model-select-glm-fixtures.sh",
+        )
+        .await;
         let rows = rows();
         let registry = registry();
         let storage = storage();

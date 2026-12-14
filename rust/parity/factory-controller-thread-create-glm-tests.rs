@@ -244,8 +244,10 @@ fn pinned_rows(pin: &Value) -> Vec<Value> {
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL oracle and its exact receipts"]
 async fn replay_captured_thread_create_receipts() {
-    super::super::test_support::assert_disposable_database_url(&db_url());
-    super::super::test_support::ensure_schema().await;
+    super::super::test_support::isolate_controller_fixture(
+        "factory-controller-thread-create-glm-fixtures.sh",
+    )
+    .await;
     let registry = registry();
     let storage = storage();
     let setup: Value = serde_json::from_str(

@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Controller fixture isolation | Captured database replays | Each controller case now loads its own checked-in SQL seed in the guarded disposable database. All 44 controller tests passed with ignored cases enabled. Other app inventory failures remain. |
 | Provider fixture tests | Isolated Rust database replays | Catalog tests load the existing SQL seed and readiness tests embed the existing fixture. Both targeted PostgreSQL tests passed. The remaining inventory failures are recorded in the gate report. |
 | Controller approval receipts | Rust fixture replay | The saved approval and suspension decision receipts replay in Rust. The retired JavaScript capture covered a wider live session, stream and restart workflow that this replay does not replace. |
 | Controller replay setup | Disposable database initialization | Controller replay tests initialize the native schema before loading captured receipts. Lifecycle, steer, thread creation, deletion, rename, model selection and observational-memory overview replays passed in isolated PostgreSQL labs. This fixes replay setup and does not establish all controller routes as native. |
