@@ -77,6 +77,7 @@ struct Projection {
     started: bool,
     text_id: Option<String>,
     step_started: bool,
+    attachment_retry: bool,
     status: Option<Value>,
     observation_parts: Vec<Value>,
     reminder: Option<Value>,
@@ -135,10 +136,11 @@ impl Projection {
         }
         self.step_started = true;
         let provider = self.provider.name();
-        event(
-            out,
-            json!({"runId":STABLE_UUID,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}}),
-        );
+        let step = json!({"runId":STABLE_UUID,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}});
+        if std::mem::take(&mut self.attachment_retry) {
+            event_ref(out, &step);
+        }
+        event(out, step);
     }
 
     fn text(&mut self, out: &mut String, id: &str, text: &str) {
@@ -776,6 +778,8 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             started: false,
             text_id: None,
             step_started: false,
+            attachment_retry: provider == AgentProvider::Native(WireKind::OpenAi)
+                && turns.iter().any(Turn::retries_attachment),
             status,
             observation_parts: memory
                 .as_ref()

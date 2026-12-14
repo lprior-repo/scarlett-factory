@@ -15,6 +15,8 @@ use mastra_contracts::v8_json_diagnostic::json_parse_error;
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
 
+#[path = "factory-mastra-api-agent-generate/attachment.rs"]
+mod attachment;
 #[path = "factory-mastra-api-agent-generate/code_agent.rs"]
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]

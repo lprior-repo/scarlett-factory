@@ -8,7 +8,7 @@ On a restored copy with 3 projects, 45 board items and 7,186 messages, the stage
 
 The eight-turn selector replay, Chromium retry and missed-update recovery, scoped hybrid dispatch and all three live local Qwen runs passed. Publish and refusal used a disposable HTTPS Git remote. Six paired worker scenarios checked startup and restart, with a two-second observation window for unexpected repeated work. Full polling intervals and production systemd operation remain open.
 
-The language check failed on 553 of 4,590 files, including 464 in standalone `rust/mastra-settings` and 238 under its protected vendor tree. The plugin runtime still consumes the bundled sources. The obligations check exited zero with six attestations. The separate app lift and 174-invocation replay inventory were still running at this checkpoint. Earlier totals cannot certify this binary.
+The language check failed on 553 of 4,590 files, including 464 in standalone `rust/mastra-settings` and 238 under its protected vendor tree. The plugin runtime still consumes the bundled sources. The obligations check exited zero with six attestations. The separate Rust Anything app lift exited zero with 148 of 148 cases passing, zero blockers, skips, failures or fallbacks. Lift used its own debug build of this revision. The 174-invocation replay inventory on the staged binary was still running at this checkpoint. Attachment changes postdate this staging run.
 
 Local evidence under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/candidate-31cba996/` includes `native/output`, `native/retest-pinned`, `release-restore`, `selector-result`, `picker-ui/result`, `release-live-status`, `worker.log`, `lang-summary`, `language.tsv`, `obligations`, `lift.log`, `join/digest` and `join/shard-*/summary.tsv`.
 

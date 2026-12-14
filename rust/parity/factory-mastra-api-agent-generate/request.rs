@@ -1,17 +1,16 @@
+use super::attachment::Attachment;
 use super::provider::WireEndpoint;
 use super::{AgentProvider, STABLE_UUID};
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
-    Exchange, Speaker, Turn as RigTurn, anthropic_body, chat_body, responses_body,
+    Exchange, Speaker, Turn as RigTurn, anthropic_with_media, chat_body, responses_with_media,
 };
 use factory_turn::turn_wire::WireKind;
 use mastra_contracts::provider_registry::js::{js_string, truthy};
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
-
-const IMAGE_MIME: &str = "image/jpeg";
 
 pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
@@ -64,24 +63,25 @@ pub(super) fn integer_content_error(message: &Value) -> Option<String> {
 #[derive(Clone)]
 pub(super) enum Part<'a> {
     Text(Cow<'a, str>),
-    Image(&'a str),
+    File(Attachment<'a>),
 }
 
 impl Part<'_> {
     pub(super) fn text(&self) -> Option<&str> {
         match self {
             Part::Text(text) => Some(text.as_ref()),
-            Part::Image(_) => None,
+            Part::File(_) => None,
         }
     }
 
     fn upstream(&self, role: &str) -> Option<Cow<'_, str>> {
         match self {
             Part::Text(text) => Some(Cow::Borrowed(text.as_ref())),
-            Part::Image(_) if role == "user" => Some(Cow::Owned(format!(
-                "[Attachment unavailable: {IMAGE_MIME}]"
+            Part::File(file) if role == "user" => Some(Cow::Owned(format!(
+                "[Attachment unavailable: {}]",
+                file.name.unwrap_or(file.mime)
             ))),
-            Part::Image(_) => None,
+            Part::File(_) => None,
         }
     }
 }
@@ -98,6 +98,20 @@ impl<'a> Turn<'a> {
             role,
             parts: vec![Part::Text(Cow::Borrowed(text))],
         }
+    }
+
+    fn visible_parts(&self) -> impl Iterator<Item = &Part<'a>> {
+        self.parts
+            .iter()
+            .filter(|p| !matches!(p, Part::File(file) if file.legacy && file.data.is_empty()))
+    }
+
+    pub(super) fn retries_attachment(&self) -> bool {
+        self.role == "user"
+            && self.visible_parts().any(|part| match part {
+                Part::File(file) => file.retries_as_text(),
+                Part::Text(_) => false,
+            })
     }
 
     pub(super) fn text(&self) -> Cow<'_, str> {
@@ -163,10 +177,6 @@ fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Tu
 
 const INVALID_SYSTEM_MESSAGE: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
 
-fn image_url(image: &str) -> String {
-    format!("data:{IMAGE_MIME};base64,{image}")
-}
-
 fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     let mut native = Vec::with_capacity(parts.len());
     for part in parts {
@@ -178,18 +188,22 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
                 Some(text) => native.push(Part::Text(Cow::Borrowed(text))),
                 None => return Err(Turns::Failed("p.text?.trim is not a function".to_owned())),
             },
-            Some("image") => match part["image"].as_str() {
-                Some(image) => native.push(Part::Image(image)),
-                None => return Err(Turns::Unsupported),
-            },
+            Some(kind @ ("image" | "file")) => {
+                if role == "system" {
+                    if kind == "image" {
+                        return Err(Turns::Failed(INVALID_SYSTEM_MESSAGE.to_owned()));
+                    }
+                    continue;
+                }
+                native.push(Part::File(
+                    Attachment::parse(part, kind == "image").map_err(Turns::Failed)?,
+                ));
+            }
             _ => return Err(Turns::Unsupported),
         }
     }
     if role == "user" {
         return Ok(native);
-    }
-    if role == "system" && native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Failed(INVALID_SYSTEM_MESSAGE.to_owned()));
     }
     let mut merged: Vec<Part<'a>> = Vec::with_capacity(native.len());
     for part in native {
@@ -367,19 +381,44 @@ pub(super) fn provider_request_with_key(
     tools: &[Value],
     api_key: &str,
 ) -> Result<WireRequest, FactoryError> {
-    let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
+    let provider = provider.into();
+    let has_files = turns
         .iter()
-        .filter_map(|turn| {
-            let parts: Vec<Cow<'_, str>> = turn
-                .parts
-                .iter()
-                .filter_map(|part| part.upstream(turn.role))
-                .collect();
-            let only_dropped_images =
-                parts.is_empty() && turn.parts.iter().any(|part| matches!(part, Part::Image(_)));
-            (!only_dropped_images).then(|| (speaker(turn.role), parts))
-        })
-        .collect();
+        .any(|t| t.parts.iter().any(|p| matches!(p, Part::File(_))));
+    let mut pdf_names = Vec::new();
+    let mut media = Vec::new();
+    let mut upstream = Vec::with_capacity(turns.len());
+    for turn in turns {
+        let mut parts = Vec::with_capacity(turn.parts.len());
+        let mixed = turn.parts.iter().any(|part| matches!(part, Part::File(_)));
+        for part in turn.visible_parts() {
+            let Some(text) = part.upstream(turn.role) else {
+                continue;
+            };
+            if mixed && text.trim().is_empty() {
+                continue;
+            }
+            if has_files && turn.role == "user" {
+                media.push(match part {
+                    Part::Text(_) => None,
+                    Part::File(file) => {
+                        let content = file.content(provider)?;
+                        if content.is_some() && file.mime == "application/pdf" {
+                            pdf_names.push(file.name.map_or_else(
+                                || format!("part-{}.pdf", parts.len()),
+                                str::to_owned,
+                            ));
+                        }
+                        content
+                    }
+                });
+            }
+            parts.push(text);
+        }
+        if !parts.is_empty() || !mixed {
+            upstream.push((speaker(turn.role), parts));
+        }
+    }
     let texts: Vec<Vec<&str>> = upstream
         .iter()
         .map(|(_, parts)| parts.iter().map(Cow::as_ref).collect())
@@ -408,10 +447,22 @@ pub(super) fn provider_request_with_key(
         max_tokens: None,
         turns: &rig_turns,
     };
-    match provider.into() {
+    match provider {
         AgentProvider::Chat(chat) => chat_body(chat, api_key, &exchange, mode),
         AgentProvider::Native(WireKind::OpenAi) => {
-            let mut wire = responses_body(api_key, &exchange, mode)?;
+            let mut wire = responses_with_media(api_key, &exchange, mode, media.into_iter())?;
+            if !pdf_names.is_empty()
+                && let Some(input) = wire.body["input"].as_array_mut()
+            {
+                let files = input
+                    .iter_mut()
+                    .filter_map(|item| item["content"].as_array_mut())
+                    .flatten()
+                    .filter(|p| p["type"] == "input_file");
+                for (part, name) in files.zip(pdf_names) {
+                    part["filename"] = Value::String(name);
+                }
+            }
             if !tools.is_empty() {
                 wire.body["tools"] = Value::Array(tools.to_vec());
                 wire.body["tool_choice"] = json!("auto");
@@ -420,7 +471,7 @@ pub(super) fn provider_request_with_key(
         }
         AgentProvider::Native(WireKind::Anthropic) => {
             exchange.max_tokens = Some(factory_turn::complete_text::anthropic_output_cap(model_id));
-            anthropic_body(api_key, &exchange, mode)
+            anthropic_with_media(api_key, &exchange, mode, media.into_iter())
         }
     }
 }
@@ -447,6 +498,37 @@ pub(super) fn uses_developer_instructions(model: &str) -> bool {
 }
 
 #[test]
+fn attachment_requests_match_original() {
+    let mut checked = 0;
+    for line in include_str!("../../app/tests/fixtures/agent-attachments.jsonl").lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let input = &case["input"];
+        let (provider, model) = input["model"].as_str().unwrap().split_once('/').unwrap();
+        let kind = match provider {
+            "openai" => WireKind::OpenAi,
+            "anthropic" => WireKind::Anthropic,
+            _ => unreachable!(),
+        };
+        let Turns::Native(turns) = parse_turns(input) else {
+            panic!("rejected {}", case["name"]);
+        };
+        let wire = provider_request_with_key(
+            kind,
+            model,
+            &[input["instructions"].as_str().unwrap()],
+            &turns,
+            false,
+            &[],
+            "oracle",
+        )
+        .unwrap();
+        assert_eq!(wire.body, case["request"], "{}", case["name"]);
+        checked += 1;
+    }
+    assert_eq!(checked, 17);
+}
+
+#[test]
 fn instruction_roles_match_recorded_openai_requests() {
     for line in include_str!("../../app/tests/fixtures/openai-instruction-roles.jsonl").lines() {
         let [model, role]: [&str; 2] = serde_json::from_str(line).unwrap();
@@ -469,23 +551,35 @@ fn speaker(role: &str) -> Speaker {
 
 pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
     let mut attachments = Vec::new();
+    let mut unavailable = Vec::new();
     let parts: Vec<Value> = turn
-        .parts
-        .iter()
+        .visible_parts()
         .map(|part| match part {
             Part::Text(text) => {
                 json!({"type":"text","text":&**text,"createdAt":created_at})
             }
-            Part::Image(image) => {
-                let url = image_url(image);
-                attachments.push(json!({"contentType":IMAGE_MIME,"url":url}));
-                json!({"createdAt":created_at,"data":url,"mimeType":IMAGE_MIME,"type":"file"})
+            Part::File(file) => {
+                if file.external() && turn.role == "user" {
+                    unavailable.push(&file.data);
+                }
+                if !file.legacy {
+                    attachments.push(json!({"contentType":file.mime,"url":file.data}));
+                }
+                file.message_part(json!({"createdAt":created_at,"mimeType":file.mime}))
             }
         })
         .collect();
     let mut content = json!({"format":2,"parts":parts});
-    if turn.parts.iter().any(|part| part.text().is_some()) {
+    if turn.parts.iter().any(|part| part.text().is_some())
+        && !turn
+            .parts
+            .iter()
+            .any(|p| matches!(p, Part::File(file) if file.legacy))
+    {
         content["content"] = json!(turn.text());
+    }
+    if !unavailable.is_empty() {
+        content["metadata"] = json!({"mastra":{"unavailableAttachments":unavailable}});
     }
     if !attachments.is_empty() {
         content["experimental_attachments"] = Value::Array(attachments);
@@ -503,19 +597,15 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
         .iter()
         .filter(|turn| turn.role != "system")
         .map(|turn| {
-            let content: Vec<Value> = turn
-                .parts
-                .iter()
+            let content: Vec<Value> = turn.visible_parts()
                 .map(|part| match part {
                     Part::Text(text) => {
                         json!({"type":"text","text":&**text,"providerOptions":{"mastra":{"createdAt":created_at}}})
                     }
-                    Part::Image(image) => json!({
-                        "type":"file",
-                        "mediaType":IMAGE_MIME,
-                        "data":image_url(image),
+                    Part::File(file) => file.message_part(json!({
+                        "mediaType":file.mime,
                         "providerOptions":{"mastra":{"createdAt":created_at}}
-                    }),
+                    })),
                 })
                 .collect();
             json!({"role":turn.role,"content":content})

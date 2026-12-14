@@ -50,6 +50,15 @@ pub fn anthropic_body(
     exchange: &Exchange<'_>,
     mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
+    anthropic_with_media(api_key, exchange, mode, std::iter::empty())
+}
+
+pub fn anthropic_with_media(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+    mode: Mode,
+    mut media: impl Iterator<Item = Option<UserContent>>,
+) -> Result<WireRequest, FactoryError> {
     let wire = anthropic_wire(api_key, false, exchange.model);
     let system: Vec<Cow<'_, str>> = exchange
         .turns
@@ -67,7 +76,11 @@ pub fn anthropic_body(
     let messages = if conversation.is_empty() {
         exchange.turns.iter().map(to_rig).collect()
     } else {
-        merged_messages(&conversation, |turn| marks.message(turn), UserTurns::Join)
+        merged_messages(
+            &conversation,
+            |turn| marks.message(turn, &mut media),
+            UserTurns::Join,
+        )
     };
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
@@ -102,6 +115,15 @@ pub fn responses_body(
     exchange: &Exchange<'_>,
     mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
+    responses_with_media(api_key, exchange, mode, std::iter::empty())
+}
+
+pub fn responses_with_media(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+    mode: Mode,
+    mut media: impl Iterator<Item = Option<UserContent>>,
+) -> Result<WireRequest, FactoryError> {
     let wire = Responses::new(
         OpenAIConfig::new(api_key).with_system_instructions_as_messages(),
         exchange.model,
@@ -109,13 +131,13 @@ pub fn responses_body(
     let marks = Marks::new(exchange.turns);
     let messages = merged_messages(
         exchange.turns,
-        |turn| marks.delimited(turn),
+        |turn| marks.message(turn, &mut media),
         UserTurns::Keep,
     );
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
-        marks.split_user_items(body);
+        marks.group_user_items(body, exchange.turns);
     })
 }
 
@@ -297,7 +319,7 @@ enum UserTurns {
 
 fn merged_messages(
     turns: &[Turn<'_>],
-    message: impl Fn(&Turn<'_>) -> RigMessage,
+    mut message: impl FnMut(&Turn<'_>) -> RigMessage,
     user_turns: UserTurns,
 ) -> Vec<RigMessage> {
     let mut messages: Vec<RigMessage> = Vec::with_capacity(turns.len());
@@ -337,13 +359,22 @@ impl Marks {
         Self { tag }
     }
 
-    fn message(&self, turn: &Turn<'_>) -> RigMessage {
+    fn message(
+        &self,
+        turn: &Turn<'_>,
+        media: &mut impl Iterator<Item = Option<UserContent>>,
+    ) -> RigMessage {
         match turn.speaker {
             Speaker::User => RigMessage::User {
                 content: turn
                     .parts
                     .iter()
-                    .map(|part| UserContent::text(self.mark(part)))
+                    .map(|part| {
+                        media
+                            .next()
+                            .flatten()
+                            .unwrap_or_else(|| UserContent::text(self.mark(part)))
+                    })
                     .collect(),
             },
             _ => to_rig(turn),
@@ -355,22 +386,6 @@ impl Marks {
             Cow::Owned(format!("{}{part}", self.tag))
         } else {
             Cow::Borrowed(part)
-        }
-    }
-
-    fn delimited(&self, turn: &Turn<'_>) -> RigMessage {
-        match turn.speaker {
-            Speaker::User => {
-                let text: String = turn
-                    .parts
-                    .iter()
-                    .map(|part| format!("{}{part}", self.tag))
-                    .collect();
-                RigMessage::User {
-                    content: std::iter::once(UserContent::text(text)).collect(),
-                }
-            }
-            _ => to_rig(turn),
         }
     }
 
@@ -402,29 +417,42 @@ impl Marks {
         }
     }
 
-    fn split_user_items(&self, body: &mut Value) {
+    fn group_user_items(&self, body: &mut Value, turns: &[Turn<'_>]) {
         let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
             return;
         };
-        for item in items {
-            if item.get("role").and_then(Value::as_str) != Some("user") {
-                continue;
+        let mut users = turns
+            .iter()
+            .filter(|turn| turn.speaker == Speaker::User && !turn.parts.is_empty());
+        let mut encoded = std::mem::take(items).into_iter().peekable();
+        while let Some(mut item) = encoded.next() {
+            if item["role"] == "user"
+                && let Some(turn) = users.next()
+                && let Some(parts) = item["content"].as_array_mut()
+            {
+                while parts.len() < turn.parts.len() {
+                    let Some(mut next) = encoded
+                        .next_if(|next| next["role"] == "user" && next["content"].is_array())
+                    else {
+                        break;
+                    };
+                    if let Some(more) = next["content"].as_array_mut() {
+                        parts.append(more);
+                    }
+                }
+                for part in parts {
+                    if let Some(Value::String(text)) = part.get_mut("text") {
+                        self.strip(text);
+                    }
+                    if part["type"] == "input_image"
+                        && part["detail"] == "auto"
+                        && let Some(fields) = part.as_object_mut()
+                    {
+                        fields.remove("detail");
+                    }
+                }
             }
-            let Some(Value::Array(parts)) = item.get("content") else {
-                continue;
-            };
-            let [part] = parts.as_slice() else {
-                continue;
-            };
-            let Some(text) = part.get("text").and_then(Value::as_str) else {
-                continue;
-            };
-            let blocks: Vec<Value> = text
-                .split(self.tag.as_str())
-                .skip(1)
-                .map(|piece| json!({"type": "input_text", "text": piece}))
-                .collect();
-            item["content"] = Value::Array(blocks);
+            items.push(item);
         }
     }
 }
