@@ -916,6 +916,8 @@ export MASTRACODE_UI_DIST
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
 ```
 
+With feed recovery enabled, Chromium first blocks the initial Work board requests. It restores access to the board definition and clicks **Retry board** while the work items request is still blocked. After **Retry board view** appears, Chromium restores access to the work items, clicks the button and checks that the intake column renders without a page reload.
+
 To exercise feed recovery, run the following in the disposable, loopback-only lab after starting the test server on port 4127. Set `BROWSER` to the runner's absolute path. The namespace must allow `ss -K` and have no other service on that port. The command closes the established test connections while leaving the listener running. A separate HTTP client creates a card while the board shows **Connecting…**. After the board returns to **Live**, that card must appear without a reload or another write. The client then creates a second card to check that live updates continue.
 
 ```bash

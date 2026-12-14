@@ -784,10 +784,24 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.click(&button("Back"))?;
     s.click(&button("Continue"))?;
     s.wait_text("Factory name: Browser parity factory")?;
+    let recovery = std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes");
+    if recovery {
+        s.block_request("*/web/factory/projects/*/boards/work*")?;
+    }
     s.click(&button("Create factory"))?;
     let project = until("Work board route", || {
         Ok(work_project(&s.current_url()?, base))
     })?;
+    if recovery {
+        s.find("//*[@data-testid='retry-board']")?;
+        s.block_request("*/web/factory/projects/*/boards/work/phases*")?;
+        s.click(&button("Retry board"))?;
+        s.find("//*[@data-testid='retry-board-view']")?;
+        s.clear_blocked_requests()?;
+        s.click(&button("Retry board view"))?;
+        s.find(INTAKE)?;
+        println!("PASS: recovered board definition and work items without reloading");
+    }
     s.wait_text("Browser parity factory")?;
     s.wait_text("Live")?;
     let cards = format!("{base}/web/factory/projects/{project}/work-items");
@@ -804,7 +818,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         Ok(())
     };
     let intake = INTAKE;
-    let recovery = std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes");
     if recovery {
         let connecting = "//*[@class='connection' and normalize-space(.)='Connecting…']";
         let missed = "Created during feed outage";

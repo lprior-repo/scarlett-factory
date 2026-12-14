@@ -46,7 +46,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         moves: settlements,
         revision: card_refresh,
     } = use_context();
-    let definition = use_resource(use_reactive!(|project_id, board_id| async move {
+    let mut definition = use_resource(use_reactive!(|project_id, board_id| async move {
         api::board(&project_id, &board_id).await
     }));
     let mut view = use_resource(use_reactive!(|project_id, board_id, item| {
@@ -82,10 +82,15 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
     });
     let shell = use_context::<FactoryShellData>();
     let refresh = move |_| view.restart();
-    let definition = definition.read();
-    let board = match &*definition {
+    let loaded = definition.read();
+    let board = match &*loaded {
         Some(Ok(board)) => board,
-        Some(Err(error)) => return rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Err(error)) => {
+            return rsx! {
+                ErrorNotice { message: error.to_string() }
+                button { "data-testid": "retry-board", onclick: move |_| definition.restart(), "Retry board" }
+            };
+        }
         None => return rsx! { p { role: "status", "Loading board…" } },
     };
     let shell = shell.read();
@@ -119,7 +124,10 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
                         card_refresh,
                         refresh: EventHandler::new(refresh),
                     }),
-                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Err(error)) => rsx! {
+                    ErrorNotice { message: error.to_string() }
+                    button { "data-testid": "retry-board-view", onclick: move |_| view.restart(), "Retry board view" }
+                },
                 None => rsx! { p { role: "status", "Loading work items…" } },
             }
         }
