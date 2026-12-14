@@ -18,6 +18,16 @@ assert_eq() {
   [[ "$1" == "$2" ]] || fail "expected '$2', got '$1'"
 }
 
+write_manifest_for_token() {
+  local binary="$1" directory="$2" capability="$3" digest signature
+  digest=$(sha256sum -- "$binary")
+  digest=${digest%% *}
+  printf '%s\n' "$capability" > "$directory/release-capabilities"
+  printf '%s\n' "$digest" > "$directory/release-binary.sha256"
+  signature=$(printf '%s\n%s\n' "$capability" "$digest" | sha256sum)
+  printf '%s\n' "${signature%% *}" > "$directory/release-manifest.sha256"
+}
+
 legacy_binary="$scratch/legacy-binary"
 legacy_cwd="$scratch/legacy-cwd"
 legacy_leak="$scratch/legacy-environment-leak"
@@ -334,6 +344,17 @@ deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 \
 assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
 [[ ! -s "$MOCK_LOG" ]] || fail "systemd was touched before stale capability rejection"
 
+setup_installer_case missing-capability-probe
+cp "$legacy_binary" "$ROOT/release.aaaaaaaa/scarlett-native"
+chmod +x "$ROOT/release.aaaaaaaa/scarlett-native"
+write_manifest_for_token "$ROOT/release.aaaaaaaa/scarlett-native" "$ROOT/release.aaaaaaaa" gitlab_authoring_retry_sidecar=0
+native_release_manifest "$ROOT/release.aaaaaaaa" >/dev/null \
+  && fail "release with a missing capability probe was accepted"
+deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 \
+  && fail "rollback to a release without an explicit capability probe was accepted"
+assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
+[[ ! -s "$MOCK_LOG" ]] || fail "systemd was touched before missing probe rejection"
+
 setup_installer_case unknown-rollback
 rm "$ROOT/release.aaaaaaaa/release-capabilities"
 rm "$ROOT/release.bbbbbbbb/release-capabilities"
@@ -388,5 +409,16 @@ unset MUTATE_SOURCE
 rg -q 'candidate capability changed' "$scratch/package-race-output" \
   || fail "package candidate race was not detected"
 assert_eq "$(readlink "$package_prefix_race/current")" releases/20261214T120000Z-0123456789ab
+
+package_prefix_stale="$scratch/package-stale"
+mkdir -p "$package_prefix_stale/releases/20261214T120000Z-0123456789ab/bin" "$package_prefix_stale/bin"
+ln -s releases/20261214T120000Z-0123456789ab "$package_prefix_stale/current"
+make_binary "$package_prefix_stale/current/bin/dev" gitlab_authoring_retry_sidecar=0
+write_manifest_for_token "$package_prefix_stale/current/bin/dev" "$package_prefix_stale/current" gitlab_authoring_retry_sidecar=1
+ln -s ../current/bin/dev "$package_prefix_stale/bin/dev"
+make_binary "$package_bin" gitlab_authoring_retry_sidecar=0
+scripts/package-native.sh --prefix "$package_prefix_stale" --bin "$package_bin" >/dev/null 2>&1 \
+  && fail "package downgrade accepted a current release whose probe conflicts with its manifest"
+assert_eq "$(readlink "$package_prefix_stale/current")" releases/20261214T120000Z-0123456789ab
 
 printf '%s\n' 'native release guard tests passed'

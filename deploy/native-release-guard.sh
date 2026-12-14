@@ -30,10 +30,11 @@ native_write_release_manifest() {
 }
 
 native_release_manifest() {
-  local manifest="$1/release-capabilities"
-  local checksum="$1/release-binary.sha256"
-  local signature="$1/release-manifest.sha256"
-  local binary="$1/scarlett-native"
+  local directory="$1"
+  local manifest="$directory/release-capabilities"
+  local checksum="$directory/release-binary.sha256"
+  local signature="$directory/release-manifest.sha256"
+  local binary="${2:-$directory/scarlett-native}"
   local value expected actual reported signed actual_signature
   [[ -f "$manifest" && ! -L "$manifest" && -f "$checksum" && ! -L "$checksum" \
     && -f "$signature" && ! -L "$signature" \
@@ -51,7 +52,7 @@ native_release_manifest() {
   actual_signature=${actual_signature%% *}
   [[ "$actual_signature" == "$signed" ]] || return 1
   reported=$(native_release_capability "$binary" 2>/dev/null || true)
-  [[ -z "$reported" || "$reported" == "$value" ]] || return 1
+  [[ "$reported" == "$value" ]] || return 1
   printf '%s\n' "$value"
 }
 

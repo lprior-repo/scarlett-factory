@@ -41,7 +41,7 @@ if [ -e "$prefix/current" ] || [ -L "$prefix/current" ]; then
   prev=$(readlink -- "$prefix/current")
   [[ "$prev" =~ $id_re ]] || die "$prefix/current points at '$prev', not a releases/<id> this tool made"
   [ -x "$prefix/$prev/bin/dev" ] || die "$prefix/current points at $prev, which has no bin/dev"
-  current_capabilities=$(native_release_capability "$prefix/$prev/bin/dev" 2>/dev/null || true)
+  current_capabilities=$(native_release_manifest "$prefix/$prev" "$prefix/$prev/bin/dev" 2>/dev/null || true)
   native_package_replacement_allowed "$capabilities" "${current_capabilities:-unknown}" \
     || die "package-native cannot downgrade this prefix to an unsupported or unknown sidecar capability"
 else
