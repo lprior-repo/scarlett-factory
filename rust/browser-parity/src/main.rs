@@ -213,7 +213,85 @@ fn verify_github_discovery(s: &Session<'_>, base: &str) -> Res<()> {
         return Err("GitHub refresh offered an already linked repository twice".into());
     }
     s.check_narrow_layout()?;
-    println!("PASS: discovered the GitHub account and paged repositories, linked, reloaded and deduplicated");
+    println!(
+        "PASS: discovered the GitHub account and paged repositories, linked, reloaded and deduplicated"
+    );
+    Ok(())
+}
+
+fn verify_gitlab_discovery(s: &Session<'_>, base: &str) -> Res<()> {
+    let project: String = serde_json::from_reader(std::io::stdin().lock())?;
+    if !is_uuid(&project) {
+        return Err("invalid GitLab project fixture".into());
+    }
+    s.navigate(&format!("{base}/factories/{project}/settings/repositories"))?;
+    s.wait_text("No source control installations are available to this factory.")?;
+    let load = "//*[@data-gitlab-discovery-load]";
+    s.click(load)?;
+    let projects = "//select[@id='gitlab-project-discovery']/option";
+    s.find(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
+    s.find(&format!("{projects}[contains(.,'gitlab-local/empty')]"))?;
+    s.click(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
+    let register = "//*[@data-gitlab-project-register]";
+    s.find(register)?;
+    if s.count("//*[@data-gitlab-registration]")? != 0
+        || s.count("//select[@id='source-control-installation']/option[contains(.,'(gitlab)')]")?
+            != 0
+    {
+        return Err("GitLab discovery registered a project before explicit confirmation".into());
+    }
+    let alert =
+        "//section[@aria-labelledby='settings-source-control-repositories']//p[@role='alert']";
+    s.block_request("*/web/gitlab/projects")?;
+    s.click(load)?;
+    s.find(alert)?;
+    if s.count(register)? != 0 || s.count(projects)? != 0 {
+        return Err("failed discovery left stale GitLab projects available".into());
+    }
+    s.clear_blocked_requests()?;
+    s.click(load)?;
+    s.click(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
+    s.block_request("*/web/gitlab/projects/registration")?;
+    s.click(register)?;
+    s.find(alert)?;
+    if s.count("//button[@data-source-control-connect]")? != 0 {
+        return Err("failed GitLab registration offered an installation".into());
+    }
+    s.clear_blocked_requests()?;
+    s.click(register)?;
+    let registration = "//*[@data-gitlab-registration]";
+    let id = s.find(registration)?;
+    let value = s.cmd(
+        Method::GET,
+        &format!("/element/{id}/attribute/data-gitlab-registration"),
+        None,
+    )?;
+    let installation = value
+        .as_str()
+        .filter(|id| is_uuid(id))
+        .ok_or("missing GitLab installation UUID")?;
+    s.click(&format!(
+        "//button[@data-source-control-connect={} and not(@disabled)]",
+        lit(installation)
+    ))?;
+    s.find("//*[@data-source-control-connected]")?;
+    let link = "//button[@data-source-control-link='9901' and not(@disabled)]";
+    s.find(link)?;
+    s.click(&format!("{projects}[contains(.,'gitlab-local/empty')]"))?;
+    s.click(register)?;
+    s.find("//button[@data-source-control-link='9902' and not(@disabled)]")?;
+    s.click(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
+    s.find(link)?;
+    s.check_narrow_layout()?;
+    s.click(link)?;
+    let active = "//li[@data-membership='Active'][.//strong='gitlab-local/zeta']";
+    s.find(active)?;
+    s.find("//code[@data-source-control-link-id]")?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find(active)?;
+    s.find("//code[@data-source-control-link-id]")?;
+    s.check_narrow_layout()?;
+    println!("PASS: discovered, registered and linked a GitLab project, then reloaded its link");
     Ok(())
 }
 
@@ -276,7 +354,9 @@ fn verify_repository_link(s: &Session<'_>, base: &str) -> Res<()> {
     if s.count("//button[@data-source-control-link or @data-source-control-connect]")? != 0 {
         return Err("linked repository still offers a duplicate action".into());
     }
-    println!("PASS: recovered stale installation and repository selections, linked and reloaded membership");
+    println!(
+        "PASS: recovered stale installation and repository selections, linked and reloaded membership"
+    );
     Ok(())
 }
 
@@ -926,7 +1006,9 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     if !errors.is_empty() {
         return Err(format!("page errors: {errors:?}").into());
     }
-    println!("PASS: WASM onboarding, live board and card lifecycle with persisted history, board creation and settings, revision-checked board deletion, intake editing and ordering, overview, session filters and transcript pagination, attention, knowledge, theme, models, and factory details");
+    println!(
+        "PASS: WASM onboarding, live board and card lifecycle with persisted history, board creation and settings, revision-checked board deletion, intake editing and ordering, overview, session filters and transcript pagination, attention, knowledge, theme, models, and factory details"
+    );
     Ok(())
 }
 
@@ -1117,7 +1199,9 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     let name = s.cmd(Method::GET, &format!("/element/{second}/text"), None)?;
     let name = lit(name.as_str().ok_or("missing second board name")?);
     let first_board = format!("{boards}/li[1]/strong[normalize-space(.)={name}]");
-    let earlier = format!("{boards}/li[2][strong={name}]//button[normalize-space(.)='Check earlier' and not(@disabled)]");
+    let earlier = format!(
+        "{boards}/li[2][strong={name}]//button[normalize-space(.)='Check earlier' and not(@disabled)]"
+    );
     s.click(&earlier)?;
     s.find(&first_board)?;
     s.click(&button("Discard"))?;
@@ -1228,7 +1312,9 @@ fn verify_environment_drafts(http: &Client, s: &Session<'_>, base: &str, project
     s.find(&format!("{save_command}[@disabled]"))?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     check(command, "")?;
-    println!("PASS: repository path validation, independent drafts, reload and confirmed setup command clearing");
+    println!(
+        "PASS: repository path validation, independent drafts, reload and confirmed setup command clearing"
+    );
     Ok(())
 }
 
@@ -1325,7 +1411,9 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
         }
         return Err(error);
     }
-    println!("PASS: connection setup, independent GitHub tokens, masked entry, reload, canceled and confirmed removal");
+    println!(
+        "PASS: connection setup, independent GitHub tokens, masked entry, reload, canceled and confirmed removal"
+    );
     Ok(())
 }
 
@@ -1404,7 +1492,9 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
 fn verify_repository_environment_toggle(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     let settings = format!("{base}/factories/{project}/settings/repositories");
     let button = |state: &str, label: &str| {
-        format!("//li[@data-membership='{state}']//button[@data-repository-toggle='acme-gl/alpha' and normalize-space(.)='{label}']")
+        format!(
+            "//li[@data-membership='{state}']//button[@data-repository-toggle='acme-gl/alpha' and normalize-space(.)='{label}']"
+        )
     };
     let active = button("Active", "Exclude from environment");
     let excluded = button("Excluded", "Include in environment");
@@ -1814,7 +1904,9 @@ fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
     if !s.browser_errors()?.is_empty() {
         return Err("uncaught browser error during title changes".into());
     }
-    println!("PASS: session title validation, cancel, manual save, generation, error recovery, reload and owner visibility");
+    println!(
+        "PASS: session title validation, cancel, manual save, generation, error recovery, reload and owner visibility"
+    );
     Ok(())
 }
 
@@ -1891,6 +1983,7 @@ fn main() -> Res<()> {
 
     let result = match shot.as_deref() {
         Some("--github-repository-fixture") => verify_github_discovery(&session, &base),
+        Some("--gitlab-repository-fixture") => verify_gitlab_discovery(&session, &base),
         Some("--link-repository-fixture") => verify_repository_link(&session, &base),
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--session-title-fixture") => verify_session_title(&session, &base),

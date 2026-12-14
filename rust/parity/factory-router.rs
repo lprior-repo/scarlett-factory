@@ -181,6 +181,9 @@ async fn source_control_catalog(
             if storage.github_token.is_some() {
                 body["githubTokenConfigured"] = json!(true);
             }
+            if storage.gitlab.is_some() {
+                body["gitlabTokenConfigured"] = json!(true);
+            }
             native_json(StatusCode::OK, body, headers)
         }
         Ok(None) => native_json(

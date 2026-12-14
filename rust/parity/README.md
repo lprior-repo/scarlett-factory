@@ -248,6 +248,8 @@ Temporary checkouts are removed when the run releases its workspace. After a cra
 
 ### Direct GitLab reads and registration
 
+To exercise the native settings page, start a fresh disposable Factory with a synthetic GitLab token and point `GITLAB_BASE_URL` at the loopback `intake-read-provider-standin.sh gitlab` fixture. Create an empty project. Pipe its UUID as a JSON string to `browser-parity PORT --gitlab-repository-fixture`. The browser blocks discovery and registration in turn, retries both, switches projects and links `gitlab-local/zeta`. Check for one installation, one repository and one membership in PostgreSQL after reload. This scenario writes to the disposable database.
+
 For a linked direct installation, the repository POST accepts a `repository` object with string fields `externalId` and `slug`. Both must match a project visible to the connected account. The lookup uses the same paginated membership list as intake. A missing or mismatched project returns 404. The stored repository retains the source metadata, including the raw default branch. Checkout defaults to `main` if the branch is missing or invalid.
 
 Run `bash rust/parity/capture-web-intake-read.sh ORIGINAL_CHECKOUT RUST_BINARY` in a disposable copy to regenerate `web-intake-read-original.json` and compare responses, provider requests and database snapshots. The isolated lab uses PostgreSQL, Bubblewrap, OpenSSL, socat, curl and jq. Only the original Factory needs Node and npm. Each row in `web-intake-read-cases.tsv` specifies the fixture stage, case name, request path and optional origin, separated by tabs.

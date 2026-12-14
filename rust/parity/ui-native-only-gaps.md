@@ -8,6 +8,8 @@ The smoke covers onboarding, the two-factory settings picker, factory-scoped Mod
 
 The earlier 173-request inventory at `12bdf33` covered a different scenario. Both endpoints it recorded as unavailable, `GET /auth/me` and `GET /web/config/providers`, returned 200 when checked directly against the installed release with and without native-only parity flags. The project-scoped `GET /web/config/models` also returned 200. This does not establish parity for every route in that inventory.
 
+The GitLab repository fixture passed with a loopback provider. Chromium retried failed discovery and registration, switched between two projects, linked the selected one and verified the link after reload. This covers the native settings UI with synthetic credentials. Hosted GitLab was not exercised.
+
 Run the smoke from the repository root after installing a candidate.
 
 ```sh
