@@ -174,6 +174,7 @@ async fn source_control_catalog(
         "local",
         &project_id,
         storage.integrations,
+        storage.gitlab.as_ref().map(|client| client.endpoint_host()),
     )
     .await
     {

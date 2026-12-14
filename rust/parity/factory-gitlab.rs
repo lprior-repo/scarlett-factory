@@ -128,6 +128,10 @@ pub(crate) struct DirectGitLab {
 }
 
 impl DirectGitLab {
+    pub(super) fn endpoint_host(&self) -> &str {
+        &self.endpoint_host
+    }
+
     pub(super) fn serves(&self, host: &str) -> bool {
         self.endpoint_host == host
     }

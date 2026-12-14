@@ -15,6 +15,7 @@ struct SourceControlCatalog {
     github_token_configured: bool,
     #[serde(default)]
     gitlab_token_configured: bool,
+    gitlab_installation_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -124,16 +125,18 @@ impl SourceControlCatalog {
     }
 
     fn include_gitlab(&mut self, remote: &GitlabProjects) {
-        if self.gitlab_token_configured {
+        if self.gitlab_token_configured
+            && let Some(installation) = self.gitlab_installation_id.clone()
+        {
             self.include_remote(
                 "gitlab",
-                remote.projects.iter().filter_map(|p| {
-                    Some((
-                        p.installation_storage_id.as_deref()?,
+                remote.projects.iter().map(|p| {
+                    (
+                        installation.as_str(),
                         p.project_id.clone(),
                         p.project_path.as_str(),
                         &p.default_branch,
-                    ))
+                    )
                 }),
             );
         }
@@ -295,8 +298,16 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
     let mut repo = use_signal(String::new);
     let mut select_gitlab = move |project: &GitlabProject| {
         selected_gitlab.set(project.id.clone());
-        if let Some(id) = &project.installation_storage_id {
-            account.set(id.clone());
+        if let Some(id) = project.installation_storage_id.clone().or_else(|| {
+            state
+                .peek()
+                .as_ref()?
+                .as_ref()
+                .ok()?
+                .gitlab_installation_id
+                .clone()
+        }) {
+            account.set(id);
             repo.set(project.project_path.clone());
         }
     };
@@ -351,7 +362,7 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                             failure.set(None);
                             match api::get::<GitlabProjects>("/web/gitlab/projects").await {
                                 Ok(projects) => {
-                                    selected_gitlab.set(projects.projects.first().map_or_else(String::new, |project| project.id.clone()));
+                                    if let Some(project) = projects.projects.first() { select_gitlab(project); }
                                     gitlab_projects.set(Some(projects));
                                 }
                                 Err(error) => {
@@ -386,8 +397,8 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                                 }
                             }
                             if let Some(project) = projects.projects.iter().find(|project| project.id == *selected_gitlab.read()) {
-                                if let Some(installation_id) = project.installation_storage_id.as_deref() {
-                                    p { role: "status", "data-gitlab-registration": "{installation_id}", "GitLab project registered. Select its installation below to connect it." }
+                                if let Some(installation_id) = catalog.gitlab_installation_id.as_deref() {
+                                    p { role: "status", "data-gitlab-registration": "{installation_id}", "GitLab installation available for this project." }
                                 } else {
                                     button {
                                         r#type: "button", disabled, "data-gitlab-project-register": "{project.id}",
@@ -399,10 +410,6 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                                             match api::post::<GitlabRegistration>("/web/gitlab/projects/registration", &body).await {
                                                 Ok(GitlabRegistration { project }) if project.id == selected_gitlab() && project.installation_storage_id.is_some() => {
                                                     select_gitlab(&project);
-                                                    if let Some(item) = gitlab_projects.write().as_mut()
-                                                        .and_then(|list| list.projects.iter_mut().find(|item| item.id == project.id)) {
-                                                        *item = project;
-                                                    }
                                                     state.restart();
                                                 }
                                                 Ok(_) => failure.set(Some("GitLab returned an unexpected project.".to_owned())),
@@ -606,6 +613,9 @@ mod tests {
         assert!(catalog.installations[0].repositories.is_empty());
         catalog.gitlab_token_configured = true;
         catalog.include_gitlab(&remote);
+        assert!(catalog.installations[0].repositories.is_empty());
+        catalog.gitlab_installation_id = Some("installation-1".to_owned());
+        catalog.include_gitlab(&remote);
         let repository = &catalog.installations[0].repositories[0];
         assert_eq!(repository.id, "9901");
         assert_eq!(repository.slug, "gitlab-local/zeta");
@@ -627,6 +637,7 @@ mod tests {
             "defaultBranch":"main","accountLabel":"gitlab.local","installationStorageId":"installation-1"
         }]})).unwrap();
         catalog.gitlab_token_configured = true;
+        catalog.gitlab_installation_id = Some("installation-1".to_owned());
         catalog.include_gitlab(&remote);
         assert_eq!(catalog.installations[0].repositories.len(), 1);
     }

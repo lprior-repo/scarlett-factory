@@ -20,7 +20,8 @@ use super::input::{
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const CONNECTION_COLUMNS: &str = "c.id::text AS id, c.factory_project_id, c.integration_id, \
-     c.installation_id, i.external_id AS installation_external_id";
+     c.installation_id, i.external_id AS installation_external_id, \
+     i.provider_metadata->>'host' AS installation_host";
 const LINK_COLUMNS: &str = "pr.id::text AS id, pr.connection_id, pr.repository_id, pr.branch, \
      pr.setup_command, pr.teardown_command, pr.position, pr.in_environment, pr.last_build_status, \
      pr.last_build_error, pr.created_at, pr.updated_at";
@@ -34,6 +35,7 @@ struct ConnectionRow {
     integration_id: String,
     installation_id: String,
     installation_external_id: String,
+    installation_host: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -374,6 +376,14 @@ pub(super) async fn link_repository(
         );
     };
     let repository = match &input.repository {
+        _ if found.integration_id == "gitlab"
+            && found.connection.installation_external_id == "direct"
+            && storage.gitlab.as_ref().is_some_and(|client| {
+                found.connection.installation_host.as_deref() != Some(client.endpoint_host())
+            }) =>
+        {
+            None
+        }
         RepositorySelector::Id(id) => {
             match get_repository(&storage.pool, found.integration_id, id).await {
                 Ok(repository) => {
@@ -777,6 +787,7 @@ mod tests {
             integration_id: "github".to_owned(),
             installation_id: "5c000000-0000-4000-8000-0000000000a1".to_owned(),
             installation_external_id: "9001".to_owned(),
+            installation_host: None,
         };
         let link = LinkRow {
             id: "5c000000-0000-4000-8000-0000000000e1".to_owned(),

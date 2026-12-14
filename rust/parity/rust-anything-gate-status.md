@@ -2,6 +2,10 @@
 
 ## December 13, 2026 verification
 
+The independent offline release at `ca59e24b9` (SHA-256 prefix `ed13d4e593af2661`) passed 521 app tests with 38 ignored. This build predates the GitLab discovery UI. After the stream and permission recorder changes, the source-language check at `cea329c30` flagged 558 of 4,583 files. Of those, 464 are in `rust/mastra-settings`. The obligations check still passed with six attestations.
+
+The native settings checks used disposable PostgreSQL and loopback GitHub and GitLab providers. Chromium retried failed GitLab discovery and registration, selected between two projects, connected once and recovered the link after reload with registration blocked. The GitHub scenario and live board disconnect and recovery scenario also passed with no fallback.
+
 The initial release checks use `d463a41c6` (SHA-256 prefix `58dd57710a4f52bd`). The lift snapshot differs only in the migration ledger. The full replay sweep uses the same staged release.
 
 | Check | Observed result |

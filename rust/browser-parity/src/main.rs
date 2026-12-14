@@ -277,8 +277,8 @@ fn verify_gitlab_discovery(s: &Session<'_>, base: &str) -> Res<()> {
     s.find("//*[@data-source-control-connected]")?;
     let link = "//button[@data-source-control-link='9901' and not(@disabled)]";
     s.find(link)?;
+    s.block_request("*/web/gitlab/projects/registration")?;
     s.click(&format!("{projects}[contains(.,'gitlab-local/empty')]"))?;
-    s.click(register)?;
     s.find("//button[@data-source-control-link='9902' and not(@disabled)]")?;
     s.click(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
     s.find(link)?;
@@ -289,6 +289,15 @@ fn verify_gitlab_discovery(s: &Session<'_>, base: &str) -> Res<()> {
     s.find("//code[@data-source-control-link-id]")?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     s.find(active)?;
+    s.click(load)?;
+    s.click(&format!("{projects}[contains(.,'gitlab-local/zeta')]"))?;
+    s.find(&format!(
+        "//*[@data-gitlab-registration={}]",
+        lit(installation)
+    ))?;
+    if s.count(register)? != 0 {
+        return Err("GitLab reload offered to register the same installation again".into());
+    }
     s.find("//code[@data-source-control-link-id]")?;
     s.check_narrow_layout()?;
     println!("PASS: discovered, registered and linked a GitLab project, then reloaded its link");

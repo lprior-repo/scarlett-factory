@@ -129,12 +129,13 @@ pub(super) async fn catalog(
     org_id: &str,
     project_id: &str,
     integrations: &[&str],
+    gitlab_host: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
     if !is_uuid(project_id) {
         return Ok(None);
     }
     sqlx::query_scalar(
-        r#"SELECT json_build_object('installations', COALESCE((
+        r#"SELECT jsonb_build_object('installations', COALESCE((
             SELECT json_agg(json_build_object(
                 'id', i.id, 'integrationId', i.integration_id,
                 'connectionId', c.id, 'accountName', COALESCE(NULLIF(i.account_name, ''), i.external_id),
@@ -152,12 +153,17 @@ pub(super) async fn catalog(
             LEFT JOIN factory_project_source_control_connections c
               ON c.factory_project_id = p.id::text AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
             WHERE i.org_id = p.org_id AND i.integration_id = ANY($3::text[])
-        ), '[]'::json))
+        ), '[]'::json)) || jsonb_strip_nulls(jsonb_build_object('gitlabInstallationId', (
+            SELECT i.id FROM source_control_installations i
+            WHERE i.org_id = p.org_id AND i.integration_id = 'gitlab' AND i.integration_id = ANY($3::text[])
+              AND i.external_id = 'direct' AND i.provider_metadata->'host' = to_jsonb($4::text)
+        )))
         FROM factory_projects p WHERE p.org_id = $1 AND p.id = $2::uuid"#,
     )
     .bind(org_id)
     .bind(project_id)
     .bind(integrations)
+    .bind(gitlab_host)
     .fetch_optional(pool)
     .await
 }
