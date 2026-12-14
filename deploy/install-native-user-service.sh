@@ -43,7 +43,7 @@ stage() {
   for bin in dev velvet-feeder velvet-merge; do
     install -m 0755 "$CARGO_TARGET_DIR/release/$bin" "$release/scarlett-${bin/dev/native}"
   done
-  native_release_capability "$release/scarlett-native" > "$release/release-capabilities" \
+  native_write_release_manifest "$release/scarlett-native" "$release" \
     || fail "Release does not report a recognized sidecar capability."
   mkdir "$release/systemd"
   for unit in "${units[@]}"; do
@@ -169,7 +169,8 @@ if [[ "$old_capability" == gitlab_authoring_retry_sidecar=1 \
       || fail "A Scarlett service remains active; refusing downgrade."
   done
   native_processes_under "$root" && fail "A Scarlett process remains outside the managed service set; refusing downgrade."
-  native_release_preflight "$old/scarlett-native" || fail "Current release is not safe to downgrade."
+  native_release_preflight "$old/scarlett-native" "$native_env" "$old" \
+    || fail "Current release is not safe to downgrade."
 fi
 
 mkdir -p "$unit_dir"
@@ -191,9 +192,9 @@ link_release "$release" "$current"
 if [[ "$masked" == 1 ]]; then
   systemctl --user daemon-reload >/dev/null \
     || fail "Could not reload the selected release units."
+  masked=0
   systemctl --user unmask --runtime -- "${units[@]}" >/dev/null \
     || fail "Could not restore Scarlett service masks."
-  masked=0
   if [[ ${#active_units[@]} -gt 0 ]]; then
     systemctl --user start "${active_units[@]}" \
       || fail "Selected release failed to start; restoring the previous release."

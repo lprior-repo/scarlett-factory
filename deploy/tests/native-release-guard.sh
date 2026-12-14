@@ -64,6 +64,10 @@ case "$command" in
     while [[ ${1-} == --runtime || ${1-} == -- ]]; do shift; done
     for unit in "$@"; do rm -f "$MOCK_STATE/masked/$unit"; done
     printf 'unmask\n' >> "$MOCK_LOG"
+    if [[ ${BLOCK_UNMASK-0} == 1 ]]; then
+      touch "$MOCK_STATE/unmask-entered"
+      while [[ ! -e "$MOCK_STATE/allow-unmask" ]]; do sleep 0.02; done
+    fi
     ;;
   stop)
     [[ ${FAIL_STOP-0} != 1 ]] || exit 1
@@ -95,12 +99,45 @@ case "$command" in
 esac
 EOF
 chmod +x "$mock_bin/systemctl"
+cat > "$mock_bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+environment_file=""
+working_directory=""
+dotenv=""
+arguments=()
+printf '%s\n' "$@" >> "$MOCK_ARGS"
+for argument in "$@"; do
+  case "$argument" in
+    --property=EnvironmentFile=*) environment_file=${argument#*EnvironmentFile=} ;;
+    --property=WorkingDirectory=*) working_directory=${argument#*WorkingDirectory=} ;;
+    --property=Environment=*) dotenv=${argument#*Environment=} ;;
+    --user|--quiet|--wait|--pipe|--collect|--property=Type=exec) ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+[[ -f "$environment_file" && -d "$working_directory" && "$dotenv" == MASTRA_SKIP_DOTENV=true ]] || exit 9
+[[ ${#arguments[@]} == 2 && ${arguments[1]} == --rollback-preflight ]] || exit 10
+printf 'preflight-envfile=%s cwd=%s\n' "$environment_file" "$working_directory" >> "$MOCK_LOG"
+"${arguments[0]}" "${arguments[1]}"
+EOF
+chmod +x "$mock_bin/systemd-run"
 cat > "$mock_bin/dx" <<'EOF'
 #!/usr/bin/env bash
 touch "$DX_MARKER"
 exit 127
 EOF
 chmod +x "$mock_bin/dx"
+cat > "$mock_bin/install" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+destination=${@: -1}
+if [[ -n ${MUTATE_SOURCE-} && "$destination" == */bin/dev ]]; then
+  sed -i 's/gitlab_authoring_retry_sidecar=1/gitlab_authoring_retry_sidecar=0/' "$MUTATE_SOURCE"
+fi
+exec /usr/bin/install "$@"
+EOF
+chmod +x "$mock_bin/install"
 DX_MARKER="$scratch/dx-called"
 export DX_MARKER
 
@@ -124,7 +161,7 @@ esac
 EOF
 sed -i "s/@@CAPABILITY@@/$capability/" "$path"
   chmod +x "$path"
-  printf '%s\n' "$capability" > "${path%/*}/release-capabilities"
+  native_write_release_manifest "$path" "${path%/*}"
 "$path" --release-capabilities >/dev/null
 }
 
@@ -136,11 +173,13 @@ setup_installer_case() {
   export ROOT
   MOCK_STATE="$scratch/state-$name"
   MOCK_LOG="$scratch/log-$name"
-  export MOCK_STATE MOCK_LOG
+  MOCK_ARGS="$scratch/args-$name"
+  export MOCK_STATE MOCK_LOG MOCK_ARGS
   mkdir -p "$ROOT/release.aaaaaaaa/systemd" "$ROOT/release.bbbbbbbb/systemd" \
     "$ROOT/release.aaaaaaaa/ui" "$ROOT/release.bbbbbbbb/ui" \
     "$MOCK_STATE/active" "$MOCK_STATE/masked" "$HOME/.config/scarlett"
-  : > "$HOME/.config/scarlett/native.env"
+  printf '%s\n' 'DATABASE_URL=postgres://do-not-log' \
+    'FACTORY_CREDENTIAL_ENCRYPTION_KEY=secret-do-not-log' > "$HOME/.config/scarlett/native.env"
   for release in "$ROOT/release.aaaaaaaa" "$ROOT/release.bbbbbbbb"; do
     printf '%s\n' '<html></html>' > "$release/ui/index.html"
     for unit in scarlett-native.service scarlett-native-velvet-feeder.service scarlett-native-velvet-merge.service; do
@@ -157,7 +196,7 @@ setup_installer_case() {
   ln -s "$ROOT/release.aaaaaaaa" "$ROOT/previous"
   ln -s "$ROOT/release.bbbbbbbb" "$ROOT/current"
   : > "$MOCK_LOG"
-  unset FAIL_MASK FAIL_STOP FAIL_START_ONCE PREFLIGHT_CODE BLOCK_STOP || true
+  unset FAIL_MASK FAIL_STOP FAIL_START_ONCE PREFLIGHT_CODE BLOCK_STOP BLOCK_UNMASK || true
 }
 
 unit_is_active() {
@@ -189,6 +228,14 @@ if ! rg -q '^blocked-start$' "$MOCK_LOG"; then
   cat "$MOCK_LOG" >&2
   fail "preflight start race was not blocked"
 fi
+rg -q "preflight-envfile=$HOME/.config/scarlett/native.env" "$MOCK_LOG" \
+  || fail "preflight did not receive the configured environment file"
+if rg -q 'do-not-log|secret-do-not-log' "$MOCK_LOG"; then
+  fail "preflight logged environment-file secrets"
+fi
+if rg -q 'do-not-log|secret-do-not-log' "$MOCK_ARGS"; then
+  fail "preflight exposed environment-file secrets in argv"
+fi
 [[ $(rg -n '^mask$' "$MOCK_LOG" | head -1 | cut -d: -f1) -lt $(rg -n '^stop$' "$MOCK_LOG" | head -1 | cut -d: -f1) ]] || fail "units were not masked before stopping"
 
 for code in 2 3; do
@@ -217,6 +264,21 @@ setup_installer_case stop-failure
 for unit in scarlett-native.service scarlett-native-velvet-feeder.service scarlett-native-velvet-merge.service; do touch "$MOCK_STATE/active/$unit"; done
 FAIL_STOP=1 deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 \
   && fail "stop failure was accepted"
+assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
+assert_managed_state_restored
+
+setup_installer_case signal-unmask
+for unit in scarlett-native.service scarlett-native-velvet-feeder.service scarlett-native-velvet-merge.service; do touch "$MOCK_STATE/active/$unit"; done
+BLOCK_UNMASK=1 PREFLIGHT_CODE=0 deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 &
+installer_pid=$!
+for _ in {1..200}; do
+  [[ -e "$MOCK_STATE/unmask-entered" ]] && break
+  sleep 0.02
+done
+[[ -e "$MOCK_STATE/unmask-entered" ]] || fail "installer did not reach unmask"
+kill -TERM "$installer_pid"
+touch "$MOCK_STATE/allow-unmask"
+wait "$installer_pid" 2>/dev/null && fail "unmask-interrupted installer reported success"
 assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
 assert_managed_state_restored
 
@@ -264,6 +326,14 @@ deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 \
 assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
 [[ ! -s "$MOCK_LOG" ]] || fail "systemd was touched before manifest validation"
 
+setup_installer_case stale-manifest
+make_binary "$ROOT/release.aaaaaaaa/scarlett-native" gitlab_authoring_retry_sidecar=1
+printf '%s\n' gitlab_authoring_retry_sidecar=0 > "$ROOT/release.aaaaaaaa/release-capabilities"
+deploy/install-native-user-service.sh --rollback >/dev/null 2>&1 \
+  && fail "stale unsupported manifest over a sidecar-capable binary was accepted"
+assert_eq "$(readlink "$ROOT/current")" "$ROOT/release.bbbbbbbb"
+[[ ! -s "$MOCK_LOG" ]] || fail "systemd was touched before stale capability rejection"
+
 setup_installer_case unknown-rollback
 rm "$ROOT/release.aaaaaaaa/release-capabilities"
 rm "$ROOT/release.bbbbbbbb/release-capabilities"
@@ -305,5 +375,18 @@ if [[ ! -e "$DX_MARKER" ]]; then
   fail "forward package upgrade was rejected before staging"
 fi
 assert_eq "$(readlink "$package_prefix_upgrade/current")" releases/20261214T120000Z-0123456789ab
+
+package_prefix_race="$scratch/package-race"
+mkdir -p "$package_prefix_race/releases/20261214T120000Z-0123456789ab/bin" "$package_prefix_race/bin"
+ln -s releases/20261214T120000Z-0123456789ab "$package_prefix_race/current"
+make_binary "$package_prefix_race/current/bin/dev" gitlab_authoring_retry_sidecar=1
+ln -s ../current/bin/dev "$package_prefix_race/bin/dev"
+make_binary "$package_bin" gitlab_authoring_retry_sidecar=1
+MUTATE_SOURCE="$package_bin" scripts/package-native.sh --prefix "$package_prefix_race" --bin "$package_bin" >"$scratch/package-race-output" 2>&1 \
+  && fail "package-native accepted a candidate that changed after policy check"
+unset MUTATE_SOURCE
+rg -q 'candidate capability changed' "$scratch/package-race-output" \
+  || fail "package candidate race was not detected"
+assert_eq "$(readlink "$package_prefix_race/current")" releases/20261214T120000Z-0123456789ab
 
 printf '%s\n' 'native release guard tests passed'

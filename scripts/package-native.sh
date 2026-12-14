@@ -25,13 +25,15 @@ check_mode() {
   out=$("$1" --build-mode 2>/dev/null) || die "$1 --build-mode failed"
   [ "$out" = "$marker" ] || die "$1 reports build mode '$out', expected '$marker'"
 }
-check_mode "$bin"
-capabilities=$(native_release_capability "$bin") \
-  || die "binary does not report a recognized release capability"
-
 install -d -m 0755 -- "$prefix"
 exec 9>"$prefix/.package-native.lock"
 flock -n 9 || die "another package-native run holds $prefix/.package-native.lock"
+
+check_mode "$bin"
+capabilities=$(native_release_capability "$bin") \
+  || die "binary does not report a recognized release capability"
+candidate_digest=$(sha256sum -- "$bin") || die "could not checksum candidate binary"
+candidate_digest=${candidate_digest%% *}
 
 id_re='^releases/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}(-[0-9]+)?$'
 if [ -e "$prefix/current" ] || [ -L "$prefix/current" ]; then
@@ -41,7 +43,7 @@ if [ -e "$prefix/current" ] || [ -L "$prefix/current" ]; then
   [ -x "$prefix/$prev/bin/dev" ] || die "$prefix/current points at $prev, which has no bin/dev"
   current_capabilities=$(native_release_capability "$prefix/$prev/bin/dev" 2>/dev/null || true)
   native_package_replacement_allowed "$capabilities" "${current_capabilities:-unknown}" \
-    || die "package-native cannot activate a sidecar-unsupported or unknown release over a sidecar-capable release; use deploy/install-native-user-service.sh"
+    || die "package-native cannot downgrade this prefix to an unsupported or unknown sidecar capability"
 else
   prev=""
 fi
@@ -93,8 +95,16 @@ trap rollback EXIT
 install -d -m 0755 -- "$stage/bin"
 install -m 0755 -- "$bin" "$stage/bin/dev"
 check_mode "$stage/bin/dev"
-native_release_capability "$stage/bin/dev" > "$stage/release-capabilities" \
+staged_capabilities=$(native_release_capability "$stage/bin/dev") \
   || die "staged binary does not report a recognized release capability"
+staged_digest=$(sha256sum -- "$stage/bin/dev") || die "could not checksum staged binary"
+staged_digest=${staged_digest%% *}
+[ "$staged_capabilities" = "$capabilities" ] \
+  || die "candidate capability changed after the package policy check"
+[ "$staged_digest" = "$candidate_digest" ] \
+  || die "candidate binary changed after the package policy check"
+native_write_release_manifest "$stage/bin/dev" "$stage" \
+  || die "could not write staged release capability manifest"
 "$root/scripts/build-web.sh" "$stage/share/scarlett/studio"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +

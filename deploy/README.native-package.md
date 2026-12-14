@@ -27,17 +27,23 @@ UI only. The user service installer also builds both workers. Both paths
 use `scripts/build-web.sh`.
 
 Packaged releases record the exact `gitlab_authoring_retry_sidecar=0|1`
-capability emitted by the binary. `package-native.sh` permits forward
-activation to a sidecar-capable release and same-capability replacement. It
-rejects sidecar downgrades because this standalone path cannot quiesce the
-systemd workers or run the database compatibility preflight. Use
-`deploy/install-native-user-service.sh --rollback` for that transition.
+capability emitted by the binary, the binary's SHA-256 digest, and a digest
+binding those two values together.
+`package-native.sh` permits forward activation to a sidecar-capable release
+and same-capability replacement. It rejects sidecar downgrades because this
+standalone path cannot quiesce the configured producers or run the database
+compatibility preflight. The package prefix can be arbitrary; the user
+service installer manages only `$HOME/.local/lib/scarlett-native` and does
+not provide rollback for an arbitrary package prefix.
 
 The systemd installer only guards its three registered user services. For a
 sidecar-capable to unsupported rollback it checks capability metadata, applies
 a runtime mask, stops the server and both workers, verifies they stopped,
 checks for lingering processes inside the release tree, then runs the current
-binary's database preflight before changing symlinks. It restores service
+binary's database preflight through a transient user service that receives
+the configured `native.env` as an EnvironmentFile before changing symlinks.
+The capability digest is checked against the release binary, and a binary
+that reports a capability must match the manifest token. It restores service
 activation state on failure. A downgrade target without a verifiable
 capability manifest is rejected; a sidecar-capable forward activation can
 proceed from a legacy current release. Independently launched processes

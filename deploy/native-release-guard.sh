@@ -15,19 +15,54 @@ native_release_capability() {
   printf '%s\n' "$value"
 }
 
+native_write_release_manifest() {
+  local binary="$1" directory="$2" capability digest record
+  capability=$(native_release_capability "$binary") || return 1
+  digest=$(sha256sum -- "$binary") || return 1
+  digest=${digest%% *}
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$capability" > "$directory/release-capabilities" || return 1
+  printf '%s\n' "$digest" > "$directory/release-binary.sha256" || return 1
+  record=$(printf '%s\n%s\n' "$capability" "$digest" | sha256sum) || return 1
+  record=${record%% *}
+  [[ "$record" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$record" > "$directory/release-manifest.sha256"
+}
+
 native_release_manifest() {
   local manifest="$1/release-capabilities"
+  local checksum="$1/release-binary.sha256"
+  local signature="$1/release-manifest.sha256"
   local binary="$1/scarlett-native"
-  local value
-  [[ -f "$manifest" && ! -L "$manifest" && -f "$binary" && -x "$binary" ]] || return 1
+  local value expected actual reported signed actual_signature
+  [[ -f "$manifest" && ! -L "$manifest" && -f "$checksum" && ! -L "$checksum" \
+    && -f "$signature" && ! -L "$signature" \
+    && -f "$binary" && -x "$binary" ]] || return 1
   value=$(<"$manifest")
   [[ "$value" =~ ^gitlab_authoring_retry_sidecar=(0|1)$ ]] || return 1
+  expected=$(<"$checksum")
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+  actual=$(sha256sum -- "$binary") || return 1
+  actual=${actual%% *}
+  [[ "$actual" == "$expected" ]] || return 1
+  signed=$(<"$signature")
+  [[ "$signed" =~ ^[0-9a-f]{64}$ ]] || return 1
+  actual_signature=$(printf '%s\n%s\n' "$value" "$expected" | sha256sum) || return 1
+  actual_signature=${actual_signature%% *}
+  [[ "$actual_signature" == "$signed" ]] || return 1
+  reported=$(native_release_capability "$binary" 2>/dev/null || true)
+  [[ -z "$reported" || "$reported" == "$value" ]] || return 1
   printf '%s\n' "$value"
 }
 
 native_release_preflight() {
-  local status
-  if "$1" --rollback-preflight >/dev/null 2>&1; then
+  local binary="$1" environment_file="$2" working_directory="$3" status
+  if timeout --kill-after=2s 20s systemd-run --user --quiet --wait --pipe --collect \
+    --property=Type=exec \
+    --property="EnvironmentFile=$environment_file" \
+    --property="Environment=MASTRA_SKIP_DOTENV=true" \
+    --property="WorkingDirectory=$working_directory" \
+    "$binary" --rollback-preflight >/dev/null 2>&1; then
     return 0
   else
     status=$?
@@ -35,6 +70,7 @@ native_release_preflight() {
   case "$status" in
     2) printf '%s\n' 'release guard: rollback blocked by pending GitLab authoring work' >&2 ;;
     3) printf '%s\n' 'release guard: rollback preflight unavailable' >&2 ;;
+    127) printf '%s\n' 'release guard: systemd preflight runner unavailable' >&2 ;;
     *) printf '%s\n' 'release guard: rollback preflight failed' >&2 ;;
   esac
   return 1
