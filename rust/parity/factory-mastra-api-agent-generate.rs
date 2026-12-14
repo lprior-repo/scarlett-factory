@@ -294,7 +294,8 @@ pub(super) async fn handle(
     let listing_stream = is_stream
         && agent_id == "workflow-builder"
         && input.get("memory").is_none()
-        && provider == AgentProvider::Native(WireKind::OpenAi)
+        && (provider == AgentProvider::Native(WireKind::OpenAi)
+            || (provider == AgentProvider::Native(WireKind::Anthropic) && !tools.is_empty()))
         && tools.iter().all(|tool| {
             tool["name"]
                 .as_str()
@@ -406,7 +407,7 @@ pub(super) async fn handle(
         };
         if let AgentProvider::Native(kind) = provider {
             request::apply_cache(kind, &system, &mut wire.body);
-            if task_stream {
+            if task_stream || (listing_stream && matches!(kind, WireKind::Anthropic)) {
                 task_wire::attach(&mut wire, &tools, kind);
             }
         }
@@ -422,8 +423,10 @@ pub(super) async fn handle(
             model_id,
             turns: &turns,
             headers: &headers,
-            retry: (task_stream || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
-                .then_some((http, wire)),
+            retry: (task_stream
+                || listing_stream
+                || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
+            .then_some((http, wire)),
             memory,
             framing,
         })
@@ -790,3 +793,7 @@ mod tool_failure_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-generate/anthropic_listing_tests.rs"]
+mod anthropic_listing_tests;
