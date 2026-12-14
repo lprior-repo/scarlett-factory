@@ -398,8 +398,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
-    let dispatch_enabled = (native_only || runtime.enabled())
-        && native_features
+    let dispatch_enabled = native_features
         && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
     let dispatch_ledger = factory_dispatcher::slots::SlotsLedger::new();
     let dispatch_limits =

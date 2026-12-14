@@ -17,7 +17,7 @@ use factory_dispatcher::effects::{
     DispatchAttempt, PgDecisionStore, SystemClock, dispatch_decision,
 };
 use factory_dispatcher::pending_store::PgPendingStartStore;
-use factory_dispatcher::serve::{PendingHandler, Serve, serve};
+use factory_dispatcher::serve::{PendingHandler, PendingStartDisposition, Serve, serve};
 use factory_dispatcher::{Dispatcher, LEASE_MS};
 use factory_feed::memory_broker::MemoryBroker;
 use factory_live_sessions::live_runs::LiveRunRegistry;
@@ -61,10 +61,6 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn enabled(&self) -> bool {
-        self.turns.enabled()
-    }
-
     pub(crate) async fn run(
         self,
         storage: ProjectReads,
@@ -75,26 +71,9 @@ impl Runtime {
             storage.pool.clone(),
             feed.clone(),
             shutdown.clone(),
-            self.enabled(),
+            self.turns.enabled(),
         );
         let owner = format!("factory:{}", uuid::Uuid::new_v4());
-        if !self.enabled() {
-            if storage.gitlab.is_none() {
-                return approvals.await;
-            }
-            let effects = Effects {
-                runtime: self,
-                storage,
-                feed,
-                owner,
-            };
-            let wake = tokio::sync::Notify::new();
-            let worker = factory_route_dispatch_supervisor::run(&wake, shutdown, || {
-                effects.poll_authoring()
-            });
-            let (proposed, settled) = tokio::join!(approvals, worker);
-            return proposed + settled;
-        }
         let mut dispatcher = Dispatcher::with_ledger(
             owner.clone(),
             storage.pool.clone(),
@@ -109,6 +88,7 @@ impl Runtime {
             owner: owner.clone(),
         };
         let broker = MemoryBroker::new();
+        let route_shutdown = shutdown.clone();
         let worker = serve(Serve {
             dispatcher: &mut dispatcher,
             broker: &broker,
@@ -118,8 +98,19 @@ impl Runtime {
             decision_effects: &effects,
             pending_handler: &effects,
         });
-        let (proposed, settled) = tokio::join!(approvals, worker);
-        proposed + settled
+        if effects.storage.gitlab.is_some() {
+            let route_effects = effects.clone();
+            let route_wake = tokio::sync::Notify::new();
+            let routes =
+                factory_route_dispatch_supervisor::run(&route_wake, route_shutdown, || {
+                    route_effects.poll_authoring()
+                });
+            let (proposed, settled, _) = tokio::join!(approvals, worker, routes);
+            proposed + settled
+        } else {
+            let (proposed, settled) = tokio::join!(approvals, worker);
+            proposed + settled
+        }
     }
 }
 
@@ -226,7 +217,7 @@ impl PendingHandler for Effects {
         self.feed.touch(project);
     }
 
-    async fn run(&self, record: PendingStart) -> Result<(), StartError> {
+    async fn run(&self, record: PendingStart) -> Result<PendingStartDisposition, StartError> {
         let pool = &self.storage.pool;
         let message = record
             .message
@@ -255,6 +246,24 @@ impl PendingHandler for Effects {
             ));
         }
         let binding = &active.run;
+        match self
+            .runtime
+            .turns
+            .ready_for_binding(&self.runtime.registry, &self.storage, binding)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false)
+            | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ModelUnavailable)
+            | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
+                return Ok(PendingStartDisposition::Defer {
+                    available_at_ms: SystemClock::now_ms().saturating_add(5_000),
+                });
+            }
+            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::Internal) => {
+                return Err(StartError::unknown("Controller model preflight failed"));
+            }
+        }
         let branch: String = sqlx::query_scalar(
             "SELECT branch FROM factory_run_bindings WHERE id=$1::uuid AND status='active' AND org_id=$2 AND factory_project_id=$3 AND stop_requested_at IS NULL"
         ).bind(&binding.id).bind(&record.org_id).bind(&record.factory_project_id)
@@ -297,7 +306,8 @@ impl PendingHandler for Effects {
                     &prior,
                 )
                 .await
-                .map_err(storage_error);
+                .map_err(storage_error)
+                .map(|()| PendingStartDisposition::Complete);
             }
             break;
         }
@@ -343,7 +353,8 @@ impl PendingHandler for Effects {
         result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))?;
         super::factory_run_outcome::finish(&self.storage, &self.feed, binding, &run.kickoff_id)
             .await
-            .map_err(storage_error)
+            .map_err(storage_error)?;
+        Ok(PendingStartDisposition::Complete)
     }
 }
 
@@ -360,7 +371,18 @@ struct Candidate {
 
 const CANDIDATES: &str = "SELECT id::text, xmin::text AS version, org_id, factory_project_id,
     work_item_id, actor, decision FROM factory_deferred_decisions
-    WHERE org_id = 'local' AND (NOT $2 OR decision->>'type' = 'transition') AND approved_at IS NULL AND ($1::uuid IS NULL OR id > $1::uuid)
+    WHERE org_id = 'local'
+      AND (NOT $2 OR decision->>'type' = 'transition'
+        OR EXISTS (
+            SELECT 1 FROM factory_projects p
+            WHERE p.org_id = factory_deferred_decisions.org_id
+              AND p.id::text = factory_deferred_decisions.factory_project_id
+              AND (NULLIF(p.default_model_id,'') IS NOT NULL
+                OR NULLIF(p.default_model_pack_id,'') IS NOT NULL
+                OR CASE WHEN jsonb_typeof(p.model_packs)='array'
+                  THEN jsonb_array_length(p.model_packs)>0 ELSE false END)
+        ))
+      AND approved_at IS NULL AND ($1::uuid IS NULL OR id > $1::uuid)
       AND ((status IN ('pending', 'retry') AND available_at <= now())
         OR (status = 'leased' AND lease_expires_at <= now()))
       AND (decision->>'type' = 'invokeSkill'
