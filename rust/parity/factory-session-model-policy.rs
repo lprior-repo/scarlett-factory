@@ -47,20 +47,21 @@ impl Policy<'_> {
         find_model_pack(self.packs.packs.as_array()?, id)
     }
 
-    pub(super) fn catalog(self, models: Vec<Value>, metadata: Option<&Value>) -> Value {
+    pub(super) fn selected_pack(&self, metadata: Option<&Value>) -> Option<&Value> {
         let stored = metadata
             .and_then(|m| m.get("factoryModelSelection"))
             .and_then(parse_stored_model_selection);
         let current = metadata
             .and_then(|m| m.get("currentModelId")?.as_str())
             .filter(|id| !id.is_empty());
+        self.packs.packs.as_array().and_then(|packs| {
+            resolve_model_selection(packs, self.packs.default_id.as_str(), stored, current)
+        })
+    }
+
+    pub(super) fn catalog(self, models: Vec<Value>, metadata: Option<&Value>) -> Value {
         let selection = self
-            .packs
-            .packs
-            .as_array()
-            .and_then(|packs| {
-                resolve_model_selection(packs, self.packs.default_id.as_str(), stored, current)
-            })
+            .selected_pack(metadata)
             .and_then(|pack| pack.get("id"))
             .map_or_else(
                 || json!({"kind": "model"}),

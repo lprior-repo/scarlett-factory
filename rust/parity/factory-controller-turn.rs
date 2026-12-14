@@ -17,7 +17,9 @@ use factory_turn::sandbox_tool_runner::{
     CancelHandle, RUN_CARGO_CHECK, RUN_CARGO_TEST, SandboxToolRunner,
 };
 use factory_turn::thread_history::ThreadHistory;
+use factory_turn::turn_wire::WireKind;
 use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, load_thread_history};
+use mastra_contracts::model_selection::CredentialScope;
 use mastra_pg::controller_turn_messages::TurnScope;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -27,6 +29,9 @@ use tokio::time::{Duration, timeout};
 use super::lifecycle::{Registry, resume_session};
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
+use crate::units::factory_model_credential_reads::{missing_key, provider_key};
+use crate::units::factory_model_projection::get_auth_provider_id;
+use crate::units::factory_session_model_policy::{self as policy, Address};
 use crate::units::factory_turn_repository::{self as repository, Repository};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
@@ -116,6 +121,60 @@ impl TurnRuntime {
         .await
     }
 
+    async fn turn_model(
+        &self,
+        storage: &ProjectReads,
+        address: Address<'_>,
+    ) -> Result<(String, String, RigChatProvider), TurnStartError> {
+        let selection = sqlx::query_scalar::<_, Value>(
+            r#"SELECT metadata FROM mastra_threads WHERE id=$1 AND "resourceId"=$2
+              AND metadata->'factoryModelSelection'->>'kind' IN ('model','pack','default')"#,
+        )
+        .bind(address.thread)
+        .bind(address.resource)
+        .fetch_optional(&storage.pool)
+        .await?;
+        let Some(metadata) = selection else {
+            return Ok((
+                "openai".to_owned(),
+                self.model.clone(),
+                RigChatProvider::new(&self.provider_url, &self.api_key)?,
+            ));
+        };
+        let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
+            .await?
+            .ok_or(TurnStartError::MissingSession)?;
+        let head = policy
+            .selected_pack(Some(&metadata))
+            .and_then(|pack| pack["models"].get(0));
+        let selected = head.map_or(&metadata["currentModelId"], |model| &model["modelId"]);
+        let (provider, model) = selected
+            .as_str()
+            .and_then(|id| id.split_once('/'))
+            .filter(|(_, model)| !model.is_empty())
+            .ok_or_else(|| TurnStartError::Failed("invalid session model".to_owned()))?;
+        let kind = match provider {
+            "openai" => WireKind::OpenAi,
+            "anthropic" => WireKind::Anthropic,
+            _ => {
+                return Err(TurnStartError::Failed(
+                    "unsupported session model provider".to_owned(),
+                ));
+            }
+        };
+        let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
+            .await
+            .map_err(|_| TurnStartError::Failed("session model credential unavailable".to_owned()))?
+            .ok_or_else(|| TurnStartError::Failed(missing_key(owner, provider, model)))?;
+        let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
+        Ok((
+            provider.to_owned(),
+            model.to_owned(),
+            RigChatProvider::selected(kind, &key, thinking)?,
+        ))
+    }
+
     async fn start(
         &self,
         registry: &Registry,
@@ -131,7 +190,7 @@ impl TurnRuntime {
                 "controller provider is disabled".to_owned(),
             ));
         }
-        let (thread, resource, events, hub, reservation) = {
+        let (thread, resource, events, hub, reservation, route) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
                 .await
@@ -159,6 +218,15 @@ impl TurnRuntime {
                 events,
                 Arc::clone(&session.hub),
                 reservation,
+                self.turn_model(
+                    storage,
+                    Address {
+                        resource: &session.resource,
+                        thread: &session.thread,
+                        session: session_id,
+                    },
+                )
+                .await?,
             )
         };
         let run_guard = self.live_runs.begin_run(&thread, run_id, true);
@@ -229,9 +297,10 @@ impl TurnRuntime {
             outcome,
             repository,
         };
+        let (provider, model, client) = route;
         let config = TurnConfig {
-            model: self.model.clone(),
-            provider: "openai".to_owned(),
+            model,
+            provider,
             instructions: self.instructions.clone(),
             thread_id: thread.clone(),
             resource_id: resource,
@@ -245,8 +314,6 @@ impl TurnRuntime {
                 "controller turn cancelled during shutdown".to_owned(),
             ));
         }
-        let provider_url = self.provider_url.clone();
-        let api_key = self.api_key.clone();
         let pool = self.pool.clone();
         let handle = Handle::current();
         let run_id = run_id.to_owned();
@@ -295,8 +362,7 @@ impl TurnRuntime {
                 let outcome = run_turn(
                     &config,
                     &text,
-                    &provider_url,
-                    &api_key,
+                    &client,
                     tools,
                     &pool,
                     handle,
@@ -433,6 +499,10 @@ pub(super) async fn handle_message(
 
 #[derive(Debug, thiserror::Error)]
 enum TurnStartError {
+    #[error("controller model storage failed: {0}")]
+    Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Provider(#[from] FactoryError),
     #[error("controller session not found")]
     MissingSession,
     #[error("thread already has blocking run {0}")]
@@ -445,8 +515,7 @@ enum TurnStartError {
 fn run_turn(
     config: &TurnConfig,
     text: &str,
-    provider_url: &str,
-    api_key: &str,
+    provider: &RigChatProvider,
     mut tools: TurnTools,
     pool: &PgPool,
     handle: Handle,
@@ -456,7 +525,6 @@ fn run_turn(
     cancel: Arc<AtomicBool>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<(), FactoryError> {
-    let provider = RigChatProvider::new(provider_url, api_key)?;
     let mut ids = UuidIds;
     let clock = WallClock;
     let mut approval = ParkingApprovalGate::new(hub, &config.thread_id, run_id);
@@ -466,7 +534,7 @@ fn run_turn(
         TurnStoreScope::new(&config.thread_id, &config.resource_id),
     );
     let deps = TurnDeps {
-        provider: &provider,
+        provider,
         ids: &mut ids,
         clock: &clock,
         tools: &mut tools,

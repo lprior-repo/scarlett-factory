@@ -295,7 +295,7 @@ run_case() {
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
-    replay-session-active-run.sh)
+    replay-session-active-run.sh|replay-session-model-turn.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-provider-keys.sh)

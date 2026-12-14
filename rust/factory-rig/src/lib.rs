@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use rig_core::completion::CompletionRequest;
 use rig_core::completion::message::ToolChoice;
+use rig_core::completion::{Effort, GenerationOptions, Reasoning};
 use rig_core::prelude::{Message, ProviderError, Tool};
+use rig_core::providers::anthropic::AnthropicConfig;
 use rig_core::providers::openai::OpenAIConfig;
+use rig_core::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig_core::tool::{ToolContext, decode_args, tool_definition};
 use serde_json::{Value, json};
 
@@ -173,6 +176,8 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 
 use factory_turn::controller_chat::{ChatProvider, ChatReply};
+use factory_turn::provider_endpoint::WireEndpoint;
+use factory_turn::turn_wire::WireKind;
 use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName,
@@ -182,6 +187,15 @@ use rig_core::streaming::{Item, PartKind, StreamEvent};
 pub struct RigChatProvider {
     base_url: String,
     api_key: String,
+    route: RigChatRoute,
+}
+
+enum RigChatRoute {
+    Chat,
+    Selected {
+        kind: WireKind,
+        thinking: Option<String>,
+    },
 }
 
 impl RigChatProvider {
@@ -194,6 +208,22 @@ impl RigChatProvider {
         Ok(Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key: api_key.to_owned(),
+            route: RigChatRoute::Chat,
+        })
+    }
+
+    pub fn selected(
+        kind: WireKind,
+        api_key: &str,
+        thinking: Option<&str>,
+    ) -> Result<Self, FactoryError> {
+        Ok(Self {
+            base_url: kind.configured_base()?,
+            api_key: api_key.to_owned(),
+            route: RigChatRoute::Selected {
+                kind,
+                thinking: thinking.map(str::to_owned),
+            },
         })
     }
 }
@@ -205,21 +235,44 @@ impl ChatProvider for RigChatProvider {
         cancel: &CancelFlag,
     ) -> Result<ChatReply, FactoryError> {
         let request = rig_request(body)?;
-        let client = OpenAIConfig::new(self.api_key.clone())
-            .with_base_url(self.base_url.clone())
-            .client();
         let model_name = body
             .get("model")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| FactoryError::new("chat request has no model".to_owned()))?;
-        let model = client.chat(model_name);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| FactoryError::new(format!("rig runtime failed: {error}")))?;
-        let streamed = model
-            .stream(request)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let streamed = match &self.route {
+            RigChatRoute::Chat => OpenAIConfig::new(self.api_key.clone())
+                .with_base_url(self.base_url.clone())
+                .client()
+                .chat(model_name)
+                .stream(request),
+            RigChatRoute::Selected {
+                kind: WireKind::OpenAi,
+                thinking,
+            } => {
+                let request = openai_session_request(request, model_name, thinking.as_deref());
+                OpenAIConfig::new(self.api_key.clone())
+                    .with_base_url(self.base_url.clone())
+                    .client()
+                    .responses(model_name)
+                    .stream(request)
+            }
+            RigChatRoute::Selected {
+                kind: WireKind::Anthropic,
+                thinking,
+            } => {
+                let request = session_request(request, thinking.as_deref());
+                AnthropicConfig::new(self.api_key.clone())
+                    .with_base_url(&self.base_url)
+                    .client()
+                    .completion(model_name)
+                    .stream(request)
+            }
+        }
+        .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(ChatReply::Stream(Box::new(RigChatStream {
             runtime,
             streamed,
@@ -229,6 +282,41 @@ impl ChatProvider for RigChatProvider {
             cancelled: false,
         })))
     }
+}
+
+fn session_request(request: CompletionRequest, thinking: Option<&str>) -> CompletionRequest {
+    let Some(reasoning) = thinking.and_then(reasoning) else {
+        return request;
+    };
+    request.options(GenerationOptions::new().reasoning(reasoning))
+}
+
+fn openai_session_request(
+    request: CompletionRequest,
+    model_name: &str,
+    thinking: Option<&str>,
+) -> CompletionRequest {
+    if !model_name.starts_with("gpt-5") {
+        return request;
+    }
+    let request = session_request(request, thinking);
+    if thinking == Some("high") {
+        request.provider_option(OpenAiOptions::new().reasoning_summary(ReasoningSummary::Detailed))
+    } else {
+        request
+    }
+}
+
+fn reasoning(level: &str) -> Option<Reasoning> {
+    Some(match level {
+        "off" => Reasoning::Off,
+        "low" => Reasoning::Effort(Effort::Low),
+        "medium" => Reasoning::Effort(Effort::Medium),
+        "high" => Reasoning::Effort(Effort::High),
+        "xhigh" => Reasoning::Effort(Effort::XHigh),
+        "max" => Reasoning::Effort(Effort::Max),
+        _ => return None,
+    })
 }
 
 struct RigChatStream {

@@ -1,0 +1,86 @@
+{
+  "requests": {
+    "seed_openai": {
+      "method": "PUT",
+      "path": "/web/config/providers/openai/key",
+      "body": {
+        "key": "synthetic-oracle-only"
+      }
+    },
+    "save_packs": {
+      "method": "PUT",
+      "path": "/web/config/model-packs",
+      "body": {
+        "modelPacks": [
+          {
+            "id": "fast",
+            "name": "Fast",
+            "models": [
+              {
+                "modelId": "openai/gpt-4o",
+                "thinkingLevel": "medium"
+              }
+            ]
+          },
+          {
+            "id": "deep",
+            "name": "Deep",
+            "models": [
+              {
+                "modelId": "openai/gpt-5",
+                "thinkingLevel": "high"
+              }
+            ]
+          }
+        ],
+        "defaultModelPackId": "fast"
+      }
+    },
+    "create_session": {
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions",
+      "body": {
+        "resourceId": "local",
+        "sessionId": "model-selection-session",
+        "threadId": "model-selection-thread"
+      }
+    },
+    "named_pack": {
+      "method": "PUT",
+      "path": "/web/config/session-model",
+      "body": {
+        "resourceId": "local",
+        "sessionId": "model-selection-session",
+        "threadId": "model-selection-thread",
+        "selection": {
+          "kind": "pack",
+          "packId": "deep"
+        }
+      }
+    },
+    "message": {
+      "method": "POST",
+      "path": "/api/agent-controller/code/sessions/model-selection-session/messages",
+      "body": {
+        "message": "Say pong."
+      }
+    }
+  },
+  "user": {
+    "path": "/v1/responses",
+    "model": "gpt-5",
+    "reasoning": {
+      "effort": "high",
+      "summary": "detailed"
+    },
+    "stream": true,
+    "status": 200,
+    "completed": true
+  },
+  "title": {
+    "path": "/v1/responses",
+    "model": "gpt-6-luna",
+    "stream": null,
+    "status": 200
+  }
+}
