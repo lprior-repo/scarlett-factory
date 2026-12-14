@@ -1,0 +1,1 @@
+{"name":"generate-registered-tool-follow-up","method":"POST","path":"/api/agents/workflow-builder/generate","headers":{"content-type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":\"Which agents are available?\"}],\"model\":\"openai/gpt-4o-mini\",\"instructions\":\"Be helpful\",\"activeTools\":[\"list-available-agents\"]}"}

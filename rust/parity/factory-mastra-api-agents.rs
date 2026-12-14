@@ -981,14 +981,14 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    if tool_id == "list-available-agents" {
-        return native_json(
-            StatusCode::OK,
-            json!({"agents": available_agents()}),
+    match listing(&tool_id) {
+        Some(value) => native_json(StatusCode::OK, value, request.headers()),
+        None => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Listing snapshot is missing this tool"}),
             request.headers(),
-        );
+        ),
     }
-    listing_response(&tool_id, request.headers())
 }
 
 async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
@@ -1041,14 +1041,10 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
     Ok(data)
 }
 
-fn listing_response(tool_id: &str, headers: &HeaderMap) -> Response {
-    match LISTING_SNAPSHOT.get(tool_id) {
-        Some(listing) => native_json(StatusCode::OK, listing.clone(), headers),
-        None => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "Listing snapshot is missing this tool"}),
-            headers,
-        ),
+pub(super) fn listing(tool_id: &str) -> Option<Value> {
+    match tool_id {
+        "list-available-agents" => Some(json!({"agents":available_agents()})),
+        _ => LISTING_SNAPSHOT.get(tool_id).cloned(),
     }
 }
 

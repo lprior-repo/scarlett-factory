@@ -557,10 +557,31 @@ async fn tool_run_result(
     headers: &HeaderMap,
 ) -> Response {
     let mut steps = match responses_tool_loop::run(
-        http,
+        |request| async move {
+            let reply = http.send_raw(&request).await?;
+            if !(200..300).contains(&reply.status) {
+                return Err(factory_turn::FactoryError::new(format!(
+                    "provider answered {} during a tool step",
+                    reply.status
+                )));
+            }
+            let body = serde_json::from_slice(&reply.body).map_err(|_| {
+                factory_turn::FactoryError::new("Invalid response from model provider")
+            })?;
+            Ok((body, completion::provider_headers(&reply.headers)))
+        },
         wire,
-        first,
-        &|name: &str| registered.contains(&name),
+        (first, completion::provider_headers(response_headers)),
+        &|name| {
+            if !registered.contains(&name) {
+                return Ok(None);
+            }
+            super::factory_mastra_api_agents::listing(name)
+                .map(Some)
+                .ok_or_else(|| {
+                    factory_turn::FactoryError::new("No recorded handler for this registered tool")
+                })
+        },
         active,
     )
     .await
@@ -578,7 +599,6 @@ async fn tool_run_result(
         .map_or(user_at, |(_, run)| run.reply_at(user_at));
     let message_id = uuid::Uuid::new_v4().to_string();
     let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let response_headers = completion::provider_headers(response_headers);
     let user_turn_text = turns
         .iter()
         .rev()
@@ -592,7 +612,6 @@ async fn tool_run_result(
         timestamp: now.timestamp_millis(),
         run_id: STABLE_UUID,
         message_id: &message_id,
-        response_headers: &response_headers,
         estimate: memory.as_ref().and_then(|(_, run)| run.estimator()),
     };
     let body = match project(&steps, &ctx) {

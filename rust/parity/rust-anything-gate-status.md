@@ -1,5 +1,11 @@
 # Rust Anything gate status
 
+## December 13, 2026 agent and plugin checks
+
+The agent file change at `754cdd234` matched 304 HTTP cases and 192 provider requests. The language check flagged 553 of 4,592 files and obligations passed with six existing attestations. Removing the two root recorders and their obsolete bindings invalidated all six. Both recorders and the original bindings remain.
+
+Switching only the standalone settings package to registry `rquickjs-sys 0.14.0` lost async-local state across both `await` and `.then()` on two runs. The patched baseline passed both async hooks tests. The local QuickJS source carries promise identity through `js_await_hook_identity`. The registry release lacks this code. No vendor files changed. The baseline full suite in that copy stopped at the collation test because a required file or executable was missing. The standalone Wasm check stopped at Unix file APIs in settings core. Local evidence is under `/home/lewis/.cache/tmp/scarlett-settings-verify.xbn4PA/`.
+
 ## December 13, 2026 staged candidate `31cba9965`
 
 The staged `scarlett-native` SHA-256 was `c7bb2c6e978b8a7a661c499d51c4d24d5a61c65d5862c05ccb437985269cff44`. The offline service, UI and workers staged in a Rust-only source tree without an executable Node or npm, installed packages or the original Factory archives. The first app test run failed to start two temporary PostgreSQL instances. Mounting the same disk-backed space at a shorter path for Unix sockets allowed the unchanged release suite to pass 523 tests with 38 ignored.

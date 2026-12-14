@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::FactoryError;
-use crate::provider::{AsyncProvider, ProviderReply, WireRequest};
+use crate::provider::WireRequest;
 use crate::turn_tools::unknown_tool_message;
 
 pub const MAX_STEPS: usize = 5;
@@ -12,14 +12,14 @@ pub struct ToolCall {
     pub call_id: String,
     pub name: String,
     pub arguments: String,
-    pub output: String,
-    pub error: Option<String>,
+    pub result: Result<Value, String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub request_body: Value,
     pub response: Value,
+    pub headers: Value,
     pub calls: Vec<ToolCall>,
 }
 
@@ -66,25 +66,25 @@ impl Steps {
     }
 }
 
-pub async fn run<P: AsyncProvider>(
-    provider: &P,
+type Resolve<'a> = dyn Fn(&str) -> Result<Option<Value>, FactoryError> + Sync + 'a;
+
+pub async fn run<F: Future<Output = Result<(Value, Value), FactoryError>> + Send>(
+    send: impl Fn(WireRequest) -> F + Send,
     wire: &WireRequest,
-    first: Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    first: (Value, Value),
+    resolve: &Resolve<'_>,
     available: &[&str],
 ) -> Result<Steps, FactoryError> {
-    let (head, mut next) = advance(wire.body.clone(), first, registered, available, 1)?;
+    let (head, mut next) = advance(wire.body.clone(), first, resolve, available, 1)?;
     let mut rest = Vec::new();
     while let Some(body) = next {
-        let reply = provider
-            .send(&WireRequest {
-                path: wire.path.clone(),
-                headers: wire.headers.clone(),
-                body: body.clone(),
-            })
-            .await?;
-        let response = successful_body(reply)?;
-        let (step, following) = advance(body, response, registered, available, 2 + rest.len())?;
+        let response = send(WireRequest {
+            path: wire.path.clone(),
+            headers: wire.headers.clone(),
+            body: body.clone(),
+        })
+        .await?;
+        let (step, following) = advance(body, response, resolve, available, 2 + rest.len())?;
         rest.push(step);
         next = following;
     }
@@ -93,12 +93,12 @@ pub async fn run<P: AsyncProvider>(
 
 fn advance(
     body: Value,
-    response: Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    (response, headers): (Value, Value),
+    resolve: &Resolve<'_>,
     available: &[&str],
     count: usize,
 ) -> Result<(Step, Option<Value>), FactoryError> {
-    let calls = answer_calls(&response, registered, available)?;
+    let calls = answer_calls(&response, resolve, available)?;
     let next = if calls.is_empty() || count == MAX_STEPS {
         None
     } else {
@@ -108,26 +108,16 @@ fn advance(
         Step {
             request_body: body,
             response,
+            headers,
             calls,
         },
         next,
     ))
 }
 
-fn successful_body(reply: ProviderReply) -> Result<Value, FactoryError> {
-    if (200..300).contains(&reply.status) {
-        Ok(reply.body)
-    } else {
-        Err(FactoryError::new(format!(
-            "provider answered {} during a tool step",
-            reply.status
-        )))
-    }
-}
-
 fn answer_calls(
     response: &Value,
-    registered: &(dyn Fn(&str) -> bool + Sync),
+    resolve: &Resolve<'_>,
     available: &[&str],
 ) -> Result<Vec<ToolCall>, FactoryError> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {
@@ -145,18 +135,12 @@ fn answer_calls(
                 .ok_or_else(|| FactoryError::new(format!("function_call without {key}")))
         };
         let name = field("name")?;
-        if registered(&name) {
-            return Err(FactoryError::new(format!(
-                "tool {name} has a native handler; its execution has no recorded parity"
-            )));
-        }
-        let error = unknown_tool_message(&name, available);
+        let result = resolve(&name)?.ok_or_else(|| unknown_tool_message(&name, available));
         calls.push(ToolCall {
             item_id: field("id")?,
             call_id: field("call_id")?,
             arguments: field("arguments")?,
-            output: json!({ "error": error }).to_string(),
-            error: Some(error),
+            result,
             name,
         });
     }
@@ -176,9 +160,17 @@ fn append_turn(body: &Value, calls: &[ToolCall]) -> Result<Value, FactoryError> 
             "name": call.name,
             "type": "function_call",
         }));
+        let output = match &call.result {
+            Ok(value) => {
+                let mut sorted = value.clone();
+                sorted.sort_all_objects();
+                sorted.to_string()
+            }
+            Err(error) => json!({"error":error}).to_string(),
+        };
         input.push(json!({
             "call_id": call.call_id,
-            "output": call.output,
+            "output": output,
             "type": "function_call_output",
         }));
     }
@@ -193,12 +185,12 @@ mod tests {
     use super::*;
 
     struct Scripted {
-        replies: Mutex<VecDeque<ProviderReply>>,
+        replies: Mutex<VecDeque<(Value, Value)>>,
         sent: Mutex<Vec<Value>>,
     }
 
-    impl AsyncProvider for Scripted {
-        async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+    impl Scripted {
+        async fn send(&self, request: WireRequest) -> Result<(Value, Value), FactoryError> {
             let mut sent = self
                 .sent
                 .lock()
@@ -235,12 +227,8 @@ mod tests {
         }
     }
 
-    fn ok(body: Value) -> ProviderReply {
-        ProviderReply {
-            status: 200,
-            body,
-            raw: String::new(),
-        }
+    fn ok(body: Value) -> (Value, Value) {
+        (body, json!({}))
     }
 
     #[tokio::test]
@@ -251,10 +239,10 @@ mod tests {
             sent: Mutex::new(Vec::new()),
         };
         let steps = run(
-            &provider,
+            |wire| provider.send(wire),
             &wire(),
-            call_reply("c1"),
-            &|_| false,
+            ok(call_reply("c1")),
+            &|_| Ok(None),
             &["ghost_tool"],
         )
         .await?;
@@ -267,7 +255,7 @@ mod tests {
             .first()
             .ok_or_else(|| FactoryError::new("no call"))?;
         assert_eq!(
-            call.error.as_deref(),
+            call.result.as_ref().err().map(String::as_str),
             Some(
                 "Tool \"ghost_tool\" not found. Available tools: ghost_tool. Call tools by their exact name only — never add prefixes, namespaces, or colons."
             )
@@ -300,10 +288,10 @@ mod tests {
             sent: Mutex::new(Vec::new()),
         };
         let steps = run(
-            &provider,
+            |wire| provider.send(wire),
             &wire(),
-            call_reply("c0"),
-            &|_| false,
+            ok(call_reply("c0")),
+            &|_| Ok(None),
             &["ghost_tool"],
         )
         .await?;
@@ -319,16 +307,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registered_result_reaches_the_next_step() -> Result<(), FactoryError> {
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
+            sent: Mutex::new(Vec::new()),
+        };
+        let mut first = call_reply("c1");
+        first["output"][0]["name"] = json!("list-available-workflows");
+        let expected = json!({"workflows":[{"id":"code-agent-input-processor"},{"id":"code-agent-output-processor"}]});
+        let steps = run(
+            |wire| provider.send(wire),
+            &wire(),
+            ok(first),
+            &|name| Ok((name == "list-available-workflows").then(|| expected.clone())),
+            &["list-available-workflows"],
+        )
+        .await?;
+        assert_eq!(steps.count(), 2);
+        assert_eq!(steps.head().calls[0].result, Ok(expected.clone()));
+        assert_eq!(
+            steps.terminal().request_body["input"][2],
+            json!({
+                "type":"function_call_output","call_id":"c1","output":expected.to_string()
+            })
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn registered_tool_fails_instead_of_inventing_a_result() {
         let provider = Scripted {
             replies: Mutex::new(VecDeque::new()),
             sent: Mutex::new(Vec::new()),
         };
         let result = run(
-            &provider,
+            |wire| provider.send(wire),
             &wire(),
-            call_reply("c0"),
-            &|name| name == "ghost_tool",
+            ok(call_reply("c0")),
+            &|_| Err(FactoryError::new("unavailable registered tool")),
             &["ghost_tool"],
         )
         .await;

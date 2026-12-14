@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::responses_tool_loop::{Step, Steps, ToolCall};
+use crate::responses_wire::output_text;
 
 pub struct Context<'a> {
     pub model_id: &'a str,
@@ -10,17 +11,12 @@ pub struct Context<'a> {
     pub timestamp: i64,
     pub run_id: &'a str,
     pub message_id: &'a str,
-    pub response_headers: &'a Value,
     pub estimate: Option<fn(&Value) -> Value>,
 }
 
 fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
     serde_json::from_str(&call.arguments)
         .map_err(|_| FactoryError::new("tool call arguments are not JSON"))
-}
-
-fn error_text(call: &ToolCall) -> &str {
-    call.error.as_deref().unwrap_or_default()
 }
 
 fn response_id(value: &Value) -> &str {
@@ -54,49 +50,64 @@ fn sum_usage(usages: &[Value]) -> Value {
     total
 }
 
-fn call_and_result(call: &ToolCall, metadata: &Value) -> Result<(Value, Value), FactoryError> {
+fn call_and_result(call: &ToolCall, metadata: &Value, input: &Value) -> (Value, Value) {
     let call_part = json!({
-        "input": arguments_input(call)?,
+        "input": input,
         "providerOptions": metadata,
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-call",
     });
-    let result_part = json!({
-        "input": arguments_input(call)?,
-        "output": {"type": "error-text", "value": error_text(call)},
+    let mut result_part = json!({
+        "input": input,
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-result",
     });
-    Ok((call_part, result_part))
+    result_part["output"] = match &call.result {
+        Err(error) => json!({"type": "error-text", "value": error}),
+        Ok(value) => json!({"type": "json", "value": value}),
+    };
+    (call_part, result_part)
 }
 
 fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
+    let mut invocation = json!({
+        "args": arguments_input(call)?,
+        "toolCallId": call.call_id,
+        "toolName": call.name,
+    });
+    if let Err(error) = &call.result {
+        invocation["errorText"] = json!(error);
+        invocation["state"] = json!("output-error");
+    } else {
+        invocation["result"] = json!(call.result.as_ref().ok());
+        invocation["state"] = json!("result");
+    }
     Ok(json!({
         "createdAt": created_at,
         "providerMetadata": {"openai": {"itemId": call.item_id}},
-        "toolInvocation": {
-            "args": arguments_input(call)?,
-            "errorText": error_text(call),
-            "state": "output-error",
-            "toolCallId": call.call_id,
-            "toolName": call.name,
-        },
+        "toolInvocation": invocation,
         "type": "tool-invocation",
         "updatedAt": created_at,
     }))
 }
 
 fn ui_part(call: &ToolCall, db: &Value) -> Value {
-    json!({
+    let mut part = json!({
         "callProviderMetadata": db["providerMetadata"],
-        "errorText": error_text(call),
         "input": db["toolInvocation"]["args"],
-        "state": "output-error",
         "toolCallId": call.call_id,
         "type": format!("tool-{}", call.name),
-    })
+    });
+    if let Err(error) = &call.result {
+        part["errorText"] = json!(error);
+        part["state"] = json!("output-error");
+    } else {
+        part["output"] = db["toolInvocation"]["result"].clone();
+        part["state"] = json!("output-available");
+    }
+    part
 }
 
 type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>);
@@ -122,6 +133,11 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
             ui.push(ui_part(call, &part));
             db.push(part);
         }
+        if let Some(text) = output_text(&step.response) {
+            let id = &step.response["output"][0]["id"];
+            db.push(json!({"type":"text","text":text,"createdAt":ctx.timestamp,"providerMetadata":{"openai":{"itemId":id}}}));
+            ui.push(json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":id},"mastra":{"createdAt":ctx.timestamp}}}));
+        }
         ends.push(ui.len());
     }
     Ok((db, ui, ends))
@@ -141,7 +157,7 @@ fn ui_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
 }
 
 fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
-    json!({
+    let mut message = json!({
         "content": {
             "format": 2,
             "metadata": {"modelId": ctx.model_id, "provider": "openai"},
@@ -150,48 +166,77 @@ fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
         "createdAt": ctx.created_at,
         "id": ctx.message_id,
         "role": "assistant",
-    })
+    });
+    let invocations: Vec<_> = parts
+        .iter()
+        .filter_map(|part| part.get("toolInvocation"))
+        .filter(|call| call["state"] == "result")
+        .collect();
+    if !invocations.is_empty() {
+        message["content"]["toolInvocations"] = json!(invocations);
+    }
+    if let Some(text) = parts.last().and_then(|part| part.get("text")) {
+        message["content"]["content"] = text.clone();
+    }
+    message
 }
 
 fn step_value(
     index: usize,
     step: &Step,
     ctx: &Context<'_>,
-    db_parts: &[Value],
+    db_message: &Value,
     ui_parts: &[Value],
     messages: &mut Vec<Value>,
-) -> Result<(Value, Value), FactoryError> {
+) -> (Value, Value) {
     let mut content = Vec::with_capacity(step.calls.len() * 2);
     let mut calls_json = Vec::with_capacity(step.calls.len());
+    let mut results_json = Vec::with_capacity(step.calls.len());
     for (call, part) in step
         .calls
         .iter()
         .zip(&ui_parts[ui_parts.len() - step.calls.len()..])
     {
         let metadata = &part["callProviderMetadata"];
-        let (call_part, mut result_part) = call_and_result(call, metadata)?;
+        let (call_part, mut result_part) = call_and_result(call, metadata, &part["input"]);
         messages.push(json!({"content":[call_part],"role":"assistant"}));
         content.push(call_part);
         content.push(result_part.clone());
         result_part["providerOptions"] = metadata.clone();
         messages.push(json!({"content":[result_part],"role":"tool"}));
-        calls_json.push(json!({
+        let call_event = json!({
             "from": "AGENT",
             "payload": {
-                "args": arguments_input(call)?,
+                "args": part["input"],
                 "providerMetadata": {"openai": {"itemId": call.item_id}},
                 "toolCallId": call.call_id,
                 "toolName": call.name,
             },
             "runId": ctx.run_id,
             "type": "tool-call",
-        }));
+        });
+        if let Ok(result) = &call.result {
+            let mut event = call_event.clone();
+            event["type"] = "tool-result".into();
+            event["payload"]["result"] = result.clone();
+            results_json.push(event);
+        }
+        calls_json.push(call_event);
+    }
+    let text = output_text(&step.response);
+    if let Some(text) = text
+        && let Some(part) = ui_parts.last()
+    {
+        let meta = &part["providerMetadata"];
+        let part = json!({"type":"text","text":text,"providerOptions":meta});
+        messages.push(json!({"role":"assistant","content":[part]}));
+        content.push(part);
     }
     let usage = usage_of(&step.response);
     let step_response = json!({
         "body": step.response,
-        "dbMessages": [db_message(ctx, db_parts)],
-        "headers": ctx.response_headers,
+        "dbMessages": [db_message],
+        "headers": step.headers,
         "id": response_id(&step.response),
         "messages": messages,
         "modelId": ctx.model_id,
@@ -204,7 +249,7 @@ fn step_value(
         "dynamicToolCalls": [],
         "dynamicToolResults": [],
         "files": [],
-        "finishReason": "tool-calls",
+        "finishReason": if text.is_some() {"stop"} else {"tool-calls"},
         "providerMetadata": {"openai": {"responseId": response_id(&step.response)}},
         "reasoning": [],
         "reasoningText": "",
@@ -214,47 +259,48 @@ fn step_value(
         "staticToolCalls": [],
         "staticToolResults": [],
         "stepType": if index == 0 { "initial" } else { "tool-result" },
-        "text": "",
+        "text": text.unwrap_or_default(),
         "toolCalls": calls_json,
-        "toolResults": [],
+        "toolResults": results_json,
         "usage": usage,
         "warnings": [],
     });
-    Ok((value, usage))
+    (value, usage)
 }
 
 pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> {
-    let last = steps.terminal();
     let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx)?;
 
+    let assistant = db_message(ctx, &db_all);
     let mut step_values = Vec::with_capacity(steps.count());
     let mut usages = Vec::with_capacity(steps.count());
     let mut tool_calls = Vec::new();
+    let mut tool_results = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         let ui_end = ui_ends[index];
-        let (value, usage) =
-            step_value(index, step, ctx, &db_all, &ui_all[..ui_end], &mut messages)?;
+        let (value, usage) = step_value(
+            index,
+            step,
+            ctx,
+            &assistant,
+            &ui_all[..ui_end],
+            &mut messages,
+        );
         if let Some(calls) = value["toolCalls"].as_array() {
             tool_calls.extend(calls.iter().cloned());
+        }
+        if let Some(results) = value["toolResults"].as_array() {
+            tool_results.extend(results.iter().cloned());
         }
         usages.push(usage);
         step_values.push(value);
     }
     let total_usage = sum_usage(&usages);
 
-    let meta = json!({"modelId": ctx.model_id, "provider": "openai"});
-    let response = json!({
-        "body": last.response,
-        "dbMessages": [db_message(ctx, &db_all)],
-        "headers": ctx.response_headers,
-        "id": response_id(&last.response),
-        "messages": messages,
-        "modelId": ctx.model_id,
-        "modelMetadata": model_metadata(ctx),
-        "timestamp": ctx.created_at,
-        "uiMessages": [ui_message(ctx, &ui_all)],
-    });
+    let last = step_values
+        .last()
+        .ok_or_else(|| FactoryError::new("missing tool response"))?;
     let user = json!({
         "content": {
             "content": ctx.user_text,
@@ -265,28 +311,22 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
         "id": ctx.message_id,
         "role": "user",
     });
-    let assistant = json!({
-        "content": {"format": 2, "metadata": meta, "parts": db_all},
-        "createdAt": ctx.created_at,
-        "id": ctx.message_id,
-        "role": "assistant",
-    });
 
     Ok(json!({
         "files": [],
-        "finishReason": "tool-calls",
+        "finishReason": last["finishReason"],
         "messages": [user, assistant],
-        "providerMetadata": {"openai": {"responseId": response_id(&last.response)}},
+        "providerMetadata": last["providerMetadata"],
         "reasoning": [],
         "rememberedMessages": [],
-        "request": {"body": last.request_body},
-        "response": response,
+        "request": last["request"],
+        "response": last["response"],
         "runId": ctx.run_id,
         "sources": [],
         "steps": step_values,
-        "text": "",
+        "text": last["text"],
         "toolCalls": tool_calls,
-        "toolResults": [],
+        "toolResults": tool_results,
         "totalUsage": total_usage,
         "usage": total_usage,
         "usedFallbackValue": false,
@@ -301,6 +341,7 @@ mod tests {
     fn step(calls: Vec<ToolCall>) -> Step {
         Step {
             request_body: json!({"model": "gpt-4o-mini", "input": []}),
+            headers: json!({}),
             response: json!({"id": "resp", "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6}}),
             calls,
         }
@@ -312,13 +353,18 @@ mod tests {
             call_id: "call_1".to_owned(),
             name: name.to_owned(),
             arguments: "{\"input\":\"x\"}".to_owned(),
-            output: String::new(),
-            error: Some("not found".to_owned()),
+            result: Err("not found".to_owned()),
+        }
+    }
+
+    fn successful_call(name: &str, output: Value) -> ToolCall {
+        ToolCall {
+            result: Ok(output),
+            ..call(name)
         }
     }
 
     fn with_ctx<T>(f: impl FnOnce(&Context<'_>) -> T) -> T {
-        let headers = json!({});
         f(&Context {
             model_id: "gpt-4o-mini",
             user_text: "[tool:ghost]",
@@ -326,7 +372,6 @@ mod tests {
             timestamp: 1,
             run_id: "run",
             message_id: "msg",
-            response_headers: &headers,
             estimate: None,
         })
     }
@@ -368,6 +413,101 @@ mod tests {
         let body = with_ctx(|ctx| project(&steps, ctx))?;
         assert_eq!(body["totalUsage"]["inputTokens"], 8);
         assert_eq!(body["totalUsage"]["totalTokens"], 12);
+        Ok(())
+    }
+
+    #[test]
+    fn registered_tool_follow_up_keeps_last_reply_and_each_steps_headers()
+    -> Result<(), FactoryError> {
+        let original: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/list-agents-follow-up.json"))
+                .map_err(|error| FactoryError::new(error.to_string()))?;
+        let step = |index: usize, calls| Step {
+            request_body: json!({}),
+            response: original["steps"][index]["body"].clone(),
+            headers: original["steps"][index]["headers"].clone(),
+            calls,
+        };
+        let tool = successful_call("list-available-agents", original["result"].clone());
+        let steps = Steps::new(step(0, vec![tool]), vec![step(1, vec![])]);
+        let body = with_ctx(|ctx| project(&steps, ctx))?;
+        for field in ["text", "finishReason", "usage"] {
+            assert_eq!(body[field], original[field], "{field}");
+        }
+        for i in 0..2 {
+            assert_eq!(
+                body["steps"][i]["response"]["headers"],
+                original["steps"][i]["headers"]
+            );
+        }
+        assert_eq!(body["response"]["headers"], original["steps"][1]["headers"]);
+        assert_eq!(
+            body["messages"][1]["content"]["content"],
+            original["assistant"]
+        );
+        assert_eq!(
+            body["messages"][1]["content"]["toolInvocations"][0]["result"],
+            original["result"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn successful_registered_tool_outputs_match_captured_agent_and_workflow_shapes()
+    -> Result<(), FactoryError> {
+        let cases = [
+            (
+                "list-available-agents",
+                json!({"agents":[{"id":"code-agent","outputShape":"Default: { text: string }. An entry-level outputSchema produces that schema instead."}]}),
+            ),
+            (
+                "list-available-workflows",
+                json!({"workflows":[{"id":"code-agent-input-processor"},{"id":"code-agent-output-processor"}]}),
+            ),
+        ];
+        for (name, output) in cases {
+            let mut calls = Vec::new();
+            for index in 0..5 {
+                let mut call = successful_call(name, output.clone());
+                call.item_id = format!("fc_{index}");
+                call.call_id = format!("call_{index}");
+                calls.push(call);
+            }
+            let head = step(vec![calls.remove(0)]);
+            let steps = Steps::new(
+                head,
+                calls.into_iter().map(|call| step(vec![call])).collect(),
+            );
+            let body = with_ctx(|ctx| project(&steps, ctx))?;
+            assert_eq!(body["toolResults"].as_array().map(Vec::len), Some(5));
+            assert_eq!(body["steps"].as_array().map(Vec::len), Some(5));
+            let first = &body["steps"][0];
+            assert_eq!(first["toolResults"][0]["payload"]["result"], output);
+            assert_eq!(
+                first["content"][1]["output"],
+                json!({"type":"json", "value":output})
+            );
+            assert_eq!(
+                first["response"]["uiMessages"][0]["parts"][0]["state"],
+                "output-available"
+            );
+            assert_eq!(
+                first["response"]["uiMessages"][0]["parts"][0]["output"],
+                output
+            );
+            assert_eq!(
+                first["response"]["dbMessages"][0]["content"]["parts"][0]["toolInvocation"]["state"],
+                "result"
+            );
+            assert_eq!(
+                first["response"]["dbMessages"][0]["content"]["parts"][0]["toolInvocation"]["result"],
+                output
+            );
+            assert_eq!(
+                first["response"]["messages"][1]["content"][0]["output"],
+                json!({"type":"json", "value":output})
+            );
+        }
         Ok(())
     }
 }
