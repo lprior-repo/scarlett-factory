@@ -12,6 +12,8 @@ The app's `factory_model_reasoning::tests::matches_every_installed_reasoning_loo
 
 The credential-read receipt also conflicts with its historical recorder. The recorder inserts personal credentials before shared credentials, returns personal rows before shared rows and emits `refresh_failed` for every result. The saved receipt interleaves those scopes and omits false values. A disposable database replay seeded from the recorder reaches the assertions and exposes the mismatch. The receipt remains unchanged and its provenance requires resolution.
 
+Two further app replays lack usable original receipts. The secret-read fixture contains placeholder ciphertext and a 16-byte key; the historical oracle at `236375c9b` generated encrypted envelopes with 32-byte keys. The session model-context receipt has different input and output shapes from the historical emitter at `1beee4e5a`; it currently fails to deserialize its principal. No authentic replacement was found in the examined history and cached artifacts. Both fixtures and assertions remain unchanged.
+
 In `/home/lewis/.cache/tmp/scarlett-native-checks.r2pKOd/results.tsv`, the app suite had 502 passes and nine failures, including the reasoning receipt failure; the `mastra-contracts` suite had 264 passes and the gateway receipt failure. The app failures also included five controller replays, credential reads, secret reads, and session model context. The full run reported 58 of 60 manifests passing, so these results do not satisfy the join gate or cutover evidence requirement.
 
 ## December 13, 2026 native inventory
