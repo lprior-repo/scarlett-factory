@@ -144,7 +144,6 @@ pub fn source(id: &str) -> Option<&'static str> {
             include_str!("../node-lib/internal/inspector_network_tracking.js")
         }
         "internal/js_stream_socket" => include_str!("../node-lib/internal/js_stream_socket.js"),
-        "internal/linkedlist" => include_str!("../node-lib/internal/linkedlist.js"),
         "internal/locks" => include_str!("../node-lib/internal/locks.js"),
         "internal/mime" => include_str!("../node-lib/internal/mime.js"),
         "internal/modules/cjs/loader" => include_str!("../node-lib/internal/modules/cjs/loader.js"),

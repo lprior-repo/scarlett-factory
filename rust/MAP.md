@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Plugin timer linked list | Rust-hosted QuickJS value | The internal linked-list JavaScript module was removed. The settings crate passes all 18 captured timer vectors and direct tests of links, malformed values, getters and proxy access order. Malformed-link TypeError text is generic rather than V8-specific. Other plugin compatibility modules remain. |
 | Controller thread rename | Recorded Rust route replay | The native front door matched 29 saved HTTP receipts, seven stream events and six database snapshots in isolated PostgreSQL. The JavaScript capture driver was retired; live original refresh and differential are no longer available. |
 | Controller mode | Recorded Rust route replay | The native replay checks all 13 saved HTTP receipts, state changes, the stream event and persisted thread row in isolated PostgreSQL. The Node capture driver was retired, so live reference refresh is unavailable. |
 | Controller fixture isolation | Captured database replays | Each controller case now loads its own checked-in SQL seed in the guarded disposable database. All 44 controller tests passed with ignored cases enabled. Other app inventory failures remain. |

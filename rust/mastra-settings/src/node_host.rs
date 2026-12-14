@@ -8,6 +8,7 @@ use rquickjs::{
 };
 
 use super::node_builtins;
+use super::node_linkedlist;
 
 pub const HOST_MODULE: &str = "scarlett-internal:node-host";
 
@@ -145,10 +146,16 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
 }
 
 fn builtin_exists(id: String) -> bool {
-    id == "internal/events/symbols"
+    matches!(
+        id.as_str(),
+        "internal/events/symbols" | "internal/linkedlist"
+    )
 }
 
 fn builtin_value<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
+    if id == "internal/linkedlist" {
+        return node_linkedlist::builtin_value(ctx);
+    }
     if id != "internal/events/symbols" {
         return Ok(Value::new_undefined(ctx));
     }
