@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 13, 2026 Rust-only checks
+
+At `6be8f9329`, the PostgreSQL adapter's 113 ignored tests passed in an isolated PostgreSQL lab after creating the required databases and configuring both socket ports. Its ordinary suite passed 62 tests with those 113 ignored. The turn and sandbox suites passed 240 and 35 tests after supplying the pinned Rust toolchain paths. The 58-crate inventory passed 49 and failed 9. Its app and reconciliation failures were fixed in later checks or commits. Other failures included missing toolchain paths, the native ONNX library, PostgreSQL lab setup, and uncached Rust dependencies. These individual reruns do not constitute a clean inventory run. Evidence is under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/`, including `mastra-pg-ignored3.log`, `mastra-pg-lab.log`, `factory-turn-retest.log`, and `factory-sandbox-retest.log`. The inventory logs are under `/home/lewis/.cache/tmp/scarlett-native-checks.RCU6I5/`.
+
 ## December 13, 2026 agent and plugin checks
 
 The workflow builder’s stateless OpenAI Responses tools matched 15 cases with 66 provider requests and two follow-up replies with four requests. The first stream attempt repeated the user prompt. The replay now checks that the next request includes the listing result. The stored task suite matched 66 cases and 60 requests. The general agent suite matched 304 cases and 192 requests. On this debug build (`6d867c582f86e862b133ea83b2a0ea105c21d86a1257ca1fa9b3909a895f59bb`), app tests passed 525 with 38 ignored and turn tests passed 240. Both crates passed strict Clippy and formatting. Logs under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/media/` include `sr3-paired`, `sm3-paired`, `sa3-paired` and the matching artifact paths. Obligations passed with six existing attestations. The language scan flagged 553 of 4,595 files. These checks postdate the staged candidate below.
