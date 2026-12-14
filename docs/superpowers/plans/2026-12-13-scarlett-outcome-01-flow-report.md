@@ -817,7 +817,7 @@ Expected count for `spec_flow`: 16 tests.
 
 ### B. Reader (`src/store.rs`, `tests/spec_store.rs`)
 
-**B1. `StoreError` gains a third variant:** `#[error("database url is not valid; percent-encode special characters in the password")] InvalidUrl`. `connect` returns it, before any network use, when the URL does not parse, or when the URL contains an `@` and the text right after its last `@` does not start with the parsed host. (An unencoded `/`, `?` or `#` in a password makes the parser take the user name as the host and part of the password as the port or database name.) `Unavailable` is now only for a parsed URL whose server cannot be reached.
+**B1. `StoreError` gains a third variant:** `#[error("database url is not valid; percent-encode special characters in the password")] InvalidUrl`. `connect` returns it, before any network use, when the URL does not parse, or when an `@` appears after the URL's authority part, that is, after the first `/`, `?` or `#` that follows `://`. (The first version of this rule compared the text after the last `@` with the parsed host; it let a URL through when the user name equalled the host name, so it was replaced after the re-review.) (An unencoded `/`, `?` or `#` in a password makes the parser take the user name as the host and part of the password as the port or database name.) `Unavailable` is now only for a parsed URL whose server cannot be reached.
 
 **B2. The connection is read-only by setting:** `connect` adds the server option `default_transaction_read_only=on` through `PgConnectOptions::options`.
 
@@ -906,7 +906,7 @@ fn spec_108_ambiguous_url_exits_2_without_the_password() {
 }
 ```
 
-Expected totals after the fix task: the gate shows 24 passed and 5 ignored; with the database, 29 passed.
+Totals as built: the gate shows 25 passed and 5 ignored; with the database, 30 passed (the fix added one test for host case and IPv6 brackets).
 
 ### D. Left as they are, on purpose
 

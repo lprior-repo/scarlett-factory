@@ -161,6 +161,9 @@ async fn spec_108_ambiguous_or_broken_urls_are_rejected_without_echo() {
         "postgres://factory:/sekrit@localhost:5432/factory",
         "postgres://factory:12/sekrit@localhost:5432/factory",
         "postgres://factory:12?sekrit@localhost/factory",
+        "postgres://postgres:/sekrit@postgres:5432/factory",
+        "postgres://postgres:12?sekrit@postgres/factory",
+        "postgres://postgres:12#sekrit@postgres/factory",
         "not a url sekrit",
     ] {
         let err = connect(url).await.unwrap_err();
