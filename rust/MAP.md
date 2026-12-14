@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Plugin path module | Rust QuickJS module | The former JavaScript helper is replaced by Rust with 19 behavior vectors and tests of the module exports and errors. The vectors were derived from the retired helper because a captured original fixture was unavailable. Other plugin loaders and compatibility modules remain. |
 | Original Node service | Removed from the working tree | The Node entry point, package manifests and packed archives have been retired. Recorded fixtures remain. Original-reference capture scripts and obligation bindings still require migration, and the source-language and obligations gates remain red. |
 | Legacy reroute | Recorded Rust database replay | The replay consumes the retained original fixtures without the JavaScript capture generator. The disposable PostgreSQL replay passed. Refreshing the original capture is no longer available through this repository. |
 | Review approval and sandbox environment | Rust APIs and captured fixtures | The Node bridges and N-API dependencies were removed. Rust tests replay 289 approval and 228 sandbox cases. The native merge worker uses the Rust approval API. Legacy bridge-based verification still needs a replacement. |

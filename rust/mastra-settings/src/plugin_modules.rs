@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::node_host::{HOST_MODULE, NodeHost, install_promise_dispatcher, prepare_host_slots};
 use super::plugin_driver;
+use super::plugin_path::PathModule;
 use super::plugin_transform::strip_types;
 use super::plugin_url::module_path;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
@@ -59,7 +60,6 @@ const TIMERS_EXPORTS: [&str; 7] = [
 ];
 const TIMERS_PROMISES_EXPORTS: [&str; 4] =
     ["scheduler", "setImmediate", "setInterval", "setTimeout"];
-const PATH_SOURCE: &str = include_str!("plugin_path.js");
 const LOADER_SOURCE: &str = include_str!("plugin_loader.js");
 
 fn node_facade_source(id: &str, names: &[&str]) -> String {
@@ -136,7 +136,7 @@ impl Loader for NodeLoader {
             );
         }
         if name == PATH_SPECIFIER {
-            return Module::declare(ctx.clone(), name, PATH_SOURCE);
+            return Module::declare_def::<PathModule, _>(ctx.clone(), name);
         }
         if name.starts_with("node:") {
             return Err(Exception::throw_message(
