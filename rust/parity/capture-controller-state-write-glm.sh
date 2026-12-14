@@ -34,7 +34,7 @@ if [[ ${1:-} == --inner ]]; then
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start "$kind"
-    DATABASE_URL="$db" node "$root/capture-controller-state-write-glm.mjs" >"$LAB/$kind.json"
+    DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes "$HELPER" >"$LAB/$kind.json"
     stop
   done
   if [[ -n $BINARY ]]; then
@@ -50,12 +50,14 @@ binary=${2:-}
 if [[ -n $binary ]]; then binary=$(realpath -e -- "$binary"); [[ -x $binary ]]; fi
 for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "$root/capture-controller-state-write-glm.sh" "$app" "$binary"; fi
-lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+cargo build --locked --manifest-path "$root/../app/Cargo.toml" --bin capture-controller-state-write
+helper=$(realpath -e -- "$CARGO_TARGET_DIR/debug/capture-controller-state-write")
+lab=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 trap 'rm -rf -- "$lab"' EXIT
 mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
 tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp -cf - -C "$app" . | tar -xf - -C "$lab/app"
 ln -s "$app/node_modules" "$lab/app/node_modules"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev --setenv PATH "$node_path" --setenv HOME "$lab/home" --setenv APP "$lab/app" --setenv BINARY "$binary" --setenv LAB "$lab" /bin/bash "$root/capture-controller-state-write-glm.sh" --inner
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev --setenv PATH "$node_path" --setenv HOME "$lab/home" --setenv APP "$lab/app" --setenv BINARY "$binary" --setenv HELPER "$helper" --setenv LAB "$lab" /bin/bash "$root/capture-controller-state-write-glm.sh" --inner
 cp "$lab/original.json" "$root/factory-controller-state-write-glm-original.json"
