@@ -4,12 +4,13 @@ set -euo pipefail
 lab=$(realpath -e -- "$1")
 out=$2
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+seeds=$(bash "$source_dir/integration-readiness-seed.sh")
 node_bin=$HOME/.local/share/mise/installs/node/20.20.2/bin
 [[ -x $node_bin/node ]] || { echo 'Missing node 20.20.2' >&2; exit 2; }
 export PATH="$node_bin:$PATH"
 port=54450
 app_port=4216
-work=$(mktemp -d "${TMPDIR:-/tmp}/integration-origin.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/integration-origin.XXXXXX")
 pgdata="$work/pgdata"
 pw_file="$work/pw"
 printf 'factory\n' >"$pw_file"
@@ -49,7 +50,7 @@ record_variant() {
   boot_app bootstrap
   kill -- "-$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
-  seeded=$(node "$source_dir/integration-readiness-seed.mjs" "$lab" "$variant")
+  seeded=$(jq -ec --arg variant "$variant" '.[$variant]' <<<"$seeds")
   psql "$db_url" -qc "delete from integration_settings where integration_id='github';" \
     -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null
   boot_app "$variant"

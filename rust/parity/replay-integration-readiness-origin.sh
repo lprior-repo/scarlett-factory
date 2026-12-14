@@ -14,10 +14,11 @@ lab=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$2")
 recording=$(realpath -e -- "$3")
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+seeds=$(bash "$source_dir/integration-readiness-seed.sh")
 port=4206
 [[ -x $candidate && -s $recording ]] || { printf 'Candidate must be executable and recording must exist.\n' >&2; exit 2; }
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/integration-readiness-origin.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/integration-readiness-origin.XXXXXX")
 server_pid=
 stop_server() {
   if [[ -n $server_pid ]]; then
@@ -53,7 +54,7 @@ start_server() {
 
 seed_variant() {
   local variant=$1 seeded
-  seeded=$(node "$source_dir/integration-readiness-seed.mjs" "$lab" "$variant")
+  seeded=$(jq -ec --arg variant "$variant" '.[$variant]' <<<"$seeds")
   psql "$expected_db" -qc "delete from integration_settings where integration_id='github';" \
     -c "delete from source_control_installations where integration_id='github' and org_id='local';" \
     -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null

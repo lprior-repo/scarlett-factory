@@ -52,6 +52,7 @@ restore_db() {
 }
 trap restore_db EXIT
 
+seeds=$(bash "$source_dir/integration-readiness-seed.sh")
 clean=(env -i "PATH=$PATH" "HOME=$recording/home" "TMPDIR=$recording/tmp" LANG=C.UTF-8 TZ=UTC
   "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
   MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -64,7 +65,7 @@ for variant in healthy mismatch corrupt; do
   input="$recording/$name-inputs.jsonl"
   jq -nc --arg name "$name" '{name:$name,method:"GET",path:"/web/github/status"}' >"$input"
   restore_db
-  seeded=$(node "$source_dir/integration-readiness-seed.mjs" "$lab" "$variant")
+  seeded=$(jq -ec --arg variant "$variant" '.[$variant]' <<<"$seeds")
   printf '%s\n' "$seeded" >"$recording/$name.seed.json"
   psql "$expected_db" -qc "delete from integration_settings where integration_id='github';" \
     -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null
