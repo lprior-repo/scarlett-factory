@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 14 native inventory
+
+At `b52d8cdca69980dd0320115c180020a9c2def424`, the isolated Rust-only inventory ran all 60 manifests and exited 1. It reported 58 passing manifests, 2,884 tests passed and five failed, with none ignored or filtered. The app had four failures in credential, reasoning, secret and session-context receipt replays; `mastra-contracts` had one gateway receipt failure. The previously failing controller cases passed. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.8ugTHF/results.tsv` and the full log is `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/b52-native-full.log`. The runner SHA-256 was `72030263e36ec788ca858814661a7b37008a0323a70f1c20e3bf3a552176a0ce`. These failures and the source and obligations gates still block cutover.
+
 ## December 14, 2026 native inventory
 
 At `c6ccc02fd`, the Rust-only inventory ran 60 manifests in an isolated PostgreSQL lab with the live local Rig provider and pgvector. It reported 58 passing and two failing manifests, with 2,873 tests passed, 10 failed and none ignored or filtered. The app had nine failures and the gateway catalog receipt test had one. The static UI smoke binary passed. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.r2pKOd/results.tsv`; the runner output and checksum are under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/candidate2-native-full.log` and `candidate2-script.sha256`. Rust Anything obligations still fails on bindings to removed source. This run is not final release evidence.
