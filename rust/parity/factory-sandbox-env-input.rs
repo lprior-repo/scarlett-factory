@@ -318,4 +318,31 @@ mod tests {
         assert!(!json_content_type(b"application/json_1"));
         assert!(!json_content_type(b" application/json"));
     }
+
+    #[test]
+    fn prints_integration_readiness_seed() {
+        let primary = SecretKey::from_config("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            .expect("valid primary fixture key");
+        let other = SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+            .expect("valid alternate fixture key");
+        let value = json!({"token": "synthetic-github-token"});
+        let healthy = primary.encrypt(&value).expect("encrypt healthy fixture");
+        let mismatch = other.encrypt(&value).expect("encrypt wrong-key fixture");
+        let corrupt = "mastra:factory-secret:v1:not-a-valid-envelope";
+        assert_eq!(
+            primary.decrypt(&healthy).expect("decrypt healthy fixture"),
+            value
+        );
+        assert!(primary.decrypt(&mismatch).is_err());
+        assert!(primary.decrypt(corrupt).is_err());
+        println!(
+            "INTEGRATION_READINESS_SEEDS={}",
+            serde_json::to_string(&json!({
+                "healthy": healthy,
+                "mismatch": mismatch,
+                "corrupt": corrupt,
+            }))
+            .expect("serialize seeds")
+        );
+    }
 }
