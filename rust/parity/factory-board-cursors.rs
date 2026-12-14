@@ -166,8 +166,8 @@ impl Board {
         merged.extend(previous.cloned());
         merged.append(&mut changed);
         merged.sort_unstable_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
+            b.created_at_micros
+                .cmp(&a.created_at_micros)
                 .then_with(|| b.id().cmp(a.id()))
         });
         merged
@@ -181,15 +181,17 @@ fn hash_unit(hash: u32, unit: u16) -> u32 {
 pub(super) struct Card {
     pub(super) wire: Value,
     pub(super) changed_at: Option<i64>,
-    created_at: i64,
+    created_at_micros: i64,
 }
 
 impl Card {
-    pub(super) fn new(wire: Value) -> Result<Self, CardWireError> {
+    pub(super) fn new(wire: Value, created_at_micros: Option<i64>) -> Result<Self, CardWireError> {
         checked_card(&wire)?;
+        let wire_created_at =
+            stamp(&wire, "createdAt")?.ok_or(CardWireError::Shape("createdAt"))?;
         Ok(Self {
             changed_at: stamp(&wire, "changedAt")?,
-            created_at: stamp(&wire, "createdAt")?.ok_or(CardWireError::Shape("createdAt"))?,
+            created_at_micros: created_at_micros.unwrap_or_else(|| wire_created_at * 1_000),
             wire,
         })
     }
@@ -243,6 +245,38 @@ mod tests {
             )),
         );
         assert_eq!(cache.fresh(scope).map(|board| board.cursor), Some(21));
+    }
+
+    #[test]
+    fn unrelated_board_delta_preserves_postgres_creation_order() -> Result<(), CardWireError> {
+        fn card(id: &str, micros: i64) -> Result<Arc<Card>, CardWireError> {
+            Card::new(
+                serde_json::json!({
+                    "id": id, "board": "work", "parentWorkItemId": null, "sessions": {},
+                    "externalSource": null, "workItem": {"sources": []},
+                    "createdAt": "2026-12-13T10:00:00.123Z"
+                }),
+                Some(micros),
+            )
+            .map(Arc::new)
+        }
+        let earlier = card("z", 1_797_156_000_123_001)?;
+        let later = card("a", 1_797_156_000_123_999)?;
+        let tied = card("b", 1_797_156_000_123_999)?;
+        let previous = Board::new(
+            "v1".into(),
+            10,
+            "board".into(),
+            vec![Arc::clone(&tied), Arc::clone(&later), earlier],
+            None,
+        );
+        let merged = previous.merge(vec![card("unrelated", 1_797_156_000_123_000)?], &[]);
+        assert_eq!(
+            merged.iter().map(|card| card.id()).collect::<Vec<_>>(),
+            ["b", "a", "z", "unrelated"]
+        );
+        assert_eq!(merged[0].wire["createdAt"], merged[2].wire["createdAt"]);
+        Ok(())
     }
 
     #[test]
