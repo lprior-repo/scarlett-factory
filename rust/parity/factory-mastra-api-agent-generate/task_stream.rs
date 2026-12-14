@@ -1,4 +1,5 @@
 use super::super::super::{
+    factory_mastra_api_agents::{listing, listing_name},
     factory_mastra_task_state::{Snapshot, to_llm_message},
     factory_mastra_task_store::answer,
     factory_mastra_task_tools::TaskTool,
@@ -11,24 +12,25 @@ use super::{
 };
 use factory_turn::{
     responses_task_frames::{TaskFrame, TaskFrames},
-    tool_call::ToolCall,
-    turn_task_tools::TaskToolName,
+    tool_call::ToolCall as NamedCall,
     turn_wire::WireKind,
 };
 use serde_json::{Value, json};
 
+type ToolCall = NamedCall<&'static str>;
+
 struct ToolInput {
     index: u64,
     id: String,
-    name: TaskToolName,
+    name: &'static str,
     json: String,
 }
 
 pub(super) struct Turn {
     block: Option<ToolInput>,
     pub(super) first_tool: Option<usize>,
-    active: Vec<TaskToolName>,
-    frames: TaskFrames,
+    active: Vec<&'static str>,
+    frames: TaskFrames<&'static str>,
     pub(super) calls: Vec<ToolCall>,
     snapshot: Snapshot,
     pub(super) signal: Option<Value>,
@@ -43,11 +45,18 @@ impl Turn {
         self.frames = TaskFrames::default();
     }
 
-    pub(super) fn new(wire: &WireRequest, memory: &StreamTurn) -> Option<Box<Self>> {
+    pub(super) fn new(wire: &WireRequest, memory: Option<&StreamTurn>) -> Option<Box<Self>> {
         let active = wire.body["tools"]
             .as_array()?
             .iter()
-            .map(|tool| task_wire::task_name(tool["name"].as_str()?))
+            .map(|tool| {
+                let name = tool["name"].as_str()?;
+                if memory.is_some() {
+                    task_wire::task_name(name).map(|t| t.as_str())
+                } else {
+                    listing_name(name)
+                }
+            })
             .collect::<Option<Vec<_>>>()?;
         if active.is_empty() {
             return None;
@@ -58,9 +67,9 @@ impl Turn {
             first_tool: None,
             frames: TaskFrames::default(),
             calls: Vec::new(),
-            snapshot: Snapshot::recall(memory.task_history()),
+            snapshot: Snapshot::recall(memory.map_or(&[], StreamTurn::task_history)),
             signal: None,
-            steps: Steps::default(),
+            steps: Steps::new(memory.is_some()),
             parts: Vec::new(),
             remaining: 5,
         }))
@@ -69,15 +78,16 @@ impl Turn {
 
 fn anthropic_frame<'a>(
     block: &'a mut Option<ToolInput>,
-    active: &[TaskToolName],
+    active: &[&'static str],
     frame: &'a Value,
-) -> Result<Option<TaskFrame<'a>>, StreamFailure> {
+) -> Result<Option<TaskFrame<'a, &'static str>>, StreamFailure> {
     let invalid = StreamFailure::Invalid;
     let index = || frame["index"].as_u64().ok_or(invalid);
     let content = &frame["content_block"];
     match frame["type"].as_str() {
         Some("content_block_start") if content["type"] == "tool_use" => {
             let name = task_wire::task_name(content["name"].as_str().ok_or(invalid)?)
+                .map(|name| name.as_str())
                 .filter(|name| active.contains(name))
                 .ok_or(invalid)?;
             let id = content["id"]
@@ -148,7 +158,7 @@ fn matches_output(calls: &[ToolCall], response: &Value) -> bool {
             item["status"] == "completed"
                 && item["id"] == call.trigger()
                 && item["call_id"] == call.call_id()
-                && item["name"] == call.name().as_str()
+                && item["name"] == call.name()
                 && item["arguments"]
                     .as_str()
                     .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
@@ -160,7 +170,7 @@ fn matches_output(calls: &[ToolCall], response: &Value) -> bool {
 
 fn payload(call: &ToolCall, provider: WireKind) -> Value {
     let mut payload =
-        json!({"toolCallId":call.call_id(),"toolName":call.name().as_str(),"args":call.args()});
+        json!({"toolCallId":call.call_id(),"toolName":call.name(),"args":call.args()});
     if matches!(provider, WireKind::OpenAi) {
         payload["providerMetadata"] = json!({"openai":{"itemId":call.trigger()}});
     }
@@ -199,7 +209,7 @@ impl Projection {
         let (kind, data) = match input {
             TaskFrame::InputStart { call_id, name } => (
                 "tool-call-input-streaming-start",
-                json!({"toolCallId":call_id,"toolName":name.as_str()}),
+                json!({"toolCallId":call_id,"toolName":name}),
             ),
             TaskFrame::InputDelta {
                 call_id,
@@ -207,7 +217,7 @@ impl Projection {
                 delta,
             } => (
                 "tool-call-delta",
-                json!({"toolCallId":call_id,"toolName":name.as_str(),"argsTextDelta":delta}),
+                json!({"toolCallId":call_id,"toolName":name,"argsTextDelta":delta}),
             ),
             TaskFrame::InputEnd { call_id } => (
                 "tool-call-input-streaming-end",
@@ -270,15 +280,19 @@ impl Relay {
             WireKind::Anthropic => "messages",
         };
         let input = retry.wire.body[key].as_array_mut().ok_or(invalid)?;
-        let memory = self.memory.as_mut().ok_or(invalid)?;
-        let (pool, thread) = memory.task_scope();
+
         let mut results = Vec::with_capacity(turn.calls.len());
         for call in turn.calls.drain(..) {
             let mut invocation = payload(&call, provider);
-            let tool = TaskTool::parse(call.name().as_str()).ok_or(invalid)?;
-            invocation["result"] = match tool.validation_error(call.args()) {
-                Some(error) => error,
-                None => answer(pool, thread, tool, call.args()).await,
+            invocation["result"] = if let Some(memory) = &self.memory {
+                let (pool, thread) = memory.task_scope();
+                let tool = TaskTool::parse(call.name()).ok_or(invalid)?;
+                match tool.validation_error(call.args()) {
+                    Some(error) => error,
+                    None => answer(pool, thread, tool, call.args()).await,
+                }
+            } else {
+                listing(call.name()).ok_or(invalid)?
             };
             emit(out, "tool-result", &invocation);
             results.push(invocation);
@@ -286,18 +300,21 @@ impl Relay {
         turn.remaining -= 1;
         let more = turn.remaining > 0;
         if more
+            && let Some(memory) = &self.memory
             && let Some(result) = results
                 .iter()
                 .rev()
                 .map(|r| &r["result"])
                 .find(|r| r["tasks"].is_array() && r["isError"] == false)
         {
-            turn.signal = turn.snapshot.update(thread, result);
+            turn.signal = turn.snapshot.update(memory.task_scope().1, result);
         }
         let message = turn.signal.as_ref().map(to_llm_message);
         let text = message.as_ref().and_then(|m| m["content"].as_str());
         task_wire::continue_turn(provider, input, parts, &results, text);
-        memory.record_tools(parts, &results, turn.signal.as_ref());
+        if let Some(memory) = &mut self.memory {
+            memory.record_tools(parts, &results, turn.signal.as_ref());
+        }
         let mut step = turn.steps.record(
             provider,
             &self.projection.ctx,
@@ -310,7 +327,9 @@ impl Relay {
         if more {
             super::prepend_boundary(&mut step, &self.projection.boundary);
             emit(out, "step-finish", &step);
-            if let Some(status) = &mut self.projection.status {
+            if let Some(status) = &mut self.projection.status
+                && let Some(memory) = &mut self.memory
+            {
                 if !lead.is_empty() {
                     turn.parts.push(json!({"type":"text","text":lead}));
                 }
@@ -331,7 +350,7 @@ impl Relay {
             retry.remaining = 1;
             turn.frames = TaskFrames::default();
         } else {
-            let saved = Self::persist(Some(memory), StreamOutcome::Tools).await?;
+            let saved = Self::persist(self.memory.as_ref(), StreamOutcome::Tools).await?;
             self.projection.finish_run(out, step, saved, "max_steps");
         }
         Ok(more)
@@ -343,8 +362,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_turns_only_accept_read_only_listings() {
+        let mut wire = WireRequest {
+            path: "/v1/responses".into(),
+            headers: Default::default(),
+            body: json!({"tools":[{"name":"list-available-agents"}]}),
+        };
+        assert!(Turn::new(&wire, None).is_some());
+        for name in ["task_write", "save-workflow", "unknown"] {
+            wire.body["tools"] = json!([{"name":"list-available-agents"},{"name":name}]);
+            assert!(Turn::new(&wire, None).is_none());
+        }
+    }
+
+    #[test]
     fn anthropic_requires_active_complete_tool_input() {
-        let active = [TaskToolName::Complete];
+        let active = ["task_complete"];
         let start = json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"task_complete","input":{}}});
         let delta = |index, text: &str| json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":text}});
         let stop = json!({"type":"content_block_stop","index":1});
@@ -378,7 +411,7 @@ mod tests {
     fn execute_only_the_confirmed_call_set() {
         let calls = [ToolCall::new(
             "c".into(),
-            TaskToolName::Complete,
+            "task_complete",
             "item".into(),
             json!({"id":"a"}),
         )];

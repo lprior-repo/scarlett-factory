@@ -5,11 +5,19 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub(super) struct Steps {
+    stored: bool,
     steps: Vec<Value>,
     timeline: Vec<Value>,
 }
 
 impl Steps {
+    pub(super) fn new(stored: bool) -> Self {
+        Self {
+            stored,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn record(
         &mut self,
         provider: WireKind,
@@ -59,14 +67,16 @@ impl Steps {
         self.project(ctx, &mut payload, &mut step, &new);
 
         let offset = finalized.len();
-        if !lead.is_empty() {
+        if self.stored && !lead.is_empty() {
             assistant["content"][0]["providerOptions"]["mastra"]["tokenEstimate"] =
                 memory::token_estimate("text", lead);
         }
         for (i, call) in calls.iter().enumerate() {
-            let estimates = call_token_estimates(call);
-            assistant["content"][offset + i]["providerOptions"]["mastra"] = estimates.clone();
-            tool["content"][i]["providerOptions"]["mastra"] = estimates;
+            if self.stored {
+                let estimates = call_token_estimates(call);
+                assistant["content"][offset + i]["providerOptions"]["mastra"] = estimates.clone();
+                tool["content"][i]["providerOptions"]["mastra"] = estimates;
+            }
             finalized.push(match provider {
                 WireKind::OpenAi => assistant["content"][offset + i].clone(),
                 WireKind::Anthropic => call_part(call),
@@ -78,7 +88,9 @@ impl Steps {
             finalized.push(result);
         }
         finalized.extend(last);
-        if let Some(message) = &mut trailing {
+        if self.stored
+            && let Some(message) = &mut trailing
+        {
             message["content"][0]["providerOptions"]["mastra"]["tokenEstimate"] =
                 memory::token_estimate("text", tail);
         }
@@ -110,7 +122,7 @@ impl Steps {
         if let Some(all) = messages["all"].as_array_mut() {
             all.extend(new.iter().copied().cloned());
         }
-        if !self.steps.is_empty() {
+        if self.stored && !self.steps.is_empty() {
             messages["user"] = json!([]);
         }
         messages["nonUser"] = json!(prior.chain(new.iter().copied()).collect::<Vec<_>>());

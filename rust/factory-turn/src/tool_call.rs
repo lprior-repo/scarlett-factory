@@ -3,15 +3,15 @@ use serde_json::Value;
 use crate::turn_task_tools::TaskToolName;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ToolCall {
+pub struct ToolCall<N = TaskToolName> {
     call_id: String,
-    name: TaskToolName,
+    name: N,
     trigger: String,
     args: Value,
 }
 
-impl ToolCall {
-    pub fn new(call_id: String, name: TaskToolName, trigger: String, args: Value) -> Self {
+impl<N: Copy + AsRef<str>> ToolCall<N> {
+    pub fn new(call_id: String, name: N, trigger: String, args: Value) -> Self {
         Self {
             call_id,
             name,
@@ -24,7 +24,7 @@ impl ToolCall {
         &self.call_id
     }
 
-    pub fn name(&self) -> TaskToolName {
+    pub fn name(&self) -> N {
         self.name
     }
 

@@ -5,39 +5,46 @@ use serde_json::Value;
 use crate::{FactoryError, tool_call::ToolCall, turn_task_tools::TaskToolName};
 
 #[derive(Debug)]
-pub enum TaskFrame<'a> {
+pub enum TaskFrame<'a, N: Copy + AsRef<str> = TaskToolName> {
     InputStart {
         call_id: &'a str,
-        name: TaskToolName,
+        name: N,
     },
     InputDelta {
         call_id: &'a str,
-        name: TaskToolName,
+        name: N,
         delta: &'a str,
     },
     InputEnd {
         call_id: &'a str,
     },
-    Call(ToolCall),
+    Call(ToolCall<N>),
 }
 
-struct Input {
+struct Input<N> {
     call_id: String,
-    name: TaskToolName,
+    name: N,
     ended: bool,
 }
 
-#[derive(Default)]
-pub struct TaskFrames {
-    items: HashMap<String, Option<Input>>,
+pub struct TaskFrames<N: Copy + AsRef<str> = TaskToolName> {
+    items: HashMap<String, Option<Input<N>>>,
 }
 
-impl TaskFrames {
+impl<N: Copy + AsRef<str>> Default for TaskFrames<N> {
+    fn default() -> Self {
+        Self {
+            items: HashMap::new(),
+        }
+    }
+}
+
+impl<N: Copy + AsRef<str>> TaskFrames<N> {
     pub fn observe<'a>(
         &'a mut self,
         frame: &'a Value,
-        active: &[TaskToolName],
-    ) -> Result<Option<TaskFrame<'a>>, FactoryError> {
+        active: &[N],
+    ) -> Result<Option<TaskFrame<'a, N>>, FactoryError> {
         match frame["type"].as_str() {
             Some("response.output_item.added") if frame["item"]["type"] == "function_call" => {
                 self.start(&frame["item"], active).map(Some)
@@ -81,15 +88,15 @@ impl TaskFrames {
     fn start<'a>(
         &mut self,
         item: &'a Value,
-        active: &[TaskToolName],
-    ) -> Result<TaskFrame<'a>, FactoryError> {
+        active: &[N],
+    ) -> Result<TaskFrame<'a, N>, FactoryError> {
         let id = field(item, "id")?;
         let call_id = field(item, "call_id")?;
         let name = field(item, "name")?;
         let name = active
             .iter()
             .copied()
-            .find(|active| active.as_str() == name)
+            .find(|active| active.as_ref() == name)
             .ok_or_else(|| FactoryError::new("provider requested an inactive task tool"))?;
         use std::collections::hash_map::Entry;
         let Entry::Vacant(slot) = self.items.entry(id.to_owned()) else {
@@ -103,7 +110,7 @@ impl TaskFrames {
         Ok(TaskFrame::InputStart { call_id, name })
     }
 
-    fn input(&mut self, frame: &Value) -> Result<&mut Input, FactoryError> {
+    fn input(&mut self, frame: &Value) -> Result<&mut Input<N>, FactoryError> {
         let id = field(frame, "item_id")?;
         self.items
             .get_mut(id)
@@ -111,7 +118,7 @@ impl TaskFrames {
             .ok_or_else(|| FactoryError::new("unknown or closed tool input"))
     }
 
-    fn complete(&mut self, item: &Value) -> Result<ToolCall, FactoryError> {
+    fn complete(&mut self, item: &Value) -> Result<ToolCall<N>, FactoryError> {
         let id = field(item, "id")?;
         let Some(slot) = self.items.get_mut(id) else {
             return Err(FactoryError::new("tool output had no input"));
@@ -121,7 +128,7 @@ impl TaskFrames {
         };
         if !input.ended
             || field(item, "call_id")? != input.call_id
-            || field(item, "name")? != input.name.as_str()
+            || field(item, "name")? != input.name.as_ref()
         {
             return Err(FactoryError::new(
                 "tool output does not match the completed input",
@@ -198,5 +205,22 @@ mod tests {
         let done = json!({ "type":"response.output_item.done", "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"task_write","arguments":"{}"} });
         assert!(frames.observe(&start, &[TaskToolName::Check]).is_err());
         assert!(frames.observe(&done, &[TaskToolName::Check]).is_err());
+    }
+
+    #[test]
+    fn string_tool_names_require_activation_before_call_emission() -> Result<(), FactoryError> {
+        let mut frames = TaskFrames::<&'static str>::default();
+        let start = json!({ "type":"response.output_item.added", "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"list_agents"} });
+        assert!(frames.observe(&start, &["list_agents"])?.is_some());
+        let inactive = json!({ "type":"response.output_item.added", "item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"delete_agent"} });
+        assert!(frames.observe(&inactive, &["list_agents"]).is_err());
+        let end = json!({"type":"response.function_call_arguments.done", "item_id":"fc_1"});
+        frames.observe(&end, &["list_agents"])?;
+        let done = json!({ "type":"response.output_item.done", "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"list_agents","arguments":"{}"} });
+        let Some(TaskFrame::Call(call)) = frames.observe(&done, &["list_agents"])? else {
+            return Err(FactoryError::new("active string tool call was not emitted"));
+        };
+        assert_eq!(call.name(), "list_agents");
+        Ok(())
     }
 }

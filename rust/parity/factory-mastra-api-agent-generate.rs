@@ -291,7 +291,18 @@ pub(super) async fn handle(
                 .and_then(task_wire::task_name)
                 .is_some()
         });
+    let listing_stream = is_stream
+        && agent_id == "workflow-builder"
+        && input.get("memory").is_none()
+        && provider == AgentProvider::Native(WireKind::OpenAi)
+        && tools.iter().all(|tool| {
+            tool["name"]
+                .as_str()
+                .and_then(super::factory_mastra_api_agents::listing_name)
+                .is_some()
+        });
     if !task_stream
+        && !listing_stream
         && !tools.is_empty()
         && (is_stream
             || input.get("memory").is_some()

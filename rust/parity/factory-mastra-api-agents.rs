@@ -939,14 +939,15 @@ pub(super) async fn enhance_instructions(
     )
 }
 
-fn is_native_tool(tool_id: &str) -> bool {
-    matches!(
-        tool_id,
-        "list-available-agents"
-            | "list-available-tools"
-            | "list-available-workflows"
-            | "list-available-classifiers"
-    ) || factory_mastra_task_tools::TaskTool::parse(tool_id).is_some()
+pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
+    [
+        "list-available-agents",
+        "list-available-tools",
+        "list-available-workflows",
+        "list-available-classifiers",
+    ]
+    .into_iter()
+    .find(|name| *name == tool_id)
 }
 
 pub(super) async fn execute_tool(
@@ -968,13 +969,14 @@ pub(super) async fn execute_tool(
         Ok(call) => call,
         Err(response) => return response,
     };
-    if !is_native_tool(&tool_id) {
+    let task = factory_mastra_task_tools::TaskTool::parse(&tool_id);
+    if task.is_none() && listing_name(&tool_id).is_none() {
         if REGISTRY_SNAPSHOT["toolDetails"].get(&tool_id).is_none() {
             return not_found("Tool not found".to_owned(), &request);
         }
         return original::proxy(State(original), request).await;
     }
-    if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
+    if let Some(task_tool) = task {
         return super::native_raw_json(
             StatusCode::OK,
             task_tool.http_answer(&data),

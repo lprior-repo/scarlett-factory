@@ -77,7 +77,9 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
             json!({"error":invocation["errorText"]}).to_string()
         }
         Some("result") | None
-            if task_name(name).is_some() && invocation.get("result").is_some() =>
+            if (task_name(name).is_some()
+                || super::super::factory_mastra_api_agents::listing_name(name).is_some())
+                && invocation.get("result").is_some() =>
         {
             sorted(&invocation["result"])
         }

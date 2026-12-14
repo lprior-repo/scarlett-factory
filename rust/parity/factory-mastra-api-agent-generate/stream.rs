@@ -788,8 +788,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             boundary: memory.as_ref().map_or_else(Vec::new, StreamTurn::boundary),
             tasks: retry
                 .as_ref()
-                .zip(memory.as_ref())
-                .and_then(|((_, wire), memory)| tasks::Turn::new(wire, memory)),
+                .and_then(|(_, wire)| tasks::Turn::new(wire, memory.as_ref())),
         },
         legacy_anthropic_json,
         retry: retry.map(|(http, wire)| Retry {

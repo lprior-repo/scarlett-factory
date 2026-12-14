@@ -23,6 +23,12 @@ impl TaskToolName {
     }
 }
 
+impl AsRef<str> for TaskToolName {
+    fn as_ref(&self) -> &str {
+        (*self).as_str()
+    }
+}
+
 pub trait TaskListHandle: Send + Sync {
     fn call(&self, tool: TaskToolName, input: Value) -> ToolFuture;
 }
