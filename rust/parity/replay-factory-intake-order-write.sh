@@ -85,18 +85,6 @@ jq -e --argjson total "$total" '.total == $total and .passed == .total and .fall
     "$recording/native.json" >/dev/null
 printf 'PASS local intake order writes: %s HTTP cases, zero fallback\n' "$total"
 
-serve() {
-    local output=$1
-    shift
-    PORT=$port setsid "$@" > "$output" 2>&1 & server=$!
-    for ((tries=0; tries<90; tries++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$server" 2>/dev/null || break
-        sleep 0.25
-    done
-    cat -- "$output" >&2
-    return 1
-}
 call() {
     local dir=$1 name=$2 path=$3 payload=$4
     curl -sS --max-time 10 --request PUT -H 'Content-Type: application/json' -H "Origin: $base" \
@@ -131,11 +119,11 @@ exercise() {
 }
 reset
 export FACTORY_INTAKE_EVALUATOR=intake-order
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+start_replay_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 reset
-serve "$proof/native.log" "$native"
+start_replay_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for name in conflict forced repeated board-only; do

@@ -29,11 +29,9 @@ proof=$(mktemp -d "${TMPDIR:-/tmp}/route-again-canonical-jira.XXXXXX")
 printf 'Canonical Jira Route Again evidence: %s\n' "$proof"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' FACTORY_INTAKE_EVALUATOR=route-list
 base=http://127.0.0.1:43933
-port=43933
 project=e3100000-0000-4000-8000-000000000001
 decision_prefix=e3190001-0000-4000-8000-00000000040
 fixture=$source_dir/factory-intake-route-again-canonical-jira-fixtures.sql
-setsid_bin=$(command -v setsid)
 server=
 mode=
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
@@ -48,19 +46,10 @@ trap stop EXIT
 start() {
     mode=$1
     if [[ $mode == native ]]; then
-        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=$port "$setsid_bin" "$native" \
-            >> "$proof/native.log" 2>&1 &
+        start_replay_server "$proof/native.log" "$base" env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes "$native"
     else
-        PORT=$port "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+        start_replay_server "$proof/original.log" "$base"
     fi
-    server=$!
-    for ((attempt=0; attempt<150; attempt++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$server" 2>/dev/null || break
-        sleep .2
-    done
-    cat "$proof/$mode.log" >&2
-    return 1
 }
 state() {
     sql <<'SQL'
