@@ -1,5 +1,9 @@
 # Rust Anything gate status
 
+## December 13, 2026 native inventory
+
+At `9487c4b8d`, the Rust-only inventory ran 60 manifests with ignored tests enabled in an isolated PostgreSQL lab. It reported 57 passing and three failing manifests, with 2,870 tests passed, 12 failed and none ignored or filtered. The failures were 11 app tests, the gateway catalog receipt test and `static-ui-smoke`, whose Cargo manifest has no test target. The Rig live-provider smoke and the pgvector embedding test passed. Results are in `/home/lewis/.cache/tmp/scarlett-native-checks.DHGBcS/results.tsv`; the runner output and checksum are under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/candidate-native-full.log` and `candidate-run-script.sha256`. This run predates subsequent commits and is not final release evidence.
+
 ## December 13, 2026 Rust-only checks
 
 At `6be8f9329`, the PostgreSQL adapter's 113 ignored tests passed in an isolated PostgreSQL lab after creating the required databases and configuring both socket ports. Its ordinary suite passed 62 tests with those 113 ignored. The turn and sandbox suites passed 240 and 35 tests after supplying the pinned Rust toolchain paths. The 58-crate inventory passed 49 and failed 9. Its app and reconciliation failures were fixed in later checks or commits. Other failures included missing toolchain paths, the native ONNX library, PostgreSQL lab setup, and uncached Rust dependencies. These individual reruns do not constitute a clean inventory run. Evidence is under `/home/lewis/.cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/`, including `mastra-pg-ignored3.log`, `mastra-pg-lab.log`, `factory-turn-retest.log`, and `factory-sandbox-retest.log`. The inventory logs are under `/home/lewis/.cache/tmp/scarlett-native-checks.RCU6I5/`.
