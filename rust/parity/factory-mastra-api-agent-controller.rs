@@ -1017,7 +1017,7 @@ mod state_write_replay_tests {
 }
 
 #[cfg(test)]
-mod test_support {
+pub(crate) mod test_support {
     use super::{ProjectReads, Registry};
     use sqlx::Connection;
 
@@ -1087,7 +1087,7 @@ mod test_support {
         storage_at("postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity")
     }
 
-    pub(super) fn storage_at(url: &str) -> ProjectReads {
+    pub(crate) fn storage_at(url: &str) -> ProjectReads {
         let pool = sqlx::PgPool::connect_lazy(url).expect("lazy pool");
         let sandbox_key = crate::units::SandboxEnvKey::from_config(
             "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",

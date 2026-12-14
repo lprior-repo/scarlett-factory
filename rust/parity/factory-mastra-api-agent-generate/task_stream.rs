@@ -86,8 +86,10 @@ fn anthropic_frame<'a>(
     let content = &frame["content_block"];
     match frame["type"].as_str() {
         Some("content_block_start") if content["type"] == "tool_use" => {
-            let name = task_wire::task_name(content["name"].as_str().ok_or(invalid)?)
+            let requested = content["name"].as_str().ok_or(invalid)?;
+            let name = task_wire::task_name(requested)
                 .map(|name| name.as_str())
+                .or_else(|| listing_name(requested))
                 .filter(|name| active.contains(name))
                 .ok_or(invalid)?;
             let id = content["id"]
