@@ -237,6 +237,56 @@ pub async fn claim_gitlab_authoring(
     claim_decisions(pool, lease, filter, Some(org_id)).await
 }
 
+pub async fn claim_gitlab_authoring_retries(
+    pool: &PgPool,
+    lease: LeaseClaim<'_>,
+    org_id: &str,
+) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let rows = sqlx::query(
+        "WITH picked AS (
+            SELECT r.decision_id FROM factory_gitlab_authoring_retries r
+            JOIN factory_deferred_decisions d ON d.id=r.decision_id
+              AND d.org_id=r.org_id AND d.factory_project_id=r.factory_project_id
+              AND d.evaluation_id=r.evaluation_id AND d.work_item_id=r.work_item_id
+              AND d.idempotency_key=r.idempotency_key AND d.decision=r.decision
+              AND d.status='succeeded'
+            WHERE r.org_id=$5 AND ((r.status IN ('pending','retry')
+                   AND r.available_at <= to_timestamp($1::float8 / 1000::float8))
+                OR (r.status='leased' AND r.lease_expires_at <= to_timestamp($1::float8 / 1000::float8)))
+            ORDER BY r.created_at LIMIT $2 FOR UPDATE OF r SKIP LOCKED
+         ), updated AS (
+            UPDATE factory_gitlab_authoring_retries r
+            SET status='leased', attempts=r.attempts+1, lease_owner=$3,
+                lease_expires_at=to_timestamp($4::float8 / 1000::float8),
+                last_error=NULL, failure_code=NULL,
+                updated_at=to_timestamp($1::float8 / 1000::float8)
+            FROM picked p WHERE r.decision_id=p.decision_id RETURNING r.*
+         )
+         SELECT d.id::text AS id,d.org_id,d.factory_project_id,d.evaluation_id,d.work_item_id,
+            d.source_key,d.idempotency_key,d.causal_chain,d.actor,d.decision,r.status,r.attempts,
+            r.delivery_generation,r.failure_occurrence,
+            (extract(epoch from r.available_at)*1000)::float8 AS available_at_ms,r.lease_owner,
+            (extract(epoch from r.lease_expires_at)*1000)::float8 AS lease_expires_at_ms,
+            r.last_error,r.failure_code,(extract(epoch from r.approved_at)*1000)::float8 AS approved_at_ms,r.approved_by,
+            (extract(epoch from r.completed_at)*1000)::float8 AS completed_at_ms,
+            (extract(epoch from r.created_at)*1000)::float8 AS created_at_ms,
+            (extract(epoch from r.updated_at)*1000)::float8 AS updated_at_ms
+         FROM updated r JOIN factory_deferred_decisions d ON d.id=r.decision_id
+            AND d.org_id=r.org_id AND d.factory_project_id=r.factory_project_id
+            AND d.evaluation_id=r.evaluation_id AND d.work_item_id=r.work_item_id
+            AND d.idempotency_key=r.idempotency_key AND d.decision=r.decision
+         ORDER BY r.created_at",
+    )
+    .bind(lease.now_ms as f64)
+    .bind(lease.limit)
+    .bind(lease.owner_id)
+    .bind(lease.lease_expires_at_ms as f64)
+    .bind(org_id)
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(decision_from_row).collect()
+}
+
 pub async fn claim_pending_starts(
     pool: &PgPool,
     claim: LeaseClaim<'_>,

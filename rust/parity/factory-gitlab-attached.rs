@@ -336,6 +336,7 @@ pub(super) async fn apply(
             branch,
             item: &row.id,
             revision: receipt,
+            tracking_revision: (!changed).then_some(row.revision),
             role: &role,
             decision,
         }

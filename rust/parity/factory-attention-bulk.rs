@@ -28,19 +28,25 @@ const STATUS_KINDS: [(&str, AttentionKind); 2] = [
     ("proposed", AttentionKind::AutomationProposed),
 ];
 
-const PAGE: &str = "SELECT d.id::text, CASE WHEN d.status = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END, \
-    CASE WHEN d.status = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END \
-    FROM factory_deferred_decisions AS d WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-    AND ($4::int IS NULL OR (d.updated_at, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $4) \
+const PAGE: &str = "SELECT d.id::text, CASE WHEN COALESCE(r.status,d.status) = 'failed' THEN COALESCE(r.failure_occurrence,d.failure_occurrence,0)::bigint ELSE 0 END, \
+    CASE WHEN COALESCE(r.status,d.status) = 'failed' THEN COALESCE(r.completed_at,r.updated_at,d.completed_at,d.updated_at) ELSE COALESCE(r.updated_at,d.updated_at) END \
+    FROM factory_deferred_decisions AS d LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id \
+      AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+      AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND COALESCE(r.status,d.status) = $3 \
+    AND ($4::int IS NULL OR (COALESCE(r.updated_at,d.updated_at), d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $4) \
         + $5::int * INTERVAL '1 millisecond') AT TIME ZONE 'UTC', $6::uuid)) \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT $7";
+    ORDER BY COALESCE(r.updated_at,d.updated_at) DESC, d.id DESC LIMIT $7";
 
 const MARK: &str = "WITH current AS (\
     SELECT d.id::text AS source_id, requested.occurrence \
     FROM unnest($6::text[], $7::bigint[]) AS requested(source_id, occurrence) \
     JOIN factory_deferred_decisions d ON d.id = requested.source_id::uuid \
-    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $5 \
-        AND ($5 = 'proposed' OR COALESCE(d.failure_occurrence, 0) = requested.occurrence) \
+    LEFT JOIN factory_gitlab_authoring_retries retry ON retry.decision_id=d.id AND retry.org_id=d.org_id \
+        AND retry.factory_project_id=d.factory_project_id AND retry.evaluation_id=d.evaluation_id \
+        AND retry.work_item_id=d.work_item_id AND retry.idempotency_key=d.idempotency_key AND retry.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND COALESCE(retry.status,d.status) = $5 \
+        AND ($5 = 'proposed' OR COALESCE(retry.failure_occurrence,d.failure_occurrence,0) = requested.occurrence) \
     ORDER BY d.id FOR UPDATE OF d\
     ) INSERT INTO factory_attention_receipts (id, org_id, factory_project_id, user_id, kind, \
         source_id, occurrence, state, read_at, archived_at, created_at, updated_at) \

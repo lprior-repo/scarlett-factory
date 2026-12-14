@@ -118,6 +118,14 @@ enum GithubIngress {
     Proxy,
 }
 
+fn message_is_high_priority(decision: &Value) -> bool {
+    match decision.get("priority") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(priority)) => priority == "high",
+        Some(_) => false,
+    }
+}
+
 pub(super) async fn github(
     State(original): State<Original>,
     Extension(projects): Extension<ProjectReads>,
@@ -549,6 +557,50 @@ async fn record_evaluation(
     Ok(None)
 }
 
+struct OfflineAuthoringRetry<'a> {
+    source_id: &'a str,
+    org: &'a str,
+    project: &'a str,
+    item: &'a str,
+    decision_key: &'a str,
+    decision: &'a Value,
+    tracking_revision: i32,
+    now: chrono::DateTime<Utc>,
+}
+
+async fn queue_offline_authoring_retry(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    retry: OfflineAuthoringRetry<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        r#"INSERT INTO factory_gitlab_authoring_retries
+         (decision_id,org_id,factory_project_id,evaluation_id,work_item_id,idempotency_key,
+          decision,tracking_revision,status,attempts,available_at,created_at,updated_at)
+         SELECT d.id,d.org_id,d.factory_project_id,d.evaluation_id,d.work_item_id,
+                d.idempotency_key,d.decision,$4,'pending',0,$5,$5,$5
+         FROM factory_deferred_decisions d
+         JOIN factory_rule_evaluations e ON e.id::text=d.evaluation_id
+         JOIN factory_rule_ingress i ON i.id::text=e.ingress_id
+           AND i.org_id=d.org_id AND i.factory_project_id=d.factory_project_id
+         WHERE d.id=$1::uuid AND d.org_id=$2 AND d.factory_project_id=$3
+           AND d.work_item_id=$6 AND d.idempotency_key=$7 AND d.decision=$8
+           AND d.status='succeeded' AND i.result->'decisions'->0=d.decision
+           AND i.result->>'itemId'=d.work_item_id
+         RETURNING decision_id::text"#,
+    )
+    .bind(retry.source_id)
+    .bind(retry.org)
+    .bind(retry.project)
+    .bind(retry.tracking_revision)
+    .bind(retry.now)
+    .bind(retry.item)
+    .bind(retry.decision_key)
+    .bind(retry.decision)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 struct LinkedIngest {
     identity: String,
     provenance_target: String,
@@ -938,6 +990,7 @@ struct GitlabMessage<'a> {
     branch: &'a str,
     item: &'a str,
     revision: i32,
+    tracking_revision: Option<i32>,
     role: &'a str,
     decision: Value,
 }
@@ -958,6 +1011,7 @@ impl GitlabMessage<'_> {
             branch,
             item,
             revision,
+            tracking_revision,
             role,
             decision,
         } = self;
@@ -989,15 +1043,35 @@ impl GitlabMessage<'_> {
                 Some((active, content))
             }
             Some(authoring::Target::Offline) => {
-                if changed.is_none() && decision["priority"] != "high" {
+                if changed.is_none() && !message_is_high_priority(&decision) {
                     return Ok(true);
                 }
-                sqlx::query("UPDATE factory_deferred_decisions SET status='pending',attempts=0,completed_at=NULL
+                if let Some(tracking_revision) = tracking_revision {
+                    let Some(decision_key) = decision["idempotencyKey"].as_str() else {
+                        return Ok(true);
+                    };
+                    queue_offline_authoring_retry(
+                        &mut tx,
+                        OfflineAuthoringRetry {
+                            source_id: &source_id,
+                            org,
+                            project,
+                            item,
+                            decision_key,
+                            decision: &decision,
+                            tracking_revision,
+                            now: Utc::now().trunc_subsecs(3),
+                        },
+                    )
+                    .await?;
+                } else {
+                    sqlx::query("UPDATE factory_deferred_decisions SET status='pending',attempts=0,completed_at=NULL
                     WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
                     .bind(source_id).bind(org).bind(project).execute(&mut *tx).await?;
+                }
                 None
             }
-            Some(authoring::Target::Inactive) if decision["priority"] == "high" => None,
+            Some(authoring::Target::Inactive) if message_is_high_priority(&decision) => None,
             _ => return Ok(true),
         };
         tx.commit().await?;
@@ -1061,6 +1135,7 @@ async fn gitlab_comment_requires_original(
                 branch,
                 item: &owner.id,
                 revision: owner.revision,
+                tracking_revision: None,
                 role: &role,
                 decision,
             }
@@ -1337,11 +1412,447 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
     use axum::http::StatusCode;
+    use chrono::{SubsecRound as _, Utc};
+    use factory_dispatcher::effects::{
+        DecisionEffects, DecisionStore, DispatchAttempt, SystemClock, dispatch_decision,
+    };
+    use mastra_contracts::factory_dispatch_errors::FailureCode;
+    use mastra_contracts::factory_dispatch_settle::AttemptError;
+    use mastra_pg::factory_dispatch_settle::Admission;
+    use mastra_pg::factory_dispatch_settle::PgGitlabAuthoringRetryStore;
     use serde_json::{Value, json};
 
     use crate::original::Original;
 
-    use super::{gitlab_note_decision, owns_gitlab_branch, proxy_or_unavailable};
+    use super::{
+        OfflineAuthoringRetry, gitlab_note_decision, message_is_high_priority, owns_gitlab_branch,
+        proxy_or_unavailable, queue_offline_authoring_retry, record_evaluation,
+    };
+
+    struct NativeNoProviderEffects;
+
+    impl DecisionEffects for NativeNoProviderEffects {
+        async fn admit(
+            &self,
+            _: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+        ) -> Result<Admission, AttemptError> {
+            Ok(Admission::Execute)
+        }
+
+        async fn prepare(
+            &self,
+            _: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+        ) -> Result<(), AttemptError> {
+            Ok(())
+        }
+
+        async fn execute(
+            &self,
+            _: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+            _: i64,
+        ) -> Result<(), AttemptError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn gitlab_priority_uses_javascript_nullish_default() {
+        assert!(message_is_high_priority(&json!({})));
+        assert!(message_is_high_priority(&json!({"priority":null})));
+        assert!(message_is_high_priority(&json!({"priority":"high"})));
+        for value in [
+            json!(false),
+            json!(0),
+            json!("low"),
+            json!({"level":"high"}),
+            json!([]),
+        ] {
+            assert!(!message_is_high_priority(&json!({"priority":value})));
+        }
+    }
+
+    #[tokio::test]
+    async fn offline_authoring_retry_survives_restart_and_stays_hidden_from_old_claims()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = sqlx::PgPool::connect(&database.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let actor =
+            json!({"type":"gitlab","username":"bot","trusted":true,"factoryAuthored":false});
+        let decision = json!({
+            "type":"sendMessage",
+            "role":"work",
+            "idempotencyKey":"gitlab:99:assess-work-completion",
+            "message":"Assess completion."
+        });
+        let now = Utc::now().trunc_subsecs(3);
+        let card_id = "9f200000-0000-4000-8000-000000000001";
+        sqlx::query(
+            "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at) \
+             VALUES ('9f210000-0000-4000-8000-000000000001','local','project','No-op merge', $1,$1)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages, \
+             stage_history,sessions,created_by,created_at,updated_at,revision) \
+             VALUES ($1::uuid,'local','project','9f210000-0000-4000-8000-000000000001', \
+             'work','[\"todo\"]','[]','{}','local',$2,$2,7)",
+        )
+        .bind(card_id)
+        .bind(now)
+        .execute(&pool)
+        .await?;
+        let mut tx = pool.begin().await?;
+        let id = record_evaluation(
+            &mut tx,
+            "local",
+            "project",
+            "gitlab:99:merge-request-merged",
+            Some((&actor, &decision, &[])),
+            Some((card_id, 7)),
+            now,
+        )
+        .await?
+        .ok_or("expected first delivery to create a decision")?;
+        queue_offline_authoring_retry(
+            &mut tx,
+            OfflineAuthoringRetry {
+                source_id: &id,
+                org: "local",
+                project: "project",
+                item: card_id,
+                decision_key: "gitlab:99:assess-work-completion",
+                decision: &decision,
+                tracking_revision: 7,
+                now,
+            },
+        )
+        .await?;
+        tx.commit().await?;
+
+        let mut duplicate = pool.begin().await?;
+        let duplicate_id = record_evaluation(
+            &mut duplicate,
+            "local",
+            "project",
+            "gitlab:99:merge-request-merged",
+            Some((&actor, &decision, &[])),
+            Some((card_id, 7)),
+            now,
+        )
+        .await?;
+        assert!(duplicate_id.is_none());
+        duplicate.commit().await?;
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM factory_gitlab_authoring_retries WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(rows, 1);
+
+        let legacy = mastra_pg::factory_dispatch_leases::claim_gitlab_authoring(
+            &pool,
+            mastra_pg::factory_dispatch_leases::LeaseClaim {
+                owner_id: "old-worker",
+                now_ms: now.timestamp_millis(),
+                lease_expires_at_ms: now.timestamp_millis() + 30_000,
+                limit: 1,
+            },
+            "local",
+        )
+        .await?;
+        assert!(legacy.is_empty());
+
+        pool.close().await;
+        let pool = sqlx::PgPool::connect(&database.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        assert_eq!(
+            crate::fresh_schema::authoring_retry_rollback_state(&pool).await?,
+            crate::fresh_schema::AuthoringRetryRollbackState::Blocked
+        );
+        let row = mastra_pg::factory_dispatch_leases::claim_gitlab_authoring_retries(
+            &pool,
+            mastra_pg::factory_dispatch_leases::LeaseClaim {
+                owner_id: "native-worker",
+                now_ms: now.timestamp_millis(),
+                lease_expires_at_ms: now.timestamp_millis() + 30_000,
+                limit: 1,
+            },
+            "local",
+        )
+        .await?
+        .pop()
+        .ok_or("native retry worker did not recover the pending row")?;
+        assert_eq!(row.id, id);
+        assert_eq!(row.status, "leased");
+        assert_eq!(row.attempts, 1);
+        let store = PgGitlabAuthoringRetryStore { pool: &pool };
+        let identity = mastra_pg::factory_dispatch_leases::LeaseIdentity {
+            id: &id,
+            org_id: "local",
+            factory_project_id: "project",
+            owner_id: "native-worker",
+        };
+        assert!(
+            store
+                .renew(
+                    identity,
+                    now.timestamp_millis() + 60_000,
+                    now.timestamp_millis()
+                )
+                .await?
+        );
+        assert!(
+            store
+                .postpone(identity, now.timestamp_millis(), now.timestamp_millis())
+                .await?
+        );
+        let row = mastra_pg::factory_dispatch_leases::claim_gitlab_authoring_retries(
+            &pool,
+            mastra_pg::factory_dispatch_leases::LeaseClaim {
+                owner_id: "native-worker",
+                now_ms: now.timestamp_millis(),
+                lease_expires_at_ms: now.timestamp_millis() + 30_000,
+                limit: 1,
+            },
+            "local",
+        )
+        .await?
+        .pop()
+        .ok_or("postponed retry did not become claimable")?;
+        assert_eq!(row.attempts, 1);
+        assert!(
+            store
+                .fail(
+                    identity,
+                    mastra_pg::factory_dispatch_leases::DecisionFailure {
+                        terminal: true,
+                        advance_delivery_generation: false,
+                        available_at_ms: now.timestamp_millis(),
+                        last_error: Some("Bound Factory session not found."),
+                        failure_code: Some(FailureCode::RunFailed.as_str()),
+                        now_ms: now.timestamp_millis(),
+                    },
+                )
+                .await?
+        );
+        assert_eq!(
+            crate::fresh_schema::authoring_retry_rollback_state(&pool).await?,
+            crate::fresh_schema::AuthoringRetryRollbackState::Blocked
+        );
+        sqlx::query(
+            "UPDATE factory_gitlab_authoring_retries SET status='pending', attempts=0, \
+             available_at=to_timestamp($2::float8/1000) WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .bind(Utc::now().timestamp_millis() as f64)
+        .execute(&pool)
+        .await?;
+        let row = mastra_pg::factory_dispatch_leases::claim_gitlab_authoring_retries(
+            &pool,
+            mastra_pg::factory_dispatch_leases::LeaseClaim {
+                owner_id: "native-worker",
+                now_ms: Utc::now().timestamp_millis(),
+                lease_expires_at_ms: Utc::now().timestamp_millis() + 30_000,
+                limit: 1,
+            },
+            "local",
+        )
+        .await?
+        .pop()
+        .ok_or("manually retried sidecar row was not claimable")?;
+        assert_eq!(row.status, "leased");
+        let clock = SystemClock;
+        let settled = dispatch_decision(
+            &store,
+            &NativeNoProviderEffects,
+            &row,
+            DispatchAttempt {
+                owner_id: "native-worker",
+                cycle_now_ms: Utc::now().timestamp_millis(),
+                clock: &clock,
+                lease_ms: 30_000,
+            },
+        )
+        .await;
+        assert!(settled.is_ok());
+        let base_status: String =
+            sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE id=$1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(base_status, "succeeded");
+        assert_eq!(
+            crate::fresh_schema::authoring_retry_rollback_state(&pool).await?,
+            crate::fresh_schema::AuthoringRetryRollbackState::Compatible
+        );
+        sqlx::query(
+            "UPDATE factory_gitlab_authoring_retries SET status='proposed', failure_occurrence=0, \
+             failure_code='run_failed', last_error='retry exhausted', completed_at=now() \
+             WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_attention_receipts \
+             (id,org_id,factory_project_id,user_id,kind,source_id,occurrence,state,read_at,created_at,updated_at) \
+             VALUES (gen_random_uuid(),'local','project','local','automation-proposed',$1,0,'read',$2,$2,$2)",
+        )
+        .bind(&id)
+        .bind(now)
+        .execute(&pool)
+        .await?;
+        let move_plan = crate::units::factory_intake_reroute_store::PlannedMove {
+            id: card_id.to_owned(),
+            revision: 7,
+            expected_board: Some("work".to_owned()),
+            raw_board: Some("work".to_owned()),
+            from_phase: "todo".to_owned(),
+            to: "work".to_owned(),
+            to_phase: "done".to_owned(),
+            route: "native-test".to_owned(),
+        };
+        let start = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let move_start = start.clone();
+        let move_pool = pool.clone();
+        let move_feed = crate::units::factory_feed_events::Feed::default();
+        let mover = async move {
+            move_start.wait().await;
+            crate::units::factory_intake_reroute_store::move_card(
+                &move_pool, "local", "project", "local", &move_plan, false, &move_feed,
+            )
+            .await
+        };
+        let approve_start = start.clone();
+        let approve_pool = pool.clone();
+        let approval_id = id.clone();
+        let approval_path = crate::units::factory_decision_actions::DecisionPath {
+            id: "project".to_owned(),
+            decision_id: approval_id.clone(),
+        };
+        let approver = async move {
+            approve_start.wait().await;
+            let mut tx = approve_pool.begin().await?;
+            let decision = crate::units::factory_decision_actions::settle_proposal(
+                &mut tx,
+                &approval_path,
+                &crate::units::factory_decision_actions::APPROVE,
+                true,
+            )
+            .await?;
+            let approved = if let Some(decision) = decision {
+                if crate::units::factory_decision_actions::arm_card(&mut tx, card_id, &decision)
+                    .await?
+                {
+                    Some(true)
+                } else {
+                    tx.rollback().await?;
+                    return Ok::<Option<bool>, sqlx::Error>(None);
+                }
+            } else {
+                None
+            };
+            tx.commit().await?;
+            Ok::<Option<bool>, sqlx::Error>(approved)
+        };
+        let (moved, approved) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(mover, approver)
+        })
+        .await?;
+        assert!(moved?);
+        let approved = approved?;
+        let board_revision: i32 =
+            sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id=$1::uuid")
+                .bind(card_id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(board_revision, 8);
+        let receipts: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM factory_attention_receipts WHERE source_id=$1 AND kind='automation-proposed'",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(receipts, 0);
+        let base_status: String =
+            sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE id=$1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(base_status, "succeeded");
+        let retry_status: String = sqlx::query_scalar(
+            "SELECT status FROM factory_gitlab_authoring_retries WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert!(matches!(retry_status.as_str(), "pending" | "superseded"));
+        assert_eq!(approved.is_some(), retry_status == "pending");
+        sqlx::query(
+            "UPDATE factory_gitlab_authoring_retries SET status='proposed', completed_at=NULL \
+             WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+        let path = crate::units::factory_decision_actions::DecisionPath {
+            id: "project".to_owned(),
+            decision_id: id.clone(),
+        };
+        let mut tx = pool.begin().await?;
+        let stale_approval = crate::units::factory_decision_actions::settle_proposal(
+            &mut tx,
+            &path,
+            &crate::units::factory_decision_actions::APPROVE,
+            true,
+        )
+        .await?;
+        assert!(stale_approval.is_none());
+        tx.commit().await?;
+        let retry_status: String = sqlx::query_scalar(
+            "SELECT status FROM factory_gitlab_authoring_retries WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(retry_status, "proposed");
+        sqlx::query(
+            "UPDATE factory_gitlab_authoring_retries SET status='failed', failure_occurrence=1, \
+             failure_code='run_failed', last_error='retry exhausted', completed_at=now() \
+             WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+        let superseded =
+            mastra_pg::factory_run_bindings::supersede_terminal_decisions_for_work_item(
+                &pool,
+                mastra_pg::factory_run_bindings::TerminalDecisionSupersession {
+                    org_id: "local",
+                    factory_project_id: "project",
+                    work_item_id: card_id,
+                    superseded_at_ms: Utc::now().timestamp_millis(),
+                },
+            )
+            .await?;
+        assert_eq!(superseded.failed_updated, 1);
+        let retry_status: String = sqlx::query_scalar(
+            "SELECT status FROM factory_gitlab_authoring_retries WHERE decision_id=$1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(retry_status, "superseded");
+        assert_eq!(
+            crate::fresh_schema::authoring_retry_rollback_state(&pool).await?,
+            crate::fresh_schema::AuthoringRetryRollbackState::Compatible
+        );
+        Ok(())
+    }
 
     #[test]
     fn github_log_matches_installed_webhook_metadata() -> serde_json::Result<()> {

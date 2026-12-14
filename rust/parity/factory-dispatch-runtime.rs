@@ -31,10 +31,10 @@ use mastra_pg::factory_dispatch_admission::{
 };
 use mastra_pg::factory_dispatch_leases::{
     DeferredDecisionRow, LeaseClaim, LeaseIdentity, claim_gitlab_authoring,
-    propose_deferred_decision,
+    claim_gitlab_authoring_retries, propose_deferred_decision,
 };
 use mastra_pg::factory_dispatch_settle::Admission;
-use mastra_pg::factory_dispatch_settle::DecisionEffects;
+use mastra_pg::factory_dispatch_settle::{DecisionEffects, PgGitlabAuthoringRetryStore};
 use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -109,6 +109,7 @@ impl Runtime {
             owner: owner.clone(),
         };
         let broker = MemoryBroker::new();
+        let retry_shutdown = shutdown.clone();
         let worker = serve(Serve {
             dispatcher: &mut dispatcher,
             broker: &broker,
@@ -118,8 +119,13 @@ impl Runtime {
             decision_effects: &effects,
             pending_handler: &effects,
         });
-        let (proposed, settled) = tokio::join!(approvals, worker);
-        proposed + settled
+        let retry_wake = tokio::sync::Notify::new();
+        let retry_worker =
+            factory_route_dispatch_supervisor::run(&retry_wake, retry_shutdown, || {
+                effects.poll_gitlab_authoring_retry()
+            });
+        let (proposed, settled, retried) = tokio::join!(approvals, worker, retry_worker);
+        proposed + settled + retried
     }
 }
 
@@ -141,6 +147,12 @@ impl Effects {
             lease_expires_at_ms: now + LEASE_MS,
             limit: 1,
         };
+        if let Some(row) = claim_gitlab_authoring_retries(pool, lease, "local")
+            .await?
+            .pop()
+        {
+            return self.dispatch_authoring_retry(row, now).await;
+        }
         let Some(row) = claim_gitlab_authoring(pool, lease, "local").await?.pop() else {
             return Ok(PumpOutcome::Idle(None));
         };
@@ -153,6 +165,49 @@ impl Effects {
         dispatch_decision(&PgDecisionStore { pool }, self, &row, attempt)
             .await
             .map_err(|err| sqlx::Error::Protocol(format!("GitLab decision settlement: {err:?}")))?;
+        self.feed.touch(&row.factory_project_id);
+        Ok(PumpOutcome::Settled)
+    }
+
+    async fn poll_gitlab_authoring_retry(&self) -> sqlx::Result<PumpOutcome> {
+        let pool = &self.storage.pool;
+        let now = SystemClock::now_ms();
+        let lease = LeaseClaim {
+            owner_id: &self.owner,
+            now_ms: now,
+            lease_expires_at_ms: now + LEASE_MS,
+            limit: 1,
+        };
+        let Some(row) = claim_gitlab_authoring_retries(pool, lease, "local")
+            .await?
+            .pop()
+        else {
+            return Ok(PumpOutcome::Idle(None));
+        };
+        self.dispatch_authoring_retry(row, now).await
+    }
+
+    async fn dispatch_authoring_retry(
+        &self,
+        row: DeferredDecisionRow,
+        now: i64,
+    ) -> sqlx::Result<PumpOutcome> {
+        let attempt = DispatchAttempt {
+            owner_id: &self.owner,
+            cycle_now_ms: now,
+            clock: &SystemClock,
+            lease_ms: LEASE_MS,
+        };
+        dispatch_decision(
+            &PgGitlabAuthoringRetryStore {
+                pool: &self.storage.pool,
+            },
+            self,
+            &row,
+            attempt,
+        )
+        .await
+        .map_err(|err| sqlx::Error::Protocol(format!("GitLab retry settlement: {err:?}")))?;
         self.feed.touch(&row.factory_project_id);
         Ok(PumpOutcome::Settled)
     }

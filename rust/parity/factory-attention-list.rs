@@ -24,13 +24,18 @@ const SCAN_SIZE: usize = 50;
 const SCAN_BUDGET: usize = 4;
 
 const SUMMARY: &str = "WITH latest AS (\
-    SELECT d.id::text AS id, CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END AS occurrence, \
-        CASE WHEN $3 = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END AS at \
-    FROM factory_deferred_decisions d WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT 1\
+    SELECT d.id::text AS id, CASE WHEN $3 = 'failed' THEN COALESCE(r.failure_occurrence,d.failure_occurrence,0)::bigint ELSE 0 END AS occurrence, \
+        CASE WHEN $3 = 'failed' THEN COALESCE(r.completed_at,r.updated_at,d.completed_at,d.updated_at) ELSE COALESCE(r.updated_at,d.updated_at) END AS at \
+    FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id \
+      AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+      AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND COALESCE(r.status,d.status) = $3 \
+    ORDER BY COALESCE(r.updated_at,d.updated_at) DESC, d.id DESC LIMIT 1\
     ), counts AS (\
-    SELECT count(*) AS total FROM factory_deferred_decisions \
-    WHERE org_id = $1 AND factory_project_id = $2 AND status = $3\
+    SELECT count(*) AS total FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id \
+      AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+      AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND COALESCE(r.status,d.status) = $3\
     ), badges AS (\
     SELECT count(*) AS seen, count(*) FILTER (WHERE state = 'archived') AS archived \
     FROM factory_attention_receipts WHERE org_id = $1 AND factory_project_id = $2 AND kind = $4 AND user_id = $5\
@@ -41,16 +46,20 @@ const SUMMARY: &str = "WITH latest AS (\
         AND r.kind = $4 AND r.user_id = $5 AND r.source_id = l.id AND r.occurrence = l.occurrence";
 
 const PAGE: &str = "SELECT d.id::text, d.evaluation_id, d.work_item_id, d.decision, \
-    CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END AS occurrence, \
-    d.failure_code, d.last_error, d.created_at, d.updated_at, d.completed_at, r.state AS receipt_state \
-    FROM factory_deferred_decisions d LEFT JOIN factory_attention_receipts r \
-      ON r.org_id = d.org_id AND r.factory_project_id = d.factory_project_id AND r.user_id = $5 \
-      AND r.kind = $4 AND r.source_id = d.id::text \
-      AND r.occurrence = CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0) ELSE 0 END \
-    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-      AND ($6::int IS NULL OR (d.updated_at, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $6) \
+    CASE WHEN $3 = 'failed' THEN COALESCE(retry.failure_occurrence,d.failure_occurrence,0)::bigint ELSE 0 END AS occurrence, \
+    COALESCE(retry.failure_code,d.failure_code) AS failure_code, COALESCE(retry.last_error,d.last_error) AS last_error, \
+    d.created_at, COALESCE(retry.updated_at,d.updated_at) AS updated_at, COALESCE(retry.completed_at,d.completed_at) AS completed_at, receipt.state AS receipt_state \
+    FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries retry ON retry.decision_id=d.id \
+      AND retry.org_id=d.org_id AND retry.factory_project_id=d.factory_project_id AND retry.evaluation_id=d.evaluation_id \
+      AND retry.work_item_id=d.work_item_id AND retry.idempotency_key=d.idempotency_key AND retry.decision=d.decision \
+    LEFT JOIN factory_attention_receipts receipt \
+      ON receipt.org_id = d.org_id AND receipt.factory_project_id = d.factory_project_id AND receipt.user_id = $5 \
+      AND receipt.kind = $4 AND receipt.source_id = d.id::text \
+      AND receipt.occurrence = CASE WHEN $3 = 'failed' THEN COALESCE(retry.failure_occurrence,d.failure_occurrence,0) ELSE 0 END \
+    WHERE d.org_id = $1 AND d.factory_project_id = $2 AND COALESCE(retry.status,d.status) = $3 \
+      AND ($6::int IS NULL OR (COALESCE(retry.updated_at,d.updated_at), d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $6) \
           + $7::int * INTERVAL '1 millisecond') AT TIME ZONE 'UTC', $8::uuid)) \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT $9";
+    ORDER BY COALESCE(retry.updated_at,d.updated_at) DESC, d.id DESC LIMIT $9";
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,

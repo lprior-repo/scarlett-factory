@@ -196,9 +196,14 @@ pub async fn supersede_terminal_decisions_for_work_item(
     request: TerminalDecisionSupersession<'_>,
 ) -> Result<TerminalDecisionSupersessionResult, RunBindingError> {
     let rows = sqlx::query(
-        "SELECT id::text AS id, status FROM factory_deferred_decisions \
-         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
-           AND status IN ('proposed', 'failed')",
+        r#"SELECT d.id::text AS id, COALESCE(r.status,d.status) AS status
+         FROM factory_deferred_decisions d
+         LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id
+           AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id
+           AND r.evaluation_id=d.evaluation_id AND r.work_item_id=d.work_item_id
+           AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision
+         WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.work_item_id=$3
+           AND COALESCE(r.status,d.status) IN ('proposed','failed')"#,
     )
     .bind(request.org_id)
     .bind(request.factory_project_id)
@@ -240,9 +245,16 @@ async fn supersede_terminal_decision(
 ) -> Result<DecisionSupersessionOutcome, RunBindingError> {
     let mut transaction = pool.begin().await?;
     let current = sqlx::query(
-        "SELECT status, COALESCE(failure_occurrence, 0) AS failure_occurrence \
-         FROM factory_deferred_decisions \
-         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3 FOR UPDATE",
+        r#"SELECT COALESCE(r.status,d.status) AS status,
+             COALESCE(r.failure_occurrence,d.failure_occurrence,0) AS failure_occurrence,
+             r.decision_id IS NOT NULL AS sidecar
+         FROM factory_deferred_decisions d
+         LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id
+           AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id
+           AND r.evaluation_id=d.evaluation_id AND r.work_item_id=d.work_item_id
+           AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision
+         WHERE d.id=$1::uuid AND d.org_id=$2 AND d.factory_project_id=$3
+         FOR UPDATE OF d"#,
     )
     .bind(decision_id)
     .bind(org_id)
@@ -254,11 +266,40 @@ async fn supersede_terminal_decision(
         return Ok(DecisionSupersessionOutcome::Stale);
     };
     let current_status: String = current.try_get("status")?;
+    let sidecar: bool = current.try_get("sidecar")?;
     if current_status != observed_status {
         transaction.rollback().await?;
         return Ok(DecisionSupersessionOutcome::Stale);
     }
-    let updated = match current_status.as_str() {
+    let updated = if sidecar {
+        match current_status.as_str() {
+            "proposed" | "failed" => sqlx::query(
+                r#"UPDATE factory_gitlab_authoring_retries r
+                   SET status='superseded', lease_owner=NULL, lease_expires_at=NULL,
+                       completed_at=to_timestamp($4::float8/1000),
+                       updated_at=to_timestamp($4::float8/1000)
+                   FROM factory_deferred_decisions d
+                   WHERE r.decision_id=d.id AND r.org_id=d.org_id
+                     AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id
+                     AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key
+                     AND r.decision=d.decision AND d.id=$1::uuid AND d.org_id=$2
+                     AND d.factory_project_id=$3 AND d.status='succeeded' AND r.status=$5"#,
+            )
+            .bind(decision_id)
+            .bind(org_id)
+            .bind(factory_project_id)
+            .bind(superseded_at_ms as f64)
+            .bind(&current_status)
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected(),
+            _ => {
+                transaction.rollback().await?;
+                return Ok(DecisionSupersessionOutcome::Stale);
+            }
+        }
+    } else {
+        match current_status.as_str() {
         "proposed" => {
             sqlx::query(
                 "UPDATE factory_deferred_decisions \
@@ -291,6 +332,7 @@ async fn supersede_terminal_decision(
         _ => {
             transaction.rollback().await?;
             return Ok(DecisionSupersessionOutcome::Stale);
+        }
         }
     };
     if updated != 1 {

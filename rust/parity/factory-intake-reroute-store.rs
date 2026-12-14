@@ -1,6 +1,6 @@
 use chrono::{SecondsFormat, SubsecRound, Utc};
 use serde_json::{Value, json};
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
@@ -8,13 +8,13 @@ use super::factory_intake_registry::RegisteredBoard;
 use super::factory_intake_sample::{SampleError, UntouchedCard};
 
 pub(super) struct PlannedMove {
-    id: String,
-    revision: i64,
-    expected_board: Option<String>,
-    raw_board: Option<String>,
-    from_phase: String,
-    to: String,
-    to_phase: String,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) expected_board: Option<String>,
+    pub(super) raw_board: Option<String>,
+    pub(super) from_phase: String,
+    pub(super) to: String,
+    pub(super) to_phase: String,
     pub(super) route: String,
 }
 
@@ -170,11 +170,14 @@ pub(super) async fn move_card(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    let superseded = supersede_in_transaction(&mut tx, org, project, &planned.id, now).await?;
     tx.commit().await?;
 
     bump_board_version(pool, org, project).await?;
     feed.touch(project);
-    supersede(pool, org, project, &planned.id, feed).await?;
+    if superseded {
+        feed.touch(project);
+    }
     Ok(true)
 }
 
@@ -186,18 +189,60 @@ pub(super) async fn supersede(
     feed: &Feed,
 ) -> Result<(), sqlx::Error> {
     let now = Utc::now().trunc_subsecs(3);
+    let mut tx = pool.begin().await?;
+    let changed = supersede_in_transaction(&mut tx, org, project, card, now).await?;
+    tx.commit().await?;
+    if changed {
+        feed.touch(project);
+    }
+    Ok(())
+}
+
+async fn supersede_in_transaction(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    card: &str,
+    now: chrono::DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
     let pending: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id::text, status FROM factory_deferred_decisions \
-         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
-           AND status IN ('proposed', 'failed')",
+        "SELECT d.id::text, COALESCE(r.status,d.status) FROM factory_deferred_decisions d \
+         LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id AND r.org_id=d.org_id \
+           AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+           AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+         WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.work_item_id = $3 \
+           AND (d.status IN ('proposed', 'failed') OR r.status IN ('proposed', 'failed'))",
     )
     .bind(org)
     .bind(project)
     .bind(card)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
+    let mut any_changed = false;
     for (id, status) in pending {
-        let changed: bool = sqlx::query_scalar(
+        let sidecar_changed: bool = sqlx::query_scalar(
+            "WITH retired AS (UPDATE factory_gitlab_authoring_retries r SET status='superseded', \
+               lease_owner=NULL, lease_expires_at=NULL, updated_at=$5, \
+               completed_at=CASE WHEN $4='proposed' THEN $5 ELSE r.completed_at END \
+             FROM factory_deferred_decisions d WHERE r.decision_id=d.id AND r.org_id=d.org_id \
+               AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+               AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+               AND d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid AND d.status='succeeded' \
+               AND r.status=$4 RETURNING COALESCE(r.failure_occurrence,0) AS occurrence), receipts AS ( \
+               DELETE FROM factory_attention_receipts USING retired \
+               WHERE org_id=$1 AND factory_project_id=$2 AND source_id=$3 \
+                 AND kind=CASE WHEN $4='proposed' THEN 'automation-proposed' ELSE 'automation-failed' END \
+                 AND factory_attention_receipts.occurrence=CASE WHEN $4='proposed' THEN 0 ELSE retired.occurrence END \
+             ) SELECT EXISTS(SELECT FROM retired)",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(&id)
+        .bind(&status)
+        .bind(now)
+        .fetch_one(&mut *connection)
+        .await?;
+        let legacy_changed: bool = sqlx::query_scalar(
             "WITH retired AS (UPDATE factory_deferred_decisions SET status = 'superseded', \
                updated_at = $5, completed_at = CASE WHEN $4 = 'proposed' THEN $5 ELSE completed_at END \
              WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::text::uuid AND status = $4 \
@@ -210,14 +255,14 @@ pub(super) async fn supersede(
         )
         .bind(org)
         .bind(project)
-        .bind(id)
-        .bind(status)
+        .bind(&id)
+        .bind(&status)
         .bind(now)
-        .fetch_one(pool)
+        .fetch_one(&mut *connection)
         .await?;
-        if changed {
-            feed.touch(project);
+        if sidecar_changed || legacy_changed {
+            any_changed = true;
         }
     }
-    Ok(())
+    Ok(any_changed)
 }

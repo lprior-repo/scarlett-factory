@@ -13,14 +13,15 @@ use sqlx::{PgConnection, PgPool};
 use super::factory_attention_receipts::project_exists;
 use super::factory_audit_write;
 use super::factory_decision_list::{
-    DECISION_COLUMNS, Decision, ReadError, stored_projection_ready, work_roles,
+    DECISION_COLUMNS, DECISION_LIST_COLUMNS, Decision, ReadError, stored_projection_ready,
+    work_roles,
 };
 use super::factory_decision_retry::{self, RetryRefusal};
 use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json, native_raw_json};
 
 const LOCAL: &str = "local";
-static APPROVE: LazyLock<String> = LazyLock::new(|| {
+pub(super) static APPROVE: LazyLock<String> = LazyLock::new(|| {
     format!(
         "UPDATE factory_deferred_decisions SET status = 'pending', attempts = 0, \
          available_at = date_trunc('milliseconds', statement_timestamp()), \
@@ -59,8 +60,8 @@ impl Action {
 
 #[derive(Deserialize)]
 pub(super) struct DecisionPath {
-    id: String,
-    decision_id: String,
+    pub(super) id: String,
+    pub(super) decision_id: String,
 }
 
 enum Refusal {
@@ -178,7 +179,10 @@ async fn settle(
             } else {
                 &*DISMISS
             };
-            let Some(decision) = settle_proposal(&mut tx, path, statement).await? else {
+            let Some(decision) =
+                settle_proposal(&mut tx, path, statement, matches!(action, Action::Approve))
+                    .await?
+            else {
                 return Ok(Err(Refusal::NotApplicable));
             };
             if matches!(action, Action::Approve)
@@ -209,17 +213,83 @@ async fn settle(
     Ok(Ok((decision, body)))
 }
 
-async fn settle_proposal(
+pub(super) async fn settle_proposal(
     connection: &mut PgConnection,
     path: &DecisionPath,
     statement: &str,
+    approve: bool,
 ) -> Result<Option<Decision>, sqlx::Error> {
-    let decision = sqlx::query_as::<_, Decision>(statement)
+    let mut decision = sqlx::query_as::<_, Decision>(statement)
         .bind(LOCAL)
         .bind(&path.id)
         .bind(&path.decision_id)
         .fetch_optional(&mut *connection)
         .await?;
+    if decision.is_none() {
+        let approval_revision_is_current = if approve {
+            matches!(
+                sqlx::query_as::<_, (i32, i32)>(
+                    "SELECT b.revision,r.tracking_revision FROM factory_deferred_decisions d \
+                     JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id AND r.org_id=d.org_id \
+                       AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+                       AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+                     JOIN factory_board_items b ON b.id=d.work_item_id::uuid AND b.org_id=d.org_id \
+                       AND b.factory_project_id=d.factory_project_id \
+                     WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid \
+                       AND d.status='succeeded' AND r.status='proposed' FOR UPDATE OF b",
+                )
+                .bind(LOCAL)
+                .bind(&path.id)
+                .bind(&path.decision_id)
+                .fetch_optional(&mut *connection)
+                .await?,
+                Some((board_revision, tracking_revision)) if board_revision == tracking_revision
+            )
+        } else {
+            true
+        };
+        if !approval_revision_is_current {
+            return Ok(None);
+        }
+        let updated = sqlx::query(
+            "UPDATE factory_gitlab_authoring_retries r SET \
+                status=CASE WHEN $4::bool THEN 'pending' ELSE 'dismissed' END, \
+                attempts=CASE WHEN $4::bool THEN 0 ELSE r.attempts END, \
+                available_at=CASE WHEN $4::bool THEN date_trunc('milliseconds',statement_timestamp()) ELSE r.available_at END, \
+                approved_at=CASE WHEN $4::bool THEN date_trunc('milliseconds',statement_timestamp()) ELSE r.approved_at END, \
+                approved_by=CASE WHEN $4::bool THEN $1 ELSE r.approved_by END, \
+                lease_owner=NULL,lease_expires_at=NULL,completed_at=CASE WHEN $4::bool THEN NULL ELSE date_trunc('milliseconds',statement_timestamp()) END, \
+                updated_at=date_trunc('milliseconds',statement_timestamp()) \
+             FROM factory_deferred_decisions d WHERE r.decision_id=d.id AND r.org_id=d.org_id \
+               AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+               AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+               AND d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid AND d.status='succeeded' \
+               AND r.status='proposed' AND (NOT $4::bool OR EXISTS (SELECT FROM factory_board_items b \
+                 WHERE b.org_id=d.org_id AND b.factory_project_id=d.factory_project_id \
+                   AND b.id=d.work_item_id::uuid AND b.revision=r.tracking_revision))",
+        )
+        .bind(LOCAL)
+        .bind(&path.id)
+        .bind(&path.decision_id)
+        .bind(approve)
+        .execute(&mut *connection)
+        .await?;
+        if updated.rows_affected() == 1 {
+            let sql = format!(
+                "SELECT {DECISION_LIST_COLUMNS} FROM factory_deferred_decisions d \
+                 LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id AND r.org_id=d.org_id \
+                   AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+                   AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision \
+                 WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.id=$3::uuid"
+            );
+            decision = sqlx::query_as::<_, Decision>(&sql)
+                .bind(LOCAL)
+                .bind(&path.id)
+                .bind(&path.decision_id)
+                .fetch_optional(&mut *connection)
+                .await?;
+        }
+    }
     if decision.is_some() {
         sqlx::query(
             "DELETE FROM factory_attention_receipts WHERE org_id = $1 AND factory_project_id = $2 \
@@ -234,14 +304,14 @@ async fn settle_proposal(
     Ok(decision)
 }
 
-async fn arm_card(
+pub(super) async fn arm_card(
     connection: &mut PgConnection,
     card_id: &str,
     decision: &Decision,
 ) -> Result<bool, sqlx::Error> {
-    let card = sqlx::query_as::<_, (bool, bool, bool)>(
+    let card = sqlx::query_as::<_, (bool, bool, bool, i32)>(
         "SELECT b.autonomy_armed_at IS NOT NULL, w.id IS NOT NULL, \
-         (b.board IS NOT NULL AND b.board <> 'review') \
+         (b.board IS NOT NULL AND b.board <> 'review'), b.revision \
          FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
          WHERE b.org_id = $1 AND b.id = $2::uuid FOR UPDATE OF b",
     )
@@ -249,9 +319,15 @@ async fn arm_card(
     .bind(card_id)
     .fetch_optional(&mut *connection)
     .await?;
-    let Some((armed, has_work, persisted_board)) = card else {
+    let Some((armed, has_work, persisted_board, revision)) = card else {
         return Ok(true);
     };
+    if decision
+        .gitlab_tracking_revision
+        .is_some_and(|expected| expected != revision)
+    {
+        return Ok(false);
+    }
     if !has_work {
         return Ok(false);
     }

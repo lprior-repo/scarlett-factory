@@ -17,7 +17,14 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_split_migration::copy_legacy_cards_owned;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
-    COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
+    COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at, \
+    NULL::integer AS gitlab_tracking_revision";
+pub(super) const DECISION_LIST_COLUMNS: &str = "d.id::text, d.evaluation_id, d.work_item_id, d.decision, \
+    COALESCE(r.status,d.status) AS status, COALESCE(r.attempts,d.attempts) AS attempts, \
+    COALESCE(r.failure_occurrence,d.failure_occurrence,0) AS failure_occurrence, \
+    COALESCE(r.failure_code,d.failure_code) AS failure_code, COALESCE(r.last_error,d.last_error) AS last_error, \
+    d.created_at, COALESCE(r.updated_at,d.updated_at) AS updated_at, COALESCE(r.completed_at,d.completed_at) AS completed_at, \
+    r.tracking_revision AS gitlab_tracking_revision";
 const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.stage_history, w.id IS NOT NULL AS has_work, \
     COALESCE(b.board, 'work') AS board, \
     (COALESCE(b.board, 'work') IN ('work', 'review')) AS built_in_work, \
@@ -72,6 +79,7 @@ pub(super) struct Decision {
     created_at: DateTime<Utc>,
     pub(super) updated_at: DateTime<Utc>,
     completed_at: Option<DateTime<Utc>>,
+    pub(super) gitlab_tracking_revision: Option<i32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -327,20 +335,22 @@ async fn decision_rows(
     query: &DecisionQuery<'_>,
 ) -> Result<Vec<Decision>, sqlx::Error> {
     let mut sql = QueryBuilder::<Postgres>::new("SELECT ");
-    sql.push(DECISION_COLUMNS)
-        .push(" FROM factory_deferred_decisions WHERE org_id = ");
+    sql.push(DECISION_LIST_COLUMNS)
+        .push(" FROM factory_deferred_decisions d LEFT JOIN factory_gitlab_authoring_retries r ON r.decision_id=d.id \
+            AND r.org_id=d.org_id AND r.factory_project_id=d.factory_project_id AND r.evaluation_id=d.evaluation_id \
+            AND r.work_item_id=d.work_item_id AND r.idempotency_key=d.idempotency_key AND r.decision=d.decision WHERE d.org_id = ");
     sql.push_bind(org)
-        .push(" AND factory_project_id = ")
+        .push(" AND d.factory_project_id = ")
         .push_bind(project);
     if !query.statuses.is_empty() {
-        sql.push(" AND status = ANY(")
+        sql.push(" AND COALESCE(r.status,d.status) = ANY(")
             .push_bind(&query.statuses)
             .push(")");
     }
     if let Some(before) = &query.before {
         let days = before.millis.div_euclid(MILLIS_PER_DAY) as i32;
         let millis = before.millis.rem_euclid(MILLIS_PER_DAY) as i32;
-        sql.push(" AND (created_at, id) < ((TIMESTAMP 'epoch' + make_interval(days => ")
+        sql.push(" AND (d.created_at, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => ")
             .push_bind(days)
             .push(") + ")
             .push_bind(millis)
@@ -348,7 +358,7 @@ async fn decision_rows(
             .push_bind(&before.id)
             .push("::uuid)");
     }
-    sql.push(" ORDER BY created_at DESC, id DESC LIMIT ")
+    sql.push(" ORDER BY d.created_at DESC, d.id DESC LIMIT ")
         .push_bind(i64::from(query.limit) + 1);
     sql.build_query_as().fetch_all(connection).await
 }
@@ -468,6 +478,9 @@ impl Decision {
     pub(super) fn retryable_failure(&self) -> bool {
         self.status == "failed"
             && failure(self.failure_code.as_deref()).is_none_or(|(_, can_retry)| can_retry)
+    }
+    pub(super) fn status(&self) -> &str {
+        &self.status
     }
 }
 
