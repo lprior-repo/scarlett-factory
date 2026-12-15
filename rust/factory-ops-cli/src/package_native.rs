@@ -139,6 +139,9 @@ pub fn format_utc_timestamp(now: SystemTime) -> Result<String, String> {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
+    if year > 9999 {
+        return Err("release timestamp year exceeds four digits".to_owned());
+    }
 
     Ok(format!(
         "{year:04}{m:02}{d:02}T{hour:02}{minute:02}{second:02}Z"
@@ -477,6 +480,19 @@ mod tests {
             "releases/20261214T221459Z-0123456789ab-"
         ));
         assert!(!is_valid_release_target("releases/bad"));
+    }
+
+    #[test]
+    fn release_timestamp_respects_release_id_year_width() {
+        let last = UNIX_EPOCH + Duration::from_secs(253_402_300_799);
+        assert_eq!(
+            format_utc_timestamp(last).ok().as_deref(),
+            Some("99991231T235959Z")
+        );
+        assert!(is_valid_release_target(
+            "releases/99991231T235959Z-0123456789ab-1"
+        ));
+        assert!(format_utc_timestamp(last + Duration::from_secs(1)).is_err());
     }
 
     #[test]
