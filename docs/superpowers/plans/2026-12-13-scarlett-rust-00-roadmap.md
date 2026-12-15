@@ -2,7 +2,7 @@
 
 **Revised 2026-12-13.** The first version of this roadmap planned a Rust rewrite from nothing. That was wrong: `main` already holds a Rust port of the Factory under `rust/` (about 65 standalone crates), checked against recorded output from the Node original. This version plans only what the port does not have.
 
-**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design doc; live copy at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN). Its Section 19 ("Scarlett today") and Section 22 (build plan) describe the pre-port state and are out of date; this roadmap replaces them.
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design doc; live copy at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN). Its Section 19 ("Scarlett today") and Section 22 (build plan) were rewritten on 2026-12-15 to match the port; where they and this roadmap disagree, this roadmap wins.
 
 ## Decisions already made
 
@@ -50,7 +50,7 @@ Each plan ships something that works alone. Plans are written in full just befor
 | # | Plan | Delivers | Touches existing code? |
 |---|---|---|---|
 | A1 | **Flow report** (`2026-12-13-scarlett-outcome-01-flow-report.md`). **Built and merged 2026-12-13** as `rust/scarlett-flow-rs`. | `scarlett-flow`: flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from `stage_history` | No. Read-only on Postgres. |
-| A2 | Outcome events | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
+| A2 | **Outcome events**. **Built 2026-12-15** as `rust/scarlett-events-rs`, in review. | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
 | A3 | Goals and key results | `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. | Hooks into the merge worker |
 | A4 | Tiered routing | Tiers mapped onto mode packs; a phase-to-model table; escalation after N failed tries; a 5% exploring share. Every setting states a reason and a removal metric. | Yes: model selection |
 | A5 | Contracts and holdout checks | Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only | Yes: review phase |
@@ -61,8 +61,9 @@ Each plan ships something that works alone. Plans are written in full just befor
 
 | Plan | State |
 |---|---|
-| A1 Flow report | Built, reviewed and merged (pull request 23). One follow-up fix to the database URL check is in draft pull request 29. 30 tests pass against a local Postgres. Not yet run against real Factory data. |
-| A2 Outcome events | Next. Not started: it changes existing port code (one call site and one migration), so it waits for Lewis's go. |
+| A1 Flow report | Built, reviewed and merged (pull requests 23 and 29). 30 tests pass against a local Postgres. Not yet run against real Factory data. |
+| A2 Outcome events | Built, in review. `scarlett.event` is append-only (update, delete and truncate are refused). A trigger on `factory_board_items` records every stage entry and exit; a malformed history is skipped and never blocks the card write. The app installs the schema at start-up and backfills existing history once. The run choke point records run start, and run end as complete, error or interrupted. 13 tests pass against a local Postgres. Not yet run against real Factory data. |
+| A2 follow-ups | Model, tokens and cost stay empty: the turn returns no usage to the choke point, so it needs a change inside the controller turn. Failure class stays empty until A4 classifies failures. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
 | A3 to A7 | Not started. |
 
 What A1 taught us, for the plans that follow:
@@ -72,7 +73,7 @@ What A1 taught us, for the plans that follow:
 - Flow efficiency stays an upper bound until A2 records run start and end, because queue time inside a working phase cannot be told apart from work.
 - The existing port starts outside programs in 46 places across 25 source files, not counting tests (Track B).
 
-`rust/outcome/types` (built and reviewed before the port was found) holds the failure classes, evidence levels and ids that A2 needs. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list) and is replaced by phase keys in A2.
+`rust/outcome/types` (built and reviewed before the port was found) holds the failure classes, evidence levels and ids. A2 does not depend on it at run time: it uses `jiff` and a newer `serde`, and adding it to the app would move the app's `serde` and `serde_json` versions under the replay fixtures. `scarlett-events-rs` keeps its own `FailureClass`, and a test checks it against this crate's list. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list); A2 stores phase keys instead.
 
 ## Track B: remove shell and program starts from the port
 

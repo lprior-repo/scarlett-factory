@@ -36,6 +36,7 @@ use mastra_pg::factory_dispatch_leases::{
 use mastra_pg::factory_dispatch_settle::Admission;
 use mastra_pg::factory_dispatch_settle::DecisionEffects;
 use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
+use scarlett_events_rs::{RunEnd, RunOutcome};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use sqlx::Row;
@@ -212,6 +213,39 @@ fn storage_error(error: impl std::fmt::Display) -> StartError {
     StartError::unknown(error.to_string())
 }
 
+fn event_run(run: &FactoryOpenRun, attempt: i64) -> scarlett_events_rs::Run<'_> {
+    scarlett_events_rs::Run {
+        run_id: &run.kickoff_id,
+        org_id: &run.org_id,
+        factory_project_id: &run.factory_project_id,
+        work_item_id: &run.work_item_id,
+        role: &run.role,
+        attempt,
+    }
+}
+
+fn noted(result: Result<bool, scarlett_events_rs::EventError>) {
+    if let Err(error) = result {
+        tracing::warn!(%error, "Could not record Scarlett outcome event");
+    }
+}
+
+async fn record_end(
+    pool: &PgPool,
+    run: &FactoryOpenRun,
+    attempt: i64,
+    at: i64,
+    outcome: RunOutcome,
+) {
+    let end = RunEnd {
+        outcome,
+        failure: None,
+        model: None,
+        usage: None,
+    };
+    noted(scarlett_events_rs::record_run_end(pool, &event_run(run, attempt), at, &end).await);
+}
+
 impl PendingHandler for Effects {
     fn changed(&self, project: &str) {
         self.feed.touch(project);
@@ -299,6 +333,7 @@ impl PendingHandler for Effects {
                 runs::end(pool, &prior, "interrupted", now)
                     .await
                     .map_err(storage_error)?;
+                record_end(pool, &view.run, attempt, now, RunOutcome::Interrupted).await;
             }
             runs::close(pool, &view.run, now)
                 .await
@@ -319,6 +354,15 @@ impl PendingHandler for Effects {
         if !runs::open(pool, &run, now).await.map_err(storage_error)? {
             return Err(StartError::unknown("Duplicate kickoff attempt"));
         }
+        noted(
+            scarlett_events_rs::record_run_start(
+                pool,
+                &event_run(&run, record.attempts),
+                now,
+                None,
+            )
+            .await,
+        );
         self.changed(&record.factory_project_id);
         let turn = self.runtime.turns.dispatch(
             &self.runtime.registry,
@@ -340,11 +384,11 @@ impl PendingHandler for Effects {
             }
         };
         let ended = SystemClock::now_ms();
-        let reason = if result.is_ok() {
-            "complete"
+        let (reason, outcome) = if result.is_ok() {
+            ("complete", RunOutcome::Complete)
         } else {
             tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed");
-            "error"
+            ("error", RunOutcome::Error)
         };
         if !runs::end(pool, &run.kickoff_id, reason, ended)
             .await
@@ -355,6 +399,7 @@ impl PendingHandler for Effects {
         runs::close(pool, &run, ended)
             .await
             .map_err(storage_error)?;
+        record_end(pool, &run, record.attempts, ended, outcome).await;
         result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))?;
         super::factory_run_outcome::finish(&self.storage, &self.feed, binding, &run.kickoff_id)
             .await
