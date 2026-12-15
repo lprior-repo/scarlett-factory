@@ -229,3 +229,61 @@ fn cpu_limit_cores_caps_quota_and_falls_back_when_unavailable() {
         8.0
     );
 }
+
+#[test]
+fn invalid_cpu_intervals_do_not_emit_negative_or_spurious_cores() {
+    struct OneSample(ProcessSnapshot);
+    impl ProcessSource for OneSample {
+        fn sample(&mut self, _: CpuSnapshot) -> Result<ProcessSnapshot, String> {
+            Ok(self.0)
+        }
+    }
+
+    for (at_ms, user_us, system_us, expected) in [
+        (50.0, 20_000.0, 5_000.0, None),
+        (100.0, 20_000.0, 5_000.0, None),
+        (150.0, -1.0, 5_000.0, None),
+        (150.0, 20_000.0, f64::NAN, None),
+        (f64::INFINITY, 20_000.0, 5_000.0, None),
+        (150.0, 20_000.0, 5_000.0, Some(0.5)),
+        (150.0, 0.0, 0.0, Some(0.0)),
+    ] {
+        let cpu = CpuSnapshot::new(0.0, 0.0);
+        let sample = ProcessSnapshot::new(
+            at_ms,
+            CpuUsageDelta::new(user_us, system_us),
+            cpu,
+            1.0,
+            MemorySnapshot::new(1.0, 1.0, 2.0),
+            EventLoopSnapshot::new(1.0, 20_000_000.0, 20_000_000.0, 20_000_000.0, 0.0),
+        );
+        let mut collector = ProcessCollector::new(
+            OneSample(sample),
+            ProcessBaseline::new(100.0, cpu),
+            CpuLimitInput::new(4.0, None, None),
+        );
+        let config = resolve_metrics_config(
+            &MetricsOption {
+                groups: Some(GroupRequest::All),
+                ..MetricsOption::default()
+            },
+            &BTreeMap::new(),
+        );
+        let mut metrics = FactoryMetrics::new(config, Service::Worker, Box::new(|| 0.5));
+        let report = metrics.tick(0.0, &mut [&mut collector]);
+        assert_eq!(
+            report
+                .emitted
+                .iter()
+                .find(|entry| entry.name == "mastra_factory_process_cpu_cores")
+                .map(|entry| entry.value),
+            expected,
+        );
+        assert!(
+            report
+                .emitted
+                .iter()
+                .any(|entry| entry.name == "mastra_factory_process_uptime_ms")
+        );
+    }
+}
