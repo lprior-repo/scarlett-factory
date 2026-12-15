@@ -13,6 +13,7 @@ mod create_board;
 mod dates;
 mod factory_switcher;
 mod feed;
+mod flow_snapshot;
 mod intake;
 mod intake_history;
 mod intake_test;
@@ -292,7 +293,9 @@ fn GlobalSettings(section: String) -> Element {
         },
         Some(Ok(list)) => rsx! {
             main { class: "factory-picker", "data-testid": "factory-picker",
+                p { class: "picker-kicker", "Scarlett · Settings" }
                 h1 { "Choose a factory" }
+                p { class: "muted", "Select the workspace you want to configure." }
                 ul { class: "factory-picker-list",
                     for project in list.iter() {
                         li { key: "{project.id}", "data-project-id": "{project.id}",
@@ -550,9 +553,7 @@ fn CreateBoard(project_id: String) -> Element {
 
 #[component]
 fn Overview(project_id: String) -> Element {
-    let child =
-        rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+    rsx! { Redirect { to: Route::Metrics { project_id } } }
 }
 
 #[component]
@@ -591,7 +592,9 @@ fn Activity(project_id: String) -> Element {
 
 #[component]
 fn Metrics(project_id: String) -> Element {
-    rsx! { FactoryHome { project_id } }
+    let child =
+        rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
@@ -828,6 +831,9 @@ fn intake_focus(
 
 #[component]
 fn Sidebar(active: String) -> Element {
+    let route = use_route::<Route>();
+    let attention_selected = matches!(route, Route::Attention { .. });
+    let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -840,28 +846,31 @@ fn Sidebar(active: String) -> Element {
             Link { to: Route::Home {}, class: "brand", "Scarlett" }
             h2 { "{project.name}" }
             factory_switcher::FactorySwitcher { project_id: project.id.clone(), project_name: project.name.clone() }
+            nav { aria_label: "Workspace", class: "workspace-nav",
+                if let Some(work) = catalog.boards.iter().find(|board| board.id == "work") {
+                    Link { to: board_route(&project.id, &work.id, None),
+                        aria_current: if active == "work" && !attention_selected && !metrics_selected { "page" } else { "false" }, "Work" }
+                }
+                Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
+                Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Metrics" }
+            }
             nav { aria_label: "Boards",
+                p { class: "nav-caption", "Boards" }
                 if catalog.work_needs_repair() {
                     Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }, "Repair Work" }
                 }
-                for board in &catalog.boards {
-                    Link {
-                        key: "{board.id}",
-                        to: board_route(&project.id, &board.id, None),
-                        class: "board-link",
+                for board in catalog.boards.iter().filter(|board| board.id != "work") {
+                    Link { key: "{board.id}", to: board_route(&project.id, &board.id, None), class: "board-link",
                         aria_current: if board.id == active { "page" } else { "false" },
-                        "{board.name.as_deref().unwrap_or(&board.title)}"
-                    }
+                        "{board.name.as_deref().unwrap_or(&board.title)}" }
                 }
                 Link { to: Route::CreateBoard { project_id: project.id.clone() }, "New board" }
             }
             nav { aria_label: "Factory",
-                Link { to: Route::Overview { project_id: project.id.clone() }, "Overview" }
                 if !active.is_empty() {
                     Link { to: intake_route(&project.id, &active), "Routing" }
                     Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: active.clone(), phase_key: None }, "Board settings" }
                 }
-                Link { to: Route::Attention { project_id: project.id.clone() }, "Attention" }
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }

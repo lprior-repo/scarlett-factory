@@ -151,8 +151,8 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
     rsx! {
         main { class: "overview", "data-testid": "factory-overview",
             header { class: "overview-header",
-                h1 { "Overview" }
-                p { "Project-wide metrics" }
+                h1 { "Metrics" }
+                p { "Delivery and lead time for this factory" }
             }
             form { class: "overview-range", "aria-label": "Metrics date range",
                 onsubmit: move |event| {
@@ -163,6 +163,7 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
                     }
                     applied.set(next);
                 },
+                span { class: "range-caption", "Date range" }
                 label { r#for: "overview-from", "From" }
                 input {
                     id: "overview-from", name: "from", r#type: "date",
@@ -190,6 +191,17 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
             }
             for url in [metrics_url] {
                 ScopedMetrics { key: "{url}", url }
+            }
+            crate::flow_snapshot::FlowSnapshot {}
+            section { class: "outcome-status", aria_labelledby: "outcome-status-heading",
+                h2 { id: "outcome-status-heading", "Outcome scoreboard" }
+                p { class: "muted", "Delivery metrics describe work completed. They do not prove an outcome." }
+                dl { class: "outcome-sources",
+                    dt { "Goals and verified key results" } dd { "Not connected" }
+                    dt { "Outcome change and bet verdicts" } dd { "Not connected" }
+                    dt { "Plan vs actual and budget" } dd { "Not connected" }
+                }
+                Link { to: crate::Route::Attention { project_id: project_id.clone() }, "Open Needs Attention" }
             }
             section { class: "overview-thresholds", "aria-labelledby": "overview-thresholds-title",
                 h2 { id: "overview-thresholds-title", "Queue-health thresholds" }
@@ -245,34 +257,46 @@ fn ScopedMetrics(url: String) -> Element {
 #[component]
 fn MetricsBody(metrics: Metrics) -> Element {
     let lead = metrics.lead_time;
+    let completed = metrics
+        .throughput
+        .iter()
+        .fold(0_u64, |total, day| total.saturating_add(day.count));
+    let day_max = metrics
+        .throughput
+        .iter()
+        .map(|day| day.count)
+        .max()
+        .unwrap_or(1)
+        .max(1);
     rsx! {
         section { class: "overview-summary", "aria-labelledby": "overview-summary-title",
-            h2 { id: "overview-summary-title", "Summary" }
-            dl {
-                dt { "Days covered" }
-                dd { "{metrics.days_covered}" }
-                dt { "Work in progress" }
-                dd { "{metrics.wip_total}" }
-                dt { "Lead-time samples" }
-                dd { "{lead.samples}" }
+            h2 { id: "overview-summary-title", class: "visually-hidden", "Summary" }
+            dl { class: "metrics-tiles",
+                div { dt { "Completed in period" } dd { "{completed}" } }
+                div { dt { "Work in progress" } dd { "{metrics.wip_total}" } }
+                div { dt { "Median lead time" } dd { {optional_duration(lead.median_ms)} } }
+                div { dt { "P90 lead time" } dd { {optional_duration(lead.p90_ms)} } }
             }
+            p { class: "muted metrics-sample", "{metrics.days_covered} days covered · {lead.samples} lead-time samples" }
         }
         section { "aria-labelledby": "overview-throughput-title",
-            h2 { id: "overview-throughput-title", "Throughput" }
+            h2 { id: "overview-throughput-title", "Completions by day" }
             if metrics.throughput.is_empty() {
                 p { class: "muted", "No days fall inside this window." }
             } else {
                 table { class: "overview-table",
-                    caption { "Completions per UTC day" }
+                    caption { class: "visually-hidden", "Completions per UTC day" }
                     thead { tr {
                         th { scope: "col", "Day (UTC)" }
                         th { scope: "col", "Completed" }
+                        th { scope: "col", class: "visually-hidden", "Relative volume" }
                     } }
                     tbody {
                         for day in metrics.throughput.iter() {
                             tr { key: "{day.date}",
                                 th { scope: "row", "{day.date}" }
                                 td { "{day.count}" }
+                                    td { class: "metrics-volume", meter { min: "0", max: "{day_max}", value: "{day.count}", aria_label: "Completed on {day.date}" } }
                             }
                         }
                     }
