@@ -13,6 +13,7 @@ mod create_board;
 mod dates;
 mod factory_switcher;
 mod feed;
+mod flow_count;
 mod flow_snapshot;
 mod intake;
 mod intake_history;
