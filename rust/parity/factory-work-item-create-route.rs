@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use factory_board_engine::card_facts::card_rule_facts;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_decision_list::work_board_ready;
@@ -34,16 +32,13 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
-        return original::proxy(State(original), request).await;
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        return unavailable(request.headers());
     }
     let Ok(Path(project)) = path else {
         return error(
@@ -127,11 +122,7 @@ pub(super) async fn handle(
     };
     let initial = &board.arrival.initial_phase;
     if route_phase.as_deref().is_some_and(|phase| phase != initial) {
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
+        return unavailable(headers);
     }
     let entry = BoardEntry {
         key: &board_key,
@@ -154,11 +145,7 @@ pub(super) async fn handle(
             !source.is_null() && (board_key != "work" || Issue::parse(source).is_none())
         })
     {
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
+        return unavailable(headers);
     }
     let ready = async {
         let mut connection = storage.pool.acquire().await?;
@@ -167,13 +154,7 @@ pub(super) async fn handle(
     .await;
     match ready {
         Ok(true) => {}
-        Ok(false) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
-        }
+        Ok(false) => return unavailable(headers),
         Err(failure) => return internal(failure, headers),
     }
     let written = match file_work_card(
@@ -188,13 +169,7 @@ pub(super) async fn handle(
     .await
     {
         Ok(Placement::Written(written)) => written,
-        Ok(Placement::OutsideContract) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
-        }
+        Ok(Placement::OutsideContract) => return unavailable(headers),
         Ok(Placement::InvalidParent(message)) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -384,6 +359,14 @@ async fn audit(
     if let Err(failure) = factory_audit_write::record(pool, event, headers).await {
         eprintln!("Native work-item creation audit failed: {failure}");
     }
+}
+
+fn unavailable(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "native_route_unavailable",
+        headers,
+    )
 }
 
 fn error(status: StatusCode, error: &str, headers: &HeaderMap) -> Response {

@@ -71,6 +71,12 @@ pub(super) struct Run {
     incoming: Option<temporal::Input>,
 }
 
+impl Run {
+    pub(super) fn thread_scope(&self) -> (&str, &str) {
+        (&self.resource, &self.thread)
+    }
+}
+
 struct InputMessage {
     id: String,
     role: String,
@@ -1008,6 +1014,10 @@ impl StreamTurn {
 
     pub(super) fn task_scope(&self) -> (&PgPool, &str) {
         (&self.pool, &self.run.thread)
+    }
+
+    pub(super) fn thread_scope(&self) -> (&str, &str) {
+        self.run.thread_scope()
     }
 
     pub(super) fn boundary(&self) -> Vec<Value> {

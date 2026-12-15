@@ -12,7 +12,7 @@ use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use serde_json::{Value, json};
 
-use super::{Original, native_json, original};
+use super::{Original, native_json};
 
 const MAX_TEXT_FILE_BYTES: u64 = 524_288;
 const APPROVED_RENDERED_ROOT: &str = ".artifacts";
@@ -446,7 +446,7 @@ fn is_session_id(value: &str) -> bool {
         })
 }
 
-pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -467,7 +467,11 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 | "/web/workspace/files"
         )
     {
-        return original::proxy(State(original_state), request).await;
+        return response_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "native_route_unavailable",
+            &request,
+        );
     }
     let root = match resolve_fs_root() {
         Ok(root) => root,

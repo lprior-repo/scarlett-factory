@@ -43,7 +43,7 @@ enum Prepared {
     Missing,
     InvalidRole,
     Orphan { id: String, work_item_id: String },
-    Delegate,
+    Unavailable,
 }
 
 struct Input<'a> {
@@ -103,7 +103,7 @@ async fn prepare(
         .await?;
     let Some(card_row) = card_row else {
         return Ok(if needs_legacy_card(&mut connection, LOCAL, card).await? {
-            Prepared::Delegate
+            Prepared::Unavailable
         } else {
             Prepared::Missing
         });
@@ -116,7 +116,7 @@ async fn prepare(
     };
     let seated = if card_row.board == "work" {
         if !work_board_ready(&mut connection, LOCAL, project).await? {
-            return Ok(Prepared::Delegate);
+            return Ok(Prepared::Unavailable);
         }
         matches!(role, "triage" | "plan" | "work" | "review")
             || work_roles(&mut connection, LOCAL, project)
@@ -246,7 +246,7 @@ pub(super) async fn handle(
                 &parts.headers,
             );
         }
-        Ok(Prepared::Delegate) => {
+        Ok(Prepared::Unavailable) => {
             return internal(
                 "native automation ingress projection unavailable",
                 &parts.headers,

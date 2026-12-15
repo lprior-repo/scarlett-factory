@@ -1,21 +1,21 @@
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::threads::{Parameter, invalid_type, parameter};
-use super::{
-    Original, controller_not_found, json_kind, native_json, original, plain_loopback_request,
-};
+use super::{controller_not_found, json_kind, native_json, plain_loopback_request};
 use crate::units::{
     ProjectReads, QueryPairs,
     factory_js_text::js_number,
     factory_session_reads::{
-        COUNT_SQL, MAX_SAFE_INTEGER, MessageRow, PerPage, Query, canonical_content,
-        guarded_session_resource_with_live, message_json, page_json, thread_row,
+        COUNT_SQL, MAX_SAFE_INTEGER, MessageRow, PerPage, Query,
+        guarded_session_resource_with_live, message_json_typed, message_time, page_json,
+        thread_row, transcript_content,
     },
     hono_decode_component, hono_query_pairs,
 };
@@ -35,18 +35,11 @@ impl Direction {
     }
 }
 
-enum Outcome {
-    Native(Value),
-    Delegate,
-}
-
 struct MessagesQuery {
     page: u64,
     per_page: PerPage,
     direction: Direction,
     reverse: bool,
-    include_delegate: bool,
-    filter_delegate: bool,
 }
 
 fn parse_query(pairs: &QueryPairs<'_>) -> Result<MessagesQuery, Vec<Value>> {
@@ -58,8 +51,8 @@ fn parse_query(pairs: &QueryPairs<'_>) -> Result<MessagesQuery, Vec<Value>> {
     let page = pagination_number(pairs, "page", &mut issues);
     let (per_page, per_page_present) = parse_per_page(pairs, &mut issues);
     let (order_by_direction, order_by_present) = parse_order_by(pairs, &mut issues);
-    let (include_present, include_delegate) = parse_include(pairs, &mut issues);
-    let (filter_present, filter_delegate) = parse_filter(pairs, &mut issues);
+    let include_present = parse_include(pairs, &mut issues);
+    let filter_present = parse_filter(pairs, &mut issues);
     if limit.is_some() {
         for (field, present) in [
             ("perPage", per_page_present),
@@ -90,8 +83,6 @@ fn parse_query(pairs: &QueryPairs<'_>) -> Result<MessagesQuery, Vec<Value>> {
         per_page,
         direction,
         reverse,
-        include_delegate,
-        filter_delegate,
     })
 }
 
@@ -180,46 +171,46 @@ fn parse_order_by(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> (Option<Di
     (direction, true)
 }
 
-fn parse_include(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> (bool, bool) {
+fn parse_include(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> bool {
     let text = match parameter(pairs, "include") {
-        Parameter::Missing => return (false, false),
+        Parameter::Missing => return false,
         Parameter::Single(text) => text,
         Parameter::Repeated => {
             issues.push(json!({"field":"include","message":"Invalid input"}));
-            return (true, false);
+            return true;
         }
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Array(items)) => (true, !items.is_empty()),
+        Ok(Value::Array(_)) => true,
         Ok(value) => {
             issues.push(invalid_type("include", "array", json_kind(&value)));
-            (true, false)
+            true
         }
         Err(_) => {
             issues.push(invalid_type("include", "array", "string"));
-            (true, false)
+            true
         }
     }
 }
 
-fn parse_filter(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> (bool, bool) {
+fn parse_filter(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> bool {
     let text = match parameter(pairs, "filter") {
-        Parameter::Missing => return (false, false),
+        Parameter::Missing => return false,
         Parameter::Single(text) => text,
         Parameter::Repeated => {
             issues.push(json!({"field":"filter","message":"Invalid input"}));
-            return (true, false);
+            return true;
         }
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Object(map)) => (true, !map.is_empty()),
+        Ok(Value::Object(_)) => true,
         Ok(value) => {
             issues.push(invalid_type("filter", "object", json_kind(&value)));
-            (true, false)
+            true
         }
         Err(_) => {
             issues.push(invalid_type("filter", "object", "string"));
-            (true, false)
+            true
         }
     }
 }
@@ -229,9 +220,9 @@ async fn list(
     thread_id: &str,
     resource: &str,
     query: &MessagesQuery,
-) -> Result<Outcome, sqlx::Error> {
+) -> Result<Value, sqlx::Error> {
     if let PerPage::Count(0) = query.per_page {
-        return Ok(Outcome::Native(page_json(
+        return Ok(page_json(
             Vec::new(),
             0,
             &Query {
@@ -239,13 +230,28 @@ async fn list(
                 per_page: query.per_page,
             },
             false,
-        )));
+        ));
     }
     let offset = match query.per_page {
         PerPage::All => 0u64,
         PerPage::Count(per_page) => match query.page.checked_mul(per_page) {
-            Some(offset) if offset <= MAX_SAFE_INTEGER => offset,
-            _ => return Ok(Outcome::Delegate),
+            Some(offset) if offset <= MAX_SAFE_INTEGER && per_page <= i64::MAX as u64 => offset,
+            _ => {
+                let total = sqlx::query_scalar::<_, i64>(COUNT_SQL)
+                    .bind(thread_id)
+                    .bind(resource)
+                    .fetch_one(pool)
+                    .await? as u64;
+                return Ok(page_json(
+                    Vec::new(),
+                    total,
+                    &Query {
+                        page: query.page,
+                        per_page: query.per_page,
+                    },
+                    false,
+                ));
+            }
         },
     };
     let direction = query.direction.as_sql();
@@ -287,36 +293,31 @@ async fn list(
         .filter(|row| row.role != "system")
         .collect();
     rows.sort_unstable_by(|a, b| {
-        let am = a
-            .created_at_z
+        let am = message_time(a)
             .map(|at| at.timestamp_millis())
             .unwrap_or(i64::MIN);
-        let bm = b
-            .created_at_z
+        let bm = message_time(b)
             .map(|at| at.timestamp_millis())
             .unwrap_or(i64::MIN);
         match query.direction {
-            Direction::Asc => am.cmp(&bm),
-            Direction::Desc => bm.cmp(&am),
+            Direction::Asc => am.cmp(&bm).then_with(|| a.id.cmp(&b.id)),
+            Direction::Desc => bm.cmp(&am).then_with(|| b.id.cmp(&a.id)),
         }
     });
     let mut messages = Vec::with_capacity(rows.len());
-    let mut previous: Option<i64> = None;
     for row in &rows {
-        let Some(created) = row.created_at_z else {
-            return Ok(Outcome::Delegate);
-        };
-        let millis = created.timestamp_millis();
-        if previous == Some(millis)
-            || !matches!(row.role.as_str(), "user" | "assistant" | "tool" | "signal")
-        {
-            return Ok(Outcome::Delegate);
-        }
-        previous = Some(millis);
-        let Some(content) = canonical_content(&row.content) else {
-            return Ok(Outcome::Delegate);
-        };
-        messages.push(message_json(row, created, content));
+        let created = message_time(row).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+        let (content, typed) = transcript_content(&row.content).unwrap_or_else(|| {
+            let fallback = serde_json::from_str::<Value>(&row.content).unwrap_or_else(|_| {
+                json!({
+                    "format": 2,
+                    "parts": [{"type": "text", "text": row.content}],
+                    "content": row.content,
+                })
+            });
+            (fallback, false)
+        });
+        messages.push(message_json_typed(row, created, content, typed));
     }
     if query.reverse {
         messages.reverse();
@@ -325,7 +326,7 @@ async fn list(
         PerPage::All => false,
         PerPage::Count(per_page) => !(messages.len() as u64 >= total) && offset + per_page < total,
     };
-    Ok(Outcome::Native(page_json(
+    Ok(page_json(
         messages,
         total,
         &Query {
@@ -333,7 +334,7 @@ async fn list(
             per_page: query.per_page,
         },
         has_more,
-    )))
+    ))
 }
 
 fn session_not_found(headers: &HeaderMap) -> Response {
@@ -362,7 +363,6 @@ fn storage_error(error: sqlx::Error, headers: &HeaderMap) -> Response {
 }
 
 pub(super) async fn handle(
-    original_state: Original,
     storage: ProjectReads,
     registry: &super::Registry,
     controller_id: &str,
@@ -370,9 +370,6 @@ pub(super) async fn handle(
     thread_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
         return native_json(
@@ -432,12 +429,8 @@ pub(super) async fn handle(
     {
         return thread_not_found(&headers);
     }
-    if query.include_delegate || query.filter_delegate {
-        return original::proxy(State(original_state), request).await;
-    }
     match list(&storage.pool, &thread_id, &resource, &query).await {
-        Ok(Outcome::Native(body)) => native_json(StatusCode::OK, body, &headers),
-        Ok(Outcome::Delegate) => original::proxy(State(original_state), request).await,
+        Ok(body) => native_json(StatusCode::OK, body, &headers),
         Err(error) => storage_error(error, &headers),
     }
 }

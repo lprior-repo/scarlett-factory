@@ -1,0 +1,10 @@
+id	kind	db_mode	inputs	fixtures	expected_cases	port	norm	extra
+native-http	native-http	template	intake-inputs.jsonl	-	0	0	none	ui_loader=1
+api-root	recorder-http	template	api-root-inputs.jsonl	-	0	4171	none	copy_factory_index=1;profile=dev;name=api-root
+factory-attention-list	recorder-http	template	attention-get-local-inputs.jsonl,attention-get-edge-inputs.jsonl	sql/attention-get-fixtures.sh,sql/attention-get-edge-fixtures.sh	60	0	none	name=factory-attention-list;tz=UTC
+raw-socket-http1	raw-socket	template	-	-	0	44315	none	bin=raw-socket-check
+factory-attention-gate-http-oracle	http-oracle	isolated	factory-attention-gate-inputs.jsonl	-	0	4127	none	ui_template=factory-welcome-template.html;modes=original,native,native-ui;spa_strip_charset=1
+factory-request-gate-http-oracle	http-oracle	isolated	factory-request-gate-inputs.jsonl	-	0	4127	none	ui_template=factory-welcome-template.html;modes=original,native,native-ui;spa_strip_charset=1;preflight=route-generator
+factory-mastra-api-agents-http-oracle	http-oracle	isolated	factory-mastra-api-agents-inputs.jsonl	sql/factory-mastra-api-memory-seed.sh	0	4127	uuid-timestamp	modes=original,native;check_provider_registry=1;check_mastra_listing=1;resolve_agent_versions=1
+factory-unknown-route-http-oracle	http-oracle	isolated	-	-	0	4127	headers-sha256	modes=original,native;require_ui_dist=1;builtin=unknown-route
+factory-models-http-oracle	http-oracle	isolated	factory-models-cold-inputs.jsonl,factory-models-seeded-inputs.jsonl	factory-models-http-seed.sql,factory-custom-provider-http-seed.sql	0	4127	none	modes=models-http,custom-provider-http,authenticated,custom-provider-readiness

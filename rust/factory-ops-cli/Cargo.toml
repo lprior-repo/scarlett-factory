@@ -1,0 +1,36 @@
+[package]
+name = "factory-ops-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[lib]
+name = "factory_ops_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "factory-ops-cli"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "build-web"
+path = "src/bin/build-web.rs"
+test = false
+
+[[bin]]
+name = "package-native"
+path = "src/bin/package-native.rs"
+test = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"

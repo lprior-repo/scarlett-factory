@@ -80,9 +80,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
-};
+use super::{Original, ProjectReads, local_mutation_request, native_json, plain_loopback_request};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const BODY_LIMIT: usize = 4_718_592;
@@ -231,6 +229,16 @@ fn controller_not_found(controller_id: &str) -> Value {
     json!({"error":format!("agent controller \"{controller_id}\" not found")})
 }
 
+fn route_not_found(headers: &HeaderMap) -> Response {
+    let mut response = Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+        .body(Body::from("404 Not Found"))
+        .expect("route not found response builds");
+    crate::units::add_cors(headers, response.headers_mut());
+    response
+}
+
 fn session_not_started(session_id: &str) -> Value {
     json!({"error":format!(
         "No session \"{session_id}\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
@@ -287,7 +295,7 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
 }
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
+    State(_original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(registry): Extension<Arc<Registry>>,
     request: Request,
@@ -331,15 +339,7 @@ pub(super) async fn handle(
             "threads",
         ] = segments.as_slice()
     {
-        return threads::handle(
-            original_state,
-            storage,
-            &registry,
-            controller_id,
-            session_id,
-            request,
-        )
-        .await;
+        return threads::handle(storage, &registry, controller_id, session_id, request).await;
     }
     if request.method() == Method::GET
         && let [
@@ -355,7 +355,6 @@ pub(super) async fn handle(
         ] = segments.as_slice()
     {
         return thread_messages::handle(
-            original_state,
             storage,
             &registry,
             controller_id,
@@ -411,7 +410,7 @@ pub(super) async fn handle(
         );
     let controller_route = path.starts_with("/api/agent-controller/");
     if !static_route && !no_session_route && !controller_route {
-        return original::proxy(State(original_state), request).await;
+        return route_not_found(request.headers());
     }
     if !plain_loopback_request(&request) && !local_mutation_request(&request) {
         return native_json(
@@ -496,7 +495,7 @@ pub(super) async fn handle(
         );
     }
     if !no_session_route {
-        return original::proxy(State(original_state), request).await;
+        return route_not_found(request.headers());
     }
     if request.method() == Method::GET
         && let ["", "api", "agent-controller", _, "sessions", _, "mode"] = segments.as_slice()
@@ -520,7 +519,6 @@ pub(super) async fn handle(
         if *leaf == "om" {
             let live_thread = registry.thread_for(session).await;
             return om_read::handle(
-                original_state,
                 &storage,
                 &registry,
                 live_thread,
@@ -531,34 +529,18 @@ pub(super) async fn handle(
             .await;
         }
         if *leaf == "permissions" {
-            return permissions_read::handle(
-                original_state,
-                storage,
-                &registry,
-                controller,
-                session,
-                request,
-            )
-            .await;
+            return permissions_read::handle(storage, &registry, controller, session, request)
+                .await;
         }
         if *leaf == "active" {
-            return active_run::handle(original_state, request).await;
+            return active_run::handle(request).await;
         }
         if *leaf == "goal" {
-            return goal_view::handle(
-                original_state,
-                storage,
-                &registry,
-                controller,
-                session,
-                request,
-            )
-            .await;
+            return goal_view::handle(storage, &registry, controller, session, request).await;
         }
         if *leaf == "resources" {
             let live_thread = registry.thread_for(session).await;
             return resource_view::handle(
-                original_state,
                 &storage,
                 &registry,
                 live_thread,
@@ -579,15 +561,7 @@ pub(super) async fn handle(
             session,
         ] = segments.as_slice()
     {
-        return om_read::handle_overview(
-            original_state,
-            &storage,
-            &registry,
-            controller,
-            session,
-            request,
-        )
-        .await;
+        return om_read::handle_overview(&storage, &registry, controller, session, request).await;
     }
     if request.method() == Method::POST
         && let [
@@ -1098,16 +1072,37 @@ pub(crate) mod test_support {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../parity/sql")
             .join(script);
-        let output = std::process::Command::new("bash")
-            .arg(fixture)
-            .arg(database_url)
-            .output()
-            .expect("run checked-in controller SQL fixture");
-        assert!(
-            output.status.success(),
-            "controller SQL fixture failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let sql = load_sql_fixture(&fixture);
+        sqlx::raw_sql(&sql)
+            .execute(&mut connection)
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "controller SQL fixture failed ({}): {error}",
+                    fixture.display()
+                )
+            });
+    }
+
+    fn load_sql_fixture(path: &std::path::Path) -> String {
+        let raw = std::fs::read_to_string(path).unwrap_or_else(|error| {
+            panic!("read controller SQL fixture {}: {error}", path.display())
+        });
+        let mut combined = String::new();
+        for line in raw.lines() {
+            if let Some(relative) = line.trim().strip_prefix("\\ir ") {
+                let included = path
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .join(relative.trim());
+                combined.push_str(&load_sql_fixture(&included));
+                combined.push('\n');
+            } else {
+                combined.push_str(line);
+                combined.push('\n');
+            }
+        }
+        combined
     }
 
     pub(super) fn registry() -> Registry {
@@ -1146,7 +1141,6 @@ pub(crate) mod test_support {
             github_app: None,
             github_token: None,
             gitlab_webhook_secret: String::new(),
-            local_factory_settings: false,
             integrations_readiness: readiness,
             run_slots: factory_dispatcher::slots::SlotsLedger::new(),
             dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(

@@ -17,6 +17,7 @@ use rig_core::providers::openai::responses_api::streaming::{
 use rig_core::wire::WireEvent;
 use serde_json::{Value, json};
 
+use super::super::factory_mastra_api_agent_subscribe::{ThreadRunGuard, begin_thread_run};
 use super::AgentProvider;
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
@@ -542,13 +543,31 @@ struct Relay {
     legacy_anthropic_json: bool,
     retry: Option<Retry>,
     memory: Option<StreamTurn>,
+    subscription: Option<ThreadRunGuard>,
 }
 
 impl Relay {
+    fn publish_chunk(&self, result: &Result<String, StreamFailure>) {
+        if let (Some(subscription), Ok(chunk)) = (&self.subscription, result)
+            && !chunk.is_empty()
+        {
+            subscription.publish_sse_chunk(chunk);
+        }
+    }
+
+    fn finish_subscription(&mut self, status: &'static str) {
+        if let Some(subscription) = self.subscription.take() {
+            subscription.finish(status);
+        }
+    }
+
     async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
         let mut out = String::new();
         if let Err(error) = self.restart_pending().await {
-            return (self.projection.failure(out, error), None);
+            let result = self.projection.failure(out, error);
+            self.publish_chunk(&result);
+            self.finish_subscription("failed");
+            return (result, None);
         }
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
@@ -565,7 +584,11 @@ impl Relay {
             }
         };
         match progress {
-            ControlFlow::Continue(()) => (Ok(out), Some(self)),
+            ControlFlow::Continue(()) => {
+                let result = Ok(out);
+                self.publish_chunk(&result);
+                (result, Some(self))
+            }
             ControlFlow::Break(End::Complete(completion))
                 if self
                     .projection
@@ -574,28 +597,61 @@ impl Relay {
                     .is_some_and(|tasks| !tasks.calls.is_empty()) =>
             {
                 match self.run_tasks(completion, &mut out).await {
-                    Ok(more) => (Ok(out), more.then_some(self)),
-                    Err(error) => (self.projection.failure(out, error), None),
+                    Ok(more) => {
+                        let result = Ok(out);
+                        self.publish_chunk(&result);
+                        if !more {
+                            self.finish_subscription("completed");
+                        }
+                        (result, more.then_some(self))
+                    }
+                    Err(error) => {
+                        let result = self.projection.failure(out, error);
+                        self.publish_chunk(&result);
+                        self.finish_subscription("failed");
+                        (result, None)
+                    }
                 }
             }
             ControlFlow::Break(End::Complete(completion)) => {
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,
-                    Err(error) => return (self.projection.failure(out, error), None),
+                    Err(error) => {
+                        let result = self.projection.failure(out, error);
+                        self.publish_chunk(&result);
+                        self.finish_subscription("failed");
+                        return (result, None);
+                    }
                 };
                 completion.project(&mut self.projection, &mut out, memory);
-                (Ok(out), None)
+                let result = Ok(out);
+                self.publish_chunk(&result);
+                self.finish_subscription("completed");
+                (result, None)
             }
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
                 if self.schedule_retry(failure.as_ref()) {
-                    return (Ok(out), Some(self));
+                    let result = Ok(out);
+                    self.publish_chunk(&result);
+                    return (result, Some(self));
                 }
                 if self.finish_openai_failure(&mut out, failure).await.is_err() {
-                    return (self.projection.failure(out, StreamFailure::Storage), None);
+                    let result = self.projection.failure(out, StreamFailure::Storage);
+                    self.publish_chunk(&result);
+                    self.finish_subscription("failed");
+                    return (result, None);
                 }
-                (Ok(out), None)
+                let result = Ok(out);
+                self.publish_chunk(&result);
+                self.finish_subscription("failed");
+                (result, None)
             }
-            ControlFlow::Break(End::Failure(error)) => (self.projection.failure(out, error), None),
+            ControlFlow::Break(End::Failure(error)) => {
+                let result = self.projection.failure(out, error);
+                self.publish_chunk(&result);
+                self.finish_subscription("failed");
+                (result, None)
+            }
         }
     }
 
@@ -731,6 +787,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) headers: &'a HeaderMap,
     pub(super) retry: Option<(RigHttp, WireRequest)>,
     pub(super) memory: Option<StreamTurn>,
+    pub(super) thread_scope: Option<(String, String)>,
     pub(super) framing: Framing,
 }
 
@@ -743,6 +800,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         turns,
         retry,
         mut memory,
+        thread_scope,
         ..
     } = input;
     let now = memory
@@ -797,6 +855,8 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             remaining: if memory.is_some() { 1 } else { 2 },
             pending: false,
         }),
+        subscription: thread_scope
+            .map(|(resource, thread)| begin_thread_run(Some(&resource), &thread, STABLE_UUID)),
         memory,
     }
 }

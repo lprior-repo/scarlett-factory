@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, Datelike as _, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use factory_integration_core::pull_request_contract::{
     CardView, is_open_pull_request_source, is_settled, nullish, pull_request_source_number,
     pull_request_sources, reported_status,
@@ -13,9 +13,7 @@ use sqlx::{PgConnection, PgPool};
 
 use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
-use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
 use super::factory_mastra_api_agent_controller::Registry;
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
@@ -29,21 +27,9 @@ const HOUR_MS: i64 = 3_600_000;
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 
-const NEEDS_ORIGINAL: &str = "SELECT to_regclass('work_items') IS NOT NULL OR EXISTS (\
-    SELECT 1 FROM factory_board_items b \
-    LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND (w.id IS NULL OR (b.board IS DISTINCT FROM 'work' \
-            AND b.sessions IS NOT NULL \
-            AND b.sessions <> '{}'::jsonb \
-            AND b.sessions <> 'null'::jsonb))) OR EXISTS (\
-    SELECT 1 FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2)";
-
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.user_id, \
     s.branch, s.title, s.visibility IS NOT DISTINCT FROM 'private' AS private, \
-    s.created_at, s.updated_at, \
-    s.resources_migrated_at IS NOT NULL AND s.visibility_checked_at IS NOT NULL AS ready \
+    s.created_at, s.updated_at \
     FROM source_control_sessions s \
     JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
     JOIN factory_project_source_control_connections c ON c.id::text = l.connection_id \
@@ -62,7 +48,6 @@ pub(super) enum Read {
     ProjectNotFound,
     InvalidQuery,
     ServerError(&'static str),
-    Delegate,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,8 +56,6 @@ pub(super) enum ReadError {
     Storage(#[from] sqlx::Error),
     #[error(transparent)]
     Cards(#[from] WorkItemReadError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
     #[error(transparent)]
     Wire(#[from] serde_json::Error),
 }
@@ -88,7 +71,6 @@ struct Session {
     private: bool,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
-    ready: bool,
 }
 
 struct Query<'a> {
@@ -248,14 +230,6 @@ pub(super) async fn get(
     let Some(view) = query(pairs) else {
         return Ok(Read::InvalidQuery);
     };
-    let needs_original: bool = sqlx::query_scalar(NEEDS_ORIGINAL)
-        .bind(LOCAL)
-        .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if needs_original {
-        return Ok(Read::Delegate);
-    }
     if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
         let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
             .bind(LOCAL)
@@ -271,16 +245,9 @@ pub(super) async fn get(
             ))?));
         }
     }
-    if !supported_board_scope(&mut tx, project_id).await? {
-        return Ok(Read::Delegate);
-    }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
-    {
-        return Ok(Read::Delegate);
-    }
     let running: HashSet<String> = live_runs.active_thread_ids().into_iter().collect();
     let mut parked = HashSet::new();
     for session in &sessions {
@@ -291,7 +258,7 @@ pub(super) async fn get(
         }
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting, &running, &parked) else {
-        return Ok(Read::Delegate);
+        return Ok(Read::ServerError("Failed to build session rows"));
     };
     tx.commit().await?;
     let now = Utc::now().timestamp_millis();
@@ -308,9 +275,6 @@ pub(super) async fn activity(
     if !is_uuid(project_id) {
         return Ok(Read::ProjectNotFound);
     }
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(Read::Delegate);
-    }
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -323,18 +287,7 @@ pub(super) async fn activity(
     if !exists {
         return Ok(Read::ProjectNotFound);
     }
-    if !supported_board_scope(&mut tx, project_id).await? {
-        return Ok(Read::Delegate);
-    }
     if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        let needs_original: bool = sqlx::query_scalar(NEEDS_ORIGINAL)
-            .bind(LOCAL)
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if needs_original {
-            return Ok(Read::Delegate);
-        }
         let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
             .bind(LOCAL)
             .bind(project_id)
@@ -353,35 +306,9 @@ pub(super) async fn activity(
         return Ok(Read::ServerError(message));
     }
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
-        return Ok(Read::Delegate);
+        return Ok(Read::ServerError("Failed to build session activity"));
     };
     Ok(Read::Native(serde_json::to_string(&activity)?))
-}
-
-async fn supported_board_scope(
-    connection: &mut PgConnection,
-    project_id: &str,
-) -> Result<bool, ReadError> {
-    match require_seeded_work_among_boards(&mut *connection, LOCAL, project_id).await {
-        Ok(()) => return Ok(true),
-        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-        Err(MetricsStorageError::UnsupportedBoard) => {}
-        Err(_) => return Ok(false),
-    }
-    let Some(registry) = ready_registry_snapshot(connection, LOCAL, project_id).await? else {
-        return Ok(false);
-    };
-    if registry.work.is_some() || registry.retired_review_in_use || !registry.stored.is_empty() {
-        return Ok(false);
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM factory_board_items \
-         WHERE org_id = $1 AND factory_project_id = $2)",
-    )
-    .bind(LOCAL)
-    .bind(project_id)
-    .fetch_one(connection)
-    .await?)
 }
 
 async fn visible_sessions(
@@ -393,7 +320,7 @@ async fn visible_sessions(
         .bind(LOCAL)
         .bind(project_id)
         .bind(integrations)
-        .bind(MAX_SESSIONS + 1)
+        .bind(MAX_SESSIONS)
         .fetch_all(connection)
         .await
 }
@@ -528,15 +455,6 @@ fn null_session_error(cards: &[Value]) -> Option<&'static str> {
 }
 
 impl Session {
-    fn supported(&self) -> bool {
-        self.ready
-            && ascii_collation(&self.user_id)
-            && ascii_collation(&self.session_id)
-            && [self.created_at, self.updated_at]
-                .iter()
-                .all(|time| (0..=9_999).contains(&time.year()))
-    }
-
     fn source(&self) -> &'static str {
         if self.branch.starts_with("slack/") {
             "slack"
@@ -583,11 +501,6 @@ impl Session {
             phase_label: None,
         }
     }
-}
-
-fn ascii_collation(text: &str) -> bool {
-    text.bytes()
-        .all(|byte| matches!(byte, b'-' | b':' | b'0'..=b'9' | b'a'..=b'z'))
 }
 
 fn iso(time: DateTime<Utc>) -> String {
@@ -1450,7 +1363,6 @@ mod card_session_tests {
             private: false,
             created_at: at,
             updated_at: at,
-            ready: true,
         }
     }
 
@@ -1662,7 +1574,6 @@ mod live_status_tests {
             private: false,
             created_at: at,
             updated_at: at,
-            ready: true,
         }
     }
 

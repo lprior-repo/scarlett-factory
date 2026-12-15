@@ -51,7 +51,7 @@ async fn match_board_path(
             _ => false,
         };
     if !plain_miss {
-        return original::proxy(State(original), request).await;
+        return factory_route_registry::fallback(State(original), request).await;
     }
     let mut response = (
         StatusCode::NOT_FOUND,
@@ -149,24 +149,35 @@ async fn boards_or_original(
     path: Result<Path<BoardPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if storage.native_features
-        && request.method() == Method::DELETE
-        && local_mutation_request(&request)
-    {
+    if request.method() == Method::DELETE {
+        if !local_mutation_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "unauthorized"}),
+                request.headers(),
+            );
+        }
         let Ok(Path(BoardPath {
             id,
             board_key: Some(key),
         })) = path
         else {
-            return original::proxy(State(original), request).await;
+            return factory_route_registry::fallback(State(original), request).await;
         };
         return factory_board_delete::handle(&storage.pool, &id, &key, original, request).await;
     }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_route_registry::fallback(State(original), request).await;
+    }
+    if !plain_loopback_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
     }
     let Ok(Path(BoardPath { id, board_key })) = path else {
-        return original::proxy(State(original), request).await;
+        return factory_route_registry::fallback(State(original), request).await;
     };
     use factory_board_reads::BoardRead;
     match factory_board_reads::get(&storage.pool, "local", &id, board_key.as_deref()).await {
@@ -179,10 +190,13 @@ async fn boards_or_original(
         Ok(BoardRead::BoardNotFound(body)) => {
             native_json(StatusCode::NOT_FOUND, body, request.headers())
         }
-        Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native board read fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native board read failed: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -195,18 +209,29 @@ async fn board_phases_or_original(
 ) -> Response {
     use factory_board_phases::BoardPhasesRead as Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_route_registry::fallback(State(original), request).await;
     }
-    let (
-        Ok(Path(BoardPath {
-            id,
-            board_key: Some(key),
-        })),
-        Some(query),
-    ) = (path, query_pairs(&request))
+    if !plain_loopback_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    let Ok(Path(BoardPath {
+        id,
+        board_key: Some(key),
+    })) = path
     else {
-        return original::proxy(State(original), request).await;
+        return factory_route_registry::fallback(State(original), request).await;
+    };
+    let Some(query) = query_pairs(&request) else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_phases_query"}),
+            request.headers(),
+        );
     };
     let headers = request.headers();
     match factory_board_phases::get(&storage.pool, "local", &id, &key, "local", &query, headers)
@@ -228,10 +253,13 @@ async fn board_phases_or_original(
             json!({"error":"invalid_phases_query"}),
             headers,
         ),
-        Ok(Read::Delegate) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native board phases fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native board phases failed: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                headers,
+            )
         }
     }
 }

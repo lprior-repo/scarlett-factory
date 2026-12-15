@@ -122,6 +122,7 @@ async fn test_relay(
             headers: &HeaderMap::new(),
             retry: None,
             memory: None,
+            thread_scope: None,
             framing: Framing::Sse,
         }),
     )

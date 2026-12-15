@@ -24,7 +24,6 @@ pub(super) enum BoardPhasesRead {
     ProjectNotFound,
     BoardNotFound,
     InvalidQuery,
-    Delegate,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +36,8 @@ pub(super) enum BoardPhasesError {
     Storage(#[from] sqlx::Error),
     #[error("response serialization: {0}")]
     Response(#[from] std::io::Error),
+    #[error("board `{0}` has no phases")]
+    EmptyBoard(String),
 }
 
 #[derive(Clone, Copy)]
@@ -126,7 +127,6 @@ pub(super) async fn get(
     match factory_board_reads::get(pool, org_id, project_id, Some(board_key)).await? {
         BoardRead::ProjectNotFound => Ok(BoardPhasesRead::ProjectNotFound),
         BoardRead::BoardNotFound(_) => Ok(BoardPhasesRead::BoardNotFound),
-        BoardRead::Delegate(_) => Ok(BoardPhasesRead::Delegate),
         BoardRead::Native(body) => {
             let mut phases = body
                 .pointer("/board/phases")
@@ -143,7 +143,7 @@ pub(super) async fn get(
                 );
             }
             let Some(phases) = phases.filter(|phases| !phases.is_empty()) else {
-                return Ok(BoardPhasesRead::Delegate);
+                return Err(BoardPhasesError::EmptyBoard(board_key.to_owned()));
             };
             let cards =
                 match factory_work_item_reads::cards_for_board_phases(pool, org_id, project_id)

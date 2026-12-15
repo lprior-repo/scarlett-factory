@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::{
-    Original, ProjectReads, Registry, controller_not_found, native_json, original,
-    plain_loopback_request, session_not_started,
+    ProjectReads, Registry, controller_not_found, native_json, plain_loopback_request,
+    session_not_started,
 };
 use crate::units::{
     factory_session_model_policy as model_context,
@@ -24,16 +24,12 @@ const LOCAL: &str = "local";
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
 
 pub(super) async fn handle(
-    original_state: Original,
     storage: ProjectReads,
     registry: &Registry,
     controller_id: &str,
     session_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers();
     if !plain_loopback_request(&request) {
         return native_json(

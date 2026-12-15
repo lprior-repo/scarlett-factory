@@ -5,7 +5,7 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agents::{malformed_json, root_not_object};
-use super::{Original, local_mutation_request, native_json, original};
+use super::{Original, factory_request_gate, local_mutation_request, native_json};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -24,7 +24,7 @@ enum Kind {
     Bool,
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -35,7 +35,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     }
     let Some((agent_id, action)) = parse_route(&path) else {
-        return original::proxy(State(original), request).await;
+        return factory_request_gate::not_found(&request);
     };
     let registry = super::factory_mastra_api_agents::registry();
     let Some(agent) = registry
@@ -49,7 +49,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     };
     if request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return factory_request_gate::not_found(&request);
     }
     let name = agent
         .get("name")

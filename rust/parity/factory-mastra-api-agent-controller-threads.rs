@@ -1,7 +1,7 @@
 use std::{borrow::Cow, cmp::Reverse};
 
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -11,9 +11,7 @@ use mastra_contracts::js_json::array_index;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
 
-use super::{
-    Original, controller_not_found, json_kind, native_json, original, plain_loopback_request,
-};
+use super::{controller_not_found, json_kind, native_json, plain_loopback_request};
 use crate::units::{
     ProjectReads, QueryPairs, factory_js_text::js_number,
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
@@ -51,16 +49,12 @@ enum ReadError {
 }
 
 pub(super) async fn handle(
-    original_state: Original,
     storage: ProjectReads,
     registry: &super::Registry,
     controller_id: &str,
     session_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers();
     if !plain_loopback_request(&request) {
         return native_json(

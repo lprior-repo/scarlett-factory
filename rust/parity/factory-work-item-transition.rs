@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
-
-use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_reads::split_requires_original;
@@ -61,7 +59,6 @@ fn parse(body: &Value) -> Option<Input<'_>> {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     Extension(wake): Extension<Arc<Notify>>,
@@ -69,9 +66,6 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !matches!(original, Original::Disabled) && !split_requires_original() {
-        return original::proxy(State(original), request).await;
-    }
     if !storage.native_features {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -137,12 +131,6 @@ pub(super) async fn handle(
         Err(failure) => return internal(failure, headers),
     }
 
-    let fallback = |parts, bytes| {
-        original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-    };
     let unavailable = || {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -238,7 +226,11 @@ pub(super) async fn handle(
     })
     .await
     {
-        Ok(Outcome::OutsideContract) => fallback(parts, bytes).await,
+        Ok(Outcome::OutsideContract) => error(
+            StatusCode::NOT_IMPLEMENTED,
+            "native_route_unavailable",
+            headers,
+        ),
         Ok(Outcome::Replay(result)) => respond(result, headers),
         Ok(Outcome::Rejected {
             result,

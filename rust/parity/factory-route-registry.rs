@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use super::factory_board_routes::explicitly_accepts_json;
-use crate::original::{self, Original};
+use crate::original::Original;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -45,28 +45,21 @@ fn mcp_path(path: &str) -> bool {
     path == "/mcp" || path.starts_with("/mcp/")
 }
 
-pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn fallback(State(_original): State<Original>, request: Request) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
-    if matches!(&original, Original::Disabled)
-        && matches!(*request.method(), Method::GET | Method::HEAD)
-        && request.uri().path() == "/api"
-    {
+    if matches!(*request.method(), Method::GET | Method::HEAD) && request.uri().path() == "/api" {
         return api_root_html(request.headers());
     }
-    if matches!(&original, Original::Disabled)
-        && *request.method() == Method::GET
-        && request.uri().path() == "/api/openapi.json"
-    {
+    if *request.method() == Method::GET && request.uri().path() == "/api/openapi.json" {
         return openapi_json(request.headers());
     }
-    if matches!(&original, Original::Disabled)
-        && matches!(*request.method(), Method::GET | Method::HEAD)
+    if matches!(*request.method(), Method::GET | Method::HEAD)
         && request.uri().path() == "/swagger-ui"
         && !explicitly_accepts_html(request.headers())
     {
         return swagger_ui_html(request.headers());
     }
-    if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
+    if !is_registered(request.method(), &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
         }
@@ -81,7 +74,11 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         }
         return not_found(request.headers());
     }
-    original::proxy(State(original), request).await
+    super::native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        serde_json::json!({ "error": "native_route_unavailable" }),
+        request.headers(),
+    )
 }
 
 fn api_root_html(request_headers: &HeaderMap) -> Response {

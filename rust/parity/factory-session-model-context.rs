@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires run-factory-session-model-context-oracle.sh"]
+    #[ignore = "requires the disposable PostgreSQL session policy database"]
     async fn replay_installed_postgres_policy() {
         const URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_session_policy";
         assert_eq!(

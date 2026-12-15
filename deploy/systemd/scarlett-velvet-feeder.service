@@ -5,8 +5,9 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/src/Scarlett
+Environment=PATH=%h/.local/share/mise/shims:%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=%h/.config/scarlett/env
-ExecStart=%h/src/Scarlett/scripts/velvet-feed feed
+ExecStart=/usr/bin/env cargo run --release --locked --manifest-path %h/src/Scarlett/rust/velvet-feeder-rs/Cargo.toml -- feed
 Restart=always
 RestartSec=60
 
