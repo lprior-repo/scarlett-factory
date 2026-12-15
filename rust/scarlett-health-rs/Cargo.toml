@@ -11,6 +11,7 @@ path = "src/port.rs"
 axum = { version = "0.8", default-features = false }
 
 [dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 

@@ -548,10 +548,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let router = axum::Router::new().route(
-        "/health",
-        axum::routing::get(|| async { scarlett_health_rs::get(&axum::http::HeaderMap::new()) }),
-    );
+    let router = scarlett_health_rs::probe_router();
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
