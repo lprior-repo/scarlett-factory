@@ -209,6 +209,8 @@ fn duration(ms: u64) -> String {
         format!("{}h {}m", minutes / 60, minutes % 60)
     } else if minutes >= 1 {
         format!("{minutes}m")
+    } else if (1..1_000).contains(&ms) {
+        format!("{ms}ms")
     } else {
         format!("{}s", ms / 1_000)
     }
@@ -335,6 +337,17 @@ mod tests {
     use super::*;
 
     const GOOD: &str = include_str!("../fixtures/flow-export.json");
+
+    #[test]
+    fn nonzero_subseconds_are_not_displayed_as_zero() {
+        assert_eq!(duration(0), "0s");
+        assert_eq!(duration(1), "1ms");
+        assert_eq!(duration(999), "999ms");
+        assert_eq!(duration(1_000), "1s");
+        assert_eq!(duration(60_000), "1m");
+        assert_eq!(duration(3_660_000), "1h 1m");
+        assert_eq!(duration(90_000_000), "1d 1h");
+    }
 
     #[test]
     fn accepts_the_flow_producers_serialized_report() {
