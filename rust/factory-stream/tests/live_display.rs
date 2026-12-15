@@ -4,7 +4,7 @@ use factory_stream::live_display::{LiveDisplayReducer, default_display_state};
 #[test]
 fn initial_full_event_emits_idle_display_state() {
     let initial = default_display_state();
-    let mut reducer = LiveDisplayReducer::new(initial.clone(), json!({"totalTokens": 0}));
+    let reducer = LiveDisplayReducer::new(initial.clone(), json!({"totalTokens": 0}));
     let event = reducer.full_event();
     assert_eq!(event["type"], "display_state_changed");
     assert_eq!(event["displayState"]["isRunning"], false);
@@ -166,7 +166,7 @@ fn lean_reconnect_includes_active_message_and_usage() {
 #[test]
 fn cold_full_display_has_zero_usage() {
     let initial = default_display_state();
-    let mut reducer = LiveDisplayReducer::new(initial, json!({"totalTokens": 1234}));
+    let reducer = LiveDisplayReducer::new(initial, json!({"totalTokens": 1234}));
     let event = reducer.full_event();
     assert_eq!(event["displayState"]["tokenUsage"]["totalTokens"], 0);
     assert_eq!(*reducer.token_total(), json!({"totalTokens": 1234}));
