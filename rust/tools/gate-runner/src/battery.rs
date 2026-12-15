@@ -234,15 +234,16 @@ fn print_clippy_diagnostics(output: &str, after: usize, limit: usize) {
     }
 }
 
-fn run_crate_summary(env_cfg: &BatteryEnv, label: &str, manifest: &str, set_om_rustc: bool) {
+fn run_crate_summary(env_cfg: &BatteryEnv, label: &str, manifest: &str, set_om_rustc: bool) -> i32 {
     print!("{label:<24} ");
     let _ = io::stdout().flush();
     let mut cmd = Command::new(&env_cfg.cargo_bin);
     configure_base_command(&mut cmd, env_cfg, set_om_rustc);
     cmd.args(["test", "--manifest-path", manifest]);
-    let (_, output) = run_combined(&mut cmd);
+    let (status, output) = run_combined(&mut cmd);
     let (passed, failed) = summarize_cargo_test_output(&output);
     println!("passed={passed} failed={failed}");
+    status
 }
 
 fn run_replay(env_cfg: &BatteryEnv, set_om_rustc: bool) -> (i32, String) {
@@ -282,18 +283,78 @@ pub fn run_battery_crates(args: &[String]) -> i32 {
         return 2;
     }
     let env_cfg = build_env(args.first().map(String::as_str), false);
+    let status = run_crate_battery(|label, manifest| {
+        let status = run_crate_summary(&env_cfg, label, manifest, false);
+        if status != 0 {
+            eprintln!("battery-crates: {label} exited with status {status}");
+        }
+        status
+    });
+    println!("=== crates done (exit={status})");
+    status
+}
+
+fn run_crate_battery(mut run: impl FnMut(&str, &str) -> i32) -> i32 {
+    let mut first_failure = 0;
     for c in ALL_CRATES {
         let manifest = format!("rust/{c}/Cargo.toml");
-        run_crate_summary(&env_cfg, c, &manifest, false);
+        let status = run(c, &manifest);
+        if first_failure == 0 {
+            first_failure = status;
+        }
     }
-    run_crate_summary(
-        &env_cfg,
-        "fake-provider",
-        "rust/parity/fake-provider/Cargo.toml",
-        false,
-    );
-    println!("=== crates done");
-    0
+    let final_status = run("fake-provider", "rust/parity/fake-provider/Cargo.toml");
+    if first_failure == 0 {
+        final_status
+    } else {
+        first_failure
+    }
+}
+
+#[cfg(test)]
+mod crate_battery_tests {
+    use super::{ALL_CRATES, run_combined, run_crate_battery};
+    use std::process::Command;
+
+    #[test]
+    fn reports_success_when_every_child_passes() {
+        let mut labels = Vec::new();
+        let code = run_crate_battery(|label, _| {
+            labels.push(label.to_owned());
+            0
+        });
+        assert_eq!(code, 0);
+        assert_eq!(labels.len(), ALL_CRATES.len() + 1);
+        assert_eq!(labels.last().map(String::as_str), Some("fake-provider"));
+    }
+
+    #[test]
+    fn retains_missing_command_exit_across_later_successes() {
+        let mut invoked = 0;
+        let code = run_crate_battery(|_, _| {
+            invoked += 1;
+            if invoked == 1 {
+                let (code, _) = run_combined(&mut Command::new("/dev/null/missing-cargo"));
+                code
+            } else {
+                0
+            }
+        });
+        assert_eq!(code, 127);
+        assert_eq!(invoked, ALL_CRATES.len() + 1);
+    }
+
+    #[test]
+    fn early_failure_needs_no_summary_and_the_last_child_also_counts() {
+        assert_eq!(
+            run_crate_battery(|label, _| if label == ALL_CRATES[0] { 101 } else { 0 }),
+            101
+        );
+        assert_eq!(
+            run_crate_battery(|label, _| if label == "fake-provider" { 101 } else { 0 }),
+            101
+        );
+    }
 }
 
 pub fn run_battery_om(args: &[String]) -> i32 {
