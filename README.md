@@ -113,11 +113,11 @@ Point `DATABASE_URL` at the evaluation database. For a copy that includes encryp
 Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq`, `flock` and `curl`. Keep port 4112 reserved for the service. The unit waits for `/ready` before starting dependent workers. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
-install-native-user-service
+cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service
 systemctl --user daemon-reload
 ```
 
-To build a release before configuring the service, run `install-native-user-service --stage`. This prints the release path and leaves the active release and units alone. After preparing `native.env`, pass the printed path to `install-native-user-service --activate /absolute/path/to/release.XXXXXXXX` and run `systemctl --user daemon-reload`. Activation updates three unit links and switches `current` without starting or restarting processes.
+To build a release before configuring the service, run `cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --stage`. This prints the release path and leaves the active release and units alone. After preparing `native.env`, pass the printed path to `cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --activate /absolute/path/to/release.XXXXXXXX` and run `systemctl --user daemon-reload`. Activation updates three unit links and switches `current` without starting or restarting processes.
 
 Enable it only for the isolated evaluation database. Check the model catalog separately because it can fail even when readiness succeeds.
 
@@ -135,7 +135,7 @@ Stop and disable the candidate with `systemctl --user disable --now scarlett-nat
 Back up the evaluation database before upgrading. A readiness failure retries the selected release automatically. To revert, stop the native workers and server and switch back to the last active release.
 
 ```bash
-install-native-user-service --rollback
+cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --rollback
 systemctl --user daemon-reload
 ```
 
