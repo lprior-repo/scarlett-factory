@@ -28,8 +28,20 @@ A completed review returns HTTP 200, including a rejection. Read
 `certificate.approved` for the verdict. A busy board returns 409, missing
 configuration returns 503, and a CLI failure returns 502. The latest
 certificate is kept in memory until a new review or a server restart.
-For a service install, build the CLI separately and point both absolute
-paths at files accessible to the service user.
+The native service installer does not package the review CLI. From a
+persistent checkout, run the following as the service user to install it
+and print the two settings for `~/.config/scarlett/native.env`.
+Add or update those lines alongside the existing database settings.
+
+```sh
+cargo install --locked --path rust/verified-factory/crates/factory-cli --root "$HOME/.local"
+printf 'SCARLETT_VERIFICATION_CLI=%s\n' "$HOME/.local/bin/factory-cli"
+printf 'SCARLETT_VERIFICATION_ROOT=%s\n' "$PWD/rust/verified-factory"
+```
+
+Keep the checkout readable by that user. Restart the native server after
+updating its environment and check that `GET /web/verification` returns
+`"enabled": true`. Rebuild the CLI when updating Verified Factory.
 
 Run the read-only status comparison and application checks separately.
 The route census includes expected client errors and unavailable services.
