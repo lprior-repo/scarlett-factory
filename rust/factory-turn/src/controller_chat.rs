@@ -47,6 +47,20 @@ pub struct ChunkDelta {
     pub finish_reason: Option<String>,
 }
 
+pub fn usage_report(chunk: &Value) -> Option<&Value> {
+    let usage = chunk.get("usage").filter(|usage| usage.is_object())?;
+    let choices = chunk.get("choices").and_then(Value::as_array)?;
+    let [choice] = choices.as_slice() else {
+        return None;
+    };
+    let quiet = choice
+        .get("delta")
+        .and_then(Value::as_object)
+        .is_some_and(serde_json::Map::is_empty)
+        && choice.get("finish_reason").is_none_or(Value::is_null);
+    quiet.then_some(usage)
+}
+
 pub fn parse_chunk(chunk: &Value) -> Result<ChunkDelta, FactoryError> {
     let choice = chunk
         .get("choices")

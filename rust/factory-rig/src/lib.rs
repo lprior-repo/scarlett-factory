@@ -466,6 +466,7 @@ impl Iterator for RigChatStream {
                 None => continue,
                 Some(None) => {
                     self.finished = true;
+                    let usage = usage_chunk(&self.streamed.partial().usage);
                     if let Some(redactor) = &mut self.stream_redactor {
                         let text = match redactor.push("", true) {
                             Ok(text) => text,
@@ -475,10 +476,11 @@ impl Iterator for RigChatStream {
                             }
                         };
                         if !text.is_empty() {
+                            self.pending_output.extend(usage);
                             return Some(Ok(chunk(json!({"content": text}))));
                         }
                     }
-                    return None;
+                    return usage.map(Ok);
                 }
                 Some(Some(Err(error))) => {
                     self.finished = true;
@@ -590,6 +592,23 @@ fn stream_delta(event: StreamEvent) -> Option<Value> {
         StreamEvent::Text { text, .. } => Some(json!({"content":text})),
         _ => None,
     }
+}
+
+fn usage_chunk(usage: &rig_core::completion::Usage) -> Option<Value> {
+    if !usage.is_reported() {
+        return None;
+    }
+    let tokens = usage
+        .total_tokens
+        .or_else(|| Some(usage.input_tokens?.saturating_add(usage.output_tokens?)));
+    let cost = usage
+        .cost
+        .as_ref()
+        .filter(|cost| cost.is_complete())
+        .map(|cost| cost.total);
+    let mut report = chunk(json!({}));
+    report["usage"] = json!({"total_tokens": tokens, "cost_usd": cost});
+    Some(report)
 }
 
 fn chunk(delta: serde_json::Value) -> serde_json::Value {
@@ -747,6 +766,27 @@ fn rig_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_chunk_reports_tokens_and_only_a_complete_cost() {
+        let mut usage = rig_core::completion::Usage::new();
+        assert_eq!(usage_chunk(&usage), None);
+        usage.input_tokens = Some(30);
+        usage.output_tokens = Some(12);
+        let Some(report) = usage_chunk(&usage) else {
+            panic!("reported usage made no chunk");
+        };
+        assert_eq!(report["choices"][0]["delta"], json!({}));
+        assert_eq!(
+            report["usage"],
+            json!({"total_tokens": 42, "cost_usd": null})
+        );
+        usage.total_tokens = Some(50);
+        let Some(report) = usage_chunk(&usage) else {
+            panic!("reported usage made no chunk");
+        };
+        assert_eq!(report["usage"]["total_tokens"], 50);
+    }
 
     struct TestStreamRedactor;
 

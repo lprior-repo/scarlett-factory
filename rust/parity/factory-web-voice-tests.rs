@@ -209,8 +209,10 @@ async fn deepgram_saved_cases_match_the_native_loopback_transport() {
     use axum::{Router, body::to_bytes};
     use std::sync::{Arc, Mutex};
 
+    type Recorded = (String, String, String, String, Vec<u8>);
+
     #[derive(Clone, Default)]
-    struct Seen(Arc<Mutex<Option<(String, String, String, String, Vec<u8>)>>>);
+    struct Seen(Arc<Mutex<Option<Recorded>>>);
 
     async fn record(State((seen, status)): State<(Seen, u16)>, request: Request) -> Response {
         let method = request.method().to_string();
