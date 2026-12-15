@@ -169,24 +169,23 @@ pub fn summarize_cargo_test_output(output: &str) -> (u64, u64) {
     let mut total_passed = 0u64;
     let mut total_failed = 0u64;
     for line in output.lines() {
-        if !line.contains("test result:") {
+        let Some(summary) = line.strip_prefix("test result: ") else {
+            continue;
+        };
+        let mut tokens = summary.split_ascii_whitespace();
+        if !matches!(tokens.next(), Some("ok." | "FAILED.")) {
             continue;
         }
-        let mut prev: Option<&str> = None;
-        for token in line.split_ascii_whitespace() {
-            if token == "passed;"
-                && let Some(val) = prev
-                && let Ok(n) = val.parse::<u64>()
-            {
-                total_passed += n;
-            } else if token == "failed;"
-                && let Some(val) = prev
-                && let Ok(n) = val.parse::<u64>()
-            {
-                total_failed += n;
-            }
-            prev = Some(token);
-        }
+        let (Some(passed), Some("passed;"), Some(failed), Some("failed;")) =
+            (tokens.next(), tokens.next(), tokens.next(), tokens.next())
+        else {
+            continue;
+        };
+        let (Ok(passed), Ok(failed)) = (passed.parse::<u64>(), failed.parse::<u64>()) else {
+            continue;
+        };
+        total_passed = total_passed.saturating_add(passed);
+        total_failed = total_failed.saturating_add(failed);
     }
     (total_passed, total_failed)
 }
@@ -436,4 +435,35 @@ pub fn run_battery_workflows(args: &[String]) -> i32 {
     );
     println!("=== battery done");
     0
+}
+#[cfg(test)]
+mod parser_tests {
+    use super::summarize_cargo_test_output;
+    #[test]
+    fn ignores_non_summary_output() {
+        assert_eq!(
+            summarize_cargo_test_output(
+                "compiler warning: test result: ok. 99 passed; 0 failed;\ntest result: ok. 3 passed; 0 failed; 0 ignored\ntest result: nonsense. 7 passed; 4 failed;"
+            ),
+            (3, 0)
+        );
+    }
+    #[test]
+    fn requires_both_counts_in_order() {
+        assert_eq!(
+            summarize_cargo_test_output(
+                "test result: ok. 5 passed; missing failed;\ntest result: FAILED. 11 passed; 2 failed; 0 ignored\ntest result: ok. 9 failed; 2 passed;"
+            ),
+            (11, 2)
+        );
+    }
+    #[test]
+    fn cannot_overflow_summary() {
+        assert_eq!(
+            summarize_cargo_test_output(
+                "test result: FAILED. 18446744073709551615 passed; 18446744073709551615 failed;\ntest result: FAILED. 1 passed; 1 failed;"
+            ),
+            (u64::MAX, u64::MAX)
+        );
+    }
 }
