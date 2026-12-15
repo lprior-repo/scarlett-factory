@@ -313,6 +313,7 @@ pub fn compute_flow(boards: &[Board], cards: &[Card], window: Window) -> FlowRep
         .map(|(b, c)| {
             c.history
                 .iter()
+                .filter(|s| s.entered_ms <= window.until_ms)
                 .filter(|s| !b.phases.iter().any(|p| p.key == s.stage))
                 .count()
         })
@@ -329,5 +330,63 @@ pub fn compute_flow(boards: &[Board], cards: &[Card], window: Window) -> FlowRep
         boards,
         unknown_board_cards: u32::try_from(unknown).unwrap_or(u32::MAX),
         unknown_phase_stays: u32::try_from(unknown_stays).unwrap_or(u32::MAX),
+    }
+}
+
+#[cfg(test)]
+mod unknown_cutoff {
+    use super::*;
+
+    #[test]
+    fn future_unknown_phase_does_not_rewrite_old_report() {
+        let board = Board {
+            key: "work".into(),
+            phases: vec![],
+        };
+        let mut card = Card {
+            id: "x".into(),
+            board: "work".into(),
+            kind: None,
+            history: vec![Stay {
+                stage: "at-cutoff".into(),
+                entered_ms: 10,
+                exited_ms: None,
+            }],
+        };
+        let window = Window {
+            since_ms: 1,
+            until_ms: 10,
+        };
+        let historical = compute_flow(
+            std::slice::from_ref(&board),
+            std::slice::from_ref(&card),
+            window,
+        );
+        assert_eq!(historical.unknown_phase_stays, 1);
+        card.history.push(Stay {
+            stage: "future".into(),
+            entered_ms: 11,
+            exited_ms: None,
+        });
+        assert_eq!(
+            compute_flow(
+                std::slice::from_ref(&board),
+                std::slice::from_ref(&card),
+                window
+            ),
+            historical
+        );
+        assert_eq!(
+            compute_flow(
+                &[board],
+                &[card],
+                Window {
+                    until_ms: 11,
+                    ..window
+                }
+            )
+            .unknown_phase_stays,
+            2
+        );
     }
 }
