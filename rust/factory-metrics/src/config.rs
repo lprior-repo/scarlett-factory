@@ -52,7 +52,7 @@ pub fn resolve_metrics_config(
 ) -> Option<MetricsConfig> {
     let env_groups = env
         .get("FACTORY_METRICS")
-        .map(|value| value.trim())
+        .map(|value| trim_js(value))
         .filter(|value| !value.is_empty());
     let requested = match env_groups {
         Some(value) if is_off(value) => return None,
@@ -60,7 +60,7 @@ pub fn resolve_metrics_config(
         Some(value) => GroupRequest::Names(
             value
                 .split(',')
-                .map(str::trim)
+                .map(trim_js)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
                 .collect(),
@@ -137,13 +137,13 @@ fn parse_groups(request: &GroupRequest) -> (BTreeSet<String>, Vec<String>) {
 pub fn metrics_service(env: &BTreeMap<String, String>) -> Service {
     match env.get("MASTRA_WORKERS") {
         None => Service::All,
-        Some(workers) if workers.trim() == "false" => Service::Api,
+        Some(workers) if trim_js(workers) == "false" => Service::Api,
         Some(_) => Service::Worker,
     }
 }
 
 pub fn js_number(text: &str) -> f64 {
-    let trimmed = text.trim();
+    let trimmed = trim_js(text);
     if trimmed.is_empty() {
         return 0.0;
     }
@@ -217,4 +217,22 @@ fn is_decimal_literal(text: &str) -> bool {
         }
     }
     i == bytes.len()
+}
+
+fn trim_js(text: &str) -> &str {
+    text.trim_matches(|ch| {
+        matches!(
+            ch,
+            '\u{0009}'..='\u{000d}'
+                | ' '
+                | '\u{00a0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200a}'
+                | '\u{2028}'..='\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+        )
+    })
 }
