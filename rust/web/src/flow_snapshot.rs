@@ -94,8 +94,13 @@ fn coherent_board_metrics(board: &Board) -> bool {
         board.flow_time_p85_ms,
     ) {
         (0, None, None) => board.efficiency.is_none(),
-        (1.., Some(p50), Some(p85)) => {
-            p50 <= p85 && board.efficiency.is_none_or(|e| (0.0..=1.0).contains(&e))
+        (count @ 1.., Some(p50), Some(p85)) => {
+            p50 <= p85
+                && (count > 1 || p50 == p85)
+                && match board.efficiency {
+                    Some(e) => (count > 1 || p85 > 0) && (0.0..=1.0).contains(&e),
+                    None => p85 == 0,
+                }
         }
         _ => false,
     }
@@ -337,6 +342,32 @@ mod tests {
     use super::*;
 
     const GOOD: &str = include_str!("../fixtures/flow-export.json");
+
+    #[test]
+    fn rejects_impossible_single_sample_percentiles_and_missing_efficiency()
+    -> Result<(), serde_json::Error> {
+        let doc: serde_json::Value = serde_json::from_str(GOOD)?;
+        assert!(read_export(GOOD).is_ok());
+        for edits in [
+            serde_json::json!({"flow_time_p50_ms": 1}),
+            serde_json::json!({"efficiency": null}),
+            serde_json::json!({"flow_time_p50_ms": 0, "flow_time_p85_ms": 0}),
+        ] {
+            let mut changed = doc.clone();
+            for (key, value) in edits.as_object().into_iter().flatten() {
+                changed["report"]["boards"][0][key] = value.clone();
+            }
+            assert!(read_export(&changed.to_string()).is_err(), "{edits}");
+        }
+
+        let mut zero = doc;
+        let board = &mut zero["report"]["boards"][0];
+        board["flow_time_p50_ms"] = 0.into();
+        board["flow_time_p85_ms"] = 0.into();
+        board["efficiency"] = serde_json::Value::Null;
+        assert!(read_export(&zero.to_string()).is_ok());
+        Ok(())
+    }
 
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
