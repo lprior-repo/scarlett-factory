@@ -1,7 +1,7 @@
 use crate::json::{self, JsonValue};
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -236,6 +236,70 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+const WASM_V1_HEADER: [u8; 8] = *b"\0asm\x01\0\0\0";
+
+fn wasm_section_len(reader: &mut impl Read) -> io::Result<u64> {
+    let mut len = 0;
+    for shift in [0, 7, 14, 21, 28] {
+        let mut byte = [0; 1];
+        reader.read_exact(&mut byte)?;
+        let [byte] = byte;
+        if shift == 28 && byte > 0x0f {
+            break;
+        }
+        len |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(len);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid section size",
+    ))
+}
+
+// Check framing, not WebAssembly instruction validity or browser readiness.
+fn validate_wasm_file(path: &Path) -> io::Result<()> {
+    let mut wasm = io::BufReader::new(fs::File::open(path)?);
+    let file_len = wasm.get_ref().metadata()?.len();
+    let mut header = [0; WASM_V1_HEADER.len()];
+    wasm.read_exact(&mut header)?;
+    if header != WASM_V1_HEADER {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid WebAssembly v1 header",
+        ));
+    }
+    let mut has_code = false;
+    while wasm.stream_position()? < file_len {
+        let mut id = [0; 1];
+        wasm.read_exact(&mut id)?;
+        let len = wasm_section_len(&mut wasm)?;
+        let start = wasm.stream_position()?;
+        let Some(end) = start.checked_add(len).filter(|end| *end <= file_len) else {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated WebAssembly section",
+            ));
+        };
+        // The code section begins with a function-body count and must
+        // contain at least one body in a built Scarlett frontend.
+        if id == [10] && len > 1 {
+            let count = wasm_section_len(&mut (&mut wasm).take(len))?;
+            has_code |= count > 0 && wasm.stream_position()? < end;
+        }
+        wasm.seek(io::SeekFrom::Start(end))?;
+    }
+    if has_code {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "WebAssembly has no code bodies",
+        ))
+    }
+}
+
 pub fn validate_and_install(
     ui_dir: &Path,
     ui_raw: &str,
@@ -304,6 +368,10 @@ pub fn validate_and_install(
         }
     }
 
+    let wasm_path = ui_dir.join("assets").join(wasm);
+    validate_wasm_file(&wasm_path)
+        .map_err(|error| format!("Invalid bundled WebAssembly {wasm}: {error}"))?;
+
     let Some(dest) = dest_dir else {
         println!("{ui_raw}");
         return Ok(());
@@ -345,6 +413,8 @@ pub fn install_file(src: &Path, dst: &Path, mode: u32) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+    const WASM_FIXTURE: &[u8] =
+        b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x03\x02\x01\0\x0a\x04\x01\x02\0\x0b";
 
     fn unique_tmp_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -403,7 +473,7 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), b"wasm").is_ok());
+        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), WASM_FIXTURE).is_ok());
         assert!(fs::write(assets_dir.join("app-999.css"), b"body{}").is_ok());
 
         let res = validate_and_install(&ui, &ui.to_string_lossy(), Some(&dest));
@@ -443,7 +513,7 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), b"wasm").is_ok());
+        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), WASM_FIXTURE).is_ok());
 
         let err = validate_and_install(&ui, &ui.to_string_lossy(), None).err();
         assert_eq!(
@@ -486,7 +556,7 @@ mod tests {
             )
             .is_ok()
         );
-        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), b"wasm").is_ok());
+        assert!(fs::write(assets_dir.join("scarlett-web_bg-def456.wasm"), WASM_FIXTURE).is_ok());
         assert!(fs::write(assets_dir.join("empty.css"), b"").is_ok());
 
         let err = validate_and_install(&ui, &ui.to_string_lossy(), None).err();
@@ -495,5 +565,58 @@ mod tests {
             Some("Missing or invalid bundled asset: empty.css")
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_malformed_wasm_before_installing_bundle() -> Result<(), Box<dyn std::error::Error>> {
+        let root = unique_tmp_dir("build-web-corrupt-wasm");
+        let test = || -> Result<(), Box<dyn std::error::Error>> {
+            let ui = root.join("public");
+            let assets = ui.join("assets");
+            let dest = root.join("installed");
+            fs::create_dir_all(&assets)?;
+            fs::write(
+                root.join(".manifest.json"),
+                r#"{"assets":[[
+                {"bundled_path":"scarlett-web-abc.js"},
+                {"bundled_path":"scarlett-web_bg-def.wasm"}
+            ]]}"#,
+            )?;
+            fs::write(
+                ui.join("index.html"),
+                r#"<script src="/assets/scarlett-web-abc.js"></script>"#,
+            )?;
+            fs::write(
+                assets.join("scarlett-web-abc.js"),
+                "fetch('/assets/scarlett-web_bg-def.wasm');",
+            )?;
+            let wasm = assets.join("scarlett-web_bg-def.wasm");
+            for (tag, fixture) in [
+                ("text", b"wasm".as_slice()),
+                ("only header", &WASM_FIXTURE[..8]),
+                ("truncated code", &WASM_FIXTURE[..WASM_FIXTURE.len() - 1]),
+                (
+                    "oversized length",
+                    b"\0asm\x01\0\0\0\x0a\xff\xff\xff\xff\x10",
+                ),
+            ] {
+                fs::write(&wasm, fixture)?;
+                assert!(
+                    validate_and_install(&ui, "", Some(&dest)).is_err(),
+                    "accepted {tag}"
+                );
+                assert!(!dest.exists(), "installed files before rejecting {tag}");
+            }
+            fs::write(&wasm, WASM_FIXTURE)?;
+            validate_and_install(&ui, "", Some(&dest))?;
+            assert_eq!(
+                fs::read(dest.join("assets/scarlett-web_bg-def.wasm"))?,
+                WASM_FIXTURE
+            );
+            Ok(())
+        };
+        let result = test();
+        fs::remove_dir_all(root)?;
+        result
     }
 }
