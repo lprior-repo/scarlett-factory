@@ -79,22 +79,23 @@ struct Observation {
 pub struct FactoryMetrics {
     config: Option<MetricsConfig>,
     service: Service,
-    counters: IndexMap<String, Counter>,
-    observations: IndexMap<String, Observation>,
+    counters: IndexMap<Vec<u8>, Counter>,
+    observations: IndexMap<Vec<u8>, Observation>,
     credit: f64,
     random: Box<dyn FnMut() -> f64>,
 }
 
-pub fn series_key(name: &str, labels: &Labels) -> String {
-    let mut key = String::from(name);
-    key.push('\u{0}');
-    for (index, (label, value)) in labels.iter().enumerate() {
-        if index > 0 {
-            key.push(',');
-        }
-        key.push_str(label);
-        key.push('=');
-        key.push_str(value);
+fn series_key(name: &str, labels: &Labels) -> Vec<u8> {
+    fn append(key: &mut Vec<u8>, value: &str) {
+        key.extend_from_slice(&value.len().to_le_bytes());
+        key.extend_from_slice(value.as_bytes());
+    }
+
+    let mut key = Vec::new();
+    append(&mut key, name);
+    for (label, value) in labels {
+        append(&mut key, label);
+        append(&mut key, value);
     }
     key
 }
