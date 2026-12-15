@@ -292,7 +292,9 @@ fn GlobalSettings(section: String) -> Element {
         },
         Some(Ok(list)) => rsx! {
             main { class: "factory-picker", "data-testid": "factory-picker",
+                p { class: "picker-kicker", "Scarlett · Settings" }
                 h1 { "Choose a factory" }
+                p { class: "muted", "Select the workspace you want to configure." }
                 ul { class: "factory-picker-list",
                     for project in list.iter() {
                         li { key: "{project.id}", "data-project-id": "{project.id}",

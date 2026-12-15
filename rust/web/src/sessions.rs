@@ -746,7 +746,10 @@ pub(super) fn SessionSidebar(project_id: String) -> Element {
     rsx! {
         aside { class: "session-sidebar",
             h2 { "Sessions" }
-            {filter_controls(filters)}
+            details { class: "session-filter-disclosure",
+                summary { "Filters" }
+                {filter_controls(filters)}
+            }
             {body}
         }
     }
