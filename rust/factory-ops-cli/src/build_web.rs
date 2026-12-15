@@ -284,9 +284,39 @@ fn validate_wasm_file(path: &Path) -> io::Result<()> {
         };
         // The code section begins with a function-body count and must
         // contain at least one body in a built Scarlett frontend.
-        if id == [10] && len > 1 {
+        if id == [10] {
+            if has_code {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate WebAssembly code section",
+                ));
+            }
             let count = wasm_section_len(&mut (&mut wasm).take(len))?;
-            has_code |= count > 0 && wasm.stream_position()? < end;
+            if count == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "WebAssembly has no code bodies",
+                ));
+            }
+            for _ in 0..count {
+                let remaining = end - wasm.stream_position()?;
+                let body_len = wasm_section_len(&mut (&mut wasm).take(remaining))?;
+                let body_start = wasm.stream_position()?;
+                if body_len == 0 || body_len > end - body_start {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid WebAssembly body extent",
+                    ));
+                }
+                wasm.seek(io::SeekFrom::Start(body_start + body_len))?;
+            }
+            if wasm.stream_position()? != end {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "bytes remain after WebAssembly code bodies",
+                ));
+            }
+            has_code = true;
         }
         wasm.seek(io::SeekFrom::Start(end))?;
     }
@@ -595,6 +625,18 @@ mod tests {
                 ("text", b"wasm".as_slice()),
                 ("only header", &WASM_FIXTURE[..8]),
                 ("truncated code", &WASM_FIXTURE[..WASM_FIXTURE.len() - 1]),
+                (
+                    "truncated body within intact section",
+                    b"\0asm\x01\0\0\0\x0a\x03\x01\x02\0",
+                ),
+                (
+                    "missing declared second body",
+                    b"\0asm\x01\0\0\0\x0a\x04\x02\x02\0\x0b",
+                ),
+                (
+                    "trailing body data",
+                    b"\0asm\x01\0\0\0\x0a\x05\x01\x02\0\x0b\0",
+                ),
                 (
                     "oversized length",
                     b"\0asm\x01\0\0\0\x0a\xff\xff\xff\xff\x10",
