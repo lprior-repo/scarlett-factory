@@ -105,11 +105,11 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         main { class: "board", "data-testid": "factory-board",
             header { class: "board-header",
                 h1 { "{board.name}" }
-                span { class: "connection", if connected() { "Live" } else { "Connecting…" } }
+                span { class: "connection", "data-live": connected().to_string(), if connected() { "Live" } else { "Connecting…" } }
                 if let Some(queue) = queue {
                     { board_run_queue::render(&project_id, catalog, queue, queue_expanded) }
                 }
-                button { aria_expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
+                button { class: "board-create", aria_expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
             }
             if let Some(description) = &board.description { p { class: "muted", "{description}" } }
             for problem in &board.problems { p { class: "warning", "{problem}" } }
@@ -146,10 +146,10 @@ fn BoardToolbar(mut options: Signal<Options>) -> Element {
                 state.query = query.trim().to_string();
                 state.windows.clear();
             },
-            label { r#for: "board-search", "Search work items" }
-            input { id: "board-search", name: "query", r#type: "search", maxlength: 200 }
+            label { class: "visually-hidden", r#for: "board-search", "Search work items" }
+            input { id: "board-search", name: "query", r#type: "search", placeholder: "Search work items", maxlength: 200 }
             button { r#type: "submit", "Search" }
-            label { r#for: "board-sort", "Sort by" }
+            label { class: "board-sort-label", r#for: "board-sort", "Sort by" }
             select { id: "board-sort", value: "{sort}", onchange: move |event| {
                 let mut state = options.write();
                 state.sort = event.value();
@@ -198,7 +198,7 @@ fn render_view(
                 ErrorNotice { message: "This card is not on the board.".to_string() }
                 Link { to: board_route(project, board_id, None), "Back to board" }
             }
-            p { class: "muted", "{data.matching_total} of {data.board_total} work items" }
+            p { class: "board-result-count muted", "{data.matching_total} of {data.board_total} work items" }
             div { class: "phase-list",
                 for view in &data.phases {
                     if let Some(phase) = board.phases.iter().find(|phase| phase.key == view.phase) {
@@ -207,6 +207,14 @@ fn render_view(
                 }
             }
         },
+    }
+}
+
+fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
+    match kind {
+        api::PhaseKind::Resting => "resting",
+        api::PhaseKind::Working => "working",
+        api::PhaseKind::Terminal => "terminal",
     }
 }
 
@@ -223,7 +231,8 @@ fn render_phase(
     rsx! {
         details { key: "{phase.key}", class: "phase", open: true,
             "data-phase": "{phase.key}",
-            summary { "{phase.name}" span { class: "count", "{view.total}" } }
+            "data-phase-kind": phase_kind_label(phase.kind),
+            summary { span { "{phase.name}" } span { class: "count", "{view.total}" } }
             ul { class: "cards",
                 for stamp in &view.cards {
                     if let Some(card) = cards.get(stamp.id.as_str()) {

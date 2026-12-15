@@ -410,8 +410,8 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
     rsx! {
         main { class: "attention", "data-testid": "factory-attention",
             header { class: "attention-header",
-                h1 { "Attention" }
-                span { class: "connection", if connected() { "Live" } else { "Connecting…" } }
+                div { h1 { "Needs Attention" } p { "Decisions and blockers waiting for you" } }
+                span { class: "connection", "data-live": "{connected()}", if connected() { "Live" } else { "Connecting…" } }
             }
             form { class: "attention-toolbar",
                 onsubmit: move |event| {
@@ -434,7 +434,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                     option { value: "unread", "Unread" }
                     option { value: "archived", "Archived" }
                 }
-                fieldset { class: "attention-kinds",
+                details { class: "attention-filters",
+                    summary { "Types" }
+                    fieldset { class: "attention-kinds",
                     legend { "Kinds" }
                     for kind in Kind::ALL {
                         label { key: "{kind.wire()}",
@@ -446,8 +448,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                         }
                     }
                 }
-                label { r#for: "attention-search", "Search attention" }
-                input { id: "attention-search", name: "search", r#type: "search", maxlength: 200 }
+                }
+                label { class: "visually-hidden", r#for: "attention-search", "Search attention" }
+                input { id: "attention-search", name: "search", r#type: "search", placeholder: "Search inbox", maxlength: 200 }
                 button { r#type: "submit", "Search" }
                 button { r#type: "button", disabled: read_all_disabled, onclick: mark_all, "Mark all read" }
             }
@@ -473,23 +476,27 @@ fn AttentionRow(
     on_action: EventHandler<(AttentionItem, Action)>,
 ) -> Element {
     let unread = !item.read && !item.archived;
+    let occurred = crate::dates::decision_time(&item.occurred_at);
     let retryable = item.kind == Kind::AutomationFailed && item.can_retry == Some(true);
     rsx! {
         article { class: "attention-item", "data-kind": "{item.kind.wire()}",
+            div { class: "attention-body",
             header {
-                span { class: "badge", "{item.kind.label()}" }
+                span { class: "badge reason", "{item.kind.label()}" }
                 if unread { span { class: "badge unread", "Unread" } }
                 if item.archived { span { class: "badge muted", "Archived" } }
             }
             h2 { class: "attention-title", "{item.title}" }
             p { class: "muted", "{item.detail}" }
             p { class: "meta",
-                time { datetime: "{item.occurred_at}", "{item.occurred_at}" }
+                time { datetime: "{item.occurred_at}", "{occurred}" }
                 if let Some(decision_type) = &item.decision_type { span { " · {decision_type}" } }
             }
+            }
+            div { class: "attention-controls",
             match &item.target {
                 Target::WorkItem { work_item_id, board } => rsx! {
-                    Link { to: board_route(&project_id, board, Some(work_item_id.clone())), "Open work item" }
+                    Link { class: "attention-open", to: board_route(&project_id, board, Some(work_item_id.clone())), "Open work item" }
                 },
                 Target::Rules => rsx! { span { class: "muted", "Review project rules" } },
                 Target::Thread { session_id, thread_id } => {
@@ -542,6 +549,7 @@ fn AttentionRow(
                         "Retry"
                     }
                 }
+            }
             }
         }
     }
