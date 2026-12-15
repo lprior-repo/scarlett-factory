@@ -48,3 +48,11 @@ pub fn options(request: &HeaderMap) -> Response {
     );
     response
 }
+
+/// The dedicated health-only listener's routes, separate from the app router.
+pub fn probe_router() -> axum::Router {
+    axum::Router::new().route(
+        "/health",
+        axum::routing::get(|| async { get(&HeaderMap::new()) }),
+    )
+}

@@ -197,6 +197,7 @@ dependencies = [
  "axum",
  "serde_json",
  "tokio",
+ "tower",
 ]
 
 [[package]]
