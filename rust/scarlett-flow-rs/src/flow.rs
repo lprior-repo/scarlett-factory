@@ -104,7 +104,7 @@ struct Resolved {
     phase: usize,
     start: i64,
     end: i64,
-    open: bool,
+    open_at_cutoff: bool,
 }
 
 fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
@@ -131,15 +131,15 @@ fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
     stays
         .iter()
         .map(|(phase, s)| {
-            let end = s.exited_ms.unwrap_or_else(|| {
+            let exit = s.exited_ms.or_else(|| {
                 let next = starts.partition_point(|&t| t <= s.entered_ms);
-                starts.get(next).copied().unwrap_or(until_ms)
+                starts.get(next).copied()
             });
             Resolved {
                 phase: *phase,
                 start: s.entered_ms,
-                end: end.max(s.entered_ms),
-                open: s.exited_ms.is_none(),
+                end: exit.unwrap_or(until_ms).max(s.entered_ms),
+                open_at_cutoff: exit.is_none_or(|end| end > until_ms),
             }
         })
         .collect()
@@ -190,8 +190,7 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
 
         let mut sitting = vec![false; board.phases.len()];
         for s in &stays {
-            if s.open
-                && s.end == window.until_ms
+            if s.open_at_cutoff
                 && kind_of(s.phase) != Some(PhaseKind::Terminal)
                 && let Some(flag) = sitting.get_mut(s.phase)
             {
