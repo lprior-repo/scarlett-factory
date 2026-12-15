@@ -52,8 +52,8 @@ impl RunOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Usage {
-    pub tokens: i64,
-    pub cost_usd: f64,
+    pub tokens: Option<i64>,
+    pub cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,7 +70,12 @@ impl RunEnd<'_> {
             return Err(EventError::FailureWithoutError);
         }
         match self.usage {
-            Some(usage) if usage.tokens < 0 || usage.cost_usd.is_nan() || usage.cost_usd < 0.0 => {
+            Some(usage)
+                if usage.tokens.is_some_and(|tokens| tokens < 0)
+                    || usage
+                        .cost_usd
+                        .is_some_and(|cost| cost.is_nan() || cost < 0.0) =>
+            {
                 Err(EventError::NegativeUsage)
             }
             _ => Ok(()),
@@ -144,8 +149,8 @@ pub async fn record_run_end(
         .bind(Some(end.outcome.code()))
         .bind(failure)
         .bind(end.model)
-        .bind(end.usage.map(|usage| usage.tokens))
-        .bind(end.usage.map(|usage| usage.cost_usd))
+        .bind(end.usage.and_then(|usage| usage.tokens))
+        .bind(end.usage.and_then(|usage| usage.cost_usd))
         .execute(pool)
         .await?;
     Ok(done.rows_affected() == 1)

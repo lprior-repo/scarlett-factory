@@ -2,7 +2,7 @@ use super::Feed;
 use super::ProjectReads;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
-use super::factory_mastra_api_agent_controller::{Registry, TurnRuntime};
+use super::factory_mastra_api_agent_controller::{Registry, TurnMeter, TurnRuntime};
 use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 use super::factory_webhooks::authoring;
 use factory_board_engine::attach_linked::pull_request_review_phase;
@@ -36,7 +36,7 @@ use mastra_pg::factory_dispatch_leases::{
 use mastra_pg::factory_dispatch_settle::Admission;
 use mastra_pg::factory_dispatch_settle::DecisionEffects;
 use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
-use scarlett_events_rs::{RunEnd, RunOutcome};
+use scarlett_events_rs::{RunEnd, RunOutcome, Usage};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use sqlx::Row;
@@ -230,20 +230,35 @@ fn noted(result: Result<bool, scarlett_events_rs::EventError>) {
     }
 }
 
-async fn record_end(
-    pool: &PgPool,
-    run: &FactoryOpenRun,
-    attempt: i64,
-    at: i64,
-    outcome: RunOutcome,
-) {
-    let end = RunEnd {
-        outcome,
+async fn record_end(pool: &PgPool, run: &FactoryOpenRun, attempt: i64, at: i64, end: RunEnd<'_>) {
+    noted(scarlett_events_rs::record_run_end(pool, &event_run(run, attempt), at, &end).await);
+}
+
+fn interrupted() -> RunEnd<'static> {
+    RunEnd {
+        outcome: RunOutcome::Interrupted,
         failure: None,
         model: None,
         usage: None,
+    }
+}
+
+fn metered_end(meter: &TurnMeter, failed: bool) -> RunEnd<'_> {
+    let outcome = match (failed, meter.interrupted) {
+        (false, _) => RunOutcome::Complete,
+        (true, true) => RunOutcome::Interrupted,
+        (true, false) => RunOutcome::Error,
     };
-    noted(scarlett_events_rs::record_run_end(pool, &event_run(run, attempt), at, &end).await);
+    let usage = Usage {
+        tokens: meter.tokens().and_then(|tokens| i64::try_from(tokens).ok()),
+        cost_usd: meter.cost_usd(),
+    };
+    RunEnd {
+        outcome,
+        failure: meter.failure.filter(|_| outcome == RunOutcome::Error),
+        model: meter.model.as_deref(),
+        usage: (usage.tokens.is_some() || usage.cost_usd.is_some()).then_some(usage),
+    }
 }
 
 impl PendingHandler for Effects {
@@ -333,7 +348,7 @@ impl PendingHandler for Effects {
                 runs::end(pool, &prior, "interrupted", now)
                     .await
                     .map_err(storage_error)?;
-                record_end(pool, &view.run, attempt, now, RunOutcome::Interrupted).await;
+                record_end(pool, &view.run, attempt, now, interrupted()).await;
             }
             runs::close(pool, &view.run, now)
                 .await
@@ -373,7 +388,7 @@ impl PendingHandler for Effects {
             message,
         );
         tokio::pin!(turn);
-        let result = loop {
+        let (meter, result) = loop {
             tokio::select! {
                 result = &mut turn => break result,
                 _ = tokio::time::sleep(Duration::from_secs(10)) => {
@@ -384,11 +399,11 @@ impl PendingHandler for Effects {
             }
         };
         let ended = SystemClock::now_ms();
-        let (reason, outcome) = if result.is_ok() {
-            ("complete", RunOutcome::Complete)
+        let reason = if result.is_ok() {
+            "complete"
         } else {
             tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed");
-            ("error", RunOutcome::Error)
+            "error"
         };
         if !runs::end(pool, &run.kickoff_id, reason, ended)
             .await
@@ -399,7 +414,14 @@ impl PendingHandler for Effects {
         runs::close(pool, &run, ended)
             .await
             .map_err(storage_error)?;
-        record_end(pool, &run, record.attempts, ended, outcome).await;
+        record_end(
+            pool,
+            &run,
+            record.attempts,
+            ended,
+            metered_end(&meter, result.is_err()),
+        )
+        .await;
         result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))?;
         super::factory_run_outcome::finish(&self.storage, &self.feed, binding, &run.kickoff_id)
             .await
@@ -747,6 +769,50 @@ fn work_item_of(card: &Value) -> WorkItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metered_end_keeps_usage_and_classes_only_errors() {
+        let mut meter = TurnMeter::default();
+        assert_eq!(
+            metered_end(&meter, false),
+            RunEnd {
+                outcome: RunOutcome::Complete,
+                failure: None,
+                model: None,
+                usage: None,
+            }
+        );
+        meter.model = Some("openai/gpt-5".to_owned());
+        meter.add(&serde_json::json!({"total_tokens": 40, "cost_usd": 0.5}));
+        meter.add(&serde_json::json!({"total_tokens": 2, "cost_usd": 0.25}));
+        let end = metered_end(&meter, false);
+        assert_eq!(end.model, Some("openai/gpt-5"));
+        assert_eq!(
+            end.usage,
+            Some(Usage {
+                tokens: Some(42),
+                cost_usd: Some(0.75),
+            })
+        );
+        meter.add(&serde_json::json!({"total_tokens": 1, "cost_usd": null}));
+        assert_eq!(
+            metered_end(&meter, false).usage,
+            Some(Usage {
+                tokens: Some(43),
+                cost_usd: None,
+            })
+        );
+        meter.failure = Some(scarlett_events_rs::FailureClass::EnvFailure);
+        assert_eq!(metered_end(&meter, false).failure, None);
+        let failed = metered_end(&meter, true);
+        assert_eq!(failed.outcome, RunOutcome::Error);
+        assert_eq!(failed.failure, meter.failure);
+        meter.interrupted = true;
+        let stopped = metered_end(&meter, true);
+        assert_eq!(stopped.outcome, RunOutcome::Interrupted);
+        assert_eq!(stopped.failure, None);
+        assert!(stopped.check().is_ok());
+    }
 
     #[tokio::test]
     async fn only_unapproved_decisions_requiring_consent_are_proposed() -> Result<(), DispatchError>

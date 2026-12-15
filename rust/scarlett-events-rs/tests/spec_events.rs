@@ -264,8 +264,8 @@ async fn spec_206_run_start_and_end_are_recorded_once(pool: PgPool) {
         failure: Some(FailureClass::ModelCapability),
         model: Some("openai/gpt"),
         usage: Some(Usage {
-            tokens: 1200,
-            cost_usd: 0.0125,
+            tokens: Some(1200),
+            cost_usd: Some(0.0125),
         }),
     };
     assert!(

@@ -38,16 +38,16 @@ fn spec_301_failure_class_only_on_error() {
 fn spec_302_usage_must_not_be_negative() {
     let bad = [
         Usage {
-            tokens: -1,
-            cost_usd: 0.0,
+            tokens: Some(-1),
+            cost_usd: Some(0.0),
         },
         Usage {
-            tokens: 0,
-            cost_usd: -0.01,
+            tokens: Some(0),
+            cost_usd: Some(-0.01),
         },
         Usage {
-            tokens: 0,
-            cost_usd: f64::NAN,
+            tokens: Some(0),
+            cost_usd: Some(f64::NAN),
         },
     ];
     for usage in bad {
@@ -61,8 +61,8 @@ fn spec_302_usage_must_not_be_negative() {
             RunOutcome::Complete,
             None,
             Some(Usage {
-                tokens: 10,
-                cost_usd: 0.5
+                tokens: Some(10),
+                cost_usd: Some(0.5)
             })
         )
         .check()

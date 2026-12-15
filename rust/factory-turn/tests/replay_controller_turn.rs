@@ -1172,3 +1172,47 @@ fn expect_rejected(label: &str, result: TestResult) -> TestResult {
         Ok(()) => Err(format!("{label} should fail").into()),
     }
 }
+
+#[test]
+fn usage_reports_leave_the_turn_unchanged() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let case = first_approval_case(&fixture)?;
+    let report = json!({
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": null}],
+        "usage": {"total_tokens": 42, "cost_usd": 0.25}
+    });
+    let mut metered = case.clone();
+    let mut streams = 0;
+    for step in metered["steps"].as_array_mut().into_iter().flatten() {
+        if step["kind"] == "stream"
+            && let Some(chunks) = step["chunks"].as_array_mut()
+        {
+            chunks.push(report.clone());
+            streams += 1;
+        }
+    }
+    assert!(streams > 0);
+    let plain = run_approval_case(
+        &fixture,
+        case,
+        &StoredRows(Vec::new()),
+        &mut SavedRows::default(),
+    )?;
+    let run = run_approval_case(
+        &fixture,
+        &metered,
+        &StoredRows(Vec::new()),
+        &mut SavedRows::default(),
+    )?;
+    let (usage, rest): (Vec<Value>, Vec<Value>) = run
+        .record
+        .events
+        .into_iter()
+        .partition(|event| event["type"] == "usage");
+    assert_eq!(usage.len(), streams);
+    assert!(usage.iter().all(|event| event["usage"] == report["usage"]));
+    assert_eq!(rest, plain.record.events);
+    assert_eq!(run.record.rows, plain.record.rows);
+    Ok(())
+}

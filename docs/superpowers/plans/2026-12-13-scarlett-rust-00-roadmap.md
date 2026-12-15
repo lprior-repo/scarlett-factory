@@ -63,7 +63,7 @@ Each plan ships something that works alone. Plans are written in full just befor
 |---|---|
 | A1 Flow report | Built, reviewed and merged (pull requests 23 and 29). 30 tests pass against a local Postgres. Not yet run against real Factory data. |
 | A2 Outcome events | Built, in review. `scarlett.event` is append-only (update, delete and truncate are refused). A trigger on `factory_board_items` records every stage entry and exit; a malformed history is skipped and never blocks the card write. The app installs the schema at start-up and backfills existing history once. The run choke point records run start, and run end as complete, error or interrupted. 13 tests pass against a local Postgres. Not yet run against real Factory data. |
-| A2 follow-ups | Model, tokens and cost stay empty: the turn returns no usage to the choke point, so it needs a change inside the controller turn. Failure class stays empty until A4 classifies failures. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
+| A2 follow-ups | Run ends now carry the model, tokens and list-price cost (empty when a reply had no catalog price). Usage from a reply that failed mid-stream is not counted. Failure class is set only for setup failures and crashed turns (`env_failure`); the rest waits for A4. `scarlett-flow` does not read run events yet, so efficiency is still an upper bound. |
 | A3 to A7 | Not started. |
 
 What A1 taught us, for the plans that follow:

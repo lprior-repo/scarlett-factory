@@ -1036,7 +1036,7 @@ Scarlett runs as two implementations side by side. The Node Factory is still the
 | --- | --- | --- | --- |
 | 1 | No goals with key results and executable checks | Planning loop | Open. Plan A3. |
 | 2 | No outcome checks after merge | Feedback loop | Open. Plan A3. |
-| 3 | No event log with station timestamps | Flow metrics, telemetry | Mostly closed. Stage history existed; A1 reads it and A2 records stage moves and runs as events. Model, tokens and cost are not captured yet. |
+| 3 | No event log with station timestamps | Flow metrics, telemetry | Mostly closed. Stage history existed; A1 reads it and A2 records stage moves and runs as events, with model, tokens and list-price cost on each run end. |
 | 4 | No Flow Item or Plan Distribution tags | Plan vs actual | Partly closed. A1 groups by the card's `triage_type`; the planned or unplanned flag waits on A3. |
 | 5 | Capacity set by hand-tuned constants | Capacity loop | Open. Lane caps exist; velocity from A1 feeds them later. |
 | 6 | No per-goal budgets or spend tracking | Tree and control | Open. Needs cost on run events (A2 follow-up) and budgets (A3). |
@@ -1257,8 +1257,8 @@ Record first, then protect the rules, then align spec and code, then close the o
 - [x] Stage moves recorded by a database trigger on `factory_board_items`, so the places that update it stay untouched. A malformed history never blocks a card write.
 - [x] Run start and end recorded at the one run choke point in `factory-dispatch-runtime.rs`, keyed by run so a retry never records twice
 - [x] Existing card history backfilled once, when the table is first created
-- [ ] Model, tokens and cost on each run end. The turn does not report usage to the choke point yet.
-- [ ] Failure class on each failed run. The column exists; nothing classifies failures yet (A4).
+- [x] Model, tokens and cost on each run end. The rig stream reports each reply's usage at its end; the turn sums it. Cost is the catalog list price and is left empty when any reply had no price.
+- [ ] Failure class on each failed run. Only setup failures (model, credential or storage unavailable) and a crashed turn are marked `env_failure`; a run stopped by shutdown is recorded as interrupted. Everything else waits for A4.
 - [ ] Flow report reads run events, so efficiency stops being an upper bound
 
 **A3: Goals and key results.** `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. Hypothesis required on planned cards. Fixes broken links 1 and 2.

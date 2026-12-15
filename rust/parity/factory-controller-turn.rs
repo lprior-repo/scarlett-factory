@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -21,6 +21,7 @@ use factory_turn::turn_wire::WireKind;
 use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, load_thread_history};
 use mastra_contracts::model_selection::CredentialScope;
 use mastra_pg::controller_turn_messages::TurnScope;
+use scarlett_events_rs::FailureClass;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::runtime::Handle;
@@ -41,6 +42,48 @@ struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
     project: &'a str,
     binding: &'a factory_run_start::session::RunBinding,
+    meter: Arc<Mutex<TurnMeter>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::units) struct TurnMeter {
+    pub(in crate::units) model: Option<String>,
+    pub(in crate::units) failure: Option<FailureClass>,
+    pub(in crate::units) interrupted: bool,
+    steps: u64,
+    tokens: Option<u64>,
+    cost: Option<f64>,
+    unpriced: bool,
+}
+
+impl TurnMeter {
+    pub(in crate::units) fn add(&mut self, usage: &Value) {
+        self.steps += 1;
+        if let Some(tokens) = usage["total_tokens"].as_u64() {
+            self.tokens = Some(self.tokens.unwrap_or(0).saturating_add(tokens));
+        }
+        match usage["cost_usd"]
+            .as_f64()
+            .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        {
+            Some(cost) => self.cost = Some(self.cost.unwrap_or(0.0) + cost),
+            None => self.unpriced = true,
+        }
+    }
+
+    pub(in crate::units) fn tokens(&self) -> Option<u64> {
+        self.tokens
+    }
+
+    pub(in crate::units) fn cost_usd(&self) -> Option<f64> {
+        self.cost.filter(|_| !self.unpriced && self.steps > 0)
+    }
+}
+
+fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnMeter)) {
+    if let Some(mut meter) = meter.and_then(|meter| meter.lock().ok()) {
+        change(&mut meter);
+    }
 }
 
 const MAX_STEPS: usize = 12;
@@ -193,23 +236,37 @@ impl TurnRuntime {
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
-    ) -> Result<(), String> {
+    ) -> (TurnMeter, Result<(), String>) {
+        let meter = Arc::new(Mutex::new(TurnMeter::default()));
         let dispatch = Dispatch {
             feed: feed.0,
             project: feed.1,
             binding,
+            meter: Arc::clone(&meter),
         };
-        self.start(
-            registry,
-            storage,
-            &binding.session_id,
-            Some(dispatch),
-            run_id,
-            text,
-        )
-        .await
-        .map_err(|error| error.to_string())?
-        .await
+        let result = match self
+            .start(
+                registry,
+                storage,
+                &binding.session_id,
+                Some(dispatch),
+                run_id,
+                text,
+            )
+            .await
+        {
+            Ok(turn) => turn.await,
+            Err(error) => {
+                if error.environment() {
+                    metered(Some(&meter), |meter| {
+                        meter.failure = Some(FailureClass::EnvFailure);
+                    });
+                }
+                Err(error.to_string())
+            }
+        };
+        let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
+        (meter, result)
     }
 
     async fn turn_model(
@@ -364,6 +421,10 @@ impl TurnRuntime {
                 .await?,
             )
         };
+        let meter = dispatch.as_ref().map(|job| Arc::clone(&job.meter));
+        metered(meter.as_ref(), |meter| {
+            meter.model = Some(format!("{}/{}", route.0, route.1));
+        });
         let run_guard = self.live_runs.begin_run(&thread, run_id, true);
         let history = load_thread_history(
             &self.pool,
@@ -458,6 +519,7 @@ impl TurnRuntime {
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
         let feed = dispatch.map(|job| (Arc::clone(job.feed), job.project.to_owned()));
+        let turn_meter = meter.clone();
         Ok(async move {
             let _reservation = reservation;
             let mut cancellation = CancelOnDrop::new(
@@ -472,6 +534,10 @@ impl TurnRuntime {
                 let mut failure = None;
                 let redactor = redactor.as_ref();
                 let mut emit = |mut event: Value| {
+                    if event["type"].as_str() == Some("usage") {
+                        metered(turn_meter.as_ref(), |meter| meter.add(&event["usage"]));
+                        return;
+                    }
                     if let Some(redactor) = redactor {
                         redactor.event(&mut event);
                     }
@@ -525,12 +591,16 @@ impl TurnRuntime {
             let result = tokio::select! {
             result = timeout(TURN_TIMEOUT, join) => match result {
                 Ok(Ok(result)) => result,
-                Ok(Err(error)) => Err(format!("controller turn task failed: {error}")),
+                Ok(Err(error)) => {
+                    metered(meter.as_ref(), |meter| meter.failure = Some(FailureClass::EnvFailure));
+                    Err(format!("controller turn task failed: {error}"))
+                }
                 Err(_) => { cancel.store(true, Ordering::Relaxed); Err("controller turn timed out".to_owned()) }
             },
             changed = shutdown.changed() => {
                 cancel.store(true, Ordering::Relaxed);
                 let _ = changed;
+                metered(meter.as_ref(), |meter| meter.interrupted = true);
                 Err("controller turn cancelled during shutdown".to_owned())
             }
             };
@@ -646,6 +716,17 @@ enum TurnStartError {
     Conflict(String),
     #[error("{0}")]
     Failed(String),
+}
+
+impl TurnStartError {
+    fn environment(&self) -> bool {
+        matches!(
+            self,
+            TurnStartError::Storage(_)
+                | TurnStartError::ModelUnavailable
+                | TurnStartError::CredentialUnavailable(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
