@@ -242,10 +242,15 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
         let flow_time = completed_at.saturating_sub(flow_start);
         flow_times.push(flow_time);
         flow_total = flow_total.saturating_add(flow_time);
+        // Resolved stays are ordered by start. Count each elapsed working
+        // interval once even when the card was in multiple working phases.
+        let mut covered_until = flow_start;
         for s in &stays {
             if kind_of(s.phase) == Some(PhaseKind::Working) {
+                let end = s.end.min(completed_at);
                 working_total =
-                    working_total.saturating_add(overlap(s.start, s.end, flow_start, completed_at));
+                    working_total.saturating_add(overlap(s.start, end, covered_until, completed_at));
+                covered_until = covered_until.max(end);
             }
         }
     }
