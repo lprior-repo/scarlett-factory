@@ -154,7 +154,7 @@ impl UiDist {
             .get(header::ACCEPT)
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
-        let html_navigation = allow_vite_html_fallback && accept.contains("text/html");
+        let html_navigation = allow_vite_html_fallback && explicitly_accepts_html(accept);
         if is_server_owned(raw, mcp_discovery_mounted) && (mcp_routes || !is_mcp_segment(raw)) {
             return Ok(None);
         }
@@ -613,5 +613,79 @@ mod tests {
                 .is_none()
         );
         Ok(())
+    }
+}
+
+fn explicitly_accepts_html(accept: &str) -> bool {
+    split_unquoted(accept, ',').any(|range| {
+        let mut parts = split_unquoted(range, ';');
+        if !parts
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/html"))
+        {
+            return false;
+        }
+        parts.all(|part| {
+            let Some((name, value)) = part.trim().split_once('=') else {
+                return !part.trim().eq_ignore_ascii_case("q");
+            };
+            !name.trim().eq_ignore_ascii_case("q") || positive_quality(value.trim())
+        })
+    })
+}
+
+fn split_unquoted(input: &str, separator: char) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    input.split(move |ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted && ch == separator {
+            return true;
+        }
+        false
+    })
+}
+
+fn positive_quality(value: &str) -> bool {
+    let (integer, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
+    match integer {
+        "0" => fraction.bytes().any(|ch| ch != b'0'),
+        "1" => fraction.bytes().all(|ch| ch == b'0'),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn html_fallback_requires_explicit_positive_html_acceptance() {
+    for accept in [
+        "TEXT/HTML",
+        "application/json, text/html;q=0.001",
+        "text/html;level=1; Q=1.000",
+        "text/html;profile=\"a;q=0,b\";q=1",
+    ] {
+        assert!(explicitly_accepts_html(accept), "{accept}");
+    }
+    for accept in [
+        "",
+        "*/*",
+        "text/htmlx",
+        "text/html;q=0, */*;q=1",
+        "text/html;Q=0.000",
+        "text/html;q=1.001",
+        "text/html;q=0.0009",
+        "text/html;q",
+        "application/json;profile=\"a,text/html,b\"",
+        "application/json;profile=\"a\\\",text/html,b\"",
+    ] {
+        assert!(!explicitly_accepts_html(accept), "{accept}");
     }
 }
