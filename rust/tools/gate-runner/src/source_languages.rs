@@ -248,6 +248,24 @@ fn resolve_git_root() -> Option<PathBuf> {
     }
 }
 
+fn is_retired_node_factory_path(path: &[u8]) -> bool {
+    if matches!(
+        path,
+        b"package.json"
+            | b"package-lock.json"
+            | b"npm-shrinkwrap.json"
+            | b"pnpm-lock.yaml"
+            | b"yarn.lock"
+            | b"bun.lock"
+            | b"bun.lockb"
+            | b"src/mastra/index.ts"
+    ) {
+        return true;
+    }
+    path.strip_prefix(b"vendor/mastra-")
+        .is_some_and(|name| !name.contains(&b'/') && name.ends_with(b".tgz"))
+}
+
 pub fn run_check_source_languages(args: &[String]) -> i32 {
     if let Some(first) = args.first()
         && (first == "-h" || first == "--help")
@@ -299,6 +317,11 @@ pub fn run_check_source_languages(args: &[String]) -> i32 {
             Some(stripped) => (stripped, true),
             None => (raw_rel, false),
         };
+        if is_retired_node_factory_path(rel_bytes) {
+            scanned += 1;
+            flagged.insert(format!("retired-node-factory\t{}", bash_quote(rel_bytes)));
+            continue;
+        }
         let rel_os = OsStr::from_bytes(rel_bytes);
         let full_path = root.join(rel_os);
 
@@ -421,4 +444,41 @@ pub fn run_check_source_languages(args: &[String]) -> i32 {
         "check-source-languages: scanned={scanned} offenders={offenders} skipped_nontext={skipped_nontext}"
     );
     if offenders > 0 { 1 } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_retired_node_factory_path;
+
+    #[test]
+    fn rejects_retired_root_package_and_entry_point() {
+        for path in [
+            "package.json",
+            "package-lock.json",
+            "npm-shrinkwrap.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+            "src/mastra/index.ts",
+            "vendor/mastra-core-1.87.0-alpha.12.tgz",
+            "vendor/mastra-factory-0.32.0-alpha.12.tgz",
+        ] {
+            assert!(is_retired_node_factory_path(path.as_bytes()), "{path}");
+        }
+    }
+
+    #[test]
+    fn preserves_rust_crates_and_saved_evidence() {
+        for path in [
+            "rust/mastra-settings-core/Cargo.toml",
+            "rust/app-cases/http/luna-mcp-public-url.toml",
+            "rust/parity/archived-package.json",
+            "rust/obligations-bindings.toml",
+            "vendor/mastra-not-an-archive.txt",
+            "vendor/mastra-evidence/nested.tgz",
+        ] {
+            assert!(!is_retired_node_factory_path(path.as_bytes()), "{path}");
+        }
+    }
 }
