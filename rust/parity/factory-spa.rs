@@ -183,8 +183,7 @@ impl UiDist {
             && let Some(file) = self.open_file(relative).await?
         {
             let immutable = nested && first == Some(Component::Normal("assets".as_ref()));
-            let vite_index = relative == "index.html";
-            return serve_file(file, name, immutable, method, vite_index).map(Some);
+            return serve_file(file, name, immutable, method).map(Some);
         }
 
         if allow_vite_html_fallback && (raw == "/" || html_navigation) {
@@ -192,7 +191,7 @@ impl UiDist {
                 .open_file("index.html")
                 .await?
                 .ok_or(AssetError::IndexMissing)?;
-            return serve_file(file, "index.html", false, method, true).map(Some);
+            return serve_file(file, "index.html", false, method).map(Some);
         }
         Ok(None)
     }
@@ -313,7 +312,6 @@ fn serve_file(
     name: &str,
     immutable: bool,
     method: &Method,
-    vite_index: bool,
 ) -> Result<Response, AssetError> {
     let body = if *method == Method::HEAD {
         Body::from_stream(futures_util::stream::empty::<
@@ -327,21 +325,10 @@ fn serve_file(
     } else {
         REVALIDATE_CACHE
     };
-    let response = Response::builder().status(StatusCode::OK).header(
-        header::CONTENT_TYPE,
-        if name == "index.html" && vite_index {
-            "text/html; charset=utf-8"
-        } else if name == "index.html" {
-            "text/html"
-        } else {
-            mime_for(name)
-        },
-    );
-    let response = if name == "index.html" && !vite_index {
-        response
-    } else {
-        response.header(header::CACHE_CONTROL, cache)
-    };
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime_for(name))
+        .header(header::CACHE_CONTROL, cache);
     let response = if *method == Method::HEAD {
         response
     } else {
@@ -453,6 +440,36 @@ mod tests {
         );
         assert_eq!(response.headers()[header::CACHE_CONTROL], IMMUTABLE_CACHE);
         assert_eq!(body_text(response).await?, "console.log(1)");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn nested_index_preserves_static_cache_and_charset() -> TestResult {
+        let (tree, dist) = fixture().await?;
+        let root = tree.path().join("dist");
+        std::fs::create_dir_all(root.join("manual"))?;
+        std::fs::write(root.join("manual/index.html"), "manual")?;
+        std::fs::write(root.join("assets/index.html"), "asset")?;
+        for (path, cache, content) in [
+            ("/", REVALIDATE_CACHE, "<main>shell</main>"),
+            ("/index.html", REVALIDATE_CACHE, "<main>shell</main>"),
+            ("/manual/index.html", REVALIDATE_CACHE, "manual"),
+            ("/assets/index.html", IMMUTABLE_CACHE, "asset"),
+        ] {
+            for (method, expected_body) in [(Method::GET, content), (Method::HEAD, "")] {
+                let response = request(&dist, method, path, None)
+                    .await?
+                    .ok_or("index not handled")?;
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    response.headers()[header::CONTENT_TYPE],
+                    "text/html; charset=utf-8",
+                    "{path}"
+                );
+                assert_eq!(response.headers()[header::CACHE_CONTROL], cache, "{path}");
+                assert_eq!(body_text(response).await?, expected_body);
+            }
+        }
         Ok(())
     }
 
