@@ -197,6 +197,7 @@ fn render_export(value: &Export) -> Element {
     let (since, until) = (utc(report.window.since_ms), utc(report.window.until_ms));
     rsx! {
         p { class: "flow-provenance", "Local snapshot · {since} to {until}" }
+        p { class: "muted", "These are board signals, not verified merges or outcomes. The export includes both endpoints; adjacent reports can count a boundary entry twice." }
         if report.unknown_board_cards > 0 || report.unknown_phase_stays > 0 || !value.malformed.is_empty() {
             p { class: "warning", role: "status",
                 "Excluded: {report.unknown_board_cards} cards on unknown boards, {report.unknown_phase_stays} unknown phase records, {value.malformed.len()} malformed cards."
@@ -223,13 +224,13 @@ fn render_board(board: &Board) -> Element {
         article { key: "{board.board}", class: "flow-board",
             h3 { "{board.board}" }
             dl { class: "metrics-tiles",
-                div { dt { "Completed" } dd { "{board.completed}" } }
+                div { dt { "Terminal entries" } dd { "{board.completed}" } }
                 div { dt { "Flow time p50" } dd { "{p50}" } }
                 div { dt { "Flow time p85" } dd { "{p85}" } }
                 div { dt { "Flow efficiency" } dd { "{efficiency}" } }
             }
-            p { class: "muted", "{board.flow_time_count} flow-time samples. Working-stage time is an upper bound, not measured agent-active time." }
-            p { strong { "Longest dwell: " } "{constraint}" }
+            p { class: "muted", "{board.flow_time_count} samples, measured from first working phase to the report’s selected terminal phase. Working-stage time is an upper bound, not measured agent-active time." }
+            p { strong { "Longest in-flow dwell: " } "{constraint}" }
             table { class: "overview-table",
                 caption { "Load and dwell by phase" }
                 thead { tr {
@@ -252,7 +253,7 @@ fn render_board(board: &Board) -> Element {
                 }
             }
             if !board.completed_by_kind.is_empty() {
-                h4 { "Completed by work type" }
+                h4 { "Terminal entries by work type" }
                 ul {
                     for (label, count) in &board.completed_by_kind {
                         li { key: "{label}", "{label}: {count}" }
