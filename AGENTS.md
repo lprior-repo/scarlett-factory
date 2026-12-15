@@ -16,6 +16,8 @@ Load the `mastra` skill BEFORE any Mastra work. Never rely on cached knowledge �
 - `rust/parity/README.md` — record/replay and cutover procedure.
 - `rust/parity/rust-anything-gate-status.md` — last measured Rust Anything gate evidence.
 - `rust/web/PARITY-GAPS.md`, `rust/parity/web-route-native-gaps.md`, `rust/parity/ui-native-only-gaps.md` — route and browser gaps.
+- `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` — Scarlett outcome layer design: loops, metrics, controls and the Rust standard for what a good outcome is.
+- `docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md` — outcome layer roadmap and status (plans A1 to A7, Track B program removals). It wins over the design where they disagree.
 
 ## Rules
 

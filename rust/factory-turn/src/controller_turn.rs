@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::controller_chat::{
-    CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
+    CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk, usage_report,
 };
 use crate::controller_rows::finalize_stored_row;
 use crate::controller_rows::{
@@ -235,6 +235,10 @@ impl Turn<'_, '_> {
         let mut first = true;
         for chunk in chunks {
             let chunk = chunk?;
+            if let Some(usage) = usage_report(&chunk) {
+                (self.emit)(json!({"type": "usage", "usage": usage}));
+                continue;
+            }
             if std::mem::take(&mut first) {
                 self.begin_step();
             }

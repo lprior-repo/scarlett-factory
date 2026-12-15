@@ -68,7 +68,7 @@ mod approval;
 mod turn;
 
 pub(in crate::units) use turn::TurnReadinessError;
-pub(super) use turn::TurnRuntime;
+pub(super) use turn::{TurnMeter, TurnRuntime};
 
 use std::sync::Arc;
 

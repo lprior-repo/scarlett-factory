@@ -2,6 +2,7 @@
 
 > Design spec, exported on 2026-12-13 from the live doc at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN (revision 111).
 > The live doc is the working copy. Re-export after it changes. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
+> Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust port on `main`; the live doc still has the old text there.
 
 ## 1. Purpose
 
@@ -1008,117 +1009,66 @@ A model earns a place here only if it changes something that gets built.
 
 ## 19. Scarlett today: what exists, broken links, target architecture
 
-Scarlett already runs a solid delivery loop. What it lacks is the planning loop, the outcome feedback and the telemetry, which are exactly the broken links Kersten says to fix before optimizing anything.
+*Rewritten in this repository copy on 2026-12-15 to match `main`. The first version described Scarlett before the Rust port was found. The roadmap (`docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`) is the working plan and wins where the two disagree.*
+
+Scarlett runs as two implementations side by side. The Node Factory is still the production reference. A Rust port under `rust/` (about 60 standalone crates, each with its own `Cargo.lock`) reproduces it and is checked against recorded output from the Node original. The outcome layer in this design is new capability on top of the port, not a rewrite.
 
 **What exists (from the repo)**
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Factory server | `src/mastra/index.ts` | Mastra Factory, local auth bound to loopback, Postgres storage and vectors, local sandbox per session, GitHub and GitLab integrations, dispatcher max 8 in flight, review on Luna through `contextModels` |
-| Feeder | `scripts/<repo>-factory.ts` (about 765 lines) | One lane per local GPU model on the target repo; claims beads; tops up to `LANE_GPU_SLOTS` and `LANE_MAX_CARDS`; retries once; parks unretryable cards; closes a bead when its PR merges |
-| Merger | `scripts/<repo>-merge.ts` (about 274 lines) | Merges PRs Luna approved, one per pass, in an isolated Git+JJ worktree; runs `moon ci`; pushes `main` without force; doesn't blame a PR while `main` is red |
-| Skills | `src/mastra/factory-skills/` | `rust-contract`, `test-reviewer`, `architectural-drift`, `skill-writer` (with GEPA material), Blender and Makepad skills, and more |
+| Node Factory (reference) | `src/mastra/index.ts` | Mastra Factory, local auth on loopback, Postgres storage, sandbox per session, GitHub and GitLab, dispatcher lanes |
+| Native app | `rust/app` (binary `dev`) | Loopback candidate for the Node-free cutover. Unported routes answer `501 native_route_unavailable`. |
+| Boards and phases | `factory_board_phases`, `rust/factory-boards` | Phases are per-board data. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). |
+| Stage history | `factory_board_items.stage_history` | Every card stores `{stage, enteredAt, exitedAt, by}` for each stay |
+| Run start and end | `factory_open_runs`, written in `rust/parity/factory-dispatch-runtime.rs` | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
+| Work-in-progress limits | `rust/factory-dispatcher`, `rust/mastra-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
+| Model choice | `rust/mastra-contracts`, `rust/mastra-settings-core` | Per project and per mode pack, with a fallback chain |
+| Feeder and merger | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` | Native workers for claiming beads and merging approved pull requests |
+| Sandbox | `rust/factory-sandbox` | Bubblewrap around Cargo checks and tests |
+| Audit trail | `audit_events` | Append-only, human moves only |
+| Flow report (A1) | `rust/scarlett-flow-rs` | Flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from stage history |
+| Outcome events (A2) | `rust/scarlett-events-rs` | Append-only `scarlett.event` table: stage moves from a database trigger, run start and end from the run choke point |
 
-**Broken links (fix these first)**
+**Broken links: where each stands**
 
-| # | Broken link | Book reference | Effect today |
+| # | Broken link | Book reference | State on `main` |
 | --- | --- | --- | --- |
-| 1 | No goals with key results and executable checks | Planning loop | Beads aren't tied to outcomes; the only success signal is "merged" |
-| 2 | No outcome checks after merge | Feedback loop | Can't tell whether merged work moved anything |
-| 3 | No event log with station timestamps | Flow metrics, telemetry | Can't compute flow time, efficiency or load, or find the constraint |
-| 4 | No Flow Item or Plan Distribution tags | Plan vs actual | Feature-factory and death-spiral risks are invisible |
-| 5 | Capacity set by hand-tuned constants | Capacity loop | Overloading or idling with no feedback |
-| 6 | No per-goal budgets or spend tracking | Tree and control | Escalations and variants have no cost ceiling |
-| 7 | No failure cause codes | Improvement loop | Kaizen can't be prioritized |
-| 8 | No locked contracts or smart-tier planning | Contract principle | Cheap models drift; reviews judge intent by guesswork |
+| 1 | No goals with key results and executable checks | Planning loop | Open. Plan A3. |
+| 2 | No outcome checks after merge | Feedback loop | Open. Plan A3. |
+| 3 | No event log with station timestamps | Flow metrics, telemetry | Mostly closed. Stage history existed; A1 reads it and A2 records stage moves and runs as events, with model, tokens and list-price cost on each run end. |
+| 4 | No Flow Item or Plan Distribution tags | Plan vs actual | Partly closed. A1 groups by the card's `triage_type`; the planned or unplanned flag waits on A3. |
+| 5 | Capacity set by hand-tuned constants | Capacity loop | Open. Lane caps exist; velocity from A1 feeds them later. |
+| 6 | No per-goal budgets or spend tracking | Tree and control | Open. Needs cost on run events (A2 follow-up) and budgets (A3). |
+| 7 | No failure cause codes | Improvement loop | Partly closed. Run events carry a failure class column; nothing classifies failures yet (A4). |
+| 8 | No locked contracts or smart-tier planning | Contract principle | Open. Plan A5. |
 
-**Target architecture: new pieces**
+**Target architecture: the outcome layer**
 
-- **`goals/` (repo files):** the Outcome Tree as data. Products, objectives, key results with check commands, domain, budget, owner.
-- **Event log:** an append-only Postgres table (Scarlett already has Postgres). Every station transition, verdict, cost and outcome change.
-- **Planner (smart tier):** failing key results become beads with hypotheses, contracts and difficulty ratings.
-- **Router and escalator** (in the feeder): starting tier, ladder, budget checks.
-- **Outcome runner:** after each merge, runs the affected goal checks at that commit and records the change.
-- **Loop auditor (mid tier):** hourly fast signals, daily audit, weekly Pareto draft.
-- **Scoreboard:** a daily report built from the event log. The format is in Section 21.
+The roadmap splits the remaining work into three tracks:
 
-* **Protected core:** goals, budgets, gate configuration and holdout tests, kept outside the agents' reach (Section 18, part 6).
-* **Holdout runner:** the merger runs tests the implementing agents never see (Section 18, part 4).
+- **Track A, the outcome layer (new code):** A1 flow report, A2 outcome events, A3 goals and key results, A4 tiered routing, A5 contracts and holdout checks, A6 daily scoreboard, A7 improvement engine. Each plan ships something that works alone.
+- **Track B, no shell and no program starts:** an inventory of `Command::new` in the port and the library that replaces each (gix for Git, the `cargo` library, hakoniwa for isolation).
+- **Track C, cutover to Node-free:** owned by the port slices in `AGENTS.md`, not by this design.
 
-**Language: Rust only.** Scarlett's own code is Rust, with no TypeScript anywhere. Mastra Factory, the feeder script and the merger script are replaced by one Rust workspace, and the old code is deleted at cutover.
+The pieces the first version asked for map onto these plans:
 
-| Today (TypeScript) | Rust replacement |
-| --- | --- |
-| Mastra dispatcher, 8 in flight | A `tokio` scheduler with per-station limits and priority classes |
-| Mastra agent runtime | A generator behind one interface. The first is built on rig-core, with typed tools and no shell tool. |
-| `contextModels` | A station-to-model table in `factory.yaml` |
-| Local sandbox per session | A worktree per attempt, an allow-listed environment, its own temp directory |
-| Postgres storage | The same Postgres through `sqlx`, plus the event log |
-| GitHub and GitLab integrations | `octocrab` and the `gitlab` crate |
-| Feeder script | The scheduler |
-| Merger script | The merger, inside the protected core |
-| Skills folder (Markdown) | Kept as Markdown, moved out of `src/mastra/` |
-| Mastra web UI | Dropped. The daily report and a `scarlett` command line replace it. |
+- **`goals/` (repo files):** A3.
+- **Event log:** A2, as `scarlett.event` in Scarlett's own Postgres.
+- **Planner, router and escalator:** A3 and A4, on top of the existing mode packs and dispatcher lanes.
+- **Outcome runner:** A3, hooked into the merge worker.
+- **Scoreboard and loop auditor:** A6 and A7.
+- **Protected core and holdout runner:** A5.
 
-**Workspace layout**
+**Language: Rust only.** No TypeScript, JavaScript or Python is added. Agents and model calls use `rig-core`, which is already in `rust/factory-turn`. YAML is parsed with `serde-saphyr`.
 
-```text
-scarlett-core/     protected, in its own repository
-  gate             ordered checks and the gate hash
-  holdout          holdout test runner
-  merge            one change per pass, never force-push
-  log              append-only event log and budget ledger
-scarlett/          the replaceable side
-  sched            scheduler: lanes, limits, priority classes
-  gen              generator interface and the first generator
-  plan             contracts, open decisions, goals loader
-  report           daily scoreboard and replay
-  cli              the scarlett binary
-```
+**Sandbox.** The port's sandbox is Bubblewrap started as a program. Track B replaces it with `hakoniwa` (namespaces, Landlock, seccomp and limits as a library). A microVM backend (libkrun) stays the second backend for untrusted third-party code. In every backend the protected core is not mounted, the toolchain and the crate registry are read-only, and the network is closed except for the model endpoint.
 
-**Sandbox.** Agent commands, build scripts and procedural macros all run arbitrary code, so every attempt runs in a sandbox behind one `Sandbox` trait. The first backend is the light one; the microVM backend is added without touching callers.
+**No shell.** Scarlett never runs a shell and does not start external programs for a job a crate can do. Git goes through gix and Cargo through library crates. The port still starts outside programs in 46 places across 25 source files, not counting tests; Track B lists each one and its replacement. New outcome crates deny `std::process::Command::new` in `clippy.toml`.
 
-| Backend | Isolation | Start-up | Sharing the worktree | Use it for |
-| --- | --- | --- | --- | --- |
-| `hakoniwa` (namespaces, Landlock, seccomp, cgroups) | Shared host kernel | Milliseconds | Direct bind mount | Phase 1 default: Scarlett's own agents on its own repositories |
-| libkrun microVM | Own guest kernel, hardware virtualization | Slower, with more memory per lane | virtio-fs mount | Untrusted third-party code; second backend |
-| Firecracker microVM | Own guest kernel, hardware virtualization | Fast for a VM | Block-device image, not a shared folder | Not planned: suited to multi-tenant hosting |
+**Crates.** The roadmap's library map is the current list. Changes from the first version: `gix` replaces `git2`, the port's `reqwest` replaces `octocrab`, `chrono` replaces `jiff` (the port's choice), the port's own dispatcher replaces `tower` and `restate-sdk`, and `cargo_metadata` and `guppy` are dropped because both start `cargo metadata` as a program.
 
-In every backend the protected core is not mounted, the toolchain and the crate registry are read-only, and the network is closed except for the model endpoint.
-
-**No shell.** Scarlett never runs a shell, and never calls an external program for a job a crate can do. Git, GitHub, YAML, HTTP and the database are library calls. The one thing that has to be a separate program is the toolchain under test: `cargo`, `rustc`, the verification tools and `moon`. Scarlett starts those by program name and argument list inside the sandbox, never through a shell. Agents get typed tools such as *run tests* and *check*, with no shell tool.
-
-**Crates.** Choices that avoid long-term trouble. Versions are pinned exactly and `Cargo.lock` is committed.
-
-| Job | Library | Code it saves |
-| --- | --- | --- |
-| Model calls, agent loop, structured output | `rig-core`, `schemars` | Provider clients, tool calling, output schemas. Pre-1.0, so pinned and kept behind the generator interface. |
-| Prompts | `minijinja` | Prompts are template files, so they stay deletable scaffolding |
-| Tool protocol | `rmcp` | Model Context Protocol for external tools |
-| Async runtime | `tokio`, `tokio-util` | Cancellation tokens for preemption |
-| Station limits, timeouts, retries | `tower`, `backon` | Each station is a `tower` service. The work-in-progress limit is a concurrency layer. |
-| Budgets and rate limits | `governor` |  |
-| Durable bead lifecycle | `restate-sdk`, after a spike | Crash recovery, retries, timers and waiting on Lewis, with no hand-written state machine. Needs the Restate server. |
-| Postgres and the event log | `sqlx`, `jiff`, `jiff-sqlx` |  |
-| Config and validation | `serde`, `serde-saphyr` with its `miette` and `garde` features, `schemars` | YAML errors with source locations, and field rules written as attributes |
-| Git | `git2` | Worktrees, merges, fetch and push in-process |
-| GitHub, GitLab | `octocrab`, `gitlab` |  |
-| Sandbox | `hakoniwa`, later libkrun |  |
-| Protected paths | `globset` |  |
-| Hashes for contracts and gate config | `blake3` |  |
-| Bead ordering and coupling | `petgraph`, `guppy` | Dependency order, and which crates a change touches |
-| Code size metric | `tokei` | Lines per proven clause |
-| Advisory and API checks in-process | `rustsec`, `public-api` |  |
-| Code tools for agents | `ignore`, `grep-searcher`, `tree-sitter`, `ast-grep-core` | Search, parsing and structural edits |
-| Errors, command line, builders | `thiserror`, `miette`, `clap`, `bon` |  |
-| Logs and traces | `tracing`, `opentelemetry` |  |
-| Secrets | `zeroize`, `aes-gcm` |  |
-| Live terminal view | `ratatui` | Replaces the web UI if a live view is wanted |
-| Tests for Scarlett itself | `proptest`, `bolero`, `turmoil`, `loom`, `insta`, `rstest`, `assert_cmd`, `wiremock` | `turmoil` simulates scheduler crashes and restarts deterministically |
-| Benchmarks on a busy machine | `gungraun` | Instruction counts in place of wall-clock time, for the 2% regression rule |
-| Build speed | `sccache`, the `wild` or `mold` linker, one target directory per lane | Fresh worktrees otherwise rebuild everything |
-
-**Cutover.** The TypeScript factory keeps running until the Rust factory passes the Phase 1 exit check on the same beads. Then `src/mastra/`, `scripts/*.ts`, `package.json` and the vendored Mastra packages are deleted in one change, and `AGENTS.md` is rewritten. Scarlett is held to the Section 17 standard, as the first product built under its own rules.
+**Cutover.** The Node Factory keeps running until the port meets the cutover definition of done in `AGENTS.md`. The outcome layer does not block cutover and does not depend on it.
 
 ## 20. Telemetry and data model
 
@@ -1294,109 +1244,36 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 ## 22. Build plan, in order
 
-Record first, then protect the rules, then align spec and code, then close the outcome loop, then control and optimize. Each phase has an exit check, and the next phase starts only when it passes.
+*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the port already exists, so the plan is now the roadmap's Track A. The roadmap holds the detail and the status.*
 
-**Phase 0: Decisions (Lewis, about 1 hour).** Answer the open decisions in Section 25.
+Record first, then protect the rules, then align spec and code, then close the outcome loop, then control and optimize. Each plan ships something that works alone, and is written in full just before it runs.
 
-- *Exit:* tier assignments, the first 2 or 3 objectives with checks, and starting budgets are written down.
+**Phase 0: Decisions (Lewis).** Answer the open decisions in Section 25 and in the roadmap (push without the `git` program, `moon ci` in the merge worker, `bd` in the feeder, the ported shell tools, when Track B starts).
 
-**Phase 1: Rust foundation, event log and tagging (about 2 to 4 weeks).** Fixes broken links 3 and 4.
+**A1: Flow report. Done.** `rust/scarlett-flow-rs` reads `stage_history` and reports flow time, velocity, load, dwell per phase, flow efficiency (an upper bound) and the constraint. Merged in pull request 23, with a follow-up in pull request 29.
 
-- [ ] Cargo workspace, with the protected core in its own repository and the Section 17 gate applied to Scarlett itself
-- [ ] Scheduler replaces the Mastra dispatcher and the feeder script: lanes, per-station limits, restartable
-- [ ] First generator: a rig-core agent with typed tools and no shell tool, run in a worktree per attempt with an allow-listed environment
-- [ ] Merger ported: isolated worktree, `moon ci`, one change per pass, never force-push
-- [ ] Pull requests and the mid-tier review station through `octocrab`
+**A2: Outcome events. Built, waiting on review.** `rust/scarlett-events-rs` adds the append-only `scarlett.event` table.
 
-* [ ] Create the `bead`, `event`, `outcome_sample` and `budget_ledger` tables in Scarlett's Postgres
-* [ ] Scheduler and merger write an event at every station transition, with tier, model and cost
-* [ ] Tag beads with `flow_item` and `plan_type` (back-fill open beads, defaulting to planned and feature)
+- [x] Stage moves recorded by a database trigger on `factory_board_items`, so the places that update it stay untouched. A malformed history never blocks a card write.
+- [x] Run start and end recorded at the one run choke point in `factory-dispatch-runtime.rs`, keyed by run so a retry never records twice
+- [x] Existing card history backfilled once, when the table is first created
+- [x] Model, tokens and cost on each run end. The rig stream reports each reply's usage at its end; the turn sums it. Cost is the catalog list price and is left empty when any reply had no price.
+- [ ] Failure class on each failed run. Only setup failures (model, credential or storage unavailable) and a crashed turn are marked `env_failure`; a run stopped by shutdown is recorded as interrupted. Everything else waits for A4.
+- [ ] Flow report reads run events, so efficiency stops being an upper bound
 
-- [ ] Events carry a failure class, an evidence level and a near-miss flag (Section 18, part 7)
-- [ ] Stations are restartable: state is rebuilt from the event log, and actions are keyed by bead and attempt
+**A3: Goals and key results.** `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. Hypothesis required on planned cards. Fixes broken links 1 and 2.
 
-* [ ] Cutover: run the same beads through both factories, then delete all TypeScript and the vendored Mastra packages
+**A4: Tiered routing.** Tiers mapped onto mode packs, a phase-to-model table, escalation after a set number of failed tries, typed responses per failure class and a 5% exploring share. Every setting states a reason and a removal metric. Fixes broken links 6 and 7.
 
-- *Exit:* the Rust factory has merged 20 beads unattended, no TypeScript remains in the repository, and a query returns flow time, load, efficiency and wait per station for the last 24 hours.
+**A5: Contracts and holdout checks.** Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only; protected paths for goals, gates and holdout tests. Fixes broken link 8.
 
-**Phase 2: Protected core (about 1 to 2 days).** Built from Section 18, part 6.
+**A6: Daily scoreboard.** One report per day from A1 to A3 data, in the Section 21 format, with control limits before reacting to a metric.
 
-- [ ] Move goals, budgets, gate configuration and holdout tests outside the agents' sandbox root
-- [ ] Merger refuses any change to a protected path without Lewis's sign-off
-- [ ] Event log made append-only
-- [ ] `factory.yaml` holds every temporary setting (tier map, tries, bead size, stations on or off), each with its recorded reason
+**A7: Improvement engine.** Weekly constraint pick, failure-class counts and a scaffolding removal experiment on a replay suite. Fixes broken link 5 together with A1's velocity.
 
-* *Exit:* a test change that edits a protected path is refused, and the refusal shows in the event log.
+**Track B (after cutover, except small fixes):** replace each program start in the port with its library, keeping every crate's replay fixtures passing.
 
-**Phase 3: Contracts, open decisions and holdout tests (about 5 to 8 days).** Fixes broken link 8.
-
-- [ ] Planner skill: failing key result becomes beads with hypothesis, difficulty, starting tier and Flow Item (build on `rust-contract`)
-- [ ] Locked acceptance tests: protected path, plus a gate hash check
-- [ ] Review rubric checks the diff against contract and hypothesis, and flags weakened tests
-
-* [ ] Rust gate in the Section 17 order, plus the clause traceability report (clause → tests → functions)
-* [ ] Spec clause format and the `spec_NNN_*` test naming rule, enforced by the gate
-
-- [ ] Open-decisions list on every contract; a consequential one moves the bead to *needs-owner* (Section 18, part 5)
-- [ ] Holdout tests written from the spec by a separate context, stored in the protected core, run only by the merger
-- [ ] Holdout failures report the clause id only; a failed case is promoted and replaced
-- [ ] Round-trip properties and candidate-against-candidate comparison used as oracles where the spec allows
-
-* *Exit:* 20 consecutive beads go through the contract stage with zero test-tampering escapes, each with an open-decisions list and a holdout run at merge.
-
-**Phase 4: Goals and outcome feedback (about 2 to 3 days).** Fixes broken links 1 and 2.
-
-- [ ] Add the `goals/<product>.yaml` schema, a loader and a validator
-- [ ] Outcome runner: after each merge, run the affected key result checks at the merge commit and store samples
-- [ ] Link every new bead to an objective and key result, with a hypothesis. The feeder refuses beads without them.
-
-* *Exit:* every merged bead from that day has an outcome change and a bet verdict.
-
-**Phase 5: Daily scoreboard and loop auditor (about 1 to 2 days).**
-
-- [ ] Generate the daily report in the Section 21 format
-- [ ] Hourly fast signals (red `main`, budget burn, stalled lanes) alert Lewis
-
-* [ ] Report holdout disagreements, near misses by cause, and open decisions waiting on Lewis
-
-- *Exit:* Lewis gets one daily report and alerts only when needed.
-
-**Phase 6: Routing, typed failure responses and budgets (about 3 to 5 days).** Fixes broken link 6.
-
-- [ ] Lanes mapped to tiers; mid-tier triage through the station table that replaces `contextModels`
-- [ ] Escalation ladder with failure cause codes (fixes broken link 7)
-- [ ] Budget ledger checks; *needs-owner* state; one summary message to Lewis
-
-* [ ] A typed response per failure class, replacing retry-then-park (Section 18, part 7)
-* [ ] Oscillation check: a test that flips twice stops the retries
-* [ ] All routing settings read from `factory.yaml`, with a 5% exploring share
-
-- *Exit:* no tier exceeds its budget without Lewis's approval; escalations show up in the log.
-
-**Phase 7: Flow controls (about 2 to 3 days).** Fixes broken link 5.
-
-- [ ] Pull-based limits per station; capacity from trailing velocity; probation for new lanes
-- [ ] Stop the line on a red `main`, scoped to affected areas
-- [ ] Level the Flow Item mix to each domain's target
-
-* [ ] Three priority classes, with speculative work preempted by verification and merge
-
-- *Exit:* flow load stays within limits for 7 days, and the review queue no longer grows without bound.
-
-**Phase 8: Improvement engine (ongoing, about 4 to 5 days to set up).**
-
-- [ ] Weekly Pareto and constraint report; improvement beads with reserved capacity
-- [ ] Improvement objectives, each with a counterweight
-- [ ] Variant mode for incubation goals
-- [ ] Learned routing refit each month
-
-* [ ] Replay suite built from past beads, with their contracts and holdout tests
-* [ ] First scaffolding removal experiment (Section 18, part 8)
-* [ ] Candidate sets for beads flagged hard, counted against the work-in-progress limit
-
-- *Exit:* one completed improvement experiment with a measured result kept or rolled back.
-
-**Total:** roughly 6 to 10 weeks of focused work with heavy AI help. These are rough estimates, not measurements. Scarlett is Rust only, and no TypeScript remains after Phase 1.
+- *Exit for the whole plan:* Lewis gets one daily report, every merged card has an outcome change and a verdict, and one improvement experiment has a measured result kept or rolled back.
 
 ## 23. Anti-patterns and dysfunction checklist
 

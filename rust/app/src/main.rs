@@ -290,6 +290,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    match scarlett_events_rs::ensure_schema(&pool).await {
+        Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
+        Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
+    }
     if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
