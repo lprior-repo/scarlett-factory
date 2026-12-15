@@ -739,7 +739,7 @@ fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>)
     let to = if new.is_some() {
         Route::CreateBoard { project_id }
     } else {
-        board_route(&project_id, board.as_deref().unwrap_or("work"), None)
+        config_route(project_id, board.as_deref().unwrap_or("work"), None)
     };
     rsx! { Redirect { to } }
 }

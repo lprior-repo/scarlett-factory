@@ -71,6 +71,33 @@ fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
+fn coherent_board_metrics(board: &Board) -> bool {
+    if board.phases.len() > MAX_PHASES || board.completed_by_kind.len() > MAX_PHASES {
+        return false;
+    }
+    let mut kind_total = 0u32;
+    for (label, count) in &board.completed_by_kind {
+        if !valid_label(label) || *count == 0 {
+            return false;
+        }
+        kind_total = kind_total.saturating_add(*count);
+    }
+    if kind_total != board.completed || board.flow_time_count > board.completed {
+        return false;
+    }
+    match (
+        board.flow_time_count,
+        board.flow_time_p50_ms,
+        board.flow_time_p85_ms,
+    ) {
+        (0, None, None) => board.efficiency.is_none(),
+        (1.., Some(p50), Some(p85)) => {
+            p50 <= p85 && board.efficiency.is_none_or(|e| (0.0..=1.0).contains(&e))
+        }
+        _ => false,
+    }
+}
+
 fn read_export(text: &str) -> Result<Export, &'static str> {
     if text.len() > MAX_REPORT_BYTES {
         return Err("Choose a flow report no larger than 512 KB.");
@@ -90,24 +117,18 @@ fn read_export(text: &str) -> Result<Export, &'static str> {
     for board in &report.boards {
         if !valid_label(&board.board)
             || !boards.insert(board.board.as_str())
-            || board.phases.len() > MAX_PHASES
-            || board.completed_by_kind.len() > MAX_PHASES
-            || board
-                .completed_by_kind
-                .keys()
-                .any(|label| !valid_label(label))
-            || board.efficiency.is_some_and(|e| !(0.0..=1.0).contains(&e))
-            || board
-                .flow_time_p50_ms
-                .zip(board.flow_time_p85_ms)
-                .is_some_and(|(p50, p85)| p50 > p85)
+            || !coherent_board_metrics(board)
         {
             return Err("The report contains invalid board metrics.");
         }
         let mut phases = BTreeSet::new();
         for phase in &board.phases {
-            if !valid_label(&phase.key) || !phases.insert(phase.key.as_str()) {
-                return Err("The report contains an invalid or repeated phase.");
+            if !valid_label(&phase.key)
+                || !phases.insert(phase.key.as_str())
+                || phase.flow_dwell_ms > phase.dwell_ms
+                || (phase.kind == Kind::Terminal && (phase.load != 0 || phase.dwell_ms != 0))
+            {
+                return Err("The report contains an invalid, inconsistent, or repeated phase.");
             }
         }
         if board
@@ -290,5 +311,40 @@ mod tests {
         document["report"]["boards"][0]["efficiency"] = 0.5.into();
         document["report"]["boards"][0]["constraint"] = "other-board".into();
         assert!(read_export(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn rejects_impossible_receipt_metrics() -> Result<(), serde_json::Error> {
+        for (key, value) in [
+            ("flow_time_count", 0.into()),
+            ("flow_time_count", 2.into()),
+            ("flow_time_p85_ms", serde_json::Value::Null),
+            ("completed_by_kind", serde_json::json!({ "feature": 2 })),
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
+            doc["report"]["boards"][0][key] = value;
+            assert!(read_export(&doc.to_string()).is_err(), "{key}");
+        }
+
+        let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
+        doc["report"]["boards"][0]["phases"][3]["load"] = 1.into();
+        assert!(read_export(&doc.to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_empty_and_missing_measurements_but_not_empty_files() -> Result<(), serde_json::Error>
+    {
+        let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
+        let board = &mut doc["report"]["boards"][0];
+        board["flow_time_count"] = 0.into();
+        for key in ["flow_time_p50_ms", "flow_time_p85_ms", "efficiency"] {
+            board[key] = serde_json::Value::Null;
+        }
+        assert!(read_export(&doc.to_string()).is_ok());
+        doc["report"]["boards"] = serde_json::json!([]);
+        assert!(read_export(&doc.to_string()).is_ok());
+        assert!(read_export("").is_err());
+        Ok(())
     }
 }
