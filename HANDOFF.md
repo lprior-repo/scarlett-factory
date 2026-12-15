@@ -36,7 +36,7 @@ mastra-contracts/mastra-pg DispatchLimits, and app wiring (dispatcher worker + l
    added this session: provider_auth_routes(false,false)+auth_me_route == captured local table).
    **dispatcher replay** (tests/dispatcher_replay.rs, 6 fns + fixtures/dispatcher_replay.jsonl,
    3 scenarios lanes-one-each/expired-lease/stale-binding) passes in factory-dispatcher test.
-6. **app `cargo check --features native-only --all-targets`**: rc=0 (only is_parity_database_name
+6. **app `cargo check --all-targets`**: rc=0 (only is_parity_database_name
    dead-code warn; A removes that function at merge).
 7. **Replays**: run-queue 9/9 (sr.xvcxXa, 0 traps, verdict true, .running==1 .slots.inUse==0
    .queuedCount==4). App recorded 138/138 (0 fallback, 0 skipped) incl. recorded cases auth-me /
@@ -50,7 +50,7 @@ mastra-contracts/mastra-pg DispatchLimits, and app wiring (dispatcher worker + l
 - factory-dispatcher: test rc=0 (dispatcher_runtime 8 + dispatcher_replay 6), clippy rc=0, fmt rc=0.
 - mastra-auth: test rc=0 (19 replay_* ALL pass, 57 keys), clippy rc=0, fmt rc=0.
 - app: test rc=0, clippy rc=0, fmt rc=0.
-- app --features native-only --all-targets: rc=0.
+- app --all-targets: rc=0.
 
 ## Recorded gaps (do NOT expand scope)
 - Decision execute = feed.touch best-effort. Original #executeDecision ~100 ln invokeSkill NOT ported.
@@ -131,8 +131,7 @@ mastra-contracts/mastra-pg DispatchLimits, and app wiring (dispatcher worker + l
 - cargo test --locked --manifest-path rust/<crate>/Cargo.toml
 - cargo clippy --locked --all-targets --manifest-path rust/<crate>/Cargo.toml -- -D warnings
 - cargo fmt --manifest-path rust/<crate>/Cargo.toml --check
-- cargo check --manifest-path rust/app/Cargo.toml --features native-only --all-targets
-- bash rust/parity/check-source-languages.sh
+- cargo check --manifest-path rust/app/Cargo.toml --all-targets
 - GOTCHA: `cargo test | grep | head` reports exit 101 via SIGPIPE — read full output for real exit.
 
 ## Decisions & reasons

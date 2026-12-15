@@ -299,10 +299,6 @@ pub(super) fn canonical_content(raw: &str) -> Option<Value> {
     Some(Value::Object(map))
 }
 
-pub(super) fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Value) -> Value {
-    message_json_typed(row, created, content, true)
-}
-
 pub(super) fn message_json_typed(
     row: &MessageRow,
     created: DateTime<Utc>,

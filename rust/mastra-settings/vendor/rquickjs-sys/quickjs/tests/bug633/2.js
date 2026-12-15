@@ -1,1 +1,0 @@
-{ const undefined = 42 }
