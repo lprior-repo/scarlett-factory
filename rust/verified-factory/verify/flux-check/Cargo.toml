@@ -1,0 +1,11 @@
+[package]
+name = "flux-check"
+version = "0.1.0"
+edition = "2021"
+
+[package.metadata.flux]
+enabled = true
+
+[dependencies]
+# Requires `cargo-flux` installed from https://github.com/flux-rs/flux
+flux-rs = { git = "https://github.com/flux-rs/flux.git" }

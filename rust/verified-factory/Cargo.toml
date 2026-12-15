@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine",
+    "crates/conformance",
+    "crates/shell",
+    "crates/factory-cli",
+]
+# Isolated from default workspace so `cargo test` resolves cleanly on stable Rust
+# without pulling nightly-pinned `flux-rs` (git) or release-pinned `vstd`.
+exclude = [
+    "verify/flux-check",
+    "verify/verus-check",
+]
