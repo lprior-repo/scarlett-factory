@@ -21,6 +21,10 @@ use super::*;
 mod factory_github_repos;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
+#[path = "factory-verification.rs"]
+mod verification;
+#[path = "factory-agent-reads.rs"]
+mod agent_reads;
 
 async fn native_route_registry_guard(
     State(original): State<Original>,
@@ -1001,12 +1005,25 @@ pub fn router(
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     Router::new()
+        .merge(verification::routes())
         .route("/api", any(factory_api_root::handle))
         .route(
             "/api/.well-known/{agent_id}/agent-card.json",
             any(factory_mastra_api_mcp::handle),
         )
         .route("/api/agents", any(factory_mastra_api_agents::list_agents))
+        .route(
+            "/api/agents/{agent_id}/threads/{thread_id}/objective",
+            any(factory_route_registry::fallback).get(agent_reads::objective),
+        )
+        .route(
+            "/api/agents/{agent_id}/suspended-runs",
+            get(agent_reads::suspended_runs),
+        )
+        .route(
+            "/api/agents/{agent_id}/browser/session",
+            get(factory_mastra_api_agents::browser_session),
+        )
         .route(
             "/api/agents/providers",
             any(factory_mastra_api_agents::list_agent_providers),
@@ -1148,6 +1165,7 @@ pub fn router(
             "/api/channels/{platform}/installations",
             any(factory_mastra_api_auth::installations),
         )
+        .route("/api/mcp/builtin", get(factory_mastra_api_mcp::handle))
         .route("/api/mcp/v0/servers", any(factory_mastra_api_mcp::handle))
         .route(
             "/api/mcp/v0/servers/{id}",
@@ -1322,6 +1340,7 @@ pub fn router(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
+        .route("/web/config/om", get(factory_models_route::models))
         .route("/web/config/models", any(factory_models_route::models))
         .route(
             "/web/config/model-packs",

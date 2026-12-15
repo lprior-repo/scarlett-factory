@@ -20,8 +20,9 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         std::env::var("GITLAB_ACCESS_TOKEN").is_ok_and(|token| !token.trim().is_empty())
     });
     (method == Method::GET
-        && (path == "/ready"
+        && (matches!(path, "/ready" | "/web/verification")
             || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
+        || (method == Method::POST && path == "/web/verification/review")
         || registered_in(ROUTES, GITLAB_ROUTES, *GITLAB_CONFIGURED, method, path)
 }
 

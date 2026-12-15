@@ -14,6 +14,7 @@ mod factory_details;
 mod repository_inventory;
 mod sandbox_envs;
 mod skills;
+mod verification;
 use environment_build_history::EnvironmentBuildHistory;
 use factory_details::FactoryDetails;
 use repository_inventory::{EnvironmentRepository, RepositoryInventory, SourceControlRepositories};
@@ -33,9 +34,10 @@ enum Section {
     Skills,
     NewSkill,
     FactoryDetails,
+    Verification,
 }
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
@@ -43,6 +45,7 @@ const SECTIONS: [Section; 7] = [
     Section::Connections,
     Section::Skills,
     Section::FactoryDetails,
+    Section::Verification,
 ];
 
 impl Section {
@@ -63,6 +66,7 @@ impl Section {
             Self::Skills => "skills",
             Self::NewSkill => "new-skill",
             Self::FactoryDetails => "factory-details",
+            Self::Verification => "verification",
         }
     }
 
@@ -76,6 +80,7 @@ impl Section {
             Self::Skills => "Skills",
             Self::NewSkill => "New skill",
             Self::FactoryDetails => "Factory details",
+            Self::Verification => "Verification",
         }
     }
 }
@@ -308,6 +313,7 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
+                Some(Section::Verification) => rsx! { verification::Verification {} },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }

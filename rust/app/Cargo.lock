@@ -619,6 +619,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "engine",
  "factory-board-engine",
  "factory-boards",
  "factory-catalog",
@@ -765,6 +766,10 @@ dependencies = [
  "scopeguard",
  "simdutf8",
 ]
+
+[[package]]
+name = "engine"
+version = "0.1.0"
 
 [[package]]
 name = "equivalent"

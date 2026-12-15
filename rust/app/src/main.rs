@@ -138,6 +138,26 @@ async fn serve_ui(
     if let Some(response) = units::login_redirect(&request) {
         return response;
     }
+    // Browsers can request the origin icon before the WASM document link loads.
+    if routes.dioxus.is_some()
+        && request.uri().path() == "/favicon.ico"
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && local_ui_request(&request)
+    {
+        let icon = include_str!("../../web/assets/favicon.svg");
+        return (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            if request.method() == Method::HEAD {
+                ""
+            } else {
+                icon
+            },
+        )
+            .into_response();
+    }
     let dioxus_route = match &routes.dioxus {
         Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
         None => None,

@@ -864,6 +864,14 @@ pub(super) async fn handle(
     if segments.get(1) != Some(&"versions") {
         return super::factory_route_registry::not_found(request.headers());
     }
+    // Route query schemas are validated before the upstream handler loads the
+    // parent resource. Keep that ordering for compare requests so missing
+    // `from`/`to` remains a 400 even when the resource ID is unknown.
+    if method == Method::GET && segments.get(2) == Some(&"compare") {
+        if let Some(body) = compare_query_validation(request.uri().query()) {
+            return native_json(StatusCode::BAD_REQUEST, body, &headers);
+        }
+    }
     let exists = sqlx::query(&format!(
         "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
         kind.table()
@@ -894,4 +902,56 @@ pub(super) async fn handle(
         &segments[1..]
     };
     version_routes::versions(&storage.pool, kind, id, tail, method, request, &headers).await
+}
+
+pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
+    let missing = [
+        ("from", query_param(query, "from")),
+        ("to", query_param(query, "to")),
+    ];
+    let issues = missing
+        .into_iter()
+        .filter(|(_, value)| value.is_none())
+        .map(|(field, _)| {
+            json!({
+                "field":field,
+                "message":"Invalid input: expected string, received undefined"
+            })
+        })
+        .collect::<Vec<_>>();
+    (!issues.is_empty()).then(|| json!({"error":"Invalid query parameters","issues":issues}))
+}
+
+#[cfg(test)]
+mod compare_query_tests {
+    use super::compare_query_validation;
+    use serde_json::json;
+
+    #[test]
+    fn validates_required_compare_query_parameters() {
+        let from_issue = json!({
+            "field":"from",
+            "message":"Invalid input: expected string, received undefined"
+        });
+        let to_issue = json!({
+            "field":"to",
+            "message":"Invalid input: expected string, received undefined"
+        });
+
+        assert_eq!(
+            compare_query_validation(None),
+            Some(
+                json!({"error":"Invalid query parameters","issues":[from_issue.clone(),to_issue.clone()]})
+            )
+        );
+        assert_eq!(
+            compare_query_validation(Some("from=1")),
+            Some(json!({"error":"Invalid query parameters","issues":[to_issue.clone()]}))
+        );
+        assert_eq!(
+            compare_query_validation(Some("to=2")),
+            Some(json!({"error":"Invalid query parameters","issues":[from_issue]}))
+        );
+        assert_eq!(compare_query_validation(Some("from=1&to=2")), None);
+    }
 }

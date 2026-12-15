@@ -478,6 +478,19 @@ async fn mcp_versions(
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
+    // The pinned Mastra route schema rejects missing compare query parameters
+    // before its handler reads the MCP client from storage.
+    if segments.len() == 3
+        && segments[1] == "versions"
+        && segments[2] == "compare"
+        && method == Method::GET
+    {
+        if let Some(body) = super::factory_mastra_api_stored_resources::compare_query_validation(
+            request.uri().query(),
+        ) {
+            return native_json(StatusCode::BAD_REQUEST, body, headers);
+        }
+    }
     if !matches!(
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM mastra_mcp_clients WHERE id=$1)"

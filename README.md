@@ -2,6 +2,48 @@
 
 Scarlett is a self-hosted Rust implementation of selected [Mastra Factory](https://factory.mastra.ai/) behavior, customized for velvet-ballistics beads. The native server and workers are installed from `install-native-user-service`. The Rust migration is incomplete; see the port and route gap ledgers under `rust/` before using it for a workload.
 
+## Verified Factory reviews
+
+The [Verified Factory v3 workspace](rust/verified-factory/README.md) includes
+the lease engine, control plane, shell, conformance suite and review board.
+To enable **Settings → Verification** in a local development checkout,
+run these commands from the repository root before launching the server.
+Set `DATABASE_URL` and a stable `FACTORY_CREDENTIAL_ENCRYPTION_KEY` as
+described below. Use a dedicated evaluation database.
+
+```sh
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export SCARLETT_VERIFICATION_ROOT="$PWD/rust/verified-factory"
+cargo build --locked --manifest-path "$SCARLETT_VERIFICATION_ROOT/Cargo.toml" -p factory-cli
+export SCARLETT_VERIFICATION_CLI="$CARGO_TARGET_DIR/debug/factory-cli"
+(cd rust/web && dx build --platform web --release)
+# Set SCARLETT_DIOXUS_UI_DIST to the absolute public directory printed by dx.
+PORT=4112 cargo run --locked --manifest-path rust/app/Cargo.toml --bin dev
+```
+
+Open `http://127.0.0.1:4112/dioxus/`. The local API exposes
+`GET /web/verification` and `POST /web/verification/review`. The POST
+runs only the deterministic review board on the configured workspace.
+A completed review returns HTTP 200, including a rejection. Read
+`certificate.approved` for the verdict. A busy board returns 409, missing
+configuration returns 503, and a CLI failure returns 502. The latest
+certificate is kept in memory until a new review or a server restart.
+For a service install, build the CLI separately and point both absolute
+paths at files accessible to the service user.
+
+Run the read-only status comparison and application checks separately.
+The route census includes expected client errors and unavailable services.
+A matching status alone does not verify a successful provider call.
+
+```sh
+python3 rust/tools/check-native-reads.py
+python3 rust/tools/smoke-native-api.py
+# On a disposable instance with verification enabled only
+SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-native-api.py --review --mutate
+# Requires Python Playwright and Chromium
+SCARLETT_DISPOSABLE_DB=1 SCARLETT_UI_BASE_URL=http://127.0.0.1:4112/dioxus python3 rust/tools/smoke-verification-ui.py
+```
+
 ## Velvet feeder
 
 `velvet-feed` launches the native Rust feeder in `rust/velvet-feeder-rs`:

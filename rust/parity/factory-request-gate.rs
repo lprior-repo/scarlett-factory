@@ -12,6 +12,14 @@ struct Route {
 
 const ROUTES: &[Route] = &[
     Route {
+        path: "/web/verification",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/verification/review",
+        methods: &["POST"],
+    },
+    Route {
         path: "/web/factory/projects/{id}/source-control-catalog",
         methods: &["GET"],
     },

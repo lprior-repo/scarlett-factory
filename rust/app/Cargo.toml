@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 factory-catalog = { path = "../parity" }
+verified-engine = { package = "engine", path = "../verified-factory/crates/engine" }
 factory-turn = { path = "../factory-turn", features = ["extended-compression"] }
 aes-gcm = "0.10.3"
 anyhow = "1"
@@ -70,7 +71,7 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tower = { version = "0.5", default-features = false }
 url = "2.5.9"
