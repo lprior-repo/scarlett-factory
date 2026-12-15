@@ -400,3 +400,25 @@ proptest! {
         prop_assert_eq!(compute_flow(&[work()], &cards, w), compute_flow(&[work()], &other, w));
     }
 }
+
+#[test]
+fn efficiency_counts_overlapping_working_stays_as_elapsed_time_once() {
+    let cards = [card(
+        "overlap",
+        Some("feature"),
+        vec![
+            stay("execute", 1, Some(5)),
+            stay("pr-review", 8, Some(12)),
+            stay("triage", 0, Some(4)),
+            stay("planning", 2, Some(3)),
+            stay("done", 10, None),
+        ],
+    )];
+    let report = compute_flow(&[work()], &cards, win());
+    let result = &report.boards[0];
+    assert_eq!(result.completed, 1);
+    assert_eq!(result.flow_time_p50_ms, Some(10 * S));
+    assert_eq!(phase(result, "execute").dwell_ms, 4 * S);
+    // Flow covers [0, 10), with working coverage [0, 5) and [8, 10).
+    assert!((result.efficiency.unwrap() - 0.7).abs() < 1e-9);
+}
