@@ -48,8 +48,13 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "MAJOR")]
         severity: String,
     },
-    Claim { task_id: String, agent_id: String },
-    GenStart { task_id: String },
+    Claim {
+        task_id: String,
+        agent_id: String,
+    },
+    GenStart {
+        task_id: String,
+    },
     GenSurvivor {
         task_id: String,
         dimension: String,
@@ -72,7 +77,10 @@ pub enum RedQueenCommand {
         #[arg(long = "actual_exit", alias = "actual-exit", default_value_t = -1, allow_negative_numbers = true)]
         actual_exit: i64,
     },
-    GenDiscard { task_id: String, dimension: String },
+    GenDiscard {
+        task_id: String,
+        dimension: String,
+    },
     GenEnd {
         task_id: String,
         #[arg(
@@ -83,7 +91,9 @@ pub enum RedQueenCommand {
         )]
         survivors_this_gen: i64,
     },
-    Equilibrium { task_id: String },
+    Equilibrium {
+        task_id: String,
+    },
     Regress {
         task_id: String,
         cmd: String,
@@ -101,15 +111,24 @@ pub enum RedQueenCommand {
         #[arg(long)]
         force: bool,
     },
-    CoderSubmit { task_id: String, agent_id: String },
-    Validate { task_id: String },
-    Approve { task_id: String },
+    CoderSubmit {
+        task_id: String,
+        agent_id: String,
+    },
+    Validate {
+        task_id: String,
+    },
+    Approve {
+        task_id: String,
+    },
     Reject {
         task_id: String,
         #[arg(long, default_value = "")]
         reason: String,
     },
-    Merge { task_id: String },
+    Merge {
+        task_id: String,
+    },
     AssertNoTestWeakening {
         #[arg(long = "allow-tests")]
         allow_tests: bool,
@@ -123,14 +142,30 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "")]
         severity: String,
     },
-    Lineage { task_id: String },
-    Verdict { task_id: String },
-    ExportJson { task_id: String },
-    Allocate { task_id: String },
-    Landscape { task_id: String },
-    Carnage { task_id: String },
-    LineageReplay { task_id: String },
-    Escalate { task_id: String },
+    Lineage {
+        task_id: String,
+    },
+    Verdict {
+        task_id: String,
+    },
+    ExportJson {
+        task_id: String,
+    },
+    Allocate {
+        task_id: String,
+    },
+    Landscape {
+        task_id: String,
+    },
+    Carnage {
+        task_id: String,
+    },
+    LineageReplay {
+        task_id: String,
+    },
+    Escalate {
+        task_id: String,
+    },
     Mutate {
         task_id: String,
         project_dir: String,

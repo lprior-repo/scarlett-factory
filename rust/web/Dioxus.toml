@@ -3,3 +3,4 @@ name = "scarlett-web"
 
 [web.app]
 title = "Scarlett Factory"
+base_path = "dioxus"

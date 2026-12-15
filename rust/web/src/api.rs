@@ -409,7 +409,7 @@ pub(super) fn feed_path(id: &str) -> String {
 struct CreateSession<'a> {
     resource_id: &'a str,
     session_id: &'a str,
-    tags: [&'a str; 0],
+    tags: serde_json::Map<String, serde_json::Value>,
     thread_id: &'a str,
 }
 
@@ -422,9 +422,29 @@ pub(super) async fn create_session(
         &CreateSession {
             resource_id,
             session_id,
-            tags: [],
+            tags: serde_json::Map::new(),
             thread_id: session_id,
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod create_session_tests {
+    use super::CreateSession;
+
+    #[test]
+    fn tags_serialize_as_an_object_the_controller_accepts() {
+        let body = serde_json::to_value(CreateSession {
+            resource_id: "local",
+            session_id: "draft-1",
+            tags: serde_json::Map::new(),
+            thread_id: "draft-1",
+        })
+        .ok();
+        assert_eq!(
+            body.as_ref().map(|body| body["tags"].is_object()),
+            Some(true)
+        );
+    }
 }

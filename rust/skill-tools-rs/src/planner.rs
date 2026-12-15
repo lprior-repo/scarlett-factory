@@ -31,21 +31,54 @@ pub enum PlannerCommand {
         #[arg(long, default_value = "-")]
         task_json: String,
     },
-    GenerateBead { session_id: String, task_id: String },
-    Validate { session_id: String, bead_id: String },
-    Create { session_id: String, bead_id: String },
-    RefreshCreated { session_id: String },
-    Process { session_id: String },
-    Status { session_id: String },
-    Report { session_id: String },
+    GenerateBead {
+        session_id: String,
+        task_id: String,
+    },
+    Validate {
+        session_id: String,
+        bead_id: String,
+    },
+    Create {
+        session_id: String,
+        bead_id: String,
+    },
+    RefreshCreated {
+        session_id: String,
+    },
+    Process {
+        session_id: String,
+    },
+    Status {
+        session_id: String,
+    },
+    Report {
+        session_id: String,
+    },
     List,
-    Reset { session_id: String },
-    ShowTasks { session_id: String },
-    ShowBead { session_id: String, bead_id: String },
-    ShowErrors { session_id: String },
-    ShowCreated { session_id: String },
-    ReviewTask { session_id: String, task_id: String },
-    QualityGate { session_id: String },
+    Reset {
+        session_id: String,
+    },
+    ShowTasks {
+        session_id: String,
+    },
+    ShowBead {
+        session_id: String,
+        bead_id: String,
+    },
+    ShowErrors {
+        session_id: String,
+    },
+    ShowCreated {
+        session_id: String,
+    },
+    ReviewTask {
+        session_id: String,
+        task_id: String,
+    },
+    QualityGate {
+        session_id: String,
+    },
 }
 
 pub fn run(command: PlannerCommand) -> Result<()> {

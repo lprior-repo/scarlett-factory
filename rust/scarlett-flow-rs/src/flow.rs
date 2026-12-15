@@ -247,8 +247,12 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
         for s in &stays {
             if kind_of(s.phase) == Some(PhaseKind::Working) {
                 let end = s.end.min(completed_at);
-                working_total =
-                    working_total.saturating_add(overlap(s.start, end, covered_until, completed_at));
+                working_total = working_total.saturating_add(overlap(
+                    s.start,
+                    end,
+                    covered_until,
+                    completed_at,
+                ));
                 covered_until = covered_until.max(end);
             }
         }
