@@ -1,9 +1,10 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::thread;
 
 use serde_json::{Value, json};
@@ -12,7 +13,128 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const LANE_PROJECT: &str = "25f2524e-439f-4a78-b524-c13801228534";
 const APPROVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const STUB: &str = include_str!("support/toolchain-stub.sh");
+
+const STUB_SOURCE: &str = r#"
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process;
+
+fn main() {
+    let mut all_args = env::args();
+    let argv0 = all_args.next().unwrap_or_default();
+    let tool = Path::new(&argv0)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let args: Vec<String> = all_args.collect();
+
+    let home_raw = env::var("HOME").unwrap_or_default();
+    let home = fs::canonicalize(&home_raw).unwrap_or_else(|_| PathBuf::from(&home_raw));
+    let here = env::current_dir()
+        .and_then(fs::canonicalize)
+        .unwrap_or_default();
+    let home_text = home.to_string_lossy();
+    let here_text = here.to_string_lossy();
+    let rel = here_text
+        .strip_prefix(home_text.as_ref())
+        .unwrap_or(here_text.as_ref());
+    let rel = if rel.is_empty() { "/" } else { rel };
+
+    let log_line = format!("{tool} [{rel}] {}\n", args.join(" "));
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(Path::new(&home_raw).join("calls.log"))
+    {
+        let _ = file.write_all(log_line.as_bytes());
+    }
+
+    let scn = Path::new(&home_raw).join("scn");
+    let first = args.first().map(String::as_str).unwrap_or("");
+    let second = args.get(1).map(String::as_str).unwrap_or("");
+    let key = format!("{tool} {first} {second}");
+
+    if key.starts_with("git ls-remote ") {
+        let live = fs::read_to_string(scn.join("live_main")).unwrap_or_default();
+        println!("{}\trefs/heads/main", live.trim_end_matches('\n'));
+    } else if key == "git rev-parse --show-toplevel" || key.starts_with("jj root ") {
+        println!("{home_raw}/src/isoloated/vb-automerge");
+    } else if key == "git rev-parse --verify" {
+        print!("{}", fs::read_to_string(scn.join("pull_head")).unwrap_or_default());
+    } else if key == "git rev-parse HEAD" {
+        print!("{}", fs::read_to_string(scn.join("main_head")).unwrap_or_default());
+    } else if key == "git worktree add" {
+        if let Some(target) = args.get(3) {
+            let dir = Path::new(target);
+            let _ = fs::create_dir_all(dir);
+            let _ = fs::write(dir.join(".git"), "");
+        }
+    } else if key == "git merge --abort" {
+    } else if key.starts_with("git merge ") {
+        if scn.join("merge_fail").exists() {
+            println!("Auto-merging a.txt");
+            eprintln!("CONFLICT (content): Merge conflict in a.txt");
+            process::exit(1);
+        }
+    } else if key.starts_with("git push ") {
+        if scn.join("push_fail").exists() {
+            eprintln!("! [rejected] HEAD -> main (fetch first)");
+            process::exit(1);
+        }
+    } else if key.starts_with("moon ci ") {
+        let counter_path = Path::new(&home_raw).join("moon_calls");
+        let n = fs::read_to_string(&counter_path)
+            .ok()
+            .and_then(|text| text.trim().parse::<usize>().ok())
+            .unwrap_or(0)
+            + 1;
+        let _ = fs::write(&counter_path, format!("{n}\n"));
+        let exits = fs::read_to_string(scn.join("moon_exits")).unwrap_or_default();
+        let code = exits
+            .lines()
+            .nth(n.saturating_sub(1))
+            .and_then(|line| line.trim().parse::<i32>().ok())
+            .unwrap_or(0);
+        println!("gate stdout {n}");
+        eprintln!("gate stderr {n}");
+        process::exit(code);
+    } else if key == "gh pr view" {
+        print!("{}", fs::read_to_string(scn.join("pr.json")).unwrap_or_default());
+    }
+}
+"#;
+
+fn compile_stub() -> Result<PathBuf, String> {
+    let pid = std::process::id();
+    let src = std::env::temp_dir().join(format!("velvet-merge-stub-{pid}.rs"));
+    let bin = std::env::temp_dir().join(format!("velvet-merge-stub-{pid}"));
+    fs::write(&src, STUB_SOURCE).map_err(|err| format!("write stub source: {err}"))?;
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+    let output = Command::new(rustc)
+        .args(["--edition", "2024", "-o"])
+        .arg(&bin)
+        .arg(&src)
+        .output()
+        .map_err(|err| format!("spawn rustc: {err}"))?;
+    let _ = fs::remove_file(&src);
+    if !output.status.success() {
+        return Err(format!(
+            "compile stub failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(bin)
+}
+
+fn stub_binary() -> Result<&'static Path, Box<dyn std::error::Error>> {
+    static STUB_BIN: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    match STUB_BIN.get_or_init(compile_stub) {
+        Ok(path) => Ok(path.as_path()),
+        Err(message) => Err(message.clone().into()),
+    }
+}
 
 fn approved_card() -> Value {
     json!({
@@ -64,10 +186,12 @@ fn serve_factory() -> Result<String, std::io::Error> {
 
 fn write_scenario(home: &Path, setup: &Value) -> TestResult {
     let text = |key: &str| setup[key].as_str().ok_or_else(|| format!("setup.{key}"));
+    let stub = stub_binary()?;
     for tool in ["git", "gh", "jj", "moon"] {
         let path = home.join("bin").join(tool);
-        fs::write(&path, STUB)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        if fs::hard_link(stub, &path).is_err() {
+            fs::copy(stub, &path)?;
+        }
     }
     let scn = home.join("scn");
     fs::write(scn.join("live_main"), text("live_main")?)?;

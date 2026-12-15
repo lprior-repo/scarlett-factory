@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
 use super::{
-    Original, ProjectReads, Registry, controller_not_found, native_json, original,
-    plain_loopback_request, session_not_started,
+    ProjectReads, Registry, controller_not_found, native_json, plain_loopback_request,
+    session_not_started,
 };
 use crate::units::{
     factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
@@ -33,7 +33,6 @@ enum ReadError {
 }
 
 pub(super) async fn handle(
-    original_state: Original,
     storage: &ProjectReads,
     registry: &Registry,
     live_thread: Option<String>,
@@ -41,9 +40,6 @@ pub(super) async fn handle(
     session_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
         return native_json(
@@ -240,7 +236,6 @@ mod tests {
         }
         let request = builder.body(Body::empty()).expect("request builds");
         let response = handle(
-            Original::Disabled,
             &storage(),
             &registry(),
             None,

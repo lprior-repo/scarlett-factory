@@ -18,7 +18,7 @@ use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{history, resolve_source};
 use super::factory_metrics_storage::SplitWindow;
 use super::github_collaborator::GithubAppAuth;
-use super::{Original, ProjectReads, native_json, original};
+use super::{Original, ProjectReads, native_json};
 use factory_github::classify::{Notification, classify};
 use factory_github::identity::GithubAppIdentity;
 use factory_github::js::js_number_string;
@@ -667,25 +667,16 @@ pub(super) async fn gitlab(
     }
 }
 
-pub(super) async fn proxy_or_unavailable(original: Original, request: Request) -> Response {
-    if let Some(response) = disabled_response(&original, request.headers()) {
-        return response;
-    }
-    original::proxy(State(original), request).await
+pub(super) async fn proxy_or_unavailable(_original: Original, request: Request) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"native_route_unavailable"}),
+        request.headers(),
+    )
 }
 
 async fn route_to_ingress(original: Original, parts: Parts, body: Bytes) -> Response {
     proxy_or_unavailable(original, Request::from_parts(parts, Body::from(body))).await
-}
-
-fn disabled_response(original: &Original, headers: &HeaderMap) -> Option<Response> {
-    matches!(original, Original::Disabled).then(|| {
-        native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            headers,
-        )
-    })
 }
 
 fn error_response(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {

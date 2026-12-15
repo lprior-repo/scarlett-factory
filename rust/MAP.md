@@ -439,65 +439,6 @@ The loopback fixtures used by the parity scripts are in [`parity-harness-rs`](pa
 
 The planner no longer shells out to `cue`: the `#Task` contract from `task-schema.cue` is compiled into [`planner_task_schema`](skill-tools-rs/src/planner_task_schema.rs), and `task-schema.cue`, `bead-template.cue` and `enhanced-bead.cue` are removed (the last two were never read by the Nushell or Rust planner beyond an existence check). Against the real `cue vet ... -d '#Task'` (cue from mise), 3,191 mutants of a complete task (every path deleted, set to 36 values of other types and shapes, plus an unknown key in every object and non-object tasks) produced the same accept/reject verdict in every case. The comparison found one CUE quirk, now kept on purpose: entries of `ears.event_driven` and `ears.unwanted` (lists also bounded with `list.MinItems`) accept unknown fields, while every other level is closed. Error text is CUE-style (`path: message`) but not identical to CUE's wording or file positions. The per-bead `<bead>.cue` file that `generate-bead` writes is still emitted as a bead artifact; no authored `.cue` source remains.
 
-## blender-skill-tools-rs: residual Blender-side Python
-
-`blender-skill-tools-rs` (the `blender-tools` CLI) keeps native Rust for arguments, validation, planning, report formatting and every judgement (loop checks, kit checks, garment penetration bands, retarget map and plan). The Blender-side programs below are Python strings run inside Blender because `bpy` and `mathutils` exist only as Python APIs. **residual: bpy is Python-only, not natively ported.** Line counts are the string bodies.
-
-- `src/bpy.rs` `PRELUDE`: 24 lines (shared bootstrap for every program).
-- `src/env.rs` `BODY`: 40 lines (environment probe).
-- `src/garment.rs` `BODY`: 186 lines (garment fit, penetration probes).
-- `src/kit.rs` `BODY`: 81 lines (kit piece measurement).
-- `src/loop_check.rs` program: 67 lines (seam and pose sampling).
-- `src/bake_action.rs` programs: 55 + 73 lines (bake and list/follow/unmute).
-- `src/retarget.rs` `DUMP_PROGRAM`: 6 lines; `BAKE_PROGRAM`: 85 lines (rig dump and keyframe write).
-- `src/qa.rs` `BODY`: 328 lines (mesh measurement: topology, UV, coplanar and back-to-back pairs, floating islands); Rust judges the facts.
-- `src/bind.rs` `CLEANUP`: 29 lines (weight cleanup, shared with rig-check fix); `BODY`: 62 lines (bind-mesh: auto/proxy/envelope/group weights).
-- `src/rig_check.rs` `BODY`: 110 lines (skeleton, root, weight and KD-tree symmetry measurement; `CLEANUP` shared with bind-mesh); Rust judges against the profile.
-- `src/stress_poses.rs` `BODY`: 85 lines (bone role lookup, world-axis rotation and keying); the pose table and role patterns are Rust data.
-- `src/terrain.rs` `BODY`: 217 lines (noise field, heightmap import, erosion, flatten, mesh and attributes, material, PNG16/raw/splat exports); Rust owns args, grid checks and the engine-grid warning.
-- `src/scatter.rs` `BODY`: 214 lines (GN node-group build, layer exclusion, instance slope/height verification, point export); Rust owns args, validation, the default `ENV_<collection>` name and the empty-result warning.
-- `src/rigify_build.rs` `BODY`: 148 lines (metarig add/fit/face removal, Rigify generate, game-skeleton build and mesh retarget).
-- `src/review.rs` `BODY`: 129 lines (multi-view Workbench render and contact-sheet tiling); Rust owns the view grid and output path.
-- `src/addon.rs`: four `r#` raw strings (28 + 24 + 32 + 29 lines) are Python text written into a generated add-on, not executed by Rust; they are output templates, not residual execution.
-
-Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 + 328 + 129 + 29 + 62 + 110 + 85 + 148 = 1508 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
-
-## Blender skill tools (group B): residual embedded Blender-side Python
-
-Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, budget math, glTF/JSON analysis, report shaping and the Blender subprocess launch are native Rust. The `bpy`/`bmesh` operations themselves are emitted at runtime from typed builders in `src/py.rs` and executed by a headless Blender. Those emitted programs are **residual: bpy is Python-only, not natively ported**. Line counts are the Rust source that builds the Blender-side program, not the output size.
-
-- `src/helpers.rs`: 145 lines total; shared emitted prelude (`_emit`, object mode, selection, tri counts, save). Residual.
-- `src/skills/make_lods.rs`: 239 lines total; emitted decimate/cleanup programme. Residual.
-- `src/skills/mesh_stats.rs`: 314 lines total; emitted mesh/material/texture inspection programme. Residual.
-- `src/skills/export_asset.rs`: 944 lines total; emitted export and scene-prep programme. Residual.
-- `src/skills/shapekeys.rs`: 429 lines total; emitted face shape-key programme (create, split, mirror, report, drivers). Residual.
-- `src/skills/geometry_nodes.rs`: 792 lines total; emitted node-tree build, modifier apply and socket describe programme. Residual.
-- `src/skills/hair_grooming.rs`: 956 lines total; emitted hair-curves and hair-cards programme (Generate/Interpolate/asset stack, card ribbons, Cycles atlas). Residual.
-- `src/skills/hardsurface_stack.rs`: 311 lines total; emitted modifier-stack programme (booleans, Bevel, Weighted Normal or Subdivision + Smooth by Angle, triangulate, apply). Residual.
-- `src/skills/retopo_uv.rs`: 924 lines total; emitted auto-retopo (Quadriflow, Decimate, planar), texel-density measure/set and uv-pack (smart, seams, min_stretch, lightmap) programmes. Residual.
-- `src/skills/turntable.rs`: 603 lines total; emitted look-dev programme (studio/HDRI rigs, cyclorama, framed camera, looping pivot). Residual.
-- `src/skills/lightning.rs`: 855 lines total; emitted storm programme (cleanup, keyed multi-stroke envelope, flash light, branching emissive bolt, sky flash). Residual.
-- `src/skills/pbr_materials.rs`: 577 lines total; emitted Principled node-graph programme (texture hookup, DirectX normal flip, ORM split, preset values, material assign). Map classification and DX detection are native Rust. Residual.
-- `src/skills/batch_process.rs`: 517 lines total; file gathering, sharding, exporter kwargs and `run` are native Rust. The emitted report/convert bpy programme is residual.
-- `src/skills/render_batch.rs`: 484 lines total; frame-spec parsing, preset/format/device tables, the GPU backend probe, and the render-settings and per-camera frame loop are typed Rust builders. The emitted bpy programme is residual.
-- `src/skills/sculpt_ops.rs`: 350 lines total; emitted object-level sculpt ops (voxel remesh, mirror, multires, displace, smooth, apply) programme. Op parsing is native Rust. Residual.
-- `src/skills/scene_audit.rs`: 508 lines total; emitted scene facts and fix programme (unit, scale, names, root objects, images, orphans, far origins; purge, scale, paths). Fix parsing, classification and the report are native Rust. Residual.
-- `src/py.rs`: 561 lines; the typed Python emitter itself (native Rust, not residual).
-
-Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`), `blender-facial-shapekeys` (`shape-keys`; its `shapekeys.py` and `_bpyx.py` removed), `blender-geometry-nodes` (`geometry-nodes`; its `gn_builder.py` and `_bpyx.py` removed), `blender-hair-grooming` (`hair-grooming`; its `groom.py` and `_bpyx.py` removed), `blender-hardsurface-modeling` (`apply-stack`; its `apply_stack.py` and `_bpyx.py` removed), `blender-lighting-lookdev` (`turntable`; its `turntable.py` and `_bpyx.py` removed), `blender-pbr-materials` (`pbr-material`; its `build_pbr_material.py` and `_bpyx.py` removed), `blender-pipeline-automation` (`batch-process`; its `batch_process.py` and `_bpyx.py` removed), `blender-rendering` (`render-batch`; its `render_batch.py` and `_bpyx.py` removed), `blender-retopology-uv` (`auto-retopo`, `texel-density`, `uv-pack`; its `auto_retopo.py`, `texel_density.py`, `uv_pack.py` and `_bpyx.py` removed). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.
-
-Blender-skill scripts ported, continued: `blender-scene-setup` (`scene-audit`; its `scene_audit.py` and `_bpyx.py` removed).
-
-Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` removed).
-
-Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
-- `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.
-
-Also ported: `blender-stylized-npr` (`toon-setup`; its `toon_setup.py` and `_bpyx.py` removed).
-- `src/skills/toon_setup.rs`: emitted NPR_Toon group, key/scene lighting drivers, outline shell, Line Art and restore programme; option wiring and `smooth_outline_normals` helper are native Rust. Residual: removal of the stored record is emitted as `.pop(KEY)` (`py.rs` has no `del` node).
-Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
-- `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
-
 ## Slice 6: session memory, embedder, and Knowledge route guards
 
 Crate: `rust/mastra-memory`. Originals under `factory/dist/session/{org-seed,memory-settings-hydration}.js`, `factory/dist/memory-embedder.js`, `code-sdk/dist/knowledge-scope.js`, and `factory/dist/routes/knowledge.js` (`boundedId`, `boundedLimit`, `visibleChange`, `withDisplayLabel`, and view resolution).
@@ -531,10 +472,6 @@ Not ported, and still running in the original:
 - The `index.ts` `TMPDIR` directory creation: `scarlett_session_env` returns the path and the caller must create it.
 - Capture method: a throwaway Node script (kept outside the repo, not committed) imported the installed `@mastra/factory` dist, ran each function with the inputs listed in the fixture, and wrote the outputs as JSON. The repo keeps only the JSON, which the Rust tests read; re-capture needs Node and the pinned package.
 - Known gap: the `String`-form `bounded_error` replaces lone surrogates with U+FFFD. The UTF-16 form `bounded_error_utf16` is exact.
-
-Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files and `_bpyx.py` removed).
-- `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.
-- `src/skills/smart_material.rs`: emitted layer insertion, curvature attribute, bake-map and restore programme; option wiring and validation are native Rust. Residual.
 
 ## factory-boards: board definitions, flow semantics, project boards, and cache
 

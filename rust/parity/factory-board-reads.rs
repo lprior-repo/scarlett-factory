@@ -34,22 +34,11 @@ const REVIEW_IN_USE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_item
      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
      WHERE s.stage NOT IN ('done', 'canceled')))";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DelegateReason {
-    SplitMigrationPending,
-    WorkNotSeeded,
-    WorkNotReady,
-    BoardProblems,
-    RegistryNotReady,
-    UnsupportedRow(String),
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum BoardRead {
     Native(Value),
     ProjectNotFound,
     BoardNotFound(Value),
-    Delegate(DelegateReason),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +49,8 @@ pub enum BoardCatalogError {
     Board(#[from] BoardReadError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
+    #[error("{0}")]
+    Unsupported(String),
 }
 
 pub(super) async fn get(
@@ -88,7 +79,9 @@ async fn work_detail(
     let mut get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
     if matches!(get, BoardGet::WorkNotSeeded) {
         if !registry_snapshot(pool, org_id, project_id).await?.prepared {
-            return Ok(delegate(DelegateReason::RegistryNotReady));
+            return Err(BoardCatalogError::Unsupported(
+                "board registry not ready".to_owned(),
+            ));
         }
         get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
     }
@@ -97,13 +90,21 @@ async fn work_detail(
         BoardGet::InvalidProjectId | BoardGet::ProjectNotFound => {
             return Ok(BoardRead::ProjectNotFound);
         }
-        BoardGet::WorkNotSeeded => return Ok(delegate(DelegateReason::WorkNotSeeded)),
+        BoardGet::WorkNotSeeded => {
+            return Err(BoardCatalogError::Unsupported(
+                "work board not seeded".to_owned(),
+            ));
+        }
         BoardGet::InvalidBoardKey | BoardGet::BoardNotFound => {
-            return Ok(delegate(unsupported("the Work board key was refused")));
+            return Err(BoardCatalogError::Unsupported(
+                "the Work board key was refused".to_owned(),
+            ));
         }
     };
     if !work_definition_ready(pool, org_id, project_id).await? {
-        return Ok(delegate(DelegateReason::WorkNotReady));
+        return Err(BoardCatalogError::Unsupported(
+            "work board definition not ready".to_owned(),
+        ));
     }
     let mut body = detail_response(&board, true);
     if let Err(StoredRefusal::Problem(message)) = validate_stored(WORK_BOARD_KEY, &body["board"]) {
@@ -131,11 +132,15 @@ async fn custom_detail(
         ));
     }
     if split_requires_original() && board_key == REVIEW_BOARD_KEY {
-        return Ok(delegate(DelegateReason::SplitMigrationPending));
+        return Err(BoardCatalogError::Unsupported(
+            "split migration pending for review board".to_owned(),
+        ));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
     if !snapshot.prepared && board_key == REVIEW_BOARD_KEY {
-        return Ok(delegate(DelegateReason::RegistryNotReady));
+        return Err(BoardCatalogError::Unsupported(
+            "board registry not ready".to_owned(),
+        ));
     }
     let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
@@ -159,7 +164,9 @@ async fn custom_detail(
         Err(StoredRefusal::Problem(message)) => {
             return Ok(BoardRead::Native(refused_detail(&stored, message)));
         }
-        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+        Err(StoredRefusal::Unsupported(reason)) => {
+            return Err(BoardCatalogError::Unsupported(reason));
+        }
     };
     let problems = stored_skill_problems(pool, org_id, project_id, &board).await?;
     Ok(BoardRead::Native(detail_response(
@@ -184,7 +191,12 @@ fn hidden_review_detail(
     let revision = stored.revision;
     let board = match BoardDefinition::from_stored(&stored) {
         Ok(board) => board,
-        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+        Err(StoredRefusal::Problem(message)) => {
+            return Ok(BoardRead::Native(refused_detail(&stored, message)));
+        }
+        Err(StoredRefusal::Unsupported(reason)) => {
+            return Err(BoardCatalogError::Unsupported(reason));
+        }
     };
     Ok(BoardRead::Native(detail_response(
         &BoardProjection {
@@ -273,32 +285,13 @@ impl BoardSkills {
     }
 }
 
-fn delegate(reason: DelegateReason) -> BoardRead {
-    BoardRead::Delegate(reason)
-}
-
-fn unsupported(reason: impl Into<String>) -> DelegateReason {
-    DelegateReason::UnsupportedRow(reason.into())
-}
-
 enum StoredRefusal {
     Problem(String),
-    Unsupported(DelegateReason),
-}
-
-impl StoredRefusal {
-    fn into_delegate(self) -> DelegateReason {
-        match self {
-            Self::Problem(_) => DelegateReason::BoardProblems,
-            Self::Unsupported(reason) => reason,
-        }
-    }
+    Unsupported(String),
 }
 
 fn compilation_unsupported(key: &str) -> StoredRefusal {
-    StoredRefusal::Unsupported(unsupported(format!(
-        "board `{key}` requires compilation diagnostics"
-    )))
+    StoredRefusal::Unsupported(format!("board `{key}` requires compilation diagnostics"))
 }
 
 fn refused_detail(stored: &StoredBoard, message: String) -> Value {
@@ -375,7 +368,9 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     }
     let snapshot = registry_snapshot(pool, org, project).await?;
     if !snapshot.prepared {
-        return Ok(delegate(DelegateReason::RegistryNotReady));
+        return Err(BoardCatalogError::Unsupported(
+            "board registry not ready".to_owned(),
+        ));
     }
     let mut problems = Vec::new();
     let work = match snapshot
@@ -389,7 +384,9 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
             problems.push(message);
             None
         }
-        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+        Err(StoredRefusal::Unsupported(reason)) => {
+            return Err(BoardCatalogError::Unsupported(reason));
+        }
     };
     let mut refused = Vec::new();
     let mut stored = Vec::new();
@@ -397,7 +394,9 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         match BoardDefinition::from_stored(board) {
             Ok(board) => stored.push(board),
             Err(StoredRefusal::Problem(message)) => refused.push(message),
-            Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+            Err(StoredRefusal::Unsupported(reason)) => {
+                return Err(BoardCatalogError::Unsupported(reason));
+            }
         }
     }
     let phases = work.iter().chain(&stored).flat_map(|board| &board.phases);
@@ -448,9 +447,8 @@ fn validate_stored(key: &str, definition: &Value) -> Result<(), StoredRefusal> {
 impl BoardDefinition {
     fn from_stored(board: &StoredBoard) -> Result<Self, StoredRefusal> {
         validate_stored(&board.key, &board.definition)?;
-        Self::deserialize(&board.definition).map_err(|error| {
-            StoredRefusal::Unsupported(unsupported(format!("board `{}`: {error}", board.key)))
-        })
+        Self::deserialize(&board.definition)
+            .map_err(|error| StoredRefusal::Unsupported(format!("board `{}`: {error}", board.key)))
     }
 
     fn retired_review() -> Self {

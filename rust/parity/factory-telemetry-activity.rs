@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Extension, Request, State};
+use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::uri::Authority;
 use axum::http::{Method, StatusCode};
@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use futures_util::stream;
 use serde_json::{Value, json};
 
-use crate::original::{self, Original};
-use crate::units::{ProjectReads, add_cors};
+use crate::original::Original;
+use crate::units::add_cors;
 
 const BODY_LIMIT: usize = 512;
 const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
@@ -22,14 +22,7 @@ const EXPOSED_VARY: HeaderValue =
     HeaderValue::from_static("Origin, Access-Control-Request-Headers");
 const LOCAL_PUBLIC_ORIGIN: &str = "http://localhost:4111";
 
-pub(super) async fn handle(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
-    if !local_telemetry_profile(&storage) {
-        return original::proxy(State(original), request).await;
-    }
+pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return preflight(request.headers());
     }
@@ -46,10 +39,6 @@ pub(super) async fn handle(
         return json_error(StatusCode::UNAUTHORIZED, "unauthorized", request.headers());
     }
     post_activity(request).await
-}
-
-fn local_telemetry_profile(storage: &ProjectReads) -> bool {
-    storage.local_factory_settings && storage.native_features
 }
 
 async fn post_activity(request: Request) -> Response {

@@ -245,7 +245,7 @@ fn pinned_rows(pin: &Value) -> Vec<Value> {
 #[ignore = "requires the disposable PostgreSQL oracle and its exact receipts"]
 async fn replay_captured_thread_create_receipts() {
     super::super::test_support::isolate_controller_fixture(
-        "factory-controller-thread-create-glm-fixtures.sh",
+        "factory-controller-thread-create-glm-fixtures.sql",
     )
     .await;
     let registry = registry();

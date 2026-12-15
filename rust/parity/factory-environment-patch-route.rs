@@ -4,17 +4,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::json;
 
-use crate::original::Original;
-
 use super::factory_environment::{self, Write};
 use super::{ProjectReads, factory_environment_patch_input, factory_projects, native_json};
 
-pub(super) async fn handle(
-    _original: Original,
-    storage: ProjectReads,
-    id: &str,
-    request: Request,
-) -> Response {
+pub(super) async fn handle(storage: ProjectReads, id: &str, request: Request) -> Response {
     const LOCAL: &str = "local";
     const BODY_LIMIT: usize = 4_718_592;
     let response =
@@ -72,7 +65,7 @@ pub(super) async fn handle(
             }); count]}),
             &parts.headers,
         ),
-        Ok(Write::UseOriginal) => response(
+        Ok(Write::MalformedSettings) => response(
             StatusCode::BAD_REQUEST,
             "invalid_environment",
             &parts.headers,

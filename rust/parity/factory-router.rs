@@ -120,6 +120,30 @@ fn internal_error(headers: &HeaderMap) -> Response {
     )
 }
 
+fn internal_error_message(message: impl Into<String>, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "internal_error", "message": message.into() }),
+        headers,
+    )
+}
+
+fn unauthorized(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "unauthorized" }),
+        headers,
+    )
+}
+
+fn native_route_unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({ "error": "native_route_unavailable" }),
+        headers,
+    )
+}
+
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
 ) -> (StatusCode, axum::Json<serde_json::Value>) {
@@ -204,16 +228,22 @@ async fn source_control_catalog(
 }
 
 async fn source_control_connections_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(project_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_source_control_reads::connections(
         &storage.pool,
@@ -231,7 +261,7 @@ async fn source_control_connections_or_original(
         ),
         Err(error) => {
             eprintln!("Native source-control connection read failed: {error}");
-            original::proxy(State(original), request).await
+            internal_error(request.headers())
         }
     }
 }
@@ -252,23 +282,25 @@ async fn source_control_connection_create(
 }
 
 async fn source_control_settings_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(repository_id)) = path else {
-        return original::proxy(State(original), request).await;
-    };
-    if let Some(message) = factory_projects::pg_uuid_syntax_error(&repository_id) {
         return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "internal_error", "message": message}),
+            StatusCode::NOT_FOUND,
+            json!({ "error": "project_repository_not_found" }),
             request.headers(),
         );
+    };
+    if let Some(message) = factory_projects::pg_uuid_syntax_error(&repository_id) {
+        return internal_error_message(message, request.headers());
     }
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
@@ -282,25 +314,30 @@ async fn source_control_settings_or_original(
         ),
         Err(error) => {
             eprintln!("Native source-control settings read failed: {error}");
-            original::proxy(State(original), request).await
+            internal_error_message(error.to_string(), request.headers())
         }
     }
 }
 
 async fn source_control_settings_write_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::POST {
+        return factory_request_gate::not_found(&request);
+    }
+    if !local_mutation_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(repository_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "project_repository_not_found" }),
+            request.headers(),
+        );
     };
-    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
-        .await
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -342,7 +379,6 @@ async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
 }
 
 async fn environment_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -350,10 +386,11 @@ async fn environment_or_original(
     use factory_environment::Read;
 
     let patch = request.method() == Method::PATCH;
-    if !(patch && local_mutation_request(&request)
-        || request.method() == Method::GET && plain_loopback_request(&request))
-    {
-        return original::proxy(State(original), request).await;
+    if !patch && request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if patch && !local_mutation_request(&request) || !patch && !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
         return native_json(
@@ -363,7 +400,7 @@ async fn environment_or_original(
         );
     };
     if patch {
-        return factory_environment_patch_route::handle(original, storage, &id, request).await;
+        return factory_environment_patch_route::handle(storage, &id, request).await;
     }
     match factory_environment::get(&storage.pool, "local", &id, storage.integrations).await {
         Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
@@ -372,7 +409,6 @@ async fn environment_or_original(
             json!({ "error": "Project not found" }),
             request.headers(),
         ),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native environment storage error: {error}");
             internal_error(request.headers())
@@ -386,13 +422,12 @@ struct BuildProjectPath {
 }
 
 async fn local_build_unavailable_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<BuildProjectPath>, PathRejection>,
     request: Request,
 ) -> Response {
     if !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+        return unauthorized(request.headers());
     }
     let Ok(Path(BuildProjectPath { id })) = path else {
         return native_json(
@@ -442,7 +477,6 @@ async fn audit_route(
 }
 
 async fn work_items_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(cache): Extension<Arc<factory_board_cursors::Cache>>,
     path: Result<Path<String>, PathRejection>,
@@ -450,12 +484,20 @@ async fn work_items_or_original(
 ) -> Response {
     use factory_work_item_reads::{WorkItemRead, WorkItemReadError};
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
     }
-    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
-        return original::proxy(State(original), request).await;
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
+    }
+    let Ok(Path(id)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
+    let query = hono_query_pairs(&request);
     let result = match request.uri().path().rsplit('/').next() {
         Some("activity") => {
             factory_work_item_reads::get_activity(&storage.pool, &cache, "local", &id, &query).await
@@ -467,65 +509,71 @@ async fn work_items_or_original(
     };
     match result {
         Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
-            Ok(response) => return response,
-            Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("Native work item snapshot error: {error}");
+                internal_error_message(error.to_string(), request.headers())
+            }
         },
         Ok(WorkItemRead::Hashed(body)) => {
             match factory_http_snapshot::hashed_plain(body, request.headers()) {
-                Ok(response) => return response,
-                Err(error) => eprintln!("Native work item activity fallback: {error}"),
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Native work item activity error: {error}");
+                    internal_error_message(error.to_string(), request.headers())
+                }
             }
         }
         Ok(WorkItemRead::Delta(body)) => {
             match factory_http_snapshot::send_delta(&body, request.headers()) {
-                Ok(response) => return response,
-                Err(error) => eprintln!("Native board delta fallback: {error}"),
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Native board delta error: {error}");
+                    internal_error_message(error.to_string(), request.headers())
+                }
             }
         }
-        Ok(WorkItemRead::ProjectNotFound) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Project not found"}),
-                request.headers(),
-            );
-        }
-        Ok(WorkItemRead::InvalidQuery(error)) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": error}),
-                request.headers(),
-            );
-        }
-        Ok(WorkItemRead::Delegate) => {}
+        Ok(WorkItemRead::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        ),
+        Ok(WorkItemRead::InvalidQuery(error)) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": error}),
+            request.headers(),
+        ),
         Err(
             error @ (WorkItemReadError::MissingWorkItem { .. }
             | WorkItemReadError::Js(_)
             | WorkItemReadError::LegacyChangedAt),
-        ) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "internal_error", "message": error.to_string()}),
-                request.headers(),
-            );
+        ) => internal_error_message(error.to_string(), request.headers()),
+        Err(error) => {
+            eprintln!("Native work item lookup error: {error}");
+            internal_error_message(error.to_string(), request.headers())
         }
-        Err(error) => eprintln!("Native work item lookup fallback: {error}"),
     }
-    original::proxy(State(original), request).await
 }
 
 async fn work_item_starters_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_work_item_starters::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
     match factory_work_item_starters::read(&storage.pool, "local", &id).await {
         Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
@@ -537,24 +585,18 @@ async fn work_item_starters_or_original(
         Ok(Read::CorruptLinkage {
             board_id,
             work_item_id,
-        }) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "internal_error",
-                "message": format!("Board item {board_id} has no work item {work_item_id}."),
-            }),
+        }) => internal_error_message(
+            format!("Board item {board_id} has no work item {work_item_id}."),
             request.headers(),
         ),
-        Ok(Read::Delegate) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native work item starters fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native work item starters error: {error}");
+            internal_error_message(error.to_string(), request.headers())
         }
     }
 }
 
 async fn session_rows_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(registry): Extension<Arc<factory_mastra_api_agent_controller::Registry>>,
     Extension(live_runs): Extension<Arc<factory_live_sessions::live_runs::LiveRunRegistry>>,
@@ -563,19 +605,24 @@ async fn session_rows_or_original(
 ) -> Response {
     use factory_session_rows::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
     let integrations = storage.integrations;
     let snapshot = if request.uri().path().ends_with("/session-activity") {
         factory_session_rows::activity(&storage.pool, &id, integrations).await
     } else {
-        let Some(query) = query_pairs(&request) else {
-            return original::proxy(State(original), request).await;
-        };
+        let query = hono_query_pairs(&request);
         factory_session_rows::get(
             &storage.pool,
             &id,
@@ -589,34 +636,28 @@ async fn session_rows_or_original(
     let headers = request.headers();
     match snapshot {
         Ok(Read::Native(body)) => match factory_http_snapshot::hashed(body, headers) {
-            Ok(response) => return response,
-            Err(error) => eprintln!("Native session rows snapshot fallback: {error}"),
+            Ok(response) => response,
+            Err(error) => {
+                eprintln!("Native session rows snapshot error: {error}");
+                internal_error_message(error.to_string(), headers)
+            }
         },
-        Ok(Read::ProjectNotFound) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Project not found"}),
-                headers,
-            );
+        Ok(Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            headers,
+        ),
+        Ok(Read::InvalidQuery) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_session_rows_query"}),
+            headers,
+        ),
+        Ok(Read::ServerError(message)) => internal_error_message(message, headers),
+        Err(error) => {
+            eprintln!("Native session rows error: {error}");
+            internal_error_message(error.to_string(), headers)
         }
-        Ok(Read::InvalidQuery) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "invalid_session_rows_query"}),
-                headers,
-            );
-        }
-        Ok(Read::ServerError(message)) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "internal_error", "message": message}),
-                headers,
-            );
-        }
-        Ok(Read::Delegate) => {}
-        Err(error) => eprintln!("Native session rows fallback: {error}"),
     }
-    original::proxy(State(original), request).await
 }
 
 #[derive(serde::Deserialize)]
@@ -655,11 +696,14 @@ async fn transcript_or_original(
     let pairs = query
         .iter()
         .map(|(key, value)| (key.as_ref(), value.as_ref()));
+    let Some(parsed) = factory_session_reads::parse_query(pairs) else {
+        return generic!(original, storage, request);
+    };
     match factory_session_reads::get(
         &storage.pool,
         &path.session_id,
         &path.thread_id,
-        pairs,
+        parsed,
         storage.integrations,
         registry.resource_for(&path.session_id).await.as_deref(),
     )
@@ -676,7 +720,6 @@ async fn transcript_or_original(
             json!({"error": "Thread not found"}),
             request.headers(),
         ),
-        Ok(Read::UseOriginal) => generic!(original, storage, request),
         Err(error) => {
             eprintln!("Native transcript fallback: {error}");
             generic!(original, storage, request)
@@ -685,13 +728,15 @@ async fn transcript_or_original(
 }
 
 async fn thresholds_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
         return native_json(
@@ -709,13 +754,12 @@ async fn thresholds_or_original(
         ),
         Err(error) => {
             eprintln!("Native queue health storage error: {error}");
-            original::proxy(State(original), request).await
+            internal_error(request.headers())
         }
     }
 }
 
 async fn decisions_route(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -723,7 +767,11 @@ async fn decisions_route(
     use factory_decision_list::Read;
 
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
     let query = hono_query_pairs(&request);
     match factory_decision_list::read(&storage.pool, &storage.split_window, "local", &id, &query)
@@ -763,19 +811,23 @@ async fn decisions_route(
 }
 
 async fn run_queue_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET
-        || (!storage.cold_run_queue && !matches!(&original, Original::Disabled))
-        || !plain_loopback_request(&request)
-    {
-        return original::proxy(State(original), request).await;
+    let _ = storage.cold_run_queue;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     let run_slots = RunSlots::new(&storage.run_slots, storage.dispatch_limits);
     let slots = factory_run_queue::Slots {
@@ -800,22 +852,14 @@ async fn run_queue_or_original(
         Ok(factory_run_queue::Read::CorruptLinkage {
             board_id,
             work_item_id,
-        }) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "internal_error",
-                "message": format!(
-                    "Board item {board_id} has no work item {work_item_id}."
-                ),
-            }),
+        }) => internal_error_message(
+            format!("Board item {board_id} has no work item {work_item_id}."),
             request.headers(),
         ),
-        Ok(factory_run_queue::Read::NeedsMigration) => {
-            original::proxy(State(original), request).await
-        }
+        Ok(factory_run_queue::Read::NeedsMigration) => native_route_unavailable(request.headers()),
         Err(error) => {
             eprintln!("Native run queue storage error: {error}");
-            original::proxy(State(original), request).await
+            internal_error_message(error.to_string(), request.headers())
         }
     }
 }
@@ -853,7 +897,6 @@ async fn metrics_route(
 }
 
 async fn intake_rules_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -863,28 +906,28 @@ async fn intake_rules_or_original(
     if request.method() == Method::POST {
         return factory_intake_route_edit::create(Extension(storage), path, request).await;
     }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            factory_intake_rules::project_not_found_body(),
+            request.headers(),
+        );
     };
-    let Some(query) = query_bytes(&request) else {
-        return original::proxy(State(original), request).await;
-    };
-    let board_key =
-        form_urlencoded::parse(query).find_map(|(key, value)| (key == "boardKey").then_some(value));
-    if board_key
-        .as_ref()
-        .is_some_and(|key| key.contains('\u{fffd}'))
-    {
-        return original::proxy(State(original), request).await;
-    }
+    let query = hono_query_pairs(&request);
+    let board_key = query
+        .iter()
+        .find_map(|(key, value)| (key == "boardKey").then_some(value.as_ref()));
     let (status, body) = match factory_intake_rules::list_intake_routes(
         &storage.pool,
         "local",
         &id,
-        board_key.as_deref(),
+        board_key,
     )
     .await
     {
@@ -900,45 +943,42 @@ async fn intake_rules_or_original(
             StatusCode::UNPROCESSABLE_ENTITY,
             factory_intake_rules::invalid_board_key_body(&message),
         ),
-        Ok(IntakeRouteList::Delegate) => return original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native intake rules fallback: {error}");
-            return original::proxy(State(original), request).await;
+            eprintln!("Native intake rules error: {error}");
+            return internal_error_message(error.to_string(), request.headers());
         }
     };
     native_json(status, body, request.headers())
 }
 
 async fn features_or_original(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.method() == Method::GET
-        && plain_loopback_request(&request)
-        && let Some(configuration) = &storage.mcp_configuration
-    {
-        factory_features::get(request.headers(), configuration.mcp_enabled)
-    } else {
-        original::proxy(State(original), request).await
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
     }
+    if !plain_loopback_request(&request) {
+        return unauthorized(request.headers());
+    }
+    let mcp_enabled = mcp_metadata::routes_enabled(storage.mcp_configuration.as_deref());
+    factory_features::get(request.headers(), mcp_enabled)
 }
 
-async fn integration_status_or_original(
-    State(original): State<Original>,
-    request: Request,
-) -> Response {
-    if request.method() == Method::GET
-        && !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
+async fn integration_status_or_original(request: Request) -> Response {
+    if request.method() != Method::GET {
+        return factory_request_gate::not_found(&request);
+    }
+    if !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
         && !factory_platform_connect::is_set("MASTRA_PLATFORM_SECRET_KEY")
         && let Some(body) = factory_disabled_integrations::body(request.uri().path())
     {
         return native_raw_json(StatusCode::OK, body, request.headers());
     }
-    original::proxy(State(original), request).await
+    native_route_unavailable(request.headers())
 }
 
-async fn jira_status_or_original(State(original): State<Original>, request: Request) -> Response {
+async fn jira_status_or_original(request: Request) -> Response {
     use factory_platform_jira_status::Plan;
     match factory_platform_jira_status::plan(&request) {
         Plan::Respond(response) => return response,
@@ -947,9 +987,8 @@ async fn jira_status_or_original(State(original): State<Original>, request: Requ
                 return response;
             }
         }
-        Plan::Delegate => {}
     }
-    integration_status_or_original(State(original), request).await
+    integration_status_or_original(request).await
 }
 
 pub fn router(

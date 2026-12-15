@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{PgExecutor, PgPool, QueryBuilder};
 
@@ -20,7 +19,6 @@ struct Environment {
 struct Repository {
     id: String,
     connection_id: String,
-    integration_id: String,
     repository_id: String,
     slug: Option<String>,
     default_branch: Option<String>,
@@ -30,13 +28,11 @@ struct Repository {
     teardown_command: Option<String>,
     last_build_status: Option<String>,
     last_build_error: Option<String>,
-    created_at: DateTime<Utc>,
 }
 
 pub(super) enum Read {
     NotFound,
     Native(Value),
-    UseOriginal,
 }
 
 macro_rules! environment_columns {
@@ -57,9 +53,9 @@ macro_rules! select_environment {
     };
 }
 
-const REPOSITORIES_SQL: &str = "SELECT pr.id::text, pr.connection_id, c.integration_id, pr.repository_id, \
+const REPOSITORIES_SQL: &str = "SELECT pr.id::text, pr.connection_id, pr.repository_id, \
     r.slug, r.default_branch, pr.position, pr.in_environment, pr.setup_command, pr.teardown_command, \
-    pr.last_build_status, pr.last_build_error, pr.created_at \
+    pr.last_build_status, pr.last_build_error \
     FROM factory_project_source_control_connections c \
     JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = $1 \
     JOIN factory_project_repositories pr ON pr.connection_id = c.id::text \
@@ -68,7 +64,7 @@ const REPOSITORIES_SQL: &str = "SELECT pr.id::text, pr.connection_id, c.integrat
         AND i.org_id = $1 AND i.integration_id = c.integration_id) \
     WHERE c.factory_project_id = $2 AND c.integration_id = ANY($3::text[]) \
     ORDER BY COALESCE(pr.position, 0), date_trunc('milliseconds', pr.created_at), \
-      array_position($3::text[], c.integration_id), pr.position, pr.created_at";
+      array_position($3::text[], c.integration_id), pr.position, pr.created_at, pr.id";
 
 pub(super) async fn get(
     pool: &PgPool,
@@ -87,12 +83,9 @@ pub(super) async fn get(
     else {
         return Ok(Read::NotFound);
     };
-    Ok(
-        match project_payload(pool, org_id, environment, integrations).await? {
-            Some(body) => Read::Native(body),
-            None => Read::UseOriginal,
-        },
-    )
+    Ok(Read::Native(
+        project_payload(pool, org_id, environment, integrations).await?,
+    ))
 }
 
 async fn project_payload<'db>(
@@ -100,7 +93,7 @@ async fn project_payload<'db>(
     org_id: &str,
     environment: Environment,
     integrations: &[&str],
-) -> Result<Option<Value>, sqlx::Error> {
+) -> Result<Value, sqlx::Error> {
     let repositories = if integrations.is_empty() {
         Vec::new()
     } else {
@@ -111,16 +104,8 @@ async fn project_payload<'db>(
             .fetch_all(db)
             .await?
     };
-    if repositories.windows(2).any(|pair| {
-        let [left, right] = pair else { return false };
-        left.integration_id == right.integration_id
-            && left.position == right.position
-            && left.created_at == right.created_at
-    }) {
-        return Ok(None);
-    }
     let repositories: Vec<_> = repositories.into_iter().map(repository_dto).collect();
-    Ok(Some(json!({ "environment": {
+    Ok(json!({ "environment": {
         "sandbox": {
             "provider": "local",
             "settingsSchema": {
@@ -137,7 +122,7 @@ async fn project_payload<'db>(
         "activeTemplateId": environment.active_template_id,
         "activeTemplateHeads": environment.active_template_heads,
         "repositories": repositories
-    }})))
+    }}))
 }
 
 pub(super) async fn exists(pool: &PgPool, org_id: &str, id: &str) -> Result<bool, sqlx::Error> {
@@ -156,7 +141,7 @@ pub(super) enum Write {
     RepositoryNotFound,
     IncompleteReorder,
     InvalidSettings(usize),
-    UseOriginal,
+    MalformedSettings,
 }
 
 pub(super) async fn update(
@@ -179,7 +164,7 @@ pub(super) async fn update(
         match merge_local_settings(current.sandbox_settings.as_ref(), settings) {
             Ok(()) => true,
             Err(Settings::Invalid(issues)) => return Ok(Write::InvalidSettings(issues)),
-            Err(Settings::UseOriginal) => return Ok(Write::UseOriginal),
+            Err(Settings::MalformedStored) => return Ok(Write::MalformedSettings),
         }
     } else {
         false
@@ -226,21 +211,14 @@ pub(super) async fn update(
         .build_query_as::<Environment>()
         .fetch_one(&mut *tx)
         .await?;
-    match project_payload(&mut *tx, org_id, updated, integrations).await? {
-        Some(body) => {
-            tx.commit().await?;
-            Ok(Write::Native(body))
-        }
-        None => {
-            tx.rollback().await?;
-            Ok(Write::UseOriginal)
-        }
-    }
+    let body = project_payload(&mut *tx, org_id, updated, integrations).await?;
+    tx.commit().await?;
+    Ok(Write::Native(body))
 }
 
 enum Settings {
     Invalid(usize),
-    UseOriginal,
+    MalformedStored,
 }
 
 fn merge_local_settings(
@@ -250,7 +228,7 @@ fn merge_local_settings(
     let stored = match stored {
         None | Some(Value::Null) => None,
         Some(Value::Object(stored)) => Some(stored),
-        Some(_) => return Err(Settings::UseOriginal),
+        Some(_) => return Err(Settings::MalformedStored),
     };
     let supplied = patch.values().filter(|value| !value.is_null()).count();
     if supplied == 0 {

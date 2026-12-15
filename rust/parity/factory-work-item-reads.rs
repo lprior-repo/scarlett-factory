@@ -71,7 +71,6 @@ pub(super) enum WorkItemRead {
     Hashed(String),
     ProjectNotFound,
     InvalidQuery(&'static str),
-    Delegate,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -95,6 +94,8 @@ pub(super) enum WorkItemReadError {
     Js(#[from] JsFault),
     #[error("PgFactoryStorage: unknown column 'changed_at' on collection 'work_items'")]
     LegacyChangedAt,
+    #[error("native_route_unavailable")]
+    Unavailable,
 }
 
 enum Filter<'a> {
@@ -304,7 +305,7 @@ async fn read(
     };
     let legacy = split_dry_run();
     if legacy && !matches!(filter, Filter::Whole) {
-        return Ok(WorkItemRead::Delegate);
+        return Err(WorkItemReadError::Unavailable);
     }
     let mut activity_work_done = true;
     if matches!(filter, Filter::Activity(_)) {
@@ -333,7 +334,7 @@ async fn read(
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
             Err(_) => {
                 if !seed_failed {
-                    return Ok(WorkItemRead::Delegate);
+                    return Err(WorkItemReadError::Unavailable);
                 }
                 if !work_stored {
                     activity_work_done = false;
@@ -341,7 +342,7 @@ async fn read(
                     match require_stored_work(&mut *tx, org_id, project_id).await {
                         Ok(()) => {}
                         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-                        Err(_) => return Ok(WorkItemRead::Delegate),
+                        Err(_) => return Err(WorkItemReadError::Unavailable),
                     }
                 }
             }
@@ -389,7 +390,7 @@ async fn read(
         };
         tx.commit().await?;
         drop(refresh_lock);
-        return Ok(read_cached(&board, filter, since, removed)?);
+        return read_cached(&board, filter, since, removed);
     }
     cache.remove(scope);
     if legacy {
@@ -494,7 +495,7 @@ async fn read(
         return Ok(part(picked, None, false));
     }
     if let Filter::Activity(since) = filter {
-        return Ok(read_activity(&cards, since, activity_work_done)?);
+        return read_activity(&cards, since, activity_work_done);
     }
     if matches!(filter, Filter::Options) {
         return Ok(WorkItemRead::Snapshot(factory_filter_options::snapshot(
@@ -512,9 +513,10 @@ fn read_activity<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     since: i64,
     work_done: bool,
-) -> Result<WorkItemRead, JsFault> {
-    Ok(factory_card_activity_read::body(cards, since, work_done)?
-        .map_or(WorkItemRead::Delegate, WorkItemRead::Hashed))
+) -> Result<WorkItemRead, WorkItemReadError> {
+    factory_card_activity_read::body(cards, since, work_done)?
+        .map(WorkItemRead::Hashed)
+        .ok_or(WorkItemReadError::Unavailable)
 }
 
 fn part<'a>(
@@ -680,7 +682,7 @@ fn read_cached(
     filter: Filter<'_>,
     since: Option<Since>,
     mut removed: Vec<String>,
-) -> Result<WorkItemRead, JsFault> {
+) -> Result<WorkItemRead, WorkItemReadError> {
     if let Some(since) = since {
         if since.canonical && since.millis == board.cursor {
             return Ok(WorkItemRead::Delta(factory_http_snapshot::delta(
@@ -733,7 +735,7 @@ fn read_cached(
             None,
             false,
         )),
-        Filter::Unstarted { query, limit } => unstarted(cards, query, limit),
+        Filter::Unstarted { query, limit } => Ok(unstarted(cards, query, limit)?),
     }
 }
 

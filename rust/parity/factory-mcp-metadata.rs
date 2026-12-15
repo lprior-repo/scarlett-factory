@@ -9,7 +9,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use serde::Serialize;
 
-use super::{Original, add_cors, factory_health, factory_js_text, factory_request_gate, original};
+use super::{
+    Original, add_cors, factory_health, factory_js_text, factory_request_gate, native_json,
+};
 use crate::launch_environment;
 
 const METADATA_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
@@ -82,7 +84,7 @@ pub(crate) fn routes_enabled(configuration: Option<&Configuration>) -> bool {
 pub(crate) fn mount(
     router: Router,
     configuration: Option<Arc<Configuration>>,
-    original: Original,
+    _original: Original,
 ) -> Router {
     let Some(config) = configuration else {
         return router;
@@ -92,33 +94,12 @@ pub(crate) fn mount(
         return router;
     };
     router
-        .route(
-            METADATA_PATH,
-            any(handle).with_state((metadata, original.clone())),
-        )
+        .route(METADATA_PATH, any(handle).with_state(metadata))
         .route(&format!("{METADATA_PATH}/"), any(trailing_slash))
-        .route(
-            MCP_PATH,
-            any(mcp_challenge).with_state((challenge, original)),
-        )
+        .route(MCP_PATH, any(mcp_challenge).with_state(challenge))
 }
 
-fn duplicate_origin(request: &Request) -> bool {
-    request
-        .headers()
-        .get_all(header::ORIGIN)
-        .iter()
-        .nth(1)
-        .is_some()
-}
-
-async fn handle(
-    State((metadata, original)): State<(Bytes, Original)>,
-    request: Request,
-) -> Response {
-    if duplicate_origin(&request) {
-        return original::proxy(State(original), request).await;
-    }
+async fn handle(State(metadata): State<Bytes>, request: Request) -> Response {
     match *request.method() {
         Method::GET | Method::HEAD => {
             let body = if request.method() == Method::HEAD {
@@ -145,12 +126,13 @@ fn not_found_with_cors(request: &Request) -> Response {
     response
 }
 
-async fn mcp_challenge(
-    State((challenge, original)): State<(HeaderValue, Original)>,
-    request: Request,
-) -> Response {
-    if request.headers().contains_key(header::AUTHORIZATION) || duplicate_origin(&request) {
-        return original::proxy(State(original), request).await;
+async fn mcp_challenge(State(challenge): State<HeaderValue>, request: Request) -> Response {
+    if request.headers().contains_key(header::AUTHORIZATION) {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            serde_json::json!({"error":"native_route_unavailable"}),
+            request.headers(),
+        );
     }
     let mut response = (
         StatusCode::UNAUTHORIZED,

@@ -195,15 +195,19 @@ fn default_model(provider: &str) -> Option<&'static SttModel> {
     MODELS.iter().find(|entry| entry.provider == provider)
 }
 
+async fn method_not_found(request: Request) -> Response {
+    super::factory_request_gate::not_found(&request)
+}
+
 pub(super) fn routes() -> Router<super::Original> {
     Router::new()
         .route(
             "/web/voice/transcribe",
-            any(super::original::proxy).post(transcribe),
+            any(method_not_found).post(transcribe),
         )
         .route(
             "/web/voice/live-session",
-            any(super::original::proxy).post(live_session),
+            any(method_not_found).post(live_session),
         )
 }
 
@@ -615,7 +619,7 @@ fn rate_limited(key: &str, take: bool) -> Option<Response> {
 }
 
 async fn transcribe(
-    AxumState(original): AxumState<super::Original>,
+    AxumState(_original): AxumState<super::Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -642,7 +646,11 @@ async fn transcribe(
         return cors(response, &headers);
     }
     if !selection.entry.resolver.supports() {
-        return super::original::proxy(AxumState(original), request).await;
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
+            &headers,
+        );
     }
     let body = match axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_AUDIO_BYTES).await {
         Ok(bytes) => bytes,

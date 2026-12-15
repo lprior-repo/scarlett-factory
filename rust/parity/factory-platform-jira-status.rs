@@ -15,7 +15,6 @@ const MISSING_PROJECT_MESSAGE: &str = "Missing Mastra project id: set MASTRA_PRO
 
 pub(super) enum Plan {
     Respond(Response),
-    Delegate,
     List(Listing),
 }
 
@@ -28,11 +27,14 @@ pub(super) struct Listing {
 
 pub(super) fn plan(request: &Request) -> Plan {
     if request.method() != Method::GET {
-        return Plan::Delegate;
+        return Plan::Respond(super::factory_request_gate::not_found(request));
     }
     let headers = request.headers();
     if !is_set("MASTRA_PLATFORM_ACCESS_TOKEN") && !is_set("MASTRA_PLATFORM_SECRET_KEY") {
-        return Plan::Delegate;
+        if let Some(body) = super::factory_disabled_integrations::body(request.uri().path()) {
+            return Plan::Respond(super::native_raw_json(StatusCode::OK, body, headers));
+        }
+        return Plan::Respond(native_route_unavailable(headers));
     }
     match resolve_request_auth(request) {
         Ok(_) => {}
@@ -65,10 +67,10 @@ pub(super) fn plan(request: &Request) -> Plan {
         return Plan::Respond(jira_fetch_failed(MISSING_PROJECT_MESSAGE, headers));
     };
     let Some(config) = PlatformConfig::from_env() else {
-        return Plan::Delegate;
+        return Plan::Respond(native_route_unavailable(headers));
     };
     let Some(client) = PLATFORM_CLIENT.as_ref() else {
-        return Plan::Delegate;
+        return Plan::Respond(native_route_unavailable(headers));
     };
     Plan::List(Listing {
         headers: headers.clone(),
@@ -83,7 +85,6 @@ impl Listing {
         let context = format!("listing connections for project {}", self.project_id);
         let path = self.config.connections_path();
         match platform_get(self.client, &self.config, &path, &context).await {
-            Fetched::Delegate => None,
             Fetched::Failed(error) => Some(jira_fetch_failed(&error.message, &self.headers)),
             Fetched::Json(mut listed) => {
                 let Some(Value::Array(connections)) =
@@ -175,6 +176,14 @@ fn jira_fetch_failed(message: &str, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_GATEWAY,
         json!({ "error": "jira_fetch_failed", "message": message }),
+        headers,
+    )
+}
+
+fn native_route_unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({ "error": "native_route_unavailable" }),
         headers,
     )
 }

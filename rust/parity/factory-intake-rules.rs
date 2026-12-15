@@ -36,7 +36,6 @@ pub(super) enum IntakeRouteList {
     Listed(Vec<Value>),
     ProjectNotFound,
     InvalidBoardKey(String),
-    Delegate,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -298,10 +297,6 @@ pub(super) async fn list_intake_routes(
             ));
         }
     };
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(IntakeRouteList::Delegate);
-    }
-
     let (boards, routes) = if let Some(key) = board_key {
         let routes = route_rows(pool, org_id, project_id, Some(key)).await?;
         (registry(pool, org_id, project_id).await?, routes)
@@ -309,13 +304,6 @@ pub(super) async fn list_intake_routes(
         let boards = registry(pool, org_id, project_id).await?;
         (boards, route_rows(pool, org_id, project_id, None).await?)
     };
-    if routes
-        .windows(2)
-        .any(|items| items[0].position == items[1].position)
-    {
-        return Ok(IntakeRouteList::Delegate);
-    }
-
     Ok(IntakeRouteList::Listed(present_routes(&boards, routes)))
 }
 
@@ -385,7 +373,7 @@ pub(super) async fn stored_routes<'e>(
     project_id: &str,
     board_key: Option<&str>,
 ) -> Result<Vec<IntakeRoute>, IntakeRouteError> {
-    let rows = sqlx::query(select_rules!("ORDER BY position"))
+    let rows = sqlx::query(select_rules!("ORDER BY position, id"))
         .bind(org_id)
         .bind(project_id)
         .fetch_all(exec)
