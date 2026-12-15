@@ -210,6 +210,14 @@ fn render_view(
     }
 }
 
+fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
+    match kind {
+        api::PhaseKind::Resting => "resting",
+        api::PhaseKind::Working => "working",
+        api::PhaseKind::Terminal => "terminal",
+    }
+}
+
 fn render_phase(
     phase: &api::Phase,
     view: &api::PhaseView,
@@ -223,6 +231,7 @@ fn render_phase(
     rsx! {
         details { key: "{phase.key}", class: "phase", open: true,
             "data-phase": "{phase.key}",
+            "data-phase-kind": phase_kind_label(phase.kind),
             summary { span { "{phase.name}" } span { class: "count", "{view.total}" } }
             ul { class: "cards",
                 for stamp in &view.cards {

@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_feed_events::Feed;
 use super::factory_intake_registry::RegistryError;
@@ -83,7 +81,6 @@ struct Start<'a> {
 
 enum Verdict {
     Refused(Box<(StatusCode, RunRejection)>),
-    Proxy,
     Accepted(Box<(SourceSession, Accepted)>),
 }
 
@@ -96,18 +93,11 @@ enum PreflightError {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !storage.native_features
-        || !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         return error(
             StatusCode::NOT_FOUND,
@@ -183,13 +173,6 @@ pub(super) async fn handle(
                 json!({"error":rejection.code,"message":rejection.message}),
                 &parts.headers,
             );
-        }
-        Verdict::Proxy => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
         }
         Verdict::Accepted(accepted) => {
             let (source, accepted) = *accepted;
@@ -286,7 +269,9 @@ async fn check_run(
         return Ok(Verdict::Refused(Box::new(internal_refusal(message))));
     }
     let (Some(provider), Some(link)) = (source.provider, source.link) else {
-        return Ok(Verdict::Proxy);
+        return Ok(Verdict::Refused(Box::new(internal_refusal(
+            "Factory session not found".to_owned(),
+        ))));
     };
     let external_source = start.input.get("externalSource");
     let metadata = start.input.get("metadata");
@@ -342,7 +327,12 @@ async fn check_run(
                 start.card
             )))));
         }
-        RunTarget::Orphan(None) => return Ok(Verdict::Proxy),
+        RunTarget::Orphan(None) => {
+            return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
+                "Board item {} has no work item.",
+                start.card
+            )))));
+        }
     };
 
     let mut untrusted_checkout =

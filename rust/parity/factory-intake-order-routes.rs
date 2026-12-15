@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Request};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use indexmap::{IndexMap, IndexSet};
@@ -27,7 +27,7 @@ use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
 use super::factory_legacy_reroute_store;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -78,7 +78,6 @@ struct ReroutePlan {
 }
 
 pub(super) async fn reroute(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
@@ -94,7 +93,11 @@ pub(super) async fn reroute(
     };
     match reroute_inner(&storage.pool, &project, operation, &feed, request.headers()).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
-        Ok(None) => original::proxy(State(original), request).await,
+        Ok(None) => native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
+            request.headers(),
+        ),
         Err(error) if matches!(operation, Reroute::Apply) => {
             write_error("reroute", error, request.headers())
         }

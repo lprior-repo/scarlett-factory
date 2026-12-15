@@ -1,16 +1,12 @@
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 
-use super::{Original, original};
 use crate::units::add_cors;
 
-pub(super) async fn handle(original_state: Original, request: Request) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
+pub(super) async fn handle(request: Request) -> Response {
     route_not_found(request.headers())
 }
 

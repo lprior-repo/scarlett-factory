@@ -206,10 +206,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs the disposable lab started by replay-controller-model-select.sh"]
+    #[ignore = "needs the disposable PostgreSQL fixture lab"]
     async fn model_select_matches_pinned_capture() {
         super::super::test_support::isolate_controller_fixture(
-            "factory-controller-model-select-glm-fixtures.sh",
+            "factory-controller-model-select-glm-fixtures.sql",
         )
         .await;
         let rows = rows();

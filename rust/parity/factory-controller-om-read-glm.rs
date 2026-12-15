@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row, postgres::PgRow};
 
 use super::{
-    Original, ProjectReads, Registry, controller_not_found, native_json, original,
-    plain_loopback_request, session_not_started,
+    ProjectReads, Registry, controller_not_found, native_json, plain_loopback_request,
+    session_not_started,
 };
 use crate::units::{
     factory_session_model_policy as model_context,
@@ -64,7 +64,6 @@ enum ReadError {
 }
 
 pub(super) async fn handle(
-    original_state: Original,
     storage: &ProjectReads,
     registry: &Registry,
     live_thread: Option<String>,
@@ -72,9 +71,6 @@ pub(super) async fn handle(
     session_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
         return native_json(
@@ -139,16 +135,12 @@ struct TaskSnapshot {
 }
 
 pub(super) async fn handle_overview(
-    original_state: Original,
     storage: &ProjectReads,
     registry: &Registry,
     controller_id: &str,
     session_id: &str,
     request: Request,
 ) -> Response {
-    if !matches!(original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     let headers = request.headers().clone();
     if !plain_loopback_request(&request) {
         return native_json(
@@ -715,15 +707,8 @@ mod tests {
             builder = builder.header("origin", origin);
         }
         let request = builder.body(Body::empty()).expect("request builds");
-        let response = handle_overview(
-            Original::Disabled,
-            &storage(),
-            &registry(),
-            controller_id,
-            session_id,
-            request,
-        )
-        .await;
+        let response =
+            handle_overview(&storage(), &registry(), controller_id, session_id, request).await;
         let status = u64::from(response.status().as_u16());
         let bytes = to_bytes(response.into_body(), 1_048_576)
             .await
@@ -791,7 +776,7 @@ mod tests {
     #[tokio::test]
     async fn om_overview_states_match_the_pin() {
         super::super::test_support::isolate_controller_fixture(
-            "factory-controller-om-overview-glm-fixtures.sh",
+            "factory-controller-om-overview-glm-fixtures.sql",
         )
         .await;
         assert_case("missing", "code", "glm-state-missing", "", None).await;

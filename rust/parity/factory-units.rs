@@ -607,7 +607,6 @@ pub struct ProjectReads {
     pub github_configured: bool,
     pub cold_run_queue: bool,
     pub sandbox_env_key: SandboxEnvKey,
-    pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
@@ -778,30 +777,10 @@ fn decode_uri_component(raw: &str) -> Cow<'_, str> {
 pub(crate) mod original {
     use std::convert::Infallible;
 
-    use axum::{
-        extract::{Request, State},
-        http::StatusCode,
-        response::{IntoResponse, Response},
-    };
-
     #[derive(Clone)]
     pub enum Original {
         #[allow(dead_code)]
         Comparison(Infallible),
         Disabled,
-    }
-
-    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
-        match original {
-            Original::Comparison(process) => match process {},
-            Original::Disabled => {
-                drop(request);
-                (
-                    StatusCode::NOT_IMPLEMENTED,
-                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-                )
-                    .into_response()
-            }
-        }
     }
 }

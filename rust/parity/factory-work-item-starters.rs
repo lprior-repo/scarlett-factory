@@ -20,12 +20,13 @@ pub(super) enum ReadError {
     Registry(#[from] RegistryError),
     #[error(transparent)]
     Cards(#[from] WorkItemReadError),
+    #[error("native_route_unavailable")]
+    Unavailable,
 }
 
 pub(super) enum Read {
     Native(Value),
     ProjectNotFound,
-    Delegate,
     CorruptLinkage {
         board_id: String,
         work_item_id: String,
@@ -76,10 +77,9 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
         Some(cards) => cards,
         None => factory_legacy_work_items::list(pool, org, project).await?,
     };
-    Ok(
-        work_starter_counts(&board, &cards, &failed, Utc::now().timestamp_millis())
-            .map_or(Read::Delegate, Read::Native),
-    )
+    work_starter_counts(&board, &cards, &failed, Utc::now().timestamp_millis())
+        .map(Read::Native)
+        .ok_or(ReadError::Unavailable)
 }
 
 fn zero_counts() -> Value {

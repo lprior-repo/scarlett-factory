@@ -16,7 +16,7 @@ use super::factory_js_text;
 use super::factory_request_auth::resolve_request_auth;
 use super::native_json;
 use crate::launch_environment;
-use crate::original::{self, Original};
+use crate::original::Original;
 
 const NO_CREDENTIALS_MESSAGE: &str = "This Factory has no Mastra Platform credentials. Set MASTRA_PLATFORM_SECRET_KEY or MASTRA_PLATFORM_ACCESS_TOKEN.";
 const NO_PROJECT_ID_MESSAGE: &str =
@@ -40,7 +40,7 @@ pub(super) static PLATFORM_CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
 
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
     if request.method() != Method::GET {
-        return original::proxy(State(original), request).await;
+        return super::factory_route_registry::fallback(State(original), request).await;
     }
     if resolve_request_auth(&request).is_err() {
         return native_json(
@@ -66,7 +66,11 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     };
     match native {
         Some(response) => response,
-        None => original::proxy(State(original), request).await,
+        None => native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({ "error": "native_route_unavailable" }),
+            request.headers(),
+        ),
     }
 }
 
@@ -176,7 +180,6 @@ pub(super) struct PlatformError {
 
 pub(super) enum Fetched {
     Json(Value),
-    Delegate,
     Failed(PlatformError),
 }
 
@@ -196,17 +199,11 @@ pub(super) async fn platform_get(
         Err(error) => return Fetched::Failed(transport_error(&error, path)),
     };
     let status = response.status();
-    if status.is_redirection() {
-        return Fetched::Delegate;
-    }
     let body = match response.bytes().await {
         Ok(body) => body,
         Err(error) => return Fetched::Failed(transport_error(&error, path)),
     };
     if status.is_success() {
-        if body.is_empty() {
-            return Fetched::Delegate;
-        }
         return match serde_json::from_slice(&body) {
             Ok(value) => Fetched::Json(value),
             Err(_) => Fetched::Failed(PlatformError {
@@ -397,7 +394,6 @@ fn listed_connections_drop_all_tools(
 fn catalog_is_usable(catalog: &Fetched) -> bool {
     match catalog {
         Fetched::Failed(_) => true,
-        Fetched::Delegate => false,
         Fetched::Json(value) => value
             .as_object()
             .and_then(|object| object.get("integrations"))
@@ -463,7 +459,6 @@ fn connection_rows(
 fn catalog_entries(catalog: &Fetched) -> Option<HashMap<&str, &Map<String, Value>>> {
     match catalog {
         Fetched::Failed(_) => Some(HashMap::new()),
-        Fetched::Delegate => None,
         Fetched::Json(value) => {
             let mut entries = HashMap::new();
             for entry in value.get("integrations")?.as_array()? {
@@ -491,7 +486,6 @@ async fn native_connect_tools(request_headers: &HeaderMap) -> Option<Response> {
             warn_catalog_failure_for_connect_tools(&catalog);
             return Some(platform_error_response(&error, request_headers));
         }
-        Fetched::Delegate => return None,
         Fetched::Json(value) => value,
     };
     let connections = connection_rows(&listed, &catalog_entries(&catalog)?)?;
@@ -535,7 +529,6 @@ async fn native_tools(request_headers: &HeaderMap) -> Option<Response> {
                 request_headers,
             ));
         }
-        Fetched::Delegate => return None,
         Fetched::Json(value) => value,
     };
     if !catalog_is_usable(&catalog) {

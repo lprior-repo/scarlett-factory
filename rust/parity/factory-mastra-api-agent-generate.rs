@@ -416,6 +416,17 @@ pub(super) async fn handle(
             Ok(response) => return provider_status_error(response.status, &headers),
             Err(error) => return provider_transport_error(&error, &headers),
         };
+        let thread_scope = memory
+            .as_ref()
+            .map(|turn| {
+                let (resource, thread) = turn.thread_scope();
+                (resource.to_owned(), thread.to_owned())
+            })
+            .or_else(|| {
+                ephemeral
+                    .as_ref()
+                    .map(|(thread, resource)| (resource.clone(), thread.clone()))
+            });
         return stream::relay(stream::RelayInput {
             provider,
             upstream: response,
@@ -428,6 +439,7 @@ pub(super) async fn handle(
                 || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
             .then_some((http, wire)),
             memory,
+            thread_scope,
             framing,
         })
         .await;
@@ -437,10 +449,35 @@ pub(super) async fn handle(
         AgentProvider::Chat(_) => Vec::new(),
     };
     let stored = stored.map(|(run, _)| run);
+    let thread_guard = stored
+        .as_ref()
+        .map(memory::Run::thread_scope)
+        .or_else(|| {
+            ephemeral
+                .as_ref()
+                .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
+        })
+        .map(|(resource, thread)| {
+            super::factory_mastra_api_agent_subscribe::begin_thread_run(
+                Some(resource),
+                thread,
+                STABLE_UUID,
+            )
+        });
     let response = match http.send_raw(&wire).await {
         Ok(response) if (200..300).contains(&response.status) => response,
-        Ok(response) => return provider_status_error(response.status, &headers),
-        Err(error) => return provider_transport_error(&error, &headers),
+        Ok(response) => {
+            if let Some(guard) = thread_guard {
+                guard.finish("failed");
+            }
+            return provider_status_error(response.status, &headers);
+        }
+        Err(error) => {
+            if let Some(guard) = thread_guard {
+                guard.finish("failed");
+            }
+            return provider_transport_error(&error, &headers);
+        }
     };
     let provider_headers = response.headers;
     let invalid_response = || {
@@ -451,6 +488,9 @@ pub(super) async fn handle(
         )
     };
     let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
+        if let Some(guard) = thread_guard {
+            guard.finish("failed");
+        }
         return invalid_response();
     };
     js_numbers(&mut provider_response);
@@ -462,7 +502,7 @@ pub(super) async fn handle(
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .collect();
-        return tool_run_result(
+        let response = tool_run_result(
             &http,
             &wire,
             provider_response,
@@ -475,9 +515,17 @@ pub(super) async fn handle(
             &headers,
         )
         .await;
+        if let Some(guard) = thread_guard {
+            guard.finish(if response.status().is_success() {
+                "completed"
+            } else {
+                "failed"
+            });
+        }
+        return response;
     }
     if let Some(run) = stored {
-        return memory::complete(
+        let response = memory::complete(
             &storage.pool,
             run,
             &wire.body,
@@ -487,8 +535,16 @@ pub(super) async fn handle(
             warnings,
         )
         .await;
+        if let Some(guard) = thread_guard {
+            guard.finish(if response.status().is_success() {
+                "completed"
+            } else {
+                "failed"
+            });
+        }
+        return response;
     }
-    match provider {
+    let response = match provider {
         AgentProvider::Native(WireKind::OpenAi) => generate_result(
             model_id,
             &wire.body,
@@ -498,7 +554,7 @@ pub(super) async fn handle(
             &headers,
         ),
         AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
-            let mut body = match text_completion::generate_body(
+            match text_completion::generate_body(
                 provider,
                 model_id,
                 &wire.body,
@@ -507,24 +563,31 @@ pub(super) async fn handle(
                 &provider_headers,
                 warnings,
             ) {
-                Ok(body) => body,
+                Ok(mut body) => {
+                    if let Some((thread, resource)) = ephemeral {
+                        body = memory::attach_ids(body, &thread, &resource);
+                    }
+                    native_json(StatusCode::OK, body, &headers)
+                }
                 Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
-                    return invalid_response();
+                    invalid_response()
                 }
-                Err(error) => {
-                    return native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":error}),
-                        &headers,
-                    );
-                }
-            };
-            if let Some((thread, resource)) = ephemeral {
-                body = memory::attach_ids(body, &thread, &resource);
+                Err(error) => native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":error}),
+                    &headers,
+                ),
             }
-            native_json(StatusCode::OK, body, &headers)
         }
+    };
+    if let Some(guard) = thread_guard {
+        guard.finish(if response.status().is_success() {
+            "completed"
+        } else {
+            "failed"
+        });
     }
+    response
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

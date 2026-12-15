@@ -1,5 +1,5 @@
 use axum::Extension;
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_create::{open_review_cards, release_review_rows, review_in_use_body};
@@ -34,7 +34,7 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<BoardPath>, PathRejection>,
     request: Request,
@@ -44,13 +44,18 @@ pub(super) async fn handle(
         board_key: Some(key),
     })) = path
     else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"board_not_found"}),
+            request.headers(),
+        );
     };
-    if !storage.native_features
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return original::proxy(State(original), request).await;
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     let pool = &storage.pool;
     let headers = request.headers();
@@ -78,12 +83,6 @@ pub(super) async fn handle(
             json!({"error":"Request body too large"}),
             headers,
         );
-    };
-    let fallback = |parts, bytes| {
-        original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
     };
     let text = String::from_utf8_lossy(&bytes);
     let input = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
@@ -117,7 +116,13 @@ pub(super) async fn handle(
     } else {
         match parse(input, &key) {
             PatchInput::Valid(board, expected) => Edit::Replace(board, expected),
-            PatchInput::Unsupported => return fallback(parts, bytes).await,
+            PatchInput::Unsupported => {
+                return native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"invalid_board","message":"Invalid board definition."}),
+                    headers,
+                );
+            }
             PatchInput::Issues(message) => {
                 return native_json(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -128,10 +133,13 @@ pub(super) async fn handle(
         }
     };
     if !reset && split_requires_original() && (key == "review" || key == WORK_BOARD_KEY) {
-        return fallback(parts, bytes).await;
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"board_in_use","message":"Split migration is pending for this board."}),
+            headers,
+        );
     }
     match replace(pool, &project, &key, edit).await {
-        Ok(Replacement::Delegate) => return fallback(parts, bytes).await,
         Ok(Replacement::Refuse(status, body)) => return native_json(status, body, headers),
         Ok(Replacement::Unchanged) => {}
         Ok(Replacement::Written(name)) => {
@@ -156,7 +164,9 @@ pub(super) async fn handle(
     match factory_board_reads::get(pool, LOCAL, &project, Some(&key)).await {
         Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, headers),
         Ok(BoardRead::BoardNotFound(body)) => native_json(StatusCode::NOT_FOUND, body, headers),
-        Ok(other) => internal_message(&format!("unexpected post-edit detail: {other:?}"), headers),
+        Ok(BoardRead::ProjectNotFound) => {
+            internal_message("project not found after board edit", headers)
+        }
         Err(error) => internal(&error, headers),
     }
 }
@@ -255,7 +265,6 @@ enum Replacement {
     Unchanged,
     Written(String),
     Refuse(StatusCode, Value),
-    Delegate,
 }
 
 async fn replace(
@@ -266,8 +275,20 @@ async fn replace(
 ) -> Result<Replacement, RegistryError> {
     if matches!(edit, Edit::Reset(_)) && key == WORK_BOARD_KEY {
         let snapshot = registry_snapshot(pool, LOCAL, project).await?;
-        if !snapshot.prepared || snapshot.retired_review_in_use {
-            return Ok(Replacement::Delegate);
+        if !snapshot.prepared {
+            return Err(RegistryError::StoredBoard {
+                board: key.to_owned(),
+                message: "board registry not ready".to_owned(),
+            });
+        }
+        if snapshot.retired_review_in_use {
+            return Ok(Replacement::Refuse(
+                StatusCode::CONFLICT,
+                json!({
+                    "error":"board_in_use",
+                    "message":"The retired Review board still has open cards; move or finish them before resetting the Work board.",
+                }),
+            ));
         }
     }
     let mut tx = pool.begin().await?;
@@ -315,22 +336,18 @@ async fn replace(
     };
     let review_seed = stored.untouched_review();
     let revision = i64::from(stored.revision);
-    if !reset && revision == expected && compile(&stored.definition).is_none() {
-        return Ok(Replacement::Delegate);
-    }
-    let Ok(current) = serde_json::from_value::<BoardDefinition>(stored.definition) else {
-        return Ok(Replacement::Delegate);
-    };
-    if !reset && key == WORK_BOARD_KEY && !same_work_phase_config(&current, &board) {
-        return Ok(Replacement::Delegate);
-    }
-    if !reset && revision == expected && same_definition(&current, &board) {
+    let compiled_current = compile(&stored.definition).is_some();
+    let current =
+        serde_json::from_value::<BoardDefinition>(stored.definition).map_err(|error| {
+            RegistryError::StoredBoard {
+                board: key.to_owned(),
+                message: error.to_string(),
+            }
+        })?;
+    if !reset && compiled_current && revision == expected && same_definition(&current, &board) {
         return Ok(Replacement::Unchanged);
     }
-    let takes_review_key = key == "review";
-    if takes_review_key && !review_seed {
-        return Ok(Replacement::Delegate);
-    }
+    let takes_review_key = key == "review" && review_seed;
     if !takes_review_key
         && let Some(refusal) = phases_in_use(&mut tx, project, &current, &board).await?
     {
@@ -395,7 +412,13 @@ async fn phases_in_use(
     .fetch_one(&mut *connection)
     .await?;
     if unusable {
-        return Ok(Some(Replacement::Delegate));
+        return Ok(Some(Replacement::Refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error":"internal_error",
+                "message":"Board items contain orphaned or malformed stage data.",
+            }),
+        )));
     }
     let occupied: Vec<(String, i64)> = sqlx::query_as(
         "SELECT stage, count(DISTINCT b.id) FROM factory_board_items b \
@@ -451,21 +474,6 @@ fn same_definition(left: &BoardDefinition, right: &BoardDefinition) -> bool {
                 .eq(unique(&stored_next_phases(b, &right.phases)))
             && (a.kind != "working" || same_working_phase(a, b))
     })
-}
-
-fn same_work_phase_config(left: &BoardDefinition, right: &BoardDefinition) -> bool {
-    left.phases.len() == right.phases.len()
-        && left.phases.iter().zip(&right.phases).all(|(left, right)| {
-            left.key == right.key
-                && left.kind == right.kind
-                && left.next_phases == right.next_phases
-                && left.runner == right.runner
-                && left.auto_start == right.auto_start
-                && left.auto_start_when == right.auto_start_when
-                && left.exit_tool == right.exit_tool
-                && left.tools == right.tools
-                && left.outcomes == right.outcomes
-        })
 }
 
 fn unique<T: PartialEq>(values: &[T]) -> impl Iterator<Item = &T> {

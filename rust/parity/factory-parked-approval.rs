@@ -1,15 +1,13 @@
 use axum::body::to_bytes;
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-use crate::original::{self, Original};
-
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, factory_route_registry, local_mutation_request, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -30,16 +28,26 @@ struct Session {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
+    if request.method() != Method::POST {
+        return factory_route_registry::not_found(request.headers());
+    }
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
     }
     let Ok(Path(session_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Session not found"}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);

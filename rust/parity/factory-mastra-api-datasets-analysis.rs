@@ -251,16 +251,15 @@ pub(super) async fn compare_experiments(
 }
 
 pub(super) async fn run_experiment_item(
-    original: State<Original>,
+    _original: State<Original>,
     pool: &PgPool,
     request: Request,
     dataset_id: &str,
     experiment_id: &str,
     item_id: &str,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let headers = parts.headers.clone();
-    let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
+    let headers = request.headers().clone();
+    let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
@@ -382,11 +381,11 @@ pub(super) async fn run_experiment_item(
             );
         }
     }
-    original::proxy(
-        original,
-        Request::from_parts(parts, axum::body::Body::from(bytes)),
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"native_route_unavailable"}),
+        &headers,
     )
-    .await
 }
 
 pub(super) async fn generate_dataset_items(

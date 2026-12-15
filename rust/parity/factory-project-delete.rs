@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
 use super::factory_session_mutations::retire_session;
 use super::{ProjectReads, add_cors, factory_projects::is_uuid, native_json};
@@ -34,14 +34,11 @@ enum Preflight {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project_id)) = path else {
         return not_found(request.headers());
     };

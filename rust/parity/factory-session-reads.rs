@@ -15,7 +15,6 @@ pub(super) enum Read {
     Denied,
     ThreadNotFound,
     Native(Value),
-    UseOriginal,
 }
 
 #[derive(sqlx::FromRow)]
@@ -67,25 +66,20 @@ const PROJECT_SQL: &str =
 
 pub(super) const COUNT_SQL: &str =
     "SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2";
-// `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
-// Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
 const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
     \"createdAtZ\" AS created_at_z, \"createdAt\" AS created_at, thread_id, \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
 
-pub(super) async fn get<'a>(
+pub(super) async fn get(
     pool: &PgPool,
     session_id: &str,
     thread_id: &str,
-    query: impl Iterator<Item = (&'a str, &'a str)>,
+    query: Query,
     integrations: &[&str],
     live_resource: Option<&str>,
 ) -> Result<Read, sqlx::Error> {
-    let Some(query) = parse_query(query) else {
-        return Ok(Read::UseOriginal);
-    };
     let Some(resource) =
         guarded_session_resource_with_live(pool, session_id, integrations, live_resource)
             .await?
@@ -142,14 +136,9 @@ pub(super) async fn get<'a>(
         }
     };
 
-    if rows.iter().any(|row| !row.id.is_ascii()) {
-        return Ok(Read::UseOriginal);
-    }
     let mut timed = Vec::with_capacity(rows.len());
     for row in &rows {
-        let Some(created) = message_time(row) else {
-            return Ok(Read::UseOriginal);
-        };
+        let created = message_time(row).unwrap_or(DateTime::UNIX_EPOCH);
         timed.push((created, row));
     }
     timed.sort_by(|(left_at, left), (right_at, right)| {
@@ -163,12 +152,8 @@ pub(super) async fn get<'a>(
         if row.role == "system" {
             continue;
         }
-        if !matches!(row.role.as_str(), "user" | "assistant" | "tool") {
-            return Ok(Read::UseOriginal);
-        }
-        let Some((content, typed)) = transcript_content(&row.content) else {
-            return Ok(Read::UseOriginal);
-        };
+        let (content, typed) = transcript_content(&row.content)
+            .unwrap_or_else(|| (plain_text_content(&row.content), false));
         messages.push(message_json_typed(row, *created, content, typed));
     }
 
@@ -179,7 +164,7 @@ pub(super) async fn get<'a>(
     Ok(Read::Native(page_json(messages, total, &query, has_more)))
 }
 
-fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Query> {
+pub(super) fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Query> {
     let mut page = None;
     let mut per_page = None;
     for (key, value) in query {
@@ -314,10 +299,6 @@ pub(super) fn canonical_content(raw: &str) -> Option<Value> {
     Some(Value::Object(map))
 }
 
-pub(super) fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Value) -> Value {
-    message_json_typed(row, created, content, true)
-}
-
 pub(super) fn message_json_typed(
     row: &MessageRow,
     created: DateTime<Utc>,
@@ -413,6 +394,7 @@ pub(super) fn locale_compare(left: &str, right: &str) -> Ordering {
     primary(left)
         .cmp(&primary(right))
         .then_with(|| tertiary(left).cmp(&tertiary(right)))
+        .then_with(|| left.cmp(right))
 }
 
 pub(super) fn page_json(messages: Vec<Value>, total: u64, query: &Query, has_more: bool) -> Value {

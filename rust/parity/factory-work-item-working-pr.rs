@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{SecondsFormat, Utc};
@@ -11,8 +11,6 @@ use factory_integration_core::pull_request_contract::{
 };
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgConnection, PgPool, types::Json};
-
-use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_registry::{RegistryError, review_placements_kept};
@@ -68,15 +66,11 @@ enum Decision {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path((project, work_item))) = path else {
         return bad_request(
             StatusCode::NOT_FOUND,

@@ -921,7 +921,7 @@ To check the experimental front door, stop the original, reset again, and start 
 Build the client and the Rust ChromeDriver runner outside the network-isolated namespace. The runner expects Chromium and ChromeDriver at `/usr/bin/chromium` and `/usr/bin/chromedriver`.
 
 ```sh
-MASTRACODE_UI_DIST="$(scripts/build-web.sh)"
+MASTRACODE_UI_DIST="$(build-web)"
 export MASTRACODE_UI_DIST
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
 ```
@@ -943,7 +943,7 @@ SCARLETT_PARITY_FEED_RECOVERY=yes "$BROWSER" 4127 card-editor.png |
   done
 ```
 
-Keep build output outside the original source copy. Pass the absolute path returned by `scripts/build-web.sh` into the isolated namespace. The script reads the current Dioxus manifest and checks that the HTML, loader and Wasm belong together. Older output directories can still contain a stale bundle. Reset the disposable database and start the native service with `PORT=4127` and `MASTRACODE_UI_DIST` set. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above. The native executable disables delegation. A 501 response signals an unported request path.
+Keep build output outside the original source copy. Pass the absolute path returned by `build-web` into the isolated namespace. The script reads the current Dioxus manifest and checks that the HTML, loader and Wasm belong together. Older output directories can still contain a stale bundle. Reset the disposable database and start the native service with `PORT=4127` and `MASTRACODE_UI_DIST` set. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above. The native executable disables delegation. A 501 response signals an unported request path.
 
 For the native-only settings scenario, use the database after the [disconnected local model catalog replay](#disconnected-local-model-catalog) has finished the personal preference cases. The scenario needs the Oracle endpoints and project fixtures with no personal model packs. Stopping just after seeding the catalog leaves a Personal pack that prevents the empty-state check. Start the Rust front door with `SCARLETT_PARITY_NATIVE_ONLY=yes`, `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes`, the same fixture encryption key, and the release UI distribution. Run `browser-parity 4127 --native-settings-fixture` in the lab. Chromium opens the deep link, checks the Wasm resource, and reloads after setting a theme. Under **Models**, it switches between **Factory defaults** and **Personal defaults**, verifies that model pack edits persist independently, and checks that clearing personal defaults leaves the Factory unchanged. It also verifies that Factory details edits persist and saves `native-settings.png` in the working directory.
 

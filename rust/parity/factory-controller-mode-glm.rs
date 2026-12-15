@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs the disposable database started by replay-controller-mode.sh"]
+    #[ignore = "needs the disposable PostgreSQL database"]
     async fn captured_mode_routes_match_recorded_receipts() {
         super::super::test_support::assert_disposable_database_url(
             "postgres://factory@127.0.0.1:54339/scarlett_rust_parity",

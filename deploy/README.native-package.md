@@ -11,9 +11,9 @@ and jq installed, run the following from the repository root.
 
 ```bash
 export CARGO_NET_OFFLINE=true
-binary=$(rust/parity/launch-native-release.sh --build-only)
+binary=$(parity-support launch-native-release --build-only)
 prefix=$(mktemp -d)
-scripts/package-native.sh --prefix "$prefix" --bin "$binary"
+package-native --prefix "$prefix" --bin "$binary"
 "$prefix/bin/dev" --build-mode
 ```
 
@@ -24,7 +24,7 @@ A project-local UI or an explicit `MASTRACODE_UI_DIST` can override the
 installed assets. Repeating the packaging command switches the current
 release and retains the previous one. This package contains the server and
 UI only. The user service installer also builds both workers. Both paths
-use `scripts/build-web.sh`.
+use `build-web`.
 
 The following receipt checklist describes a separate offline review bundle.
 

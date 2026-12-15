@@ -50,7 +50,6 @@ use super::factory_mastra_api_workflow_resume;
 use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
-    original,
 };
 
 const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
@@ -934,7 +933,7 @@ pub(super) async fn start_workflow_run(
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Query(params): Query<RunQuery>,
     request: Request,
@@ -1340,7 +1339,26 @@ pub(super) async fn handle(
                 };
             }
         }
-        return original::proxy(State(original), request).await;
+        if request.method() == Method::POST
+            && segments.len() == 2
+            && matches!(
+                segments.get(1).copied(),
+                Some(
+                    "resume-stream"
+                        | "resume-async"
+                        | "restart-async"
+                        | "time-travel-async"
+                        | "time-travel-stream"
+                )
+            )
+        {
+            return native_json(
+                StatusCode::NOT_IMPLEMENTED,
+                json!({"error":"native_route_unavailable"}),
+                headers,
+            );
+        }
+        return plain_not_found(headers);
     }
     match segments.as_slice() {
         [] => {

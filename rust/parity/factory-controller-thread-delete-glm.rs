@@ -325,10 +325,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
+    #[ignore = "needs the disposable PostgreSQL fixture lab"]
     async fn failures_match_the_pinned_thread_delete() {
         super::super::test_support::isolate_controller_fixture(
-            "factory-controller-thread-delete-glm-fixtures.sh",
+            "factory-controller-thread-delete-glm-fixtures.sql",
         )
         .await;
         let registry = Arc::new(registry());
@@ -379,10 +379,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
+    #[ignore = "needs the disposable PostgreSQL fixture lab"]
     async fn bound_and_unbound_match_the_pinned_thread_delete() {
         super::super::test_support::isolate_controller_fixture(
-            "factory-controller-thread-delete-glm-fixtures.sh",
+            "factory-controller-thread-delete-glm-fixtures.sql",
         )
         .await;
         let rows = rows();
@@ -551,10 +551,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs the disposable lab started by replay-controller-thread-delete.sh"]
+    #[ignore = "needs the disposable PostgreSQL fixture lab"]
     async fn route_guards_match_the_pinned_thread_delete() {
         super::super::test_support::isolate_controller_fixture(
-            "factory-controller-thread-delete-glm-fixtures.sh",
+            "factory-controller-thread-delete-glm-fixtures.sql",
         )
         .await;
         let registry = Arc::new(registry());

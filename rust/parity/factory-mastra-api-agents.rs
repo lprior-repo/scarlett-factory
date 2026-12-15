@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
-use super::{Original, native_json, original};
+use super::{Original, native_json};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -885,7 +885,7 @@ pub(super) fn root_not_expected(received: &str, headers: &axum::http::HeaderMap)
 }
 
 pub(super) async fn enhance_instructions(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Path(_agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -897,7 +897,7 @@ pub(super) async fn enhance_instructions(
         );
     }
     if request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return factory_request_gate::not_found(&request);
     }
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
@@ -951,7 +951,7 @@ pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
 }
 
 pub(super) async fn execute_tool(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Path(tool_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -963,7 +963,7 @@ pub(super) async fn execute_tool(
         );
     }
     if request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return factory_request_gate::not_found(&request);
     }
     let (data, request) = match read_tool_call(request).await {
         Ok(call) => call,
@@ -974,7 +974,11 @@ pub(super) async fn execute_tool(
         if REGISTRY_SNAPSHOT["toolDetails"].get(&tool_id).is_none() {
             return not_found("Tool not found".to_owned(), &request);
         }
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error": "native_route_unavailable"}),
+            request.headers(),
+        );
     }
     if let Some(task_tool) = task {
         return super::native_raw_json(
@@ -1181,7 +1185,7 @@ pub(super) async fn get_agent_skill(
 }
 
 pub(super) async fn get_agent_plan(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -1216,7 +1220,11 @@ pub(super) async fn get_agent_plan(
     if !has_plan_capability {
         return not_found("Plan capability not found".to_owned(), &request);
     }
-    original::proxy(State(original), request).await
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error": "native_route_unavailable"}),
+        request.headers(),
+    )
 }
 
 #[cfg(test)]

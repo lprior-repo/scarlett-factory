@@ -1,12 +1,12 @@
 use axum::Extension;
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
@@ -28,19 +28,24 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
-    if !storage.native_features
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return original::proxy(State(original), request).await;
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
     }
     let pool = &storage.pool;
     let missing = |headers| {
@@ -87,12 +92,6 @@ pub(super) async fn handle(
             headers,
         );
     }
-    let fallback = |parts, bytes| {
-        original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-    };
     match factory_board_shape_issues::check(&input) {
         Shape::Clean => {}
         Shape::Refused(message) => {
@@ -103,21 +102,48 @@ pub(super) async fn handle(
                 headers,
             );
         }
-        Shape::Unported => return fallback(parts, bytes).await,
+        Shape::Unported => {
+            return refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_board",
+                "Invalid board definition.",
+                headers,
+            );
+        }
     }
     if !valid_create_input(&input) {
-        return fallback(parts, bytes).await;
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_board",
+            "Invalid board definition.",
+            headers,
+        );
     }
     let Ok(mut board) = serde_json::from_value::<BoardDefinition>(input) else {
-        return fallback(parts, bytes).await;
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_board",
+            "Invalid board definition.",
+            headers,
+        );
     };
     for phase in &mut board.phases {
         let Ok(auto_start_when) = current_rule_group(std::mem::take(&mut phase.auto_start_when))
         else {
-            return fallback(parts, bytes).await;
+            return refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_board",
+                "Invalid board phase autoStartWhen rule.",
+                headers,
+            );
         };
         let Ok(exit_tool) = current_exit_tool(std::mem::take(&mut phase.exit_tool)) else {
-            return fallback(parts, bytes).await;
+            return refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_board",
+                "Invalid board phase exitTool configuration.",
+                headers,
+            );
         };
         phase.auto_start_when = auto_start_when;
         phase.exit_tool = exit_tool;
@@ -139,11 +165,16 @@ pub(super) async fn handle(
         );
     }
     if split_requires_original() && board.key == "review" {
-        return fallback(parts, bytes).await;
+        return refusal(
+            StatusCode::CONFLICT,
+            "board_in_use",
+            "Split migration is pending for the review board.",
+            headers,
+        );
     }
     match registry_snapshot(pool, LOCAL, &project).await {
         Ok(snapshot) if snapshot.prepared || board.key != "review" => {}
-        Ok(_) => return fallback(parts, bytes).await,
+        Ok(_) => return internal("board registry not ready", headers),
         Err(error) => return internal(error, headers),
     };
     let created = if board.key == "review" {
@@ -183,10 +214,7 @@ pub(super) async fn handle(
     match factory_board_reads::get(pool, LOCAL, &project, Some(&board.key)).await {
         Ok(BoardRead::Native(body)) => native_json(StatusCode::CREATED, body, headers),
         Ok(BoardRead::BoardNotFound(body)) => native_json(StatusCode::NOT_FOUND, body, headers),
-        Ok(board) => internal(
-            format_args!("unexpected post-create detail: {board:?}"),
-            headers,
-        ),
+        Ok(BoardRead::ProjectNotFound) => internal("project not found after board create", headers),
         Err(error) => internal(error, headers),
     }
 }

@@ -1,12 +1,14 @@
 use axum::Extension;
 use axum::Router;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::any;
+use serde_json::json;
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
-use super::{ProjectReads, local_mutation_request};
+use super::{ProjectReads, factory_route_registry, local_mutation_request, native_json};
 
 #[path = "factory-project-source-control-input.rs"]
 mod input;
@@ -17,71 +19,79 @@ pub(in crate::units) fn router() -> Router<Original> {
     Router::new()
         .route(
             "/web/factory/projects/{id}/source-control-connections/{connection_id}",
-            any(original::proxy).delete(delete_connection),
+            any(factory_route_registry::fallback).delete(delete_connection),
         )
         .route(
             "/web/factory/projects/{id}/source-control-connections/{connection_id}/repositories",
-            any(original::proxy).post(link_repository),
+            any(factory_route_registry::fallback).post(link_repository),
         )
         .route(
             "/web/factory/projects/{id}/repositories/{project_repository_id}",
-            any(original::proxy)
+            any(factory_route_registry::fallback)
                 .patch(patch_repository)
                 .delete(delete_repository),
         )
 }
 
-fn native(storage: &ProjectReads, original: &Original, request: &Request) -> bool {
-    storage.native_features
-        && matches!(original, Original::Disabled)
-        && local_mutation_request(request)
+fn reject(storage: &ProjectReads, request: &Request) -> Option<Response> {
+    if !local_mutation_request(request) {
+        return Some(native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "unauthorized" }),
+            request.headers(),
+        ));
+    }
+    if !storage.native_features {
+        return Some(native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({ "error": "native_route_unavailable" }),
+            request.headers(),
+        ));
+    }
+    None
 }
 
 async fn delete_connection(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Path((project_id, connection_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if !native(&storage, &original, &request) {
-        return original::proxy(State(original), request).await;
+    if let Some(response) = reject(&storage, &request) {
+        return response;
     }
     source_control::delete_connection(&storage, &project_id, &connection_id, request.headers())
         .await
 }
 
 async fn link_repository(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Path((project_id, connection_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if !native(&storage, &original, &request) {
-        return original::proxy(State(original), request).await;
+    if let Some(response) = reject(&storage, &request) {
+        return response;
     }
     source_control::link_repository(&storage, &project_id, &connection_id, request).await
 }
 
 async fn patch_repository(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Path((project_id, link_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if !native(&storage, &original, &request) {
-        return original::proxy(State(original), request).await;
+    if let Some(response) = reject(&storage, &request) {
+        return response;
     }
     source_control::patch_repository(&storage, &project_id, &link_id, request).await
 }
 
 async fn delete_repository(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Path((project_id, link_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if !native(&storage, &original, &request) {
-        return original::proxy(State(original), request).await;
+    if let Some(response) = reject(&storage, &request) {
+        return response;
     }
     source_control::delete_repository(&storage, &project_id, &link_id, request.headers()).await
 }
