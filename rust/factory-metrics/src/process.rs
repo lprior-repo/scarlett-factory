@@ -187,11 +187,9 @@ impl<S: ProcessSource> Collector for ProcessCollector<S> {
         let sample = self.source.sample(self.baseline.cpu)?;
         emit_scheduler_and_memory(&sample, sink);
         let empty_labels = Labels::new();
-        sink.emit(
-            "mastra_factory_process_cpu_cores",
-            cpu_cores(sample.cpu_delta, sample.at_ms, self.baseline.at_ms),
-            &empty_labels,
-        );
+        if let Some(cores) = cpu_cores(sample.cpu_delta, sample.at_ms, self.baseline.at_ms) {
+            sink.emit("mastra_factory_process_cpu_cores", cores, &empty_labels);
+        }
         self.baseline = ProcessBaseline::new(sample.at_ms, sample.cpu_baseline);
         emit_cpu_limit_and_uptime(self.cpu_limit_cores, sample.uptime_seconds * 1_000.0, sink);
         Ok(())
@@ -248,9 +246,14 @@ fn emit_scheduler_and_memory(sample: &ProcessSnapshot, sink: &mut Sink<'_>) {
     );
 }
 
-fn cpu_cores(delta: CpuUsageDelta, current_at_ms: f64, previous_at_ms: f64) -> f64 {
+fn cpu_cores(delta: CpuUsageDelta, current_at_ms: f64, previous_at_ms: f64) -> Option<f64> {
     let elapsed_ms = current_at_ms - previous_at_ms;
-    (delta.user_us + delta.system_us) / 1_000.0 / elapsed_ms
+    if !elapsed_ms.is_finite() || elapsed_ms <= 0.0 || delta.user_us < 0.0 || delta.system_us < 0.0
+    {
+        return None;
+    }
+    let cores = (delta.user_us + delta.system_us) / 1_000.0 / elapsed_ms;
+    cores.is_finite().then_some(cores)
 }
 
 fn emit_cpu_limit_and_uptime(cpu_limit_cores: f64, uptime_ms: f64, sink: &mut Sink<'_>) {
