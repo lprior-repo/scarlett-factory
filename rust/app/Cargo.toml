@@ -20,7 +20,7 @@ verified-engine = { package = "engine", path = "../verified-factory/crates/engin
 factory-turn = { path = "../factory-turn", features = ["extended-compression"] }
 aes-gcm = "0.10.3"
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "=0.10.4"
@@ -50,6 +50,7 @@ mastra-sessions = { path = "../mastra-sessions" }
 mastra-settings-core = { path = "../mastra-settings-core" }
 flate2 = "1"
 form_urlencoded = "1"
+multer = "3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "service", "tokio"] }

@@ -20,6 +20,10 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
+        let content_type = headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok());
+        let query = request.uri().query().map(str::to_owned);
         let body = match to_bytes(request.into_body(), QUERY_BODY_LIMIT).await {
             Ok(body) => body,
             Err(_) => {
@@ -33,6 +37,8 @@ pub(super) async fn handle(
         if path == "/api/observability/scores/aggregate" {
             return match super::observability_score_aggregate::handle(
                 &storage.pool,
+                content_type,
+                query.as_deref(),
                 body.as_ref(),
                 local,
             )
