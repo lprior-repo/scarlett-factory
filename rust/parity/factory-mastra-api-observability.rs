@@ -20,6 +20,7 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
+        let query_string = request.uri().query().map(str::to_owned);
         let body = match to_bytes(request.into_body(), QUERY_BODY_LIMIT).await {
             Ok(body) => body,
             Err(_) => {
@@ -44,6 +45,33 @@ pub(super) async fn handle(
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         json!({"error":"Score aggregate failed"}),
+                        &headers,
+                    )
+                }
+            };
+        }
+        if matches!(path.as_str(), "/api/observability/metrics/aggregate" | "/api/observability/feedback/aggregate") {
+            let signal = if path == "/api/observability/metrics/aggregate" {
+                super::observability_numeric_aggregate::Signal::Metric
+            } else {
+                super::observability_numeric_aggregate::Signal::Feedback
+            };
+            let normalized_query = normalize_query(query_string.as_deref());
+            return match super::observability_numeric_aggregate_query::handle(
+                &storage.pool,
+                signal,
+                body.as_ref(),
+                &normalized_query,
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => native_json(status, payload, &headers),
+                Err(error) => {
+                    tracing::warn!(%error, "{} aggregate failed", signal.kind());
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": format!("{} aggregate failed", signal.kind())}),
                         &headers,
                     )
                 }
@@ -443,6 +471,27 @@ fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMa
         json!({"error":DOMAIN_UNAVAILABLE}),
         headers,
     )
+}
+
+/// Express-style query normalization for the pinned `{...query, ...body}` merge:
+/// a repeated key becomes an array, everything else stays a raw string.
+fn normalize_query(query: Option<&str>) -> Value {
+    let Some(query) = query else {
+        return json!({});
+    };
+    let mut map = serde_json::Map::new();
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        match map.entry(key.into_owned()) {
+            serde_json::map::Entry::Vacant(slot) => {
+                slot.insert(Value::String(value.into_owned()));
+            }
+            serde_json::map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                Value::Array(items) => items.push(Value::String(value.into_owned())),
+                existing => *existing = Value::Array(vec![existing.clone(), Value::String(value.into_owned())]),
+            },
+        }
+    }
+    Value::Object(map)
 }
 
 fn is_delta_query(query: &str) -> bool {

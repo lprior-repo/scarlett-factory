@@ -247,6 +247,11 @@ mod observability_score_aggregate;
 mod observability_score_aggregate_tests;
 #[path = "factory-observability-numeric-aggregate.rs"]
 mod observability_numeric_aggregate;
+#[path = "factory-observability-numeric-aggregate-query.rs"]
+mod observability_numeric_aggregate_query;
+#[cfg(test)]
+#[path = "factory-observability-numeric-aggregate-tests.rs"]
+mod observability_numeric_aggregate_tests;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
 #[path = "factory-observability-traces.rs"]

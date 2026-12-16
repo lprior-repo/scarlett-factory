@@ -6,79 +6,124 @@
 //! applyMetricFilters/pushMetricNameFilter/runMetricAggregateQuery/
 //! getMetricAggregate, index.js:20135-20156 applyFeedbackFilters/
 //! pushFeedbackIdentity/runFeedbackAggregateQuery/getFeedbackAggregate,
-//! index.js:19966-20095 metricAggregationSql/aggregationSql/COST_SUMMARY_SELECT,
-//! index.js:20035-20070 shiftRange/changePercent, server adapter
-//! server-adapter-BiJgaEVB.js parseRouteBody:1628 + runRoutePipeline:1844).
+//! index.js:19960-20095 resolveDistinctColumnSql/metricAggregationSql/
+//! aggregationSql/COST_SUMMARY_SELECT, index.js:20035-20070
+//! shiftRange/changePercent, index.js:18794-18840 applyCommonFilters,
+//! server-adapter-BiJgaEVB.js parseRouteBody:1628 + parseRouteQueryParams:1622
+//! + runRoutePipeline:1844 params merge).
 //!
-//! Query semantics: merged params are {...query, ...body} with body winning;
-//! zod validates the merged object in schema shape order; unknown keys are
-//! stripped. Metric comparison fires when comparePeriod is set AND filters
-//! has a truthy timestamp AND the shifted range is non-null (both bounds
-//! present); feedback comparison uses the same gate. Both windows run in one
-//! transaction snapshot so the previous value is computed against the same
-//! data as the current one.
+//! Request pipeline mirrors the pinned adapter exactly: the body is zod-validated
+//! alone (shape order; unknown keys stripped; missing body reports the pinned
+//! root `undefined` issue), then merged params are {...query, ...body} with body
+//! winning per key. These routes declare no queryParamSchema, so query values
+//! reach the handler raw and unvalidated. Only optional scalar schema keys fall
+//! back to raw query values, exactly as the landed score aggregate does:
+//! `comparePeriod` (never enum-checked on the query path — unknown strings hit
+//! the pinned shiftRange default duration arm; empty string is falsy and skips
+//! comparison; repeated keys arrive as one array which is always truthy and
+//! takes the duration arm), metric `distinctColumn` (raw; only consumed for
+//! count_distinct, which body-only validation already forces to be present and
+//! allowlisted), and feedback `feedbackSource` (raw; pinned identity pushes it
+//! whenever defined, empty string included; repeated keys are joined into the
+//! PostgreSQL array-literal text form the pinned parameter would produce).
+//! Query `filters` never becomes structured scope: pinned applyMetricFilters /
+//! applyFeedbackFilters read properties off the stringified value and find none.
+//! Required body keys (metric `name`/`aggregation`, feedback `feedbackType`/
+//! `aggregation`) are validated before the merge, so query values cannot rescue
+//! a missing required field.
 //!
-//! Aggregates: sum -> SUM(value::double precision), avg -> AVG, min -> MIN,
-//! max -> MAX, count -> COUNT(value)::double precision, last -> (array_agg
-//! (value ORDER BY timestamp DESC))[1] via per-window ORDER BY timestamp DESC
-//! LIMIT 1 subqueries, count_distinct -> COUNT(DISTINCT distinctColumn).
-//! Metric count_distinct requires distinctColumn (pinned refine:
-//! "distinctColumn is required when aggregation is 'count_distinct'" at path
-//! distinctColumn); the allowlist is the pinned METRIC_DISTINCT_COLUMNS set.
-//! Feedback has no count_distinct branch in the pinned SQL and no distinctColumn
-//! field, so count_distinct on feedback falls through to the default SUM arm.
-//! Metric rows also carry SUM/CASE cost summary fields with pinned null rules.
+//! Comparison fires when comparePeriod is truthy AND filters.timestamp carries
+//! both bounds (pinned shiftRange truthy gate on start/end). Both windows run as
+//! scalar columns of one statement, so they share a single snapshot.
 //!
-//! WHERE shape per pinned pushEq/pushIn/applyCommonFilters: kind = signal
-//! plus the local org/user baseline condition ANDed everywhere; metric adds
-//! value-number gate for non-count_distinct aggregates (pinned runMetricAggregateQuery
-//! filters WHERE jsonb_typeof(payload->'value')='number' before aggregation, so
-//! sum/avg/min/max/count/last ignore non-numeric values while count_distinct
-//! runs unfiltered on the distinct column), top-level name IN, common filters
-//! (timestamp >=/<= or </> with exclusive flags, 22 pushEq fields in pinned
-//! order with executionSource ?? source fallback, tags @> when nonempty),
-//! traceIds IN, experimentIds IN, filters.name IN, provider/model/costUnit eq,
-//! labels @> jsonb when truthy. Feedback adds top-level feedbackType eq,
-//! top-level feedbackSource eq when defined, value-number gate
-//! (payload->>'valueNumber' IS NOT NULL), common filters, filters.feedbackType
-//! single/array filter, feedbackSource ?? source eq when nonempty,
-//! feedbackUserId eq when nonempty, reviewStatus eq when present.
+//! Aggregates mirror pinned aggregationSql/metricAggregationSql over the local
+//! payload mapping: sum -> SUM(value::double precision), avg/min/max likewise,
+//! count -> COUNT(value)::double precision, last -> the newest row via
+//! ORDER BY timestamp DESC LIMIT 1, count_distinct -> COUNT(DISTINCT
+//! distinctColumn)::double precision. Feedback has no count_distinct branch in
+//! the pinned SQL and no distinctColumn field, so it falls through to the
+//! default SUM arm on valueNumber. Metric rows carry the pinned cost summary
+//! (SUM ... FILTER typeof number; CASE WHEN COUNT(DISTINCT costUnit)=1 THEN MIN
+//! ELSE NULL). Metric non-count_distinct aggregates gate payload->'value' to
+//! typeof number (pinned runMetricAggregateQuery WHERE clause); feedback always
+//! gates payload->>'valueNumber' IS NOT NULL (pinned pushFeedbackIdentity).
 //!
-//! Values: numeric payloads cast through ::double precision (Postgres NULL /
-//! cast failure -> SQL NULL -> JSON null); finite_or_null renders NaN/inf as
-//! null matching pinned Number/finite rules; change percent null when either
-//! window missing or previous is zero.
+//! The aggregate runs on a freshly acquired connection marked close-on-drop
+//! before BEGIN READ ONLY (94d5035dae landed pattern): when the request deadline
+//! drops the begin future after PostgreSQL accepted BEGIN but before SQLx
+//! observed ReadyForQuery, transaction depth stays 0 and the rollback guard
+//! queues nothing; the mark guarantees the socket closes instead of rejoining
+//! the pool with an open transaction. The statement timeout is set with
+//! LEAST(current, 4000) so an operator's smaller configured timeout survives.
+//! A confirmed rollback hands the socket back via return_to_pool, bypassing the
+//! mark. Admission is capped at two concurrent queries per signal with a 5s
+//! wall deadline.
 //!
 //! Disabled store returns the pinned 501 only after validation so malformed
-//! bodies still surface the pinned 400 issues. Admission is capped at two
-//! concurrent queries per signal with 5s wall and 4s statement deadlines on a
-//! read-only isolated connection rolled back before return.
+//! bodies still surface the pinned 400 issues.
 
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use axum::http::StatusCode;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
 use tokio::sync::Semaphore;
 
 use super::factory_decision_query::date_millis;
+use axum::http::StatusCode;
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-const TABLE: &str = "scarlett_observability_events";
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-const QUERY_DEADLINE: Duration = Duration::from_secs(5);
-const STATEMENT_TIMEOUT_SQL: &str = "SET LOCAL statement_timeout='4s'";
+pub(super) const TABLE: &str = "scarlett_observability_events";
+pub(super) const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
+pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(5);
+pub(super) const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
 const DATE_LIMIT_MS: i64 = 8_640_000_000_000_000;
-const BASELINE_CONDITION: &str =
+pub(super) const BASELINE_CONDITION: &str =
     "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
-const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
-const MEASURE_GATE_FEEDBACK: &str = "(payload->>'valueNumber') IS NOT NULL";
-const COST_SUM_EXPRESSION: &str =
+pub(super) const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
+pub(super) const MEASURE_GATE_FEEDBACK: &str = "jsonb_typeof(payload->'value')='number'";
+pub(super) const COST_SUM_EXPRESSION: &str =
     "SUM((payload->>'estimatedCost')::double precision) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')";
-const COST_UNIT_EXPRESSION: &str = "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL)=1 THEN MIN(payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) ELSE NULL END";
+pub(super) const COST_UNIT_EXPRESSION: &str =
+    "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL)=1 THEN MIN(payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) ELSE NULL END";
 
 const AGGREGATIONS: [&str; 7] = ["sum", "avg", "min", "max", "count", "count_distinct", "last"];
-
+const COMPARE_PERIODS: [&str; 3] = ["previous_period", "previous_day", "previous_week"];
+const REVIEW_STATUSES: [&str; 2] = ["needs-review", "reviewed"];
+/// Entity types accepted by the pinned nativeEnum, in schema order (landed
+/// scores aggregate parity).
+const ENTITY_TYPES: [&str; 15] = [
+    "agent",
+    "scorer",
+    "rag_ingestion",
+    "trajectory",
+    "input_processor",
+    "input_step_processor",
+    "output_processor",
+    "output_step_processor",
+    "tool_result_processor",
+    "workflow_step",
+    "tool",
+    "mcp_server",
+    "workflow_run",
+    "memory",
+    "classifier",
+];
+const DISTINCT_COLUMNS: [&str; 14] = [
+    "entityType",
+    "entityName",
+    "parentEntityType",
+    "parentEntityName",
+    "rootEntityType",
+    "rootEntityName",
+    "name",
+    "provider",
+    "model",
+    "environment",
+    "executionSource",
+    "serviceName",
+    "threadId",
+    "resourceId",
+];
 const PUSH_EQ_KEYS: [&str; 21] = [
     "traceId",
     "spanId",
@@ -102,35 +147,40 @@ const PUSH_EQ_KEYS: [&str; 21] = [
     "environment",
     "serviceName",
 ];
-
-const ENTITY_TYPES: [&str; 4] = ["TRACE", "SPAN", "TOOL_CALL", "GEN_AI"];
-const ENTITY_TYPE_ISSUE: &str = "Invalid option: expected one of \"TRACE\"|\"SPAN\"|\"TOOL_CALL\"|\"GEN_AI\"";
-const DISTINCT_COLUMNS: [&str; 14] = [
-    "entityType",
-    "entityName",
-    "parentEntityType",
-    "parentEntityName",
-    "rootEntityType",
-    "rootEntityName",
-    "name",
-    "provider",
-    "model",
-    "environment",
-    "executionSource",
-    "serviceName",
-    "threadId",
-    "resourceId",
+const FILTER_VALIDATION_KEYS: [(&str, bool); 22] = [
+    ("traceId", false),
+    ("spanId", false),
+    ("entityType", true),
+    ("entityName", false),
+    ("entityVersionId", false),
+    ("parentEntityType", true),
+    ("parentEntityName", false),
+    ("parentEntityVersionId", false),
+    ("rootEntityType", true),
+    ("rootEntityName", false),
+    ("rootEntityVersionId", false),
+    ("userId", false),
+    ("organizationId", false),
+    ("resourceId", false),
+    ("runId", false),
+    ("sessionId", false),
+    ("threadId", false),
+    ("requestId", false),
+    ("experimentId", false),
+    ("environment", false),
+    ("serviceName", false),
+    ("executionSource", false),
 ];
-const DISTINCT_COLUMN_ISSUE: &str = "Invalid option: expected one of \"entityType\"|\"entityName\"|\"parentEntityType\"|\"parentEntityName\"|\"rootEntityType\"|\"rootEntityName\"|\"name\"|\"provider\"|\"model\"|\"environment\"|\"executionSource\"|\"serviceName\"|\"threadId\"|\"resourceId\"";
-const DISTINCT_COLUMN_REFINE_ISSUE: &str = "distinctColumn is required when aggregation is 'count_distinct'";
-const COMPARE_PERIODS: [&str; 3] = ["previous_period", "previous_day", "previous_week"];
-const REVIEW_STATUSES: [&str; 2] = ["needs-review", "reviewed"];
-const UNION_ISSUE: &str = "Invalid input: expected string, received array";
 
-const METRIC_ADMISSION: Semaphore = Semaphore::const_new(2);
-const FEEDBACK_ADMISSION: Semaphore = Semaphore::const_new(2);
+const ENTITY_TYPE_ISSUE: &str = "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\"";
+const DISTINCT_COLUMN_REFINE_ISSUE: &str = "count_distinct aggregation requires a 'distinctColumn' argument";
+const UNION_ISSUE: &str = "Invalid input";
+const DATE_ISSUE: &str = "Invalid input: expected date, received Date";
 
-enum Bind {
+pub(super) const METRIC_ADMISSION: Semaphore = Semaphore::const_new(2);
+pub(super) const FEEDBACK_ADMISSION: Semaphore = Semaphore::const_new(2);
+
+pub(super) enum Bind {
     Text(String),
     TextArray(Vec<String>),
     Timestamp(DateTime<Utc>),
@@ -145,78 +195,104 @@ pub(super) enum Signal {
 }
 
 impl Signal {
-    fn kind(self) -> &'static str {
+    pub(super) fn kind(self) -> &'static str {
         match self {
             Self::Metric => "metric",
             Self::Feedback => "feedback",
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Metric => "metric",
-            Self::Feedback => "feedback",
-        }
-    }
-
-    fn busy(self) -> &'static str {
+    pub(super) fn busy(self) -> &'static str {
         match self {
             Self::Metric => "Metric aggregate is busy",
             Self::Feedback => "Feedback aggregate is busy",
         }
     }
 
-    fn db_error(self, error: sqlx::Error) -> String {
-        format!("{} aggregate failed: {error}", self.label())
+    pub(super) fn db_error(self, error: sqlx::Error) -> String {
+        format!("{} aggregate failed: {error}", self.kind())
     }
 
-    fn deadline(self) -> String {
-        format!("{} aggregate deadline elapsed", self.label())
+    pub(super) fn deadline(self) -> String {
+        format!("{} aggregate deadline elapsed", self.kind())
     }
 }
 
-struct CommonFilters {
-    start_ms: Option<i64>,
-    end_ms: Option<i64>,
-    start_exclusive: bool,
-    end_exclusive: bool,
-    eq: Vec<(String, String)>,
-    tags: Vec<String>,
+/// comparePeriod provenance: body values are enum-validated; query values reach
+/// the pinned shiftRange raw (unknown strings take its default duration arm).
+pub(super) enum PeriodSource {
+    Body(&'static str),
+    QueryStr(String),
+    /// Repeated query keys are truthy arrays; the pinned duration arm never
+    /// reads their contents.
+    QueryArr,
 }
 
-struct MetricFilters {
-    common: CommonFilters,
-    trace_ids: Vec<String>,
-    experiment_ids: Vec<String>,
-    names: Vec<String>,
-    provider: Option<String>,
-    model: Option<String>,
-    cost_unit: Option<String>,
-    labels: Option<Value>,
+impl PeriodSource {
+    pub(super) fn truthy(&self) -> bool {
+        match self {
+            Self::Body(_) => true,
+            Self::QueryStr(text) => !text.is_empty(),
+            // JavaScript arrays are always truthy, even empty ones.
+            Self::QueryArr => true,
+        }
+    }
+
+    pub(super) fn named(&self) -> Option<&'static str> {
+        match self {
+            Self::Body(period) => Some(*period),
+            Self::QueryStr(text) => static_member(&COMPARE_PERIODS, &text),
+            Self::QueryArr => None,
+        }
+    }
 }
 
-enum FeedbackTypeFilter {
+pub(super) struct CommonFilters {
+    pub(super) start_ms: Option<i64>,
+    pub(super) end_ms: Option<i64>,
+    pub(super) start_exclusive: bool,
+    pub(super) end_exclusive: bool,
+    pub(super) eq: Vec<(String, String)>,
+    pub(super) tags: Vec<String>,
+}
+
+pub(super) struct MetricFilters {
+    pub(super) common: CommonFilters,
+    pub(super) trace_ids: Vec<String>,
+    pub(super) experiment_ids: Vec<String>,
+    pub(super) names: Vec<String>,
+    pub(super) provider: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) cost_unit: Option<String>,
+    pub(super) labels: Option<Value>,
+}
+
+pub(super) enum FeedbackTypeFilter {
     Single(String),
     Multiple(Vec<String>),
 }
 
-struct FeedbackFilters {
-    common: CommonFilters,
-    feedback_type: Option<FeedbackTypeFilter>,
-    feedback_source: Option<String>,
-    feedback_user_id: Option<String>,
-    review_status: Option<String>,
+pub(super) struct FeedbackFilters {
+    pub(super) common: CommonFilters,
+    pub(super) feedback_type: Option<FeedbackTypeFilter>,
+    pub(super) feedback_source: Option<String>,
+    pub(super) feedback_user_id: Option<String>,
+    pub(super) review_status: Option<String>,
 }
 
-struct Request {
-    aggregation: &'static str,
-    distinct_column: Option<&'static str>,
-    names: Vec<String>,
-    feedback_type: String,
-    feedback_source: Option<String>,
-    compare_period: Option<&'static str>,
-    metric_filters: Option<MetricFilters>,
-    feedback_filters: Option<FeedbackFilters>,
+pub(super) struct Request {
+    pub(super) aggregation: &'static str,
+    pub(super) distinct_column: Option<String>,
+    pub(super) names: Vec<String>,
+    pub(super) feedback_type: String,
+    pub(super) feedback_source: Option<String>,
+    pub(super) compare_period: Option<PeriodSource>,
+    pub(super) metric_filters: Option<MetricFilters>,
+    pub(super) feedback_filters: Option<FeedbackFilters>,
+}
+
+fn static_member(members: &[&'static str], name: &str) -> Option<&'static str> {
+    members.iter().copied().find(|member| *member == name)
 }
 
 fn root_issue(received: &str) -> (StatusCode, Value) {
@@ -224,8 +300,15 @@ fn root_issue(received: &str) -> (StatusCode, Value) {
         StatusCode::BAD_REQUEST,
         json!({
             "error": "Invalid request body",
-            "issues": [{"field": "", "message": format!("Invalid input: expected object, received {received}")}],
+            "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}],
         }),
+    )
+}
+
+fn body_issue(message: String) -> (StatusCode, Value) {
+    (
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
     )
 }
 
@@ -252,10 +335,7 @@ fn json_type_name(value: &Value) -> &'static str {
 
 fn string_issue(field: &str, value: Option<&Value>) -> (String, String) {
     let received = value.map_or_else(|| "undefined", json_type_name);
-    (
-        field.to_owned(),
-        format!("Invalid input: expected string, received {received}"),
-    )
+    (field.to_owned(), format!("Invalid input: expected string, received {received}"))
 }
 
 fn string_issue_message(value: &Value) -> String {
@@ -263,16 +343,8 @@ fn string_issue_message(value: &Value) -> String {
 }
 
 fn enum_issue(members: &[&'static str]) -> String {
-    let list = members
-        .iter()
-        .map(|member| format!("\"{member}\""))
-        .collect::<Vec<_>>()
-        .join("|");
+    let list = members.iter().map(|member| format!("\"{member}\"")).collect::<Vec<_>>().join("|");
     format!("Invalid option: expected one of {list}")
-}
-
-fn static_member(members: &[&'static str], name: &str) -> Option<&'static str> {
-    members.iter().copied().find(|member| *member == name)
 }
 
 fn enum_field(
@@ -297,12 +369,7 @@ fn enum_field(
     }
 }
 
-fn optional_enum(
-    root: &serde_json::Map<String, Value>,
-    key: &str,
-    members: &[&'static str],
-    issues: &mut Vec<(String, String)>,
-) -> Option<&'static str> {
+fn optional_enum(root: &serde_json::Map<String, Value>, key: &str, members: &[&'static str], issues: &mut Vec<(String, String)>) -> Option<&'static str> {
     root.get(key).and_then(|value| {
         let member = value.as_str().and_then(|name| static_member(members, name));
         if member.is_none() {
@@ -312,12 +379,7 @@ fn optional_enum(
     })
 }
 
-fn string_field_path(
-    root: &serde_json::Map<String, Value>,
-    key: &str,
-    field: &str,
-    issues: &mut Vec<(String, String)>,
-) -> Option<String> {
+fn string_field_path(root: &serde_json::Map<String, Value>, key: &str, field: &str, issues: &mut Vec<(String, String)>) -> Option<String> {
     match root.get(key) {
         None => None,
         Some(Value::String(text)) => Some(text.clone()),
@@ -328,12 +390,7 @@ fn string_field_path(
     }
 }
 
-fn string_array(
-    value: &Value,
-    field: &str,
-    issues: &mut Vec<(String, String)>,
-    max: Option<usize>,
-) -> Vec<String> {
+fn string_array(value: &Value, field: &str, issues: &mut Vec<(String, String)>, max: Option<usize>) -> Vec<String> {
     let Value::Array(items) = value else {
         issues.push((field.to_owned(), format!("Invalid input: expected array, received {}", json_type_name(value))));
         return Vec::new();
@@ -356,23 +413,14 @@ fn string_array(
     values
 }
 
-fn optional_string_array(
-    root: &serde_json::Map<String, Value>,
-    key: &str,
-    issues: &mut Vec<(String, String)>,
-    max: Option<usize>,
-) -> Vec<String> {
+fn optional_string_array(root: &serde_json::Map<String, Value>, key: &str, issues: &mut Vec<(String, String)>, max: Option<usize>) -> Vec<String> {
     match root.get(key) {
         None => Vec::new(),
         Some(value) => string_array(value, &format!("filters.{key}"), issues, max),
     }
 }
 
-fn record_field(
-    root: &serde_json::Map<String, Value>,
-    key: &str,
-    issues: &mut Vec<(String, String)>,
-) -> Option<Value> {
+fn record_field(root: &serde_json::Map<String, Value>, key: &str, issues: &mut Vec<(String, String)>) -> Option<Value> {
     match root.get(key) {
         None => None,
         Some(Value::Object(map)) => {
@@ -390,67 +438,94 @@ fn record_field(
     }
 }
 
-fn boolean_field(
-    range: &serde_json::Map<String, Value>,
-    key: &str,
-    field: &str,
-    issues: &mut Vec<(String, String)>,
-) -> bool {
+fn boolean_field(range: &serde_json::Map<String, Value>, key: &str, field: &str, issues: &mut Vec<(String, String)>) -> bool {
     match range.get(key) {
         Some(Value::Bool(flag)) => *flag,
         Some(other) => {
-            issues.push((
-                field.to_owned(),
-                format!("Invalid input: expected boolean, received {}", json_type_name(other)),
-            ));
+            issues.push((field.to_owned(), format!("Invalid input: expected boolean, received {}", json_type_name(other))));
             false
         }
         None => false,
     }
 }
 
-fn validate(
-    signal: Signal,
-    parsed_body: Option<Value>,
-    normalized_query: &Value,
-) -> Result<Request, (StatusCode, Value)> {
-    let mut root = match parsed_body {
-        None => return Err(root_issue("undefined")),
-        Some(Value::Object(map)) => map,
-        Some(other) => return Err(root_issue(json_type_name(&other))),
-    };
-    if let Value::Object(query_map) = normalized_query {
-        for (key, value) in query_map {
-            root.entry(key.clone()).or_insert(value.clone());
-        }
+pub(super) fn validate_bytes(signal: Signal, body: &[u8], normalized_query: &Value) -> Result<Request, (StatusCode, Value)> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        // The pinned server leaves the body undefined; its zod fallback parses
+        // `{}`, fails on the missing required field, and rethrows the undefined-root
+        // issue unchanged.
+        return Err(root_issue("undefined"));
     }
+    let parsed: Value = serde_json::from_slice(body).map_err(|_| {
+        let message = json_parse_error(&String::from_utf8_lossy(body))
+            .unwrap_or_else(|| "Invalid JSON in request body".to_owned());
+        body_issue(message)
+    })?;
+    validate(signal, parsed, normalized_query)
+}
+
+pub(super) fn validate(signal: Signal, parsed_body: Value, normalized_query: &Value) -> Result<Request, (StatusCode, Value)> {
+    let root = match parsed_body {
+        Value::Object(map) => map,
+        other => return Err(root_issue(json_type_name(&other))),
+    };
     let mut issues: Vec<(String, String)> = Vec::new();
-    let request = match signal {
+    let mut request = match signal {
         Signal::Metric => validate_metric(&root, &mut issues),
         Signal::Feedback => validate_feedback(&root, &mut issues),
     };
     if !issues.is_empty() {
         return Err(bad_request(issues));
     }
-    if matches!(signal, Signal::Metric)
-        && request.aggregation == "count_distinct"
-        && root.get("distinctColumn").is_none()
-    {
-        return Err(bad_request(vec![(
-            "distinctColumn".to_owned(),
-            DISTINCT_COLUMN_REFINE_ISSUE.to_owned(),
-        )]));
+    apply_query_fallbacks(&mut request, normalized_query);
+    // Pinned resolveDistinctColumnSql runs after the merged query/body args: the
+    // refine fires only when the merged distinctColumn is still absent.
+    if request.aggregation == "count_distinct" && request.distinct_column.is_none() {
+        issues.push(("distinctColumn".to_owned(), DISTINCT_COLUMN_REFINE_ISSUE.to_owned()));
+        return Err(bad_request(issues));
     }
     Ok(request)
+}
+
+fn apply_query_fallbacks(request: &mut Request, query: &Value) {
+    let Value::Object(query_map) = query else { return };
+    if request.compare_period.is_none() {
+        request.compare_period = match query_map.get("comparePeriod") {
+            Some(Value::String(text)) => Some(PeriodSource::QueryStr(text.clone())),
+            Some(Value::Array(_)) => Some(PeriodSource::QueryArr),
+            _ => None,
+        };
+    }
+    if request.distinct_column.is_none() {
+        request.distinct_column = query_map.get("distinctColumn").and_then(Value::as_str).map(str::to_owned);
+    }
+    if request.feedback_source.is_none() {
+        request.feedback_source = match query_map.get("feedbackSource") {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Array(items)) => {
+                let quoted: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|text| format!("\"{text}\""))
+                    .collect();
+                if quoted.is_empty() {
+                    None
+                } else {
+                    // Pinned pushes the array parameter against a text column;
+                    // node-postgres serializes it as a quoted PostgreSQL array
+                    // literal, which PostgreSQL casts back to text[].
+                    Some(format!("{{{}}}", quoted.join(",")))
+                }
+            }
+            _ => None,
+        };
+    }
 }
 
 fn validate_metric(root: &serde_json::Map<String, Value>, issues: &mut Vec<(String, String)>) -> Request {
     let names = match root.get("name") {
         None => {
-            issues.push((
-                "name".to_owned(),
-                "Invalid input: expected array, received undefined".to_owned(),
-            ));
+            issues.push(("name".to_owned(), "Invalid input: expected array, received undefined".to_owned()));
             Vec::new()
         }
         Some(value) => string_array(value, "name", issues, None),
@@ -458,9 +533,9 @@ fn validate_metric(root: &serde_json::Map<String, Value>, issues: &mut Vec<(Stri
     let aggregation = enum_field(root, "aggregation", &AGGREGATIONS, issues, "sum");
     let distinct_column = root.get("distinctColumn").and_then(|value| {
         match value.as_str().and_then(|name| static_member(&DISTINCT_COLUMNS, name)) {
-            Some(column) => Some(column),
+            Some(column) => Some(column.to_owned()),
             None => {
-                issues.push(("distinctColumn".to_owned(), DISTINCT_COLUMN_ISSUE.to_owned()));
+                issues.push(("distinctColumn".to_owned(), enum_issue(&DISTINCT_COLUMNS)));
                 None
             }
         }
@@ -469,10 +544,7 @@ fn validate_metric(root: &serde_json::Map<String, Value>, issues: &mut Vec<(Stri
         None => None,
         Some(Value::Object(filters_root)) => Some(validate_metric_filters(filters_root, issues)),
         Some(other) => {
-            issues.push((
-                "filters".to_owned(),
-                format!("Invalid input: expected object, received {}", json_type_name(other)),
-            ));
+            issues.push(("filters".to_owned(), format!("Invalid input: expected object, received {}", json_type_name(other))));
             None
         }
     };
@@ -483,7 +555,7 @@ fn validate_metric(root: &serde_json::Map<String, Value>, issues: &mut Vec<(Stri
         names,
         feedback_type: String::new(),
         feedback_source: None,
-        compare_period,
+        compare_period: compare_period.map(PeriodSource::Body),
         metric_filters,
         feedback_filters: None,
     }
@@ -503,10 +575,7 @@ fn validate_feedback(root: &serde_json::Map<String, Value>, issues: &mut Vec<(St
         None => None,
         Some(Value::Object(filters_root)) => Some(validate_feedback_filters(filters_root, issues)),
         Some(other) => {
-            issues.push((
-                "filters".to_owned(),
-                format!("Invalid input: expected object, received {}", json_type_name(other)),
-            ));
+            issues.push(("filters".to_owned(), format!("Invalid input: expected object, received {}", json_type_name(other))));
             None
         }
     };
@@ -517,16 +586,13 @@ fn validate_feedback(root: &serde_json::Map<String, Value>, issues: &mut Vec<(St
         names: Vec::new(),
         feedback_type,
         feedback_source,
-        compare_period,
+        compare_period: compare_period.map(PeriodSource::Body),
         metric_filters: None,
         feedback_filters,
     }
 }
 
-fn validate_metric_filters(
-    filters_root: &serde_json::Map<String, Value>,
-    issues: &mut Vec<(String, String)>,
-) -> MetricFilters {
+fn validate_metric_filters(filters_root: &serde_json::Map<String, Value>, issues: &mut Vec<(String, String)>) -> MetricFilters {
     let parts = validate_common(filters_root, issues);
     let source_raw = string_field_path(filters_root, "source", "filters.source", issues);
     let trace_ids = optional_string_array(filters_root, "traceIds", issues, Some(1000));
@@ -537,22 +603,10 @@ fn validate_metric_filters(
     let cost_unit = string_field_path(filters_root, "costUnit", "filters.costUnit", issues);
     let labels = record_field(filters_root, "labels", issues);
     let common = build_common(&parts, source_raw.as_deref());
-    MetricFilters {
-        common,
-        trace_ids,
-        experiment_ids,
-        names,
-        provider,
-        model,
-        cost_unit,
-        labels,
-    }
+    MetricFilters { common, trace_ids, experiment_ids, names, provider, model, cost_unit, labels }
 }
 
-fn validate_feedback_filters(
-    filters_root: &serde_json::Map<String, Value>,
-    issues: &mut Vec<(String, String)>,
-) -> FeedbackFilters {
+fn validate_feedback_filters(filters_root: &serde_json::Map<String, Value>, issues: &mut Vec<(String, String)>) -> FeedbackFilters {
     let parts = validate_common(filters_root, issues);
     let source_raw = string_field_path(filters_root, "source", "filters.source", issues);
     let feedback_type = match filters_root.get("feedbackType") {
@@ -585,23 +639,17 @@ fn validate_feedback_filters(
     let feedback_source = string_field_path(filters_root, "feedbackSource", "filters.feedbackSource", issues);
     let feedback_user_id = string_field_path(filters_root, "feedbackUserId", "filters.feedbackUserId", issues);
     let review_status = match filters_root.get("reviewStatus") {
-        None => None,
-        Some(value) => match value.as_str().and_then(|name| static_member(&REVIEW_STATUSES, name)) {
+        Some(value) if !value.as_str().unwrap_or("").is_empty() => match value.as_str().and_then(|name| static_member(&REVIEW_STATUSES, name)) {
             Some(status) => Some(status.to_owned()),
             None => {
                 issues.push(("filters.reviewStatus".to_owned(), enum_issue(&REVIEW_STATUSES)));
                 None
             }
         },
+        _ => None,
     };
     let common = build_common(&parts, source_raw.as_deref());
-    FeedbackFilters {
-        common,
-        feedback_type,
-        feedback_source,
-        feedback_user_id,
-        review_status,
-    }
+    FeedbackFilters { common, feedback_type, feedback_source, feedback_user_id, review_status }
 }
 
 struct CommonParts {
@@ -613,31 +661,6 @@ struct CommonParts {
     execution_source: Option<String>,
     tags: Vec<String>,
 }
-
-const FILTER_VALIDATION_KEYS: [(&str, bool); 22] = [
-    ("traceId", false),
-    ("spanId", false),
-    ("entityType", true),
-    ("entityName", false),
-    ("entityVersionId", false),
-    ("parentEntityType", true),
-    ("parentEntityName", false),
-    ("parentEntityVersionId", false),
-    ("rootEntityType", true),
-    ("rootEntityName", false),
-    ("rootEntityVersionId", false),
-    ("userId", false),
-    ("organizationId", false),
-    ("resourceId", false),
-    ("runId", false),
-    ("sessionId", false),
-    ("threadId", false),
-    ("requestId", false),
-    ("experimentId", false),
-    ("environment", false),
-    ("serviceName", false),
-    ("executionSource", false),
-];
 
 fn validate_common(filters_root: &serde_json::Map<String, Value>, issues: &mut Vec<(String, String)>) -> CommonParts {
     let mut parts = CommonParts {
@@ -657,10 +680,7 @@ fn validate_common(filters_root: &serde_json::Map<String, Value>, issues: &mut V
             parts.start_exclusive = boolean_field(range, "startExclusive", "filters.timestamp.startExclusive", issues);
             parts.end_exclusive = boolean_field(range, "endExclusive", "filters.timestamp.endExclusive", issues);
         }
-        Some(other) => issues.push((
-            "filters.timestamp".to_owned(),
-            format!("Invalid input: expected object, received {}", json_type_name(other)),
-        )),
+        Some(other) => issues.push(("filters.timestamp".to_owned(), format!("Invalid input: expected object, received {}", json_type_name(other)))),
     }
     let mut execution_source: Option<String> = None;
     for (key, is_enum) in FILTER_VALIDATION_KEYS {
@@ -693,10 +713,7 @@ fn validate_common(filters_root: &serde_json::Map<String, Value>, issues: &mut V
                 }
             }
         }
-        Some(other) => issues.push((
-            "filters.tags".to_owned(),
-            format!("Invalid input: expected array, received {}", json_type_name(other)),
-        )),
+        Some(other) => issues.push(("filters.tags".to_owned(), format!("Invalid input: expected array, received {}", json_type_name(other)))),
     }
     parts
 }
@@ -721,71 +738,62 @@ fn build_common(parts: &CommonParts, source_raw: Option<&str>) -> CommonFilters 
     }
 }
 
-fn coerce_epoch_ms(value: Option<&Value>, field: &str, issues: &mut Vec<(String, String)>) -> Option<i64> {
-    match value {
-        None | Some(Value::Null) => Some(0),
-        Some(Value::Number(number)) => {
-            let magnitude = number.as_f64().map_or(f64::MAX, |value| value.abs());
-            if magnitude <= 8.64e15 {
-                number.as_i64()
-            } else {
-                issues.push((field.to_owned(), DATE_ISSUE.to_owned()));
-                None
-            }
-        }
-        Some(Value::Bool(flag)) => Some(if *flag { 1 } else { 0 }),
-        Some(Value::String(text)) => parse_epoch_ms(text),
-        Some(Value::Array(items)) => {
-            let joined = date_array_to_string(items);
-            parse_epoch_ms(&joined)
-        }
-        Some(Value::Object(_)) => {
-            issues.push((field.to_owned(), DATE_ISSUE.to_owned()));
-            None
-        }
+fn coerce_epoch_ms(
+    value: Option<&Value>,
+    field: &str,
+    issues: &mut Vec<(String, String)>,
+) -> Option<i64> {
+    let value = value?;
+    let epoch_ms = match value {
+        Value::Null => Some(0),
+        Value::Number(number) => number
+            .as_f64()
+            .filter(|milliseconds| milliseconds.abs() <= DATE_LIMIT_MS as f64)
+            .map(|milliseconds| milliseconds as i64),
+        Value::Bool(flag) => Some(if *flag { 1 } else { 0 }),
+        Value::String(text) => parse_epoch_ms(text),
+        Value::Array(_) => parse_epoch_ms(&date_array_to_string(value)),
+        Value::Object(_) => None,
+    };
+    if epoch_ms.is_none() {
+        issues.push((field.to_owned(), DATE_ISSUE.to_owned()));
     }
+    epoch_ms
 }
 
-const DATE_ISSUE: &str = "Invalid input: expected date, received Date";
-
+/// Approximates `new Date(text)`: RFC3339, space-separated ISO, date-only,
+/// month-name, slash, and bare-year forms parse as UTC. The pinned V8 fallback
+/// grammar's missing-offset local-time semantics are not replicated; unparseable
+/// text reports the pinned invalid-date issue instead.
 fn parse_epoch_ms(text: &str) -> Option<i64> {
-    let parsed = date_millis(text);
-    if parsed.filter(|value| value.abs() <= DATE_LIMIT_MS).is_some() {
-        return parsed;
-    }
-    for fmt in [
-        "%B %d, %Y",
-        "%b %d, %Y",
-        "%B %Y",
-        "%b %Y",
-        "%Y-%m-%dT%H:%M:%S%.fZ",
-        "%Y-%m-%dT%H:%M:%SZ",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%d %H:%M:%S",
-    ] {
-        if let Ok(date) = NaiveDate::parse_from_str(text, fmt) {
-            let utc = date.and_hms_opt(0, 0, 0)?.and_utc();
-            let millis = utc.timestamp_millis();
-            if millis.abs() <= DATE_LIMIT_MS {
-                return Some(millis);
-            }
-        }
-    }
-    None
-}
-
-fn date_array_to_string(items: &[Value]) -> String {
-    let parts: Vec<String> = items
-        .iter()
-        .map(|item| match item {
-            Value::String(text) => text.clone(),
-            other => json_type_name(other).to_owned(),
+    let text = text.trim();
+    date_millis(text)
+        .or_else(|| {
+            ["%B %d, %Y", "%b %d %Y", "%m/%d/%Y", "%Y/%m/%d", "%Y-%m-%d"]
+                .into_iter()
+                .find_map(|format| NaiveDate::parse_from_str(text, format).ok())
+                .and_then(|date| date.and_hms_opt(0, 0, 0))
+                .map(|date| date.and_utc().timestamp_millis())
         })
-        .collect();
-    parts.join(",")
+        .filter(|time| time.unsigned_abs() <= DATE_LIMIT_MS as u64)
 }
 
-fn time_bound(binds: &mut Vec<Bind>, operator: &str, epoch_ms: i64) -> Result<String, String> {
+fn date_array_to_string(value: &Value) -> String {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .map(date_array_to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+    }
+}
+
+pub(super) fn time_bound(binds: &mut Vec<Bind>, operator: &str, epoch_ms: i64) -> Result<String, String> {
     if epoch_ms.unsigned_abs() > DATE_LIMIT_MS as u64 {
         return Err("aggregate comparison has a date outside the supported range".to_owned());
     }
@@ -798,454 +806,34 @@ fn time_bound(binds: &mut Vec<Bind>, operator: &str, epoch_ms: i64) -> Result<St
     }
 }
 
-fn finite_or_null(value: Option<f64>) -> Value {
-    match value {
-        Some(number) if number.is_finite() => json!(number),
-        _ => Value::Null,
+/// Matches JS `JSON.stringify(Number(x))`: integral doubles serialize without a
+/// trailing `.0`, non-integral doubles keep their shortest round-trip form.
+pub(super) fn finite_or_null(value: Option<f64>) -> Value {
+    let Some(number) = value.filter(|number| number.is_finite()) else {
+        return Value::Null;
+    };
+    if number.fract() == 0.0 {
+        if number >= i64::MIN as f64 && number < -(i64::MIN as f64) {
+            return json!(number as i64);
+        }
     }
+    serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
 }
 
-fn change_percent(current: Option<f64>, previous: Option<f64>) -> Value {
+pub(super) fn change_percent(current: Option<f64>, previous: Option<f64>) -> Value {
     match (current, previous) {
-        (Some(cur), Some(prev)) if prev != 0.0 => json!((cur - prev) / prev.abs() * 100.0),
+        (Some(current), Some(previous)) if previous != 0.0 => {
+            finite_or_null(Some((current - previous) / previous.abs() * 100.0))
+        }
         _ => Value::Null,
     }
 }
 
-fn shift(start_ms: i64, end_ms: i64, period: &str) -> (i64, i64) {
+pub(super) fn shift(start_ms: i64, end_ms: i64, period: Option<&str>) -> (i64, i64) {
     let offset = match period {
-        "previous_day" => 86_400_000,
-        "previous_week" => 604_800_000,
+        Some("previous_day") => 86_400_000,
+        Some("previous_week") => 604_800_000,
         _ => end_ms - start_ms,
     };
     (start_ms - offset, end_ms - offset)
-}
-
-fn push_eq(binds: &mut Vec<Bind>, conditions: &mut Vec<String>, key: &str, value: &str) {
-    binds.push(Bind::Text(value.to_owned()));
-    conditions.push(format!("payload->>'{key}' = ${}::text", binds.len()));
-}
-
-fn push_in_column(binds: &mut Vec<Bind>, conditions: &mut Vec<String>, column: &str, values: &[String]) {
-    if values.is_empty() {
-        return;
-    }
-    binds.push(Bind::TextArray(values.to_vec()));
-    conditions.push(format!("payload->>'{column}' = ANY(${}::text[])", binds.len()));
-}
-
-fn push_common(
-    binds: &mut Vec<Bind>,
-    conditions: &mut Vec<String>,
-    common: &CommonFilters,
-    window: Option<(i64, i64)>,
-) -> Result<(), String> {
-    let (start_ms, end_ms) = match window {
-        Some((start_ms, end_ms)) => (Some(start_ms), Some(end_ms)),
-        None => (common.start_ms, common.end_ms),
-    };
-    if let Some(start_ms) = start_ms {
-        let operator = if common.start_exclusive { ">" } else { ">=" };
-        conditions.push(time_bound(binds, operator, start_ms)?);
-    }
-    if let Some(end_ms) = end_ms {
-        let operator = if common.end_exclusive { "<" } else { "<=" };
-        conditions.push(time_bound(binds, operator, end_ms)?);
-    }
-    for (key, value) in &common.eq {
-        push_eq(binds, conditions, key, value);
-    }
-    if !common.tags.is_empty() {
-        binds.push(Bind::Json(json!(common.tags)));
-        conditions.push(format!("payload->'tags' @> ${}::jsonb", binds.len()));
-    }
-    Ok(())
-}
-
-fn conditions_for(
-    signal: Signal,
-    request: &Request,
-    window: Option<(i64, i64)>,
-    binds: &mut Vec<Bind>,
-) -> Result<Vec<String>, String> {
-    let mut conditions = vec![
-        format!("kind='{}'", signal.kind()),
-        BASELINE_CONDITION.to_owned(),
-    ];
-    match signal {
-        Signal::Metric => {
-            if request.aggregation != "count_distinct" {
-                conditions.push(MEASURE_GATE_VALUE.to_owned());
-            }
-            push_in_column(binds, &mut conditions, "name", &request.names);
-            if let Some(filters) = &request.metric_filters {
-                push_common(binds, &mut conditions, &filters.common, window)?;
-                push_in_column(binds, &mut conditions, "traceId", &filters.trace_ids);
-                push_in_column(binds, &mut conditions, "experimentId", &filters.experiment_ids);
-                push_in_column(binds, &mut conditions, "name", &filters.names);
-                if let Some(value) = &filters.provider {
-                    push_eq(binds, &mut conditions, "provider", value);
-                }
-                if let Some(value) = &filters.model {
-                    push_eq(binds, &mut conditions, "model", value);
-                }
-                if let Some(value) = &filters.cost_unit {
-                    push_eq(binds, &mut conditions, "costUnit", value);
-                }
-                if let Some(labels) = &filters.labels {
-                    binds.push(Bind::Json(labels.clone()));
-                    conditions.push(format!("payload->'labels' @> ${}::jsonb", binds.len()));
-                }
-            }
-        }
-        Signal::Feedback => {
-            push_eq(binds, &mut conditions, "feedbackType", &request.feedback_type);
-            if let Some(source) = &request.feedback_source {
-                push_eq(binds, &mut conditions, "feedbackSource", source);
-            }
-            conditions.push(MEASURE_GATE_FEEDBACK.to_owned());
-            if let Some(filters) = &request.feedback_filters {
-                push_common(binds, &mut conditions, &filters.common, window)?;
-                match &filters.feedback_type {
-                    Some(FeedbackTypeFilter::Single(value)) => push_eq(binds, &mut conditions, "feedbackType", value),
-                    Some(FeedbackTypeFilter::Multiple(ids)) if !ids.is_empty() => {
-                        binds.push(Bind::TextArray(ids.clone()));
-                        conditions.push(format!("payload->>'feedbackType' = ANY(${}::text[])", binds.len()));
-                    }
-                    _ => {}
-                }
-                if let Some(source) = filters.feedback_source.as_deref().filter(|value| !value.is_empty()) {
-                    push_eq(binds, &mut conditions, "feedbackSource", source);
-                }
-                if let Some(user_id) = filters.feedback_user_id.as_deref().filter(|value| !value.is_empty()) {
-                    push_eq(binds, &mut conditions, "feedbackUserId", user_id);
-                }
-                if let Some(status) = &filters.review_status {
-                    push_eq(binds, &mut conditions, "reviewStatus", status);
-                }
-            }
-        }
-    }
-    Ok(conditions)
-}
-
-fn value_expression(signal: Signal, request: &Request) -> String {
-    let column = match signal {
-        Signal::Metric => "value",
-        Signal::Feedback => "valueNumber",
-    };
-    match request.aggregation {
-        "avg" => format!("AVG((payload->>'{column}')::double precision)"),
-        "min" => format!("MIN((payload->>'{column}')::double precision)"),
-        "max" => format!("MAX((payload->>'{column}')::double precision)"),
-        "count" => format!("COUNT((payload->>'{column}')::double precision)::double precision"),
-        "last" => format!("(payload->>'{column}')::double precision"),
-        "count_distinct" if matches!(signal, Signal::Metric) => {
-            let column = request.distinct_column.unwrap_or("name");
-            format!("COUNT(DISTINCT payload->>'{column}')::double precision")
-        }
-        _ => format!("SUM((payload->>'{column}')::double precision)"),
-    }
-}
-
-fn window_select(
-    signal: Signal,
-    request: &Request,
-    window: Option<(i64, i64)>,
-    binds: &mut Vec<Bind>,
-) -> Result<String, String> {
-    let conditions = conditions_for(signal, request, window, binds)?;
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", conditions.join(" AND "))
-    };
-    let mut fields = vec![format!("'value', {}", value_expression(signal, request))];
-    if matches!(signal, Signal::Metric) {
-        fields.push(format!("'estimated_cost', {COST_SUM_EXPRESSION}"));
-        fields.push(format!("'cost_unit', {COST_UNIT_EXPRESSION}"));
-    }
-    let order = if request.aggregation == "last" {
-        " ORDER BY timestamp DESC LIMIT 1"
-    } else {
-        ""
-    };
-    Ok(format!(
-        "(SELECT jsonb_build_object({}) FROM {TABLE} {where_clause}{order})",
-        fields.join(", ")
-    ))
-}
-
-pub(super) async fn handle(
-    pool: &PgPool,
-    signal: Signal,
-    parsed_body: Option<Value>,
-    normalized_query: &Value,
-    local: bool,
-) -> Result<(StatusCode, Value), String> {
-    let request = match validate(signal, parsed_body, normalized_query) {
-        Ok(request) => request,
-        Err(response) => return Ok(response),
-    };
-    if !local {
-        return Ok((StatusCode::NOT_IMPLEMENTED, json!({"error": DOMAIN_UNAVAILABLE})));
-    }
-    let admission = match signal {
-        Signal::Metric => &METRIC_ADMISSION,
-        Signal::Feedback => &FEEDBACK_ADMISSION,
-    };
-    let Ok(_permit) = admission.try_acquire() else {
-        return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": signal.busy()})));
-    };
-    tokio::time::timeout(QUERY_DEADLINE, aggregate(pool, signal, &request))
-        .await
-        .map_err(|_| signal.deadline())?
-}
-
-async fn aggregate(
-    pool: &PgPool,
-    signal: Signal,
-    request: &Request,
-) -> Result<(StatusCode, Value), String> {
-    let mut transaction = pool.begin().await.map_err(|error| signal.db_error(error))?;
-    let result = async {
-        sqlx::query("SET TRANSACTION READ ONLY")
-            .execute(&mut *transaction)
-            .await
-            .map_err(|error| signal.db_error(error))?;
-        sqlx::query(STATEMENT_TIMEOUT_SQL)
-            .execute(&mut *transaction)
-            .await
-            .map_err(|error| signal.db_error(error))?;
-        fetch(&mut transaction, signal, request).await
-    }
-    .await;
-    let finalized = transaction.rollback().await.map_err(|error| signal.db_error(error));
-    match result {
-        Ok(response) => {
-            finalized?;
-            Ok(response)
-        }
-        Err(error) => {
-            if let Err(finalize_error) = finalized {
-                tracing::warn!(%finalize_error, "{} aggregate transaction did not close cleanly", signal.label());
-            }
-            Err(error)
-        }
-    }
-}
-
-async fn fetch(
-    transaction: &mut sqlx::PgConnection,
-    signal: Signal,
-    request: &Request,
-) -> Result<(StatusCode, Value), String> {
-    let previous_window = request.compare_period.and_then(|period| {
-        let common = match signal {
-            Signal::Metric => request.metric_filters.as_ref().map(|filters| &filters.common),
-            Signal::Feedback => request.feedback_filters.as_ref().map(|filters| &filters.common),
-        }?;
-        let start_ms = common.start_ms?;
-        let end_ms = common.end_ms?;
-        Some(shift(start_ms, end_ms, period))
-    });
-    let comparing = previous_window.is_some();
-    let mut binds = Vec::new();
-    let current = window_select(signal, request, None, &mut binds)?;
-    let mut sql = format!("SELECT {current} AS cur");
-    if let Some(window) = previous_window {
-        let previous = window_select(signal, request, Some(window), &mut binds)?;
-        sql.push_str(&format!(", {previous} AS prev"));
-    }
-    let mut query = sqlx::query(&sql);
-    for bind in binds {
-        query = match bind {
-            Bind::Text(value) => query.bind(value),
-            Bind::TextArray(value) => query.bind(value),
-            Bind::Timestamp(value) => query.bind(value),
-            Bind::EpochMillis(value) => query.bind(value),
-            Bind::Json(value) => query.bind(value),
-        };
-    }
-    let row = query.fetch_one(transaction).await.map_err(|error| signal.db_error(error))?;
-    let cur: Option<Value> = row.try_get("cur").map_err(|error| signal.db_error(error))?;
-    let cur = cur.unwrap_or_else(|| json!({}));
-    let value = cur.get("value").and_then(Value::as_f64);
-    let payload = match signal {
-        Signal::Metric => {
-            let estimated_cost = cur.get("estimated_cost").and_then(Value::as_f64);
-            let cost_unit = cur.get("cost_unit").and_then(Value::as_str);
-            let mut payload = json!({
-                "value": finite_or_null(value),
-                "estimatedCost": finite_or_null(estimated_cost),
-                "costUnit": cost_unit.filter(|unit| !unit.is_empty()).map_or(Value::Null, |unit| Value::String(unit.to_owned())),
-            });
-            if comparing {
-                let prev: Option<Value> = row.try_get("prev").map_err(|error| signal.db_error(error))?;
-                let prev = prev.unwrap_or_else(|| json!({}));
-                let previous_value = prev.get("value").and_then(Value::as_f64);
-                let previous_estimated_cost = prev.get("estimated_cost").and_then(Value::as_f64);
-                payload["previousValue"] = finite_or_null(previous_value);
-                payload["previousEstimatedCost"] = finite_or_null(previous_estimated_cost);
-                payload["changePercent"] = change_percent(value, previous_value);
-                payload["costChangePercent"] = change_percent(estimated_cost, previous_estimated_cost);
-            }
-            payload
-        }
-        Signal::Feedback => {
-            let mut payload = json!({"value": finite_or_null(value)});
-            if comparing {
-                let prev: Option<Value> = row.try_get("prev").map_err(|error| signal.db_error(error))?;
-                let previous_value = prev.unwrap_or_else(|| json!({})).get("value").and_then(Value::as_f64);
-                payload["previousValue"] = finite_or_null(previous_value);
-                payload["changePercent"] = change_percent(value, previous_value);
-            }
-            payload
-        }
-    };
-    Ok((StatusCode::OK, payload))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn metric_request(body: Value) -> Request {
-        validate(Signal::Metric, Some(body), &json!({})).expect("metric request validates")
-    }
-
-    #[test]
-    fn missing_body_reports_root_undefined_issue() {
-        let Err((status, payload)) = validate(Signal::Feedback, None, &json!({})) else {
-            panic!("missing body must fail validation");
-        };
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(payload["issues"][0]["field"], json!(""));
-        assert_eq!(
-            payload["issues"][0]["message"],
-            json!("Invalid input: expected object, received undefined")
-        );
-    }
-
-    #[test]
-    fn count_distinct_without_distinct_column_hits_refine() {
-        let Err((_, payload)) = validate(
-            Signal::Metric,
-            Some(json!({"aggregation": "count_distinct", "name": ["m1"]})),
-            &json!({}),
-        ) else {
-            panic!("count_distinct without distinctColumn must fail refine");
-        };
-        assert_eq!(payload["issues"][0]["field"], json!("distinctColumn"));
-        assert_eq!(payload["issues"][0]["message"], json!(DISTINCT_COLUMN_REFINE_ISSUE));
-    }
-
-    #[test]
-    fn count_distinct_with_allowlisted_column_passes() {
-        let request = metric_request(json!({"aggregation": "count_distinct", "name": ["m1"], "distinctColumn": "model"}));
-        assert_eq!(request.aggregation, "count_distinct");
-        assert_eq!(request.distinct_column, Some("model"));
-    }
-
-    #[test]
-    fn validation_follows_schema_shape_order() {
-        let Err((_, payload)) = validate(
-            Signal::Metric,
-            Some(json!({"aggregation": "bogus", "name": "not-array", "filters": "nope"})),
-            &json!({}),
-        ) else {
-            panic!("bad body must fail validation");
-        };
-        let fields: Vec<&str> = payload["issues"]
-            .as_array()
-            .expect("issues array")
-            .iter()
-            .map(|issue| issue["field"].as_str().expect("field string"))
-            .collect();
-        assert_eq!(fields, ["name", "aggregation", "filters"]);
-    }
-
-    #[test]
-    fn empty_name_array_reports_too_small() {
-        let Err((_, payload)) = validate(
-            Signal::Metric,
-            Some(json!({"aggregation": "sum", "name": []})),
-            &json!({}),
-        ) else {
-            panic!("empty name array must fail validation");
-        };
-        assert_eq!(payload["issues"][0]["message"], json!("Too small: expected array to have >=1 items"));
-    }
-
-    #[test]
-    fn body_overlays_query_with_body_winning() {
-        let request = validate(
-            Signal::Metric,
-            Some(json!({"aggregation": "avg", "name": ["body-metric"]})),
-            &json!({"name": ["query-metric"], "aggregation": "sum"}),
-        )
-        .expect("merged request validates");
-        assert_eq!(request.names, vec!["body-metric".to_owned()]);
-        assert_eq!(request.aggregation, "avg");
-    }
-
-    #[test]
-    fn query_fills_missing_body_keys() {
-        let request = validate(
-            Signal::Feedback,
-            Some(json!({"aggregation": "count"})),
-            &json!({"feedbackType": "thumbs-up"}),
-        )
-        .expect("merged request validates");
-        assert_eq!(request.feedback_type, "thumbs-up");
-    }
-
-    #[test]
-    fn shift_moves_both_bounds_by_period() {
-        assert_eq!(shift(1_700_000_000_000, 1_700_003_600_000, "previous_day"), (1_700_000_000_000 - 86_400_000, 1_700_003_600_000 - 86_400_000));
-        assert_eq!(shift(1_700_000_000_000, 1_700_003_600_000, "previous_week"), (1_700_000_000_000 - 604_800_000, 1_700_003_600_000 - 604_800_000));
-        assert_eq!(shift(1_700_000_000_000, 1_700_003_600_000, "previous_period"), (1_699_996_400_000, 1_700_000_000_000));
-    }
-
-    #[test]
-    fn change_percent_zero_previous_is_null() {
-        assert_eq!(change_percent(Some(10.0), Some(0.0)), Value::Null);
-        assert_eq!(change_percent(None, Some(10.0)), Value::Null);
-        assert_eq!(change_percent(Some(150.0), Some(100.0)), json!(50.0));
-    }
-
-    #[test]
-    fn metric_conditions_carry_kind_baseline_and_value_gate() {
-        let request = metric_request(json!({"aggregation": "sum", "name": ["m1"]}));
-        let mut binds = Vec::new();
-        let conditions = conditions_for(Signal::Metric, &request, None, &mut binds).expect("conditions build");
-        assert_eq!(conditions[0], "kind='metric'");
-        assert_eq!(conditions[1], BASELINE_CONDITION);
-        assert_eq!(conditions[2], MEASURE_GATE_VALUE);
-    }
-
-    #[test]
-    fn count_distinct_skips_value_gate() {
-        let request = metric_request(json!({"aggregation": "count_distinct", "name": ["m1"], "distinctColumn": "name"}));
-        let mut binds = Vec::new();
-        let conditions = conditions_for(Signal::Metric, &request, None, &mut binds).expect("conditions build");
-        assert!(!conditions.contains(&MEASURE_GATE_VALUE.to_owned()));
-    }
-
-    #[test]
-    fn feedback_conditions_carry_kind_value_gate_and_identity() {
-        let request = validate(
-            Signal::Feedback,
-            Some(json!({"aggregation": "sum", "feedbackType": "thumbs-up", "filters": {"reviewStatus": "reviewed"}})),
-            &json!({}),
-        )
-        .expect("feedback request validates");
-        let mut binds = Vec::new();
-        let conditions = conditions_for(Signal::Feedback, &request, None, &mut binds).expect("conditions build");
-        assert_eq!(conditions[0], "kind='feedback'");
-        assert_eq!(conditions[1], BASELINE_CONDITION);
-        assert!(conditions.iter().any(|condition| condition == MEASURE_GATE_FEEDBACK));
-        assert!(conditions.iter().any(|condition| condition == "payload->>'feedbackType' = $1::text"));
-        assert!(conditions.iter().any(|condition| condition == "payload->>'reviewStatus' = $2::text"));
-    }
 }
