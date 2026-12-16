@@ -29,13 +29,13 @@ fn created_at(row: &Value) -> Result<&str, FactoryError> {
 
 fn row_messages(row: &Value) -> Result<Vec<Value>, FactoryError> {
     let parts = &row["content"]["parts"];
-    match row["role"].as_str() {
-        Some("signal") if row["type"] == "user" => {
+    match (row["role"].as_str(), row["type"].as_str()) {
+        (Some("signal"), Some("user")) | (Some("user"), Some("text")) => {
             Ok(vec![json!({"role": "user", "content": user_text(parts)?})])
         }
-        Some("assistant") => assistant_messages(parts),
-        other => Err(FactoryError::new(format!(
-            "unported stored row role: {other:?}"
+        (Some("assistant"), _) => assistant_messages(parts),
+        (role, kind) => Err(FactoryError::new(format!(
+            "unported stored row role and type: {role:?}, {kind:?}"
         ))),
     }
 }

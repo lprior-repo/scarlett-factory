@@ -62,7 +62,12 @@ fn refuses_unported_row_role() {
 fn orders_rows_by_created_at() -> Result<(), Box<dyn std::error::Error>> {
     let rows = [
         user_row("2026-01-01T00:00:00.002Z", "second"),
-        user_row("2026-01-01T00:00:00.001Z", "first"),
+        json!({
+            "role": "user",
+            "type": "text",
+            "createdAt": "2026-01-01T00:00:00.001Z",
+            "content": {"format": 2, "parts": [{"type": "text", "text": "first"}]},
+        }),
     ];
     let chat = chat_history(&rows)?;
     assert_eq!(
