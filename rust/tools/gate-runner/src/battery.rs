@@ -356,6 +356,29 @@ mod crate_battery_tests {
     }
 }
 
+fn finish_battery(
+    phases: [i32; 4],
+    crates: &[&str],
+    include_fake_provider: bool,
+    mut run: impl FnMut(&str, &str) -> i32,
+) -> i32 {
+    let mut status = phases.into_iter().find(|&code| code != 0).unwrap_or(0);
+    for label in crates {
+        let manifest = format!("rust/{label}/Cargo.toml");
+        let code = run(label, &manifest);
+        if status == 0 {
+            status = code;
+        }
+    }
+    if include_fake_provider {
+        let code = run("fake-provider", "rust/parity/fake-provider/Cargo.toml");
+        if status == 0 {
+            status = code;
+        }
+    }
+    status
+}
+
 pub fn run_battery_om(args: &[String]) -> i32 {
     if args.len() > 1 {
         eprintln!("usage: gate-runner battery-om [REPO_ROOT]");
@@ -415,12 +438,14 @@ pub fn run_battery_om(args: &[String]) -> i32 {
     println!("replay_exit={replay_code}");
 
     println!("=== crate tests");
-    for c in OM_CRATES {
-        let manifest = format!("rust/{c}/Cargo.toml");
-        run_crate_summary(&env_cfg, c, &manifest, true);
-    }
-    println!("=== battery done");
-    0
+    let status = finish_battery(
+        [clippy_code, app_test_code, unit_code, replay_code],
+        OM_CRATES,
+        false,
+        |label, manifest| run_crate_summary(&env_cfg, label, manifest, true),
+    );
+    println!("=== battery done (exit={status})");
+    status
 }
 
 pub fn run_battery_workflows(args: &[String]) -> i32 {
@@ -484,18 +509,14 @@ pub fn run_battery_workflows(args: &[String]) -> i32 {
     println!("replay_exit={replay_code}");
 
     println!("=== crate tests");
-    for c in ALL_CRATES {
-        let manifest = format!("rust/{c}/Cargo.toml");
-        run_crate_summary(&env_cfg, c, &manifest, false);
-    }
-    run_crate_summary(
-        &env_cfg,
-        "fake-provider",
-        "rust/parity/fake-provider/Cargo.toml",
-        false,
+    let status = finish_battery(
+        [clippy_code, app_test_code, unit_code, replay_code],
+        ALL_CRATES,
+        true,
+        |label, manifest| run_crate_summary(&env_cfg, label, manifest, false),
     );
-    println!("=== battery done");
-    0
+    println!("=== battery done (exit={status})");
+    status
 }
 #[cfg(test)]
 mod parser_tests {
@@ -526,5 +547,46 @@ mod parser_tests {
             ),
             (u64::MAX, u64::MAX)
         );
+    }
+}
+
+#[cfg(test)]
+mod full_battery_status_tests {
+    use super::{ALL_CRATES, OM_CRATES, finish_battery};
+
+    #[test]
+    fn reports_earliest_phase_failure_and_still_runs_all_children() {
+        for phases in [[7, 8, 9, 10], [0, 7, 9, 10], [0, 0, 7, 10], [0, 0, 0, 7]] {
+            let mut seen = Vec::new();
+            let status = finish_battery(phases, OM_CRATES, false, |label, _| {
+                seen.push(label.to_owned());
+                101
+            });
+            assert_eq!(status, 7);
+            assert_eq!(seen, OM_CRATES);
+        }
+    }
+
+    #[test]
+    fn reports_a_crate_failure_even_when_the_final_child_passes() {
+        let status = finish_battery([0; 4], ALL_CRATES, true, |label, _| match label {
+            "app" => 101,
+            "factory-turn" => 125,
+            _ => 0,
+        });
+        assert_eq!(status, 101);
+    }
+
+    #[test]
+    fn reports_a_fake_provider_failure_and_accepts_all_successes() {
+        let status = finish_battery([0; 4], ALL_CRATES, true, |label, manifest| {
+            if label == "fake-provider" && manifest == "rust/parity/fake-provider/Cargo.toml" {
+                127
+            } else {
+                0
+            }
+        });
+        assert_eq!(status, 127);
+        assert_eq!(finish_battery([0; 4], ALL_CRATES, true, |_, _| 0), 0);
     }
 }
