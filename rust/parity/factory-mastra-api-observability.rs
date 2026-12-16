@@ -19,6 +19,7 @@ pub(super) async fn handle(
     let path = request.uri().path().to_owned();
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
+        let local = local_enabled(&request);
         let body = match to_bytes(request.into_body(), QUERY_BODY_LIMIT).await {
             Ok(body) => body,
             Err(_) => {
@@ -29,6 +30,25 @@ pub(super) async fn handle(
                 );
             }
         };
+        if path == "/api/observability/scores/aggregate" {
+            return match super::observability_score_aggregate::handle(
+                &storage.pool,
+                body.as_ref(),
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => native_json(status, payload, &headers),
+                Err(error) => {
+                    tracing::warn!(%error, "Score aggregate failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Score aggregate failed"}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
