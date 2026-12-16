@@ -209,7 +209,7 @@ pub(super) async fn draft_resource_id() -> Result<Option<String>, String> {
 
 fn draft_resource_for_account(account: AccountState) -> Result<Option<String>, String> {
     match account {
-        AccountState::AuthDisabled => Ok(None),
+        AccountState::AuthDisabled => Ok(Some("local".to_owned())),
         AccountState::SignedOut => Err("Sign in before starting a session.".to_owned()),
         AccountState::SignedIn(session) => session
             .user
@@ -228,7 +228,7 @@ mod draft_resource_tests {
     fn draft_resource_follows_account_state() -> serde_json::Result<()> {
         assert_eq!(
             draft_resource_for_account(AccountState::AuthDisabled),
-            Ok(None)
+            Ok(Some("local".to_owned()))
         );
         assert_eq!(
             draft_resource_for_account(AccountState::SignedOut),
@@ -239,8 +239,8 @@ mod draft_resource_tests {
                 .map(AccountState::SignedIn)
         };
         assert_eq!(
-            draft_resource_for_account(account(serde_json::json!({"userId":"local"}))?),
-            Ok(Some("local".to_owned()))
+            draft_resource_for_account(account(serde_json::json!({"userId":"signed-in-user"}))?),
+            Ok(Some("signed-in-user".to_owned()))
         );
         assert_eq!(
             draft_resource_for_account(account(serde_json::json!({"userId":""}))?),
