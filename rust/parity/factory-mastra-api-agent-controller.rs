@@ -853,6 +853,13 @@ pub(super) async fn handle(
                 .await;
             }
             Ok(false) | Err(turn::TurnReadinessError::SessionUnavailable) => {}
+            Err(turn::TurnReadinessError::ThreadReserved) => {
+                return native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":"Thread is reserved for queued turns"}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,

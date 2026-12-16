@@ -69,6 +69,18 @@ fn missing_scoped_credential_is_deferred_without_becoming_storage_failure() {
 }
 
 #[test]
+fn reserved_thread_is_a_distinct_readiness_refusal_not_a_model_failure() {
+    assert_eq!(
+        readiness_error(TurnStartError::ThreadReserved),
+        TurnReadinessError::ThreadReserved
+    );
+    assert_ne!(
+        readiness_error(TurnStartError::ThreadReserved),
+        TurnReadinessError::ModelUnavailable
+    );
+}
+
+#[test]
 fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() {
     let terminal = TurnTerminal::default();
     let mut frames = Vec::new();

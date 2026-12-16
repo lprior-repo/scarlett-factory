@@ -314,6 +314,12 @@ impl PendingHandler for Effects {
                     "Binding session unavailable or mismatched",
                 ));
             }
+            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ThreadReserved) => {
+                return Err(StartError::failed(
+                    FailureCode::RunConfigurationInvalid,
+                    "Thread is reserved for queued turns",
+                ));
+            }
             Err(super::factory_mastra_api_agent_controller::TurnReadinessError::Internal) => {
                 return Err(StartError::unknown("Controller model preflight failed"));
             }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
 use dev::session_runtime::{SessionError, SessionRegistry};
+use mastra_pg::protected_incarnation::PROTECTED_ID_PREFIX;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 
@@ -233,6 +234,12 @@ pub(super) async fn start(
     source: &SourceSession,
     accepted: &Accepted,
 ) -> Result<Started, StartError> {
+    if request.session.starts_with(PROTECTED_ID_PREFIX) {
+        return Ok(Started::Refused(format!(
+            "Thread {} is reserved for queued turns.",
+            request.session
+        )));
+    }
     let pool = &storage.pool;
     let (scope, session_model) = session_model(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
