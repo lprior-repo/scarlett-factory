@@ -1,7 +1,8 @@
 mod support;
 
 use mastra_pg::mastra_memory::{
-    MemoryError, NewMessage, Order, append_turn, ensure_thread, list_messages, save_messages,
+    MemoryError, NewMessage, Order, append_turn, append_turn_in, ensure_thread, list_messages,
+    save_messages,
 };
 use serde_json::json;
 
@@ -65,6 +66,50 @@ async fn append_turn_preserves_history_and_rejects_stale_writes()
             }
             save_messages(&pool, &[original]).await?;
             assert_eq!(read().await?, [prior]);
+            Ok(())
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL lab"]
+async fn local_dst_fallback_does_not_invert_new_message_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    support::with_scratch_database(
+        include_str!("fixtures/memory_threads_ddl.sql"),
+        |pool| async move {
+            assert!(ensure_thread(&pool, "dst", "local").await?);
+            let mut writer = pool.begin().await?;
+            sqlx::query("SET LOCAL timezone TO 'America/New_York'")
+                .execute(&mut *writer)
+                .await?;
+            let first = NewMessage {
+                id: "first",
+                thread_id: "dst",
+                resource_id: "local",
+                role: "user",
+                content: r#"{"format":2,"parts":[{"type":"text","text":"request"}],"content":"request"}"#,
+                created_at: Some("2026-11-01T05:59:59.500Z"),
+            };
+            let second = NewMessage {
+                id: "second",
+                role: "assistant",
+                content: r#"{"format":2,"parts":[{"type":"text","text":"reply"}],"content":"reply"}"#,
+                created_at: Some("2026-11-01T06:00:00.500Z"),
+                ..first
+            };
+            append_turn_in(&mut writer, &[first, second], None).await?;
+            writer.commit().await?;
+
+            let head = list_messages(&pool, "dst", "local", 0, 1, Order::Asc).await?;
+            let tail = list_messages(&pool, "dst", "local", 0, 1, Order::Desc).await?;
+            assert_eq!(head.len(), 1);
+            assert_eq!(head[0]["id"], "first");
+            assert_eq!(head[0]["createdAt"], "2026-11-01T05:59:59.500Z");
+            assert_eq!(tail.len(), 1);
+            assert_eq!(tail[0]["id"], "second");
+            assert_eq!(tail[0]["createdAt"], "2026-11-01T06:00:00.500Z");
             Ok(())
         },
     )
