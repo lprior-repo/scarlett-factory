@@ -212,6 +212,33 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
     Ok(())
 }
 
+/// Parent-first delete: locks the thread row, then removes messages, vectors,
+/// and the parent in one transaction. `Ok(false)` means no thread existed.
+pub async fn delete_thread_locked(
+    pool: &PgPool,
+    thread_id: &str,
+) -> Result<bool, MemoryThreadError> {
+    let mut tx = pool.begin().await?;
+    let sql = format!("DELETE FROM {THREADS} WHERE id = $1 RETURNING id");
+    let locked: Option<String> =
+        sqlx::query_scalar(&sql).bind(thread_id).fetch_optional(&mut *tx).await?;
+    if locked.is_none() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
+    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    for table in vector_tables(&mut tx).await? {
+        let sql = format!(
+            "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",
+            quote_ident(&table)
+        );
+        sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
 async fn vector_tables(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' \

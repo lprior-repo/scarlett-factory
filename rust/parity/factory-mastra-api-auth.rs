@@ -158,9 +158,9 @@ fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-const BODY_LIMIT: usize = 1_048_576;
+pub(super) const BODY_LIMIT: usize = 1_048_576;
 
-fn parse_json_body(
+pub(super) fn parse_json_body(
     headers: &axum::http::HeaderMap,
     bytes: &[u8],
 ) -> Result<Option<serde_json::Value>, Response> {
@@ -176,7 +176,7 @@ fn parse_json_body(
         .map_err(|_| malformed_json(headers))
 }
 
-fn received_type(value: Option<&serde_json::Value>) -> &'static str {
+pub(super) fn received_type(value: Option<&serde_json::Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(serde_json::Value::Null) => "null",
@@ -188,7 +188,7 @@ fn received_type(value: Option<&serde_json::Value>) -> &'static str {
     }
 }
 
-fn root_object_error(headers: &axum::http::HeaderMap, received: &str) -> Response {
+pub(super) fn root_object_error(headers: &axum::http::HeaderMap, received: &str) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -202,7 +202,11 @@ fn root_object_error(headers: &axum::http::HeaderMap, received: &str) -> Respons
     )
 }
 
-fn expected_string_error(headers: &axum::http::HeaderMap, field: &str, received: &str) -> Response {
+pub(super) fn expected_string_error(
+    headers: &axum::http::HeaderMap,
+    field: &str,
+    received: &str,
+) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -216,7 +220,7 @@ fn expected_string_error(headers: &axum::http::HeaderMap, field: &str, received:
     )
 }
 
-fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::PAYLOAD_TOO_LARGE,
         json!({"error": "Request body too large"}),
@@ -579,47 +583,15 @@ pub(super) async fn v1_routes(request: Request) -> Response {
             &headers,
         );
     }
-    let missing = path
-        .strip_prefix("/api/v1/responses/")
-        .map(|id| format!("Stored response {id} was not found"))
-        .or_else(|| {
-            path.strip_prefix("/api/v1/conversations/").map(|id| {
-                format!(
-                    "Conversation {} was not found",
-                    id.trim_end_matches("/items")
-                )
-            })
-        });
-    if let Some(message) = missing {
+    if let Some(id) = path.strip_prefix("/api/v1/responses/") {
         return native_json(
             StatusCode::NOT_FOUND,
-            json!({"error": message}),
+            json!({"error": format!("Stored response {id} was not found")}),
             request.headers(),
         );
     }
-    if path == "/api/v1/conversations" && method == axum::http::Method::POST {
-        let headers = request.headers().clone();
-        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
-            Ok(bytes) => bytes,
-            Err(_) => return payload_too_large(&headers),
-        };
-        let value = match parse_json_body(&headers, &bytes) {
-            Ok(value) => value,
-            Err(response) => return response,
-        };
-        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
-            return root_object_error(&headers, received_type(value.as_ref()));
-        };
-        return match object.get("agent_id").and_then(serde_json::Value::as_str) {
-            Some(agent_id) => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Agent with id {agent_id} not found")}),
-                &headers,
-            ),
-            None => {
-                expected_string_error(&headers, "agent_id", received_type(object.get("agent_id")))
-            }
-        };
+    if path == "/api/v1/conversations" || path.starts_with("/api/v1/conversations/") {
+        return super::factory_mastra_api_conversations::dispatch(request, &path).await;
     }
     native_json(
         StatusCode::NOT_FOUND,

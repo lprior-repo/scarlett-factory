@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json};
+use super::{Original, native_json, observability_numeric_aggregate::Signal};
 
 #[path = "factory-observability-media.rs"]
 mod media;
@@ -37,6 +37,40 @@ pub(super) async fn handle(
                 );
             }
         };
+        let numeric = match path.as_str() {
+            "/api/observability/metrics/aggregate" => Some(Signal::Metric),
+            "/api/observability/feedback/aggregate" => Some(Signal::Feedback),
+            _ => None,
+        };
+        if let Some(signal) = numeric {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_numeric_aggregate_query::handle(
+                &storage.pool,
+                signal,
+                parsed,
+                parts.uri.query(),
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => {
+                    let mut body = String::new();
+                    mastra_contracts::js_json::write_js_value(&payload, &mut body);
+                    super::native_raw_json(status, body, &headers)
+                }
+                Err(error) => {
+                    tracing::warn!(%error, kind = signal.kind(), "Numeric observability aggregate failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Observability aggregate failed"}),
+                        &headers,
+                    )
+                }
+            };
+        }
         if path == "/api/observability/scores/aggregate" {
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,

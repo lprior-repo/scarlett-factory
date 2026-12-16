@@ -98,11 +98,15 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
 }
 
 async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
-    let storage =
+    Ok(router_with_pool(fx, fx.pool.clone()))
+}
+
+fn router_with_pool(fx: &Fixture, pool: PgPool) -> Router {
+    let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
-    let pool = storage.pool.clone();
+    storage.pool = pool.clone();
     let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
+    crate::units::router(
         storage,
         Arc::default(),
         Arc::new(Notify::new()),
@@ -111,7 +115,7 @@ async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
     )
     .layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
-    )))
+    ))
 }
 
 /// Synthetic write through the real events table: the production trigger
@@ -961,5 +965,7 @@ async fn signal_delta_is_get_head_only_and_capabilities_flag_stays_false()
     Ok(())
 }
 
+#[path = "factory-observability-signal-delta-tests-aggregate.rs"]
+mod aggregate;
 #[path = "factory-observability-signal-delta-tests-handoff.rs"]
 mod handoff;

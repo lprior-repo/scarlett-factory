@@ -2,6 +2,11 @@
 use rig_reqwest::reqwest;
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
+#[path = "factory-mastra-api-conversations.rs"]
+mod factory_mastra_api_conversations;
+#[cfg(test)]
+#[path = "factory-mastra-api-conversations-tests.rs"]
+mod factory_mastra_api_conversations_tests;
 
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
@@ -236,6 +241,10 @@ mod observability_discovery;
 mod observability_events;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
+#[path = "factory-observability-numeric-aggregate.rs"]
+mod observability_numeric_aggregate;
+#[path = "factory-observability-numeric-aggregate-query.rs"]
+mod observability_numeric_aggregate_query;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
 #[path = "factory-observability-score-aggregate.rs"]
