@@ -7,12 +7,15 @@ use sqlx::Row;
 use super::ProjectReads;
 use super::factory_mastra_api_agents::{agent_is_registered, registry};
 use super::factory_mastra_api_auth::{
-    BODY_LIMIT, parse_json_body, payload_too_large, received_type, root_object_error,
+    parse_json_body, payload_too_large, received_type, root_object_error,
 };
-use super::factory_mastra_api_stored_agents::hono_routed_path;
+use super::factory_mastra_api_stored_agents::hono_param;
+use super::factory_router::BODY_LIMIT;
 use super::native_json;
+use mastra_pg::locale_order::id_collator;
 use mastra_pg::memory_threads::{
-    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread, get_thread_by_id, save_thread,
+    MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread_locked, get_thread_by_id,
+    save_thread,
 };
 
 const PREFIX: &str = "/api/v1/conversations";
@@ -38,7 +41,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     if id_segment.is_empty() || id_segment.contains('/') {
         return not_found(request.headers());
     }
-    let conversation_id = hono_routed_path(id_segment);
+    let conversation_id = hono_param(id_segment);
     match (method, items) {
         (Method::GET, true) => list_items(request, &conversation_id).await,
         (Method::GET, false) => fetch_thread(request, &conversation_id).await,
@@ -86,7 +89,7 @@ async fn create(request: Request) -> Response {
             &headers,
         );
     }
-    if !agent_is_registered(agent_id) && !stored_agent_exists(&pool, agent_id).await {
+    if !agent_is_registered(agent_id) {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": format!("Agent with id {agent_id} not found")}),
@@ -103,6 +106,7 @@ async fn create(request: Request) -> Response {
     let thread_id = object
         .get("conversation_id")
         .and_then(Value::as_str)
+        .filter(|conversation_id| !conversation_id.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let resource_id = object
@@ -176,20 +180,14 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
     let Some(pool) = request.extensions().get::<ProjectReads>().map(|reads| &reads.pool) else {
         return internal_error(&headers);
     };
-    match get_thread_by_id(pool, conversation_id, None).await {
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Conversation {conversation_id} was not found")}),
-                &headers,
-            );
-        }
-        Ok(Some(_)) => {}
-        Err(error) => return internal_error_message(&headers, &error.to_string()),
-    }
     let rows = match sqlx::query(
-        r#"SELECT id, content, role FROM public.mastra_messages
-           WHERE thread_id = $1 ORDER BY "createdAt" ASC, "id" ASC LIMIT $2"#,
+        r#"SELECT s.thread_exists,
+                  m.id, m.content, m.role,
+                  to_char(COALESCE(m."createdAtZ" AT TIME ZONE 'UTC', m."createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
+          FROM (SELECT EXISTS(SELECT 1 FROM public.mastra_threads t WHERE t.id = $1) AS thread_exists) AS s
+           LEFT JOIN public.mastra_messages m ON m.thread_id = $1
+           ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
+           LIMIT $2"#,
     )
     .bind(conversation_id)
     .bind(ITEMS_LIMIT)
@@ -199,16 +197,51 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         Ok(rows) => rows,
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
-    let messages: Vec<StoredMessage> = rows
-        .iter()
-        .filter_map(|row| {
-            Some(StoredMessage {
-                id: row.try_get::<String, _>("id").ok()?,
-                content: row.try_get::<String, _>("content").ok()?,
-                role: row.try_get::<String, _>("role").ok()?,
-            })
-        })
-        .collect();
+    let mut thread_exists = false;
+    let mut messages: Vec<StoredMessage> = Vec::new();
+    for row in rows {
+        thread_exists |= match row.try_get::<bool, _>("thread_exists") {
+            Ok(exists) => exists,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        let id: Option<String> = match row.try_get("id") {
+            Ok(id) => id,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        let Some(id) = id else {
+            continue;
+        };
+        let content = match row.try_get::<String, _>("content") {
+            Ok(content) => content,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        let role = match row.try_get::<String, _>("role") {
+            Ok(role) => role,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        let created_at = match row.try_get::<String, _>("created_at") {
+            Ok(created_at) => created_at,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        messages.push(StoredMessage { id, content, role, created_at });
+    }
+    if !thread_exists {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!("Conversation {conversation_id} was not found")}),
+            &headers,
+        );
+    }
+    let collator = match id_collator() {
+        Ok(collator) => collator,
+        Err(error) => return internal_error_message(&headers, &error.to_string()),
+    };
+    let collator = collator.as_borrowed();
+    messages.sort_by(|left, right| {
+        left.created_at
+            .cmp(&right.created_at)
+            .then_with(|| collator.compare(&left.id, &right.id))
+    });
     let items = project_items(&messages);
     let first_id = items
         .first()
@@ -233,24 +266,29 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
 
 async fn remove_thread(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
-    let Some(pool) = request.extensions().get::<ProjectReads>().map(|reads| &reads.pool) else {
+    let Some(pool) = request
+        .extensions()
+        .get::<ProjectReads>()
+        .map(|reads| reads.pool.clone())
+    else {
         return internal_error(&headers);
     };
-    match get_thread_by_id(pool, conversation_id, None).await {
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Conversation {conversation_id} was not found")}),
-                &headers,
-            );
-        }
-        Ok(Some(_)) => {}
-        Err(error) => return internal_error_message(&headers, &error.to_string()),
+    let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => return payload_too_large(&headers),
+    };
+    if let Err(response) = parse_json_body(&headers, &bytes) {
+        return response;
     }
-    match delete_thread(pool, conversation_id).await {
-        Ok(()) => native_json(
+    match delete_thread_locked(&pool, conversation_id).await {
+        Ok(true) => native_json(
             StatusCode::OK,
             json!({"id": conversation_id, "object": "conversation.deleted", "deleted": true}),
+            &headers,
+        ),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": format!("Conversation {conversation_id} was not found")}),
             &headers,
         ),
         Err(error) => internal_error_message(&headers, &error.to_string()),
@@ -291,19 +329,6 @@ fn push_string_issue(issues: &mut Vec<Value>, field: &str, value: &Value) {
     }
 }
 
-async fn stored_agent_exists(pool: &sqlx::PgPool, agent_id: &str) -> bool {
-    match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM public.mastra_agents WHERE id = $1)",
-    )
-    .bind(agent_id)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(present) => present,
-        Err(_) => false,
-    }
-}
-
 fn agent_memory_resolution(agent_id: &str) -> Option<&'static str> {
     registry()
         .get("memoryResolution")?
@@ -334,6 +359,7 @@ struct StoredMessage {
     id: String,
     content: String,
     role: String,
+    created_at: String,
 }
 
 fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
@@ -365,7 +391,7 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
             let call_id = invocation_call_id(&message.id, index, invocation);
             let tool_name = invocation.get("toolName").and_then(Value::as_str);
             if message.role == "assistant" {
-                if let Some(name) = tool_name {
+                if let Some(name) = tool_name.filter(|name| !name.is_empty()) {
                     if !emitted_calls.contains(&call_id) {
                         items.push(json!({
                             "id": call_id,
@@ -419,13 +445,26 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
     items
 }
 
+/// Mirrors mastra-pg `listed()`: format-2 documents keep their parts; anything
+/// else becomes a single text part (parsed string content or the raw text).
 fn content_parts(content: &str) -> Vec<Value> {
-    match serde_json::from_str::<Value>(content) {
-        Ok(Value::Object(map)) => map
-            .get("parts")
+    let parsed = serde_json::from_str::<Value>(content).ok();
+    let is_v2 = parsed
+        .as_ref()
+        .and_then(|value| value.get("format"))
+        .and_then(Value::as_f64)
+        == Some(2.0);
+    if is_v2 {
+        return parsed
+            .as_ref()
+            .and_then(|value| value.get("parts"))
             .and_then(Value::as_array)
             .cloned()
-            .unwrap_or_default(),
+            .unwrap_or_default();
+    }
+    match parsed {
+        Some(Value::String(text)) => vec![json!({"type": "text", "text": text})],
+        None => vec![json!({"type": "text", "text": content})],
         _ => Vec::new(),
     }
 }
@@ -475,23 +514,70 @@ fn stringify_tool_payload(value: &Value) -> String {
     }
 }
 
+/// JSON.stringify semantics: integer-like object keys sort numerically first,
+/// remaining keys keep insertion order; whole floats print without decimals.
 fn js_stringify(value: &Value) -> String {
     match value {
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                integer.to_string()
-            } else if let Some(float) = number.as_f64() {
-                if float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007199254740992e15 {
-                    format!("{}", float as i64)
-                } else {
-                    format!("{float}")
+        Value::Number(number) => number_js(number),
+        Value::String(text) => js_quote(text),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(js_stringify).collect::<Vec<_>>().join(",")
+        ),
+        Value::Object(map) => {
+            let mut integer_keys: Vec<(i128, &String)> = Vec::new();
+            let mut ordered_keys: Vec<(&String, &Value)> = Vec::new();
+            for (key, entry) in map {
+                match js_integer_key(key) {
+                    Some(index) => integer_keys.push((index, key)),
+                    None => ordered_keys.push((key, entry)),
                 }
-            } else {
-                String::new()
             }
+            integer_keys.sort_by_key(|(index, _)| *index);
+            let mut parts: Vec<String> = integer_keys
+                .into_iter()
+                .map(|(_, key)| {
+                    let entry = &map[key];
+                    format!("{}:{}", js_quote(key), js_stringify(entry))
+                })
+                .collect();
+            parts.extend(ordered_keys.into_iter().map(|(key, entry)| {
+                format!("{}:{}", js_quote(key), js_stringify(entry))
+            }));
+            format!("{{{}}}", parts.join(","))
         }
-        other => serde_json::to_string(other).unwrap_or_default(),
+        Value::Null => "null".to_owned(),
+        Value::Bool(flag) => {
+            if *flag { "true".to_owned() } else { "false".to_owned() }
+        }
     }
+}
+
+fn number_js(number: &serde_json::Number) -> String {
+    if let Some(integer) = number.as_i64() {
+        return integer.to_string();
+    }
+    match number.as_f64() {
+        Some(float) if float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007199254740992e15 => {
+            format!("{}", float as i64)
+        }
+        Some(float) => format!("{float}"),
+        None => String::new(),
+    }
+}
+
+fn js_quote(text: &str) -> String {
+    serde_json::Value::String(text.to_owned()).to_string()
+}
+
+fn js_integer_key(key: &str) -> Option<i128> {
+    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if key.len() > 1 && key.starts_with('0') {
+        return None;
+    }
+    key.parse::<i128>().ok()
 }
 
 fn internal_error(headers: &HeaderMap) -> Response {
