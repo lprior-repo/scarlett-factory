@@ -7,9 +7,12 @@ use rig_reqwest::reqwest;
 
 use crate::FactoryError;
 pub use crate::provider::BodyStream;
+
+pub mod once;
 use crate::provider::{
     AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
+pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
 
 pub struct StreamReply {
     pub status: u16,
