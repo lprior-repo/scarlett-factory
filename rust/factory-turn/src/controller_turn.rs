@@ -127,6 +127,7 @@ fn stream_turn<'a>(
         emit,
         rows: Vec::new(),
         open: None,
+        live: None,
     }
     .run(text, authenticated)
 }
@@ -148,6 +149,49 @@ enum Next {
     Tools,
     Finish(&'static str),
     Detached,
+    ProviderFailure(FactoryError),
+}
+
+struct StepFailure {
+    name: &'static str,
+    error: FactoryError,
+}
+
+impl StepFailure {
+    fn provider(error: FactoryError) -> Self {
+        Self {
+            name: "ProviderStreamError",
+            error,
+        }
+    }
+
+    fn arguments(error: FactoryError) -> Self {
+        Self {
+            name: "ToolArgumentsError",
+            error,
+        }
+    }
+
+    fn tool(error: FactoryError) -> Self {
+        Self {
+            name: "ToolRunError",
+            error,
+        }
+    }
+
+    fn approval(error: FactoryError) -> Self {
+        Self {
+            name: "ApprovalGateError",
+            error,
+        }
+    }
+
+    fn cancelled(error: FactoryError) -> Self {
+        Self {
+            name: "TurnCancelledError",
+            error,
+        }
+    }
 }
 
 struct Turn<'a, 'sink> {
@@ -156,6 +200,7 @@ struct Turn<'a, 'sink> {
     emit: &'sink mut dyn FnMut(Value),
     rows: Vec<Value>,
     open: Option<Open>,
+    live: Option<String>,
 }
 
 struct Open {
@@ -188,32 +233,51 @@ impl Turn<'_, '_> {
         let mut steps = 0;
         let reason = loop {
             let request = build_chat_request(&self.config.model, &chat, &self.config.tools);
-            match self.deps.provider.stream(&request, &self.deps.cancel)? {
-                ChatReply::Status {
+            match self.deps.provider.stream(&request, &self.deps.cancel) {
+                Err(error) => {
+                    return self.persist_turn_failure(
+                        StepFailure::provider(error),
+                        authenticated.is_some(),
+                    );
+                }
+                Ok(ChatReply::Status {
                     status,
                     url,
                     headers,
                     body,
-                } => {
+                }) => {
                     self.provider_error(status, &url, &request, &headers, &body);
                     break "error";
                 }
-                ChatReply::Stream(chunks) => match self.step(chunks, &mut chat)? {
-                    Next::Tools if self.config.yolo => {
+                Ok(ChatReply::Stream(chunks)) => match self.step(chunks, &mut chat) {
+                    Err(failure) => {
+                        return self.persist_turn_failure(failure, authenticated.is_some());
+                    }
+                    Ok(Next::ProviderFailure(error)) => {
+                        return self.persist_turn_failure(
+                            StepFailure::provider(error),
+                            authenticated.is_some(),
+                        );
+                    }
+                    Ok(Next::Tools) if self.config.yolo => {
                         steps += 1;
                         if steps == self.config.max_steps {
                             break "complete";
                         }
                     }
-                    Next::Tools => {}
-                    Next::Finish(reason) => break reason,
-                    Next::Detached => return self.persist_rows(authenticated.is_some()),
+                    Ok(Next::Tools) => {}
+                    Ok(Next::Finish(reason)) => break reason,
+                    Ok(Next::Detached) => {
+                        self.persist_rows(authenticated.is_some())?;
+                        return Ok(self.rows);
+                    }
                 },
             }
         };
         self.close_open();
+        self.persist_rows(authenticated.is_some())?;
         (self.emit)(json!({"type": "agent_end", "reason": reason}));
-        self.persist_rows(authenticated.is_some())
+        Ok(self.rows)
     }
 
     fn now(&self) -> String {
@@ -228,13 +292,27 @@ impl Turn<'_, '_> {
         &mut self,
         chunks: Box<dyn Iterator<Item = Result<Value, FactoryError>>>,
         chat: &mut Vec<Value>,
-    ) -> Result<Next, FactoryError> {
+    ) -> Result<Next, StepFailure> {
         let mut message: Option<String> = None;
         let mut text = String::new();
         let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
         let mut first = true;
         for chunk in chunks {
-            let chunk = chunk?;
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(_) if self.cancelled() => {
+                    return self
+                        .finish_aborted(message, &text)
+                        .map_err(StepFailure::provider);
+                }
+                Err(error) => {
+                    if let Some(id) = message.filter(|_| !text.is_empty() && self.open.is_none()) {
+                        (self.emit)(json!({"type":"message_end", "id":id}));
+                        self.close_live(&id);
+                    }
+                    return Ok(Next::ProviderFailure(error));
+                }
+            };
             if let Some(usage) = usage_report(&chunk) {
                 (self.emit)(json!({"type": "usage", "usage": usage}));
                 continue;
@@ -242,15 +320,19 @@ impl Turn<'_, '_> {
             if std::mem::take(&mut first) {
                 self.begin_step();
             }
-            let delta = parse_chunk(&chunk)?;
-            self.apply_text(&delta, &mut message, &mut text)?;
-            self.apply_tool_calls(&delta, &mut message, &mut calls)?;
+            let delta = parse_chunk(&chunk).map_err(StepFailure::provider)?;
+            self.apply_text(&delta, &mut message, &mut text)
+                .map_err(StepFailure::provider)?;
+            self.apply_tool_calls(&delta, &mut message, &mut calls)
+                .map_err(StepFailure::provider)?;
             if self.cancelled() {
                 break;
             }
         }
         if self.cancelled() {
-            return self.finish_aborted(message, &text);
+            return self
+                .finish_aborted(message, &text)
+                .map_err(StepFailure::cancelled);
         }
         if !calls.is_empty() {
             let mid = self.message_for(&mut message);
@@ -259,6 +341,7 @@ impl Turn<'_, '_> {
         if let Some(mid) = message {
             let now = self.now();
             (self.emit)(json!({"type": "message_end", "id": mid}));
+            self.close_live(&mid);
             let mut parts = self.take_open_parts();
             parts.push(text_part(&text, &now));
             let row = stored_assistant(
@@ -356,6 +439,12 @@ impl Turn<'_, '_> {
         self.deps.cancel.load(Ordering::Relaxed)
     }
 
+    fn close_live(&mut self, id: &str) {
+        if self.live.as_deref() == Some(id) {
+            self.live = None;
+        }
+    }
+
     fn finish_aborted(
         &mut self,
         message: Option<String>,
@@ -367,6 +456,7 @@ impl Turn<'_, '_> {
         if let Some(mid) = message {
             let now = self.now();
             (self.emit)(json!({"type": "message_end", "id": mid}));
+            self.close_live(&mid);
             let partial = self.deps.ids.next_id();
             let mut parts = self.take_open_parts();
             parts.push(text_part(text, &now));
@@ -389,10 +479,12 @@ impl Turn<'_, '_> {
         text: &str,
         calls: BTreeMap<u64, CallAcc>,
         chat: &mut Vec<Value>,
-    ) -> Result<Next, FactoryError> {
+    ) -> Result<Next, StepFailure> {
         let now = self.now();
         let thread = self.config.thread_id.clone();
-        let ready = self.ready_calls(&thread, mid, calls)?;
+        let ready = self
+            .ready_calls(&thread, mid, calls)
+            .map_err(StepFailure::arguments)?;
         let (mut stored_parts, live) = match self.open.take() {
             Some(open) => (open.parts, open.live),
             None => (Vec::with_capacity(ready.len() + 2), 0),
@@ -431,14 +523,39 @@ impl Turn<'_, '_> {
         Ok(Next::Tools)
     }
 
-    fn persist_rows(mut self, authenticated: bool) -> Result<Vec<Value>, FactoryError> {
+    fn persist_turn_failure(
+        mut self,
+        failure: StepFailure,
+        authenticated: bool,
+    ) -> Result<Vec<Value>, FactoryError> {
+        if !self.cancelled() {
+            self.close_open();
+            if let Some(live) = self.live.take() {
+                (self.emit)(json!({"type": "message_end", "id": live}));
+            }
+            let id = self.deps.ids.next_id();
+            let now = self.now();
+            self.rows.push(stored_assistant(
+                &id,
+                &self.config.thread_id,
+                &self.config.resource_id,
+                &now,
+                vec![error_part(json!({"name": failure.name}), &now)],
+                None,
+                Some(self.assistant_meta()),
+            ));
+            self.persist_rows(authenticated)?;
+        }
+        Err(failure.error)
+    }
+
+    fn persist_rows(&mut self, authenticated: bool) -> Result<(), FactoryError> {
         if authenticated {
             for row in &mut self.rows {
                 finalize_stored_row(row)?;
             }
         }
-        self.deps.sink.save(&self.rows)?;
-        Ok(self.rows)
+        self.deps.sink.save(&self.rows)
     }
 
     fn store_step(
@@ -458,6 +575,7 @@ impl Turn<'_, '_> {
             return;
         }
         (self.emit)(json!({"type": "message_end", "id": mid}));
+        self.close_live(mid);
         parts.push(step_start_part(now));
         let metadata = json!({
             "modelId": self.config.model,
@@ -485,6 +603,7 @@ impl Turn<'_, '_> {
             self.assistant_meta(),
         );
         (self.emit)(json!({"type": "message_start", "message": start}));
+        self.live = Some(id.to_owned());
     }
 
     fn message_for(&mut self, slot: &mut Option<String>) -> String {
@@ -519,6 +638,7 @@ impl Turn<'_, '_> {
         };
         let now = self.now();
         (self.emit)(json!({"type": "message_end", "id": open.mid}));
+        self.close_live(&open.mid);
         self.rows.push(stored_assistant(
             &open.mid,
             &self.config.thread_id,
@@ -541,6 +661,7 @@ impl Turn<'_, '_> {
             .collect();
         let start = assistant_start(mid, thread, now, parts, self.assistant_meta());
         (self.emit)(json!({"type": "message_start", "message": start}));
+        self.live = Some(mid.to_owned());
     }
 
     fn announce_calls(&mut self, mid: &str, base: usize, ready: &[ReadyCall]) {
@@ -590,9 +711,11 @@ impl Turn<'_, '_> {
         index: usize,
         call: &ReadyCall,
         now: &str,
-    ) -> Result<Option<CallDone>, FactoryError> {
+    ) -> Result<Option<CallDone>, StepFailure> {
         if self.cancelled() {
-            return Err(FactoryError::new("controller turn cancelled"));
+            return Err(StepFailure::cancelled(FactoryError::new(
+                "controller turn cancelled",
+            )));
         }
         (self.emit)(json!({
             "type": "tool_start",
@@ -616,11 +739,12 @@ impl Turn<'_, '_> {
         match self
             .deps
             .approval
-            .decide(&call.id, &call.name, &call.args)?
+            .decide(&call.id, &call.name, &call.args)
+            .map_err(StepFailure::approval)?
         {
-            ApprovalDecision::Approved if self.cancelled() => {
-                Err(FactoryError::new("controller turn cancelled"))
-            }
+            ApprovalDecision::Approved if self.cancelled() => Err(StepFailure::cancelled(
+                FactoryError::new("controller turn cancelled"),
+            )),
             ApprovalDecision::Approved => self
                 .run_approved(thread, mid, index, call, now, true)
                 .map(Some),
@@ -639,8 +763,12 @@ impl Turn<'_, '_> {
         call: &ReadyCall,
         now: &str,
         asked: bool,
-    ) -> Result<CallDone, FactoryError> {
-        let result = self.deps.tools.run(&call.name, &call.args)?;
+    ) -> Result<CallDone, StepFailure> {
+        let result = self
+            .deps
+            .tools
+            .run(&call.name, &call.args)
+            .map_err(StepFailure::tool)?;
         (self.emit)(json!({
             "type": "message_update",
             "id": mid,

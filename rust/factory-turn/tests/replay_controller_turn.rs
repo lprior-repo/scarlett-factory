@@ -60,6 +60,9 @@ impl ChatProvider for ScriptedProvider {
                 let flag = Arc::clone(&self.abort);
                 let chunks: Vec<Value> = step["chunks"].as_array().cloned().unwrap_or_default();
                 let iter = chunks.into_iter().enumerate().map(move |(i, chunk)| {
+                    if let Some(error) = chunk["fixtureReadFailure"].as_str() {
+                        return Err(FactoryError::new(error));
+                    }
                     if abort_after == Some(i as u64) {
                         flag.store(true, Ordering::Relaxed);
                     }
@@ -966,6 +969,19 @@ impl ApprovalGate for LiveGate<'_> {
     }
 }
 
+struct CommitProbe<'a> {
+    sink: &'a mut dyn RowSink,
+    committed: &'a Cell<bool>,
+}
+
+impl RowSink for CommitProbe<'_> {
+    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError> {
+        self.sink.save(rows)?;
+        self.committed.set(true);
+        Ok(())
+    }
+}
+
 fn run_approval_case(
     fixture: &Value,
     case: &Value,
@@ -987,7 +1003,13 @@ fn run_approval_case(
     };
     let mut tools = EchoTools::default();
     let events = RefCell::new(Vec::new());
-    let rows = run_gated(case, |gate| {
+    let committed = Cell::new(false);
+    let premature_completion = Cell::new(false);
+    let mut sink = CommitProbe {
+        sink,
+        committed: &committed,
+    };
+    let outcome = run_gated(case, |gate| {
         send_streaming(
             &config,
             input,
@@ -1002,11 +1024,20 @@ fn run_approval_case(
                 },
                 cancel: Arc::clone(&abort_flag),
                 history,
-                sink,
+                sink: &mut sink,
             },
-            &mut |event| events.borrow_mut().push(event),
+            &mut |event| {
+                if event["type"] == "agent_end" && !committed.get() {
+                    premature_completion.set(true);
+                }
+                events.borrow_mut().push(event);
+            },
         )
-    })?;
+    });
+    if premature_completion.get() {
+        return Err("agent_end arrived before the transcript was readable".into());
+    }
+    let rows = outcome?;
     Ok(ApprovalRun {
         record: TurnRecord {
             events: events.into_inner(),
@@ -1030,6 +1061,66 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
         &sink.0,
         &run.ids,
     )
+}
+
+#[test]
+fn interrupted_provider_stream_persists_user_and_redacted_error_not_partial_reply() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let case = first_approval_case(&fixture)?;
+    let mut config = case_config(&fixture, case)?;
+    config.yolo = false;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = ScriptedProvider {
+        steps: vec![json!({"kind":"stream", "chunks":[
+            {"choices":[{"delta":{"content":"incomplete draft"}}]},
+            {"fixtureReadFailure":"private upstream diagnostic"}
+        ]})],
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Arc::clone(&cancel),
+    };
+    let mut sink = SavedRows::default();
+    let mut events = Vec::new();
+    let result = run_gated(case, |approval| {
+        send_streaming(
+            &config,
+            "keep my prompt",
+            TurnDeps {
+                provider: &provider,
+                ids: &mut CountingIds::default(),
+                clock: &FixedClock,
+                tools: &mut EchoTools::default(),
+                approval,
+                cancel,
+                history: &StoredRows(Vec::new()),
+                sink: &mut sink,
+            },
+            &mut |event| events.push(event),
+        )
+    });
+    assert_eq!(
+        result.err().ok_or("fault reported as success")?.to_string(),
+        "private upstream diagnostic"
+    );
+    let [user, error] = sink.0.as_slice() else {
+        return Err("expected the user's prompt and one failed reply".into());
+    };
+    assert_eq!(user["content"]["parts"][0]["text"], "keep my prompt");
+    assert_eq!(
+        error["content"]["parts"][0]["error"],
+        json!({"name":"ProviderStreamError"})
+    );
+    assert!(!error.to_string().contains("incomplete draft"));
+    let started = events
+        .iter()
+        .find(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+        .ok_or("partial reply did not start")?;
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "message_end" && event["id"] == started["message"]["id"])
+    );
+    Ok(())
 }
 
 struct FailingSink;
@@ -1060,10 +1151,11 @@ fn failing_sink_fails_the_turn() -> TestResult {
     let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
     let case = first_approval_case(&fixture)?;
     let mut sink = FailingSink;
-    if run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink).is_ok() {
-        return Err("turn succeeded although the sink failed to save".into());
+    match run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink) {
+        Err(error) if error.to_string() == "sink unavailable" => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err("turn completed despite a failed transcript write".into()),
     }
-    Ok(())
 }
 
 #[test]
