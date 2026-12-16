@@ -29,6 +29,8 @@ const DELTA_UNSUPPORTED: &str = "Delta polling is not supported by the local sto
 const INVALID_CURSOR: &str = "Invalid observability delta cursor";
 const TRACES_LIGHT: &str = "/api/observability/traces/light";
 
+#[path = "factory-observability-trace-delta-tests-delete.rs"]
+mod delete;
 #[path = "factory-observability-trace-delta-tests-removal.rs"]
 mod removal;
 

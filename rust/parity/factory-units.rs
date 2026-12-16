@@ -240,8 +240,15 @@ mod observability_feedback_review;
 mod observability_range;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
+#[path = "factory-observability-score-aggregate.rs"]
+mod observability_score_aggregate;
+#[cfg(test)]
+#[path = "factory-observability-score-aggregate-tests.rs"]
+mod observability_score_aggregate_tests;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
+#[path = "factory-observability-trace-delete.rs"]
+mod observability_trace_delete;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};

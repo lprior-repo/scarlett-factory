@@ -1,0 +1,44 @@
+$schema: 'https://moonrepo.dev/schemas/tasks.json'
+
+fileGroups:
+  rust:
+    - 'Cargo.toml'
+    - 'Cargo.lock'
+    - '**/*.rs'
+    - '**/*.toml'
+    - '**/*.sql'
+    - 'tests/**/*'
+    - 'fixtures/**/*'
+    - 'migrations/**/*'
+    - 'assets/**/*'
+  dependencies:
+    - '/rust/**/*'
+
+tasks:
+  fmt:
+    command: 'cargo fmt --all --check'
+    inputs: ['@group(rust)', '/rust/parity/**/*.rs', '/rust/web/src/flow_count.rs']
+    options:
+      runInCI: true
+  check:
+    command: 'cargo check --locked --workspace --all-targets'
+    inputs: &inputs ['@group(rust)', '@group(dependencies)']
+    options:
+      runInCI: true
+  lint-src:
+    command: 'cargo clippy --locked --workspace -- -D warnings -W clippy::all'
+    inputs: *inputs
+    options:
+      runInCI: true
+  test:
+    command: 'cargo test --locked --workspace'
+    inputs: *inputs
+    options:
+      cache: false
+      runInCI: true
+  build:
+    command: 'cargo build --locked --workspace'
+    inputs: *inputs
+    options:
+      cache: false
+      runInCI: false

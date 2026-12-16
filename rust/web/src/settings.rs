@@ -207,14 +207,9 @@ pub(super) async fn draft_resource_id() -> Result<Option<String>, String> {
     draft_resource_for_account(account)
 }
 
-/// With sign-in turned off the server acts for the built-in "local" user, and the
-/// original client names that user as the session's owner when it starts a draft.
-/// Leaving the owner out makes the server read the draft id as the owner and refuse it.
-const LOCAL_USER_ID: &str = "local";
-
 fn draft_resource_for_account(account: AccountState) -> Result<Option<String>, String> {
     match account {
-        AccountState::AuthDisabled => Ok(Some(LOCAL_USER_ID.to_owned())),
+        AccountState::AuthDisabled => Ok(Some("local".to_owned())),
         AccountState::SignedOut => Err("Sign in before starting a session.".to_owned()),
         AccountState::SignedIn(session) => session
             .user
@@ -244,8 +239,8 @@ mod draft_resource_tests {
                 .map(AccountState::SignedIn)
         };
         assert_eq!(
-            draft_resource_for_account(account(serde_json::json!({"userId":"local"}))?),
-            Ok(Some("local".to_owned()))
+            draft_resource_for_account(account(serde_json::json!({"userId":"signed-in-user"}))?),
+            Ok(Some("signed-in-user".to_owned()))
         );
         assert_eq!(
             draft_resource_for_account(account(serde_json::json!({"userId":""}))?),
