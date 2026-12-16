@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use mastra_pg::protected_incarnation::PROTECTED_ID_PREFIX;
 
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
@@ -165,6 +166,23 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
+    // Reserved queue-only incarnations refuse every direct start on this handler. The check is on
+    // the resolved thread id alone and runs before parse_turns, memory::prepare, observer context,
+    // provider calls, and any transcript writes, independent of agent, model, framing, resource,
+    // stored row, or queue state. Genuine unthreaded requests (no memory.thread) fall through.
+    if input
+        .get("memory")
+        .and_then(Value::as_object)
+        .and_then(|memory| memory.get("thread"))
+        .and_then(Value::as_str)
+        .is_some_and(|thread| thread.starts_with(PROTECTED_ID_PREFIX))
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Thread is reserved for queued turns"}),
+            &headers,
+        );
+    }
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
