@@ -961,5 +961,7 @@ async fn signal_delta_is_get_head_only_and_capabilities_flag_stays_false()
     Ok(())
 }
 
+#[path = "factory-observability-signal-delta-tests-aggregate.rs"]
+mod aggregate;
 #[path = "factory-observability-signal-delta-tests-handoff.rs"]
 mod handoff;
