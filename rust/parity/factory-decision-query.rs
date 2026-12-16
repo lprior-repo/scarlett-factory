@@ -120,7 +120,36 @@ pub(super) fn encode_cursor(time: &str, id: &str) -> Result<String, serde_json::
 pub(super) fn date_millis(value: &str) -> Option<i64> {
     parse_iso(value)
         .or_else(|| parse_text_date(value))
+        .or_else(|| parse_comma_date(value))
         .filter(|time| time.unsigned_abs() <= DATE_LIMIT_MS as u64)
+}
+
+// V8's legacy year-first comma form also comes from Date([year, month, day]).
+// Handle unambiguous four-digit years here; shorter years use different rules.
+fn parse_comma_date(value: &str) -> Option<i64> {
+    let mut fields = value
+        .splitn(3, ',')
+        .map(|field| field.trim_matches(is_whitespace));
+    let year = fields.next()?;
+    if year.len() != 4 || !year.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let year: i32 = year.parse().ok()?;
+    let month = legacy_date_field(fields.next()?)?;
+    let day = legacy_date_field(fields.next()?)?;
+    if year < 1000 || !(1..=31).contains(&day) {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year, month, 1)?
+        .checked_add_signed(TimeDelta::days(i64::from(day - 1)))?
+        .and_hms_opt(0, 0, 0)
+        .map(|date| date.and_utc().timestamp_millis())
+}
+
+fn legacy_date_field(field: &str) -> Option<u32> {
+    ((1..=2).contains(&field.len()) && field.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| field.parse().ok())
+        .flatten()
 }
 
 fn parse_iso(value: &str) -> Option<i64> {
@@ -182,6 +211,9 @@ fn parse_clock(clock: &str) -> Option<i64> {
             Some((seconds, digits))
                 if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
             {
+                if hour == 24 && digits.bytes().any(|byte| byte != b'0') {
+                    return None;
+                }
                 let fraction = digits
                     .bytes()
                     .chain([b'0'; 3])
@@ -259,4 +291,30 @@ fn parse_text_date(value: &str) -> Option<i64> {
     .iter()
     .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
     .map(|date| date.and_utc().timestamp_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_millis;
+
+    #[test]
+    fn legacy_comma_dates_use_unambiguous_year_month_day_and_roll_over() {
+        assert_eq!(date_millis("2026,2,10"), Some(1_770_681_600_000));
+        assert_eq!(date_millis("2026, 02,30"), Some(1_772_409_600_000));
+        assert_eq!(date_millis("2026,13,1"), None);
+        assert_eq!(date_millis("2026,2,0"), None);
+    }
+
+    #[test]
+    fn end_of_day_requires_every_fraction_digit_to_be_zero() {
+        assert_eq!(date_millis("2026-02-10T24:00:00.0001Z"), None);
+        assert_eq!(
+            date_millis("2026-02-10T24:00:00.0000Z"),
+            Some(1_770_768_000_000)
+        );
+        assert_eq!(
+            date_millis("2026-02-10T23:59:59.0001Z"),
+            Some(1_770_767_999_000)
+        );
+    }
 }
