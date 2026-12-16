@@ -35,6 +35,7 @@ pub mod request;
 pub mod responses_continuation;
 pub mod responses_stream;
 pub mod responses_task_frames;
+pub mod responses_terminal;
 pub mod responses_tool_loop;
 pub mod responses_tool_projection;
 pub mod responses_wire;
