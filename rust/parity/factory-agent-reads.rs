@@ -391,7 +391,15 @@ fn storage_error(error: impl std::fmt::Display, headers: &axum::http::HeaderMap)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
     use axum::http::Request as HttpRequest;
+    use axum::http::{Method, header};
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use std::error::Error;
+    use std::sync::Arc;
+    use tokio::sync::{Notify, watch};
+    use tower::ServiceExt;
 
     #[test]
     fn missing_goal_and_effective_budget() {
@@ -450,5 +458,405 @@ mod tests {
         assert_eq!(calls[0]["toolCallId"], "call-1");
         assert_eq!(calls[0]["requiresApproval"], false);
         assert_eq!(calls[0]["suspendPayload"]["question"], "synthetic");
+    }
+
+    async fn reads_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
+        let storage =
+            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        let pool = storage.pool.clone();
+        let (_stop, shutdown) = watch::channel(false);
+        let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
+        let router = crate::units::router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            crate::units::Original::Disabled,
+            runtime,
+        );
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        Ok((router, pool))
+    }
+
+    async fn get_json(router: &Router, uri: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let request = HttpRequest::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(header::HOST, "localhost")
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65_536).await?;
+        Ok((
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        ))
+    }
+
+    async fn seed_thread(pool: &PgPool, id: &str, resource_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
+VALUES ($1, $2, 'seed thread', now(), now())"#,
+        )
+        .bind(id)
+        .bind(resource_id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn seed_goal(pool: &PgPool, thread_id: &str, goal: Value) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"INSERT INTO mastra_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+VALUES ($1, 'goal', $2, now(), now())"#,
+        )
+        .bind(thread_id)
+        .bind(sqlx::types::Json(goal))
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn seed_snapshot(
+        pool: &PgPool,
+        workflow: &str,
+        run_id: &str,
+        resource_id: &str,
+        snapshot: Value,
+        created_at: DateTime<Utc>,
+        updated_at: DateTime<Utc>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"INSERT INTO mastra_workflow_snapshot
+(workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
+        )
+        .bind(workflow)
+        .bind(run_id)
+        .bind(resource_id)
+        .bind(sqlx::types::Json(snapshot))
+        .bind(created_at.naive_utc())
+        .bind(updated_at.naive_utc())
+        .bind(created_at)
+        .bind(updated_at)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    fn suspended_snapshot(
+        agent_id: &str,
+        thread_id: &str,
+        resource_id: &str,
+        tool_call_id: &str,
+        tool_name: &str,
+        question: &str,
+        nested: bool,
+    ) -> Value {
+        let memory = json!({"threadId": thread_id, "resourceId": resource_id});
+        let call = json!({
+            "toolCallId": tool_call_id,
+            "toolName": tool_name,
+            "toolCallSuspended": {"question": question}
+        });
+        let step_payload = if nested {
+            json!({
+                "__agentId": agent_id,
+                "__workflow_meta": {"foreachOutput": [
+                    {"status": "success", "suspendPayload": {
+                        "toolCallId": "call-noise", "toolName": "noise_tool",
+                        "toolCallSuspended": {"question": "noise"}
+                    }},
+                    {"status": "suspended", "suspendPayload": call}
+                ]},
+                "__streamState": {"messageList": {"memoryInfo": memory}}
+            })
+        } else {
+            json!({
+                "__agentId": agent_id,
+                "toolCallId": tool_call_id,
+                "toolName": tool_name,
+                "toolCallSuspended": {"question": question},
+                "__streamState": {"messageList": {"memoryInfo": memory}}
+            })
+        };
+        json!({
+            "status": "suspended",
+            "context": {"step-1": {"status": "suspended", "suspendPayload": step_payload}}
+        })
+    }
+
+    #[tokio::test]
+    async fn objective_returns_exact_goal_effective_budget_and_rejects_foreign_resource()
+    -> Result<(), Box<dyn Error>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let (router, pool) = reads_fixture(&db).await?;
+
+        seed_thread(&pool, "thread-exact", "local").await?;
+        seed_goal(
+            &pool,
+            "thread-exact",
+            json!({"goal": "Ship parity", "maxRuns": 7}),
+        )
+        .await?;
+        seed_thread(&pool, "thread-default-budget", "local").await?;
+        seed_goal(
+            &pool,
+            "thread-default-budget",
+            json!({"goal": "No explicit budget"}),
+        )
+        .await?;
+        seed_thread(&pool, "thread-no-goal", "local").await?;
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/threads/thread-exact/objective",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"goal": {"goal": "Ship parity", "maxRuns": 7}}));
+
+        let (_, body) = get_json(
+            &router,
+            "/api/agents/code-agent/threads/thread-default-budget/objective",
+        )
+        .await?;
+        assert_eq!(body["goal"]["goal"], json!("No explicit budget"));
+        assert_eq!(
+            body["goal"]["maxRuns"],
+            mastra_contracts::goal::DEFAULT_GOAL_MAX_RUNS
+        );
+
+        let (_, body) = get_json(
+            &router,
+            "/api/agents/code-agent/threads/thread-no-goal/objective",
+        )
+        .await?;
+        assert_eq!(body, json!({}));
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/threads/thread-exact/objective?resourceId=other-resource",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body,
+            json!({"error": "Access denied: thread resource mismatch"})
+        );
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/threads/missing-thread/objective",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, json!({"error": "Thread not found"}));
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/missing-route-check-agent/threads/thread-exact/objective",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, json!({"error": "Agent not found"}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn suspended_runs_filter_agent_thread_resource_and_count_before_pagination()
+    -> Result<(), Box<dyn Error>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let (router, pool) = reads_fixture(&db).await?;
+        seed_thread(&pool, "thread-1", "local").await?;
+        seed_thread(&pool, "thread-2", "local").await?;
+
+        let created_a = DateTime::parse_from_rfc3339("2026-12-15T10:04:00Z")?.with_timezone(&Utc);
+        let updated_a = DateTime::parse_from_rfc3339("2026-12-15T10:05:00Z")?.with_timezone(&Utc);
+        let created_b = DateTime::parse_from_rfc3339("2026-12-15T10:01:00Z")?.with_timezone(&Utc);
+        let updated_b = DateTime::parse_from_rfc3339("2026-12-15T10:02:00Z")?.with_timezone(&Utc);
+        let created_f = DateTime::parse_from_rfc3339("2026-12-15T11:00:00Z")?.with_timezone(&Utc);
+        let updated_f = DateTime::parse_from_rfc3339("2026-12-15T11:01:00Z")?.with_timezone(&Utc);
+
+        seed_snapshot(
+            &pool,
+            "agentic-loop",
+            "run-a",
+            "local",
+            suspended_snapshot(
+                "code-agent",
+                "thread-1",
+                "local",
+                "call-1",
+                "ask_user",
+                "approve deploy?",
+                true,
+            ),
+            created_a,
+            updated_a,
+        )
+        .await?;
+        seed_snapshot(
+            &pool,
+            "durable-agentic-loop",
+            "run-b",
+            "local",
+            suspended_snapshot(
+                "code-agent",
+                "thread-1",
+                "local",
+                "call-2",
+                "search_web",
+                "which repo?",
+                false,
+            ),
+            created_b,
+            updated_b,
+        )
+        .await?;
+        seed_snapshot(
+            &pool,
+            "agentic-loop",
+            "run-foreign",
+            "local",
+            suspended_snapshot(
+                "other-agent",
+                "thread-1",
+                "local",
+                "call-f",
+                "tool_f",
+                "foreign?",
+                false,
+            ),
+            created_f,
+            updated_f,
+        )
+        .await?;
+        seed_snapshot(
+            &pool,
+            "agentic-loop",
+            "run-other-thread",
+            "local",
+            suspended_snapshot(
+                "code-agent",
+                "thread-2",
+                "local",
+                "call-3",
+                "tool_t",
+                "other thread?",
+                false,
+            ),
+            created_b,
+            updated_b,
+        )
+        .await?;
+        seed_snapshot(
+            &pool,
+            "agentic-loop",
+            "run-other-resource",
+            "foreign-res",
+            suspended_snapshot(
+                "code-agent",
+                "thread-1",
+                "foreign-res",
+                "call-4",
+                "tool_r",
+                "other resource?",
+                false,
+            ),
+            created_b,
+            updated_b,
+        )
+        .await?;
+        seed_snapshot(
+            &pool,
+            "agentic-loop",
+            "run-success",
+            "local",
+            json!({"status": "success",
+                "context": {"step-1": {"status": "success",
+                    "suspendPayload": {"__agentId": "code-agent"}}}}),
+            created_b,
+            updated_b,
+        )
+        .await?;
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=local&perPage=1&page=0",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["total"], json!(2));
+        let runs = body["runs"].as_array().ok_or("runs array missing")?;
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert_eq!(run["runId"], json!("run-a"));
+        assert_eq!(run["status"], json!("suspended"));
+        assert_eq!(run["threadId"], json!("thread-1"));
+        assert_eq!(run["resourceId"], json!("local"));
+        assert_eq!(
+            run["toolCalls"],
+            json!([{
+                "requiresApproval": false,
+                "toolCallId": "call-1",
+                "toolName": "ask_user",
+                "suspendPayload": {"question": "approve deploy?"}
+            }])
+        );
+        let suspended_at = run["suspendedAt"].as_str().ok_or("suspendedAt missing")?;
+        assert_eq!(
+            DateTime::parse_from_rfc3339(suspended_at)?.with_timezone(&Utc),
+            updated_a
+        );
+
+        let (_, body) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=local&perPage=1&page=1",
+        )
+        .await?;
+        assert_eq!(body["total"], json!(2));
+        assert_eq!(body["runs"][0]["runId"], json!("run-b"));
+
+        let (_, body) = get_json(&router, "/api/agents/code-agent/suspended-runs").await?;
+        assert_eq!(body["total"], json!(4));
+        let ids: Vec<&str> = body["runs"]
+            .as_array()
+            .ok_or("runs array missing")?
+            .iter()
+            .map(|run| run["runId"].as_str().ok_or("runId missing"))
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            ids,
+            vec!["run-a", "run-other-resource", "run-other-thread", "run-b"]
+        );
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=foreign-res",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body,
+            json!({"error": "Access denied: thread resource mismatch"})
+        );
+
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=missing-thread",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error": "Access denied: thread not found"}));
+
+        let (status, body) =
+            get_json(&router, "/api/agents/code-agent/suspended-runs?perPage=0").await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            json!({"error": "Invalid query parameters",
+                "issues": [{"field": "perPage", "message": "Too small: expected number to be >0"}]})
+        );
+        Ok(())
     }
 }

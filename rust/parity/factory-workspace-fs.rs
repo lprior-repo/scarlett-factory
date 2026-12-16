@@ -630,7 +630,13 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Method, header};
+    use axum::routing::any;
     use std::os::unix::fs::symlink;
+    use tempfile::TempDir;
+    use tower::ServiceExt;
 
     #[test]
     fn confinement_rejects_traversal_absolute_nul_and_symlink_escape()
@@ -654,6 +660,255 @@ mod tests {
         let encoded_path = query_value(&request, "path").ok_or("missing parsed query value")?;
         assert!(assert_relative(&encoded_path, "path").is_err());
         fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    const REPORT_TEXT: &str = "parity report line one\nparity report line two\n";
+    const UNAPPROVED_ROOT: &str = ".secrets";
+    const UNAPPROVED_ROOT_ERROR: &str = "Root is not approved for rendered workspace access";
+
+    struct ArtifactFixture {
+        workspace: PathBuf,
+        _temp: TempDir,
+    }
+
+    fn artifact_fixture() -> Result<ArtifactFixture, Box<dyn std::error::Error>> {
+        let root = resolve_fs_root()?;
+        let temp = tempfile::Builder::new()
+            .prefix(".scarlett-fs-artifact-")
+            .tempdir_in(&root)?;
+        let artifacts = temp.path().join(APPROVED_RENDERED_ROOT);
+        fs::create_dir_all(&artifacts)?;
+        fs::write(artifacts.join("report.txt"), REPORT_TEXT)?;
+        Ok(ArtifactFixture {
+            workspace: temp.path().to_path_buf(),
+            _temp: temp,
+        })
+    }
+
+    fn mounted_fs_router() -> Router {
+        Router::<Original>::new()
+            .route("/web/workspace/rendered/list", any(super::handle))
+            .route("/web/artifacts/list", any(super::handle))
+            .route("/web/workspace/file", any(super::handle))
+            .with_state(Original::Disabled)
+    }
+
+    async fn get_mounted(
+        router: &Router,
+        route: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+        let mut encoded = String::new();
+        {
+            let mut pairs = form_urlencoded::Serializer::new(&mut encoded);
+            for (key, value) in query {
+                pairs.append_pair(key, value);
+            }
+        }
+        let request = axum::http::Request::builder()
+            .method(Method::GET)
+            .uri(format!("{route}?{encoded}"))
+            .header(header::HOST, "localhost")
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 262_144).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        Ok((status, body))
+    }
+
+    fn canonical_workspace(
+        fixture: &ArtifactFixture,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        Ok(fs::canonicalize(&fixture.workspace)?
+            .to_string_lossy()
+            .into_owned())
+    }
+
+    fn canonical_artifacts_path(
+        fixture: &ArtifactFixture,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        Ok(
+            fs::canonicalize(fixture.workspace.join(APPROVED_RENDERED_ROOT))?
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn rendered_list_mounted_shows_exact_artifact_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Given
+        let fixture = artifact_fixture()?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+        let expected_root_path = canonical_artifacts_path(&fixture)?;
+
+        // When
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/rendered/list",
+            &[
+                ("workspacePath", &workspace),
+                ("root", APPROVED_RENDERED_ROOT),
+            ],
+        )
+        .await?;
+
+        // Then
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["root"], json!(APPROVED_RENDERED_ROOT));
+        assert_eq!(body["workspacePath"], json!(workspace));
+        assert_eq!(body["rootPath"], json!(expected_root_path));
+        let entries = body["entries"]
+            .as_array()
+            .ok_or("rendered entries missing")?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], json!("report.txt"));
+        assert_eq!(entries[0]["path"], json!("report.txt"));
+        assert_eq!(entries[0]["type"], json!("file"));
+        assert_eq!(entries[0]["size"], json!(REPORT_TEXT.len() as u64));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn artifacts_list_mounted_shows_exact_artifact_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Given
+        let fixture = artifact_fixture()?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+        let expected_artifacts_path = canonical_artifacts_path(&fixture)?;
+
+        // When
+        let (status, body) =
+            get_mounted(&router, "/web/artifacts/list", &[("path", &workspace)]).await?;
+
+        // Then
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["rootPath"], json!(workspace));
+        assert_eq!(body["artifactsPath"], json!(expected_artifacts_path));
+        let entries = body["entries"]
+            .as_array()
+            .ok_or("artifact entries missing")?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], json!("report.txt"));
+        assert_eq!(entries[0]["type"], json!("file"));
+        assert_eq!(entries[0]["size"], json!(REPORT_TEXT.len() as u64));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn file_endpoint_mounted_returns_exact_text_untruncated()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Given
+        let fixture = artifact_fixture()?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+        let report_path = format!("{APPROVED_RENDERED_ROOT}/report.txt");
+
+        // When
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/file",
+            &[("workspacePath", &workspace), ("path", &report_path)],
+        )
+        .await?;
+
+        // Then
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["workspacePath"], json!(workspace));
+        assert_eq!(body["path"], json!(report_path));
+        assert_eq!(body["name"], json!("report.txt"));
+        assert_eq!(body["size"], json!(REPORT_TEXT.len() as u64));
+        assert_eq!(body["contentType"], json!("text"));
+        assert_eq!(body["content"], json!(REPORT_TEXT));
+        assert_eq!(body["truncated"], json!(false));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rendered_list_mounted_refuses_unapproved_root_without_inspecting_files()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Given: an approved artifact plus a populated unapproved root, so a
+        // refusal can only originate from root approval, never from file reads.
+        let fixture = artifact_fixture()?;
+        let unapproved = fixture.workspace.join(UNAPPROVED_ROOT);
+        fs::create_dir_all(&unapproved)?;
+        fs::write(unapproved.join("report.txt"), "UNAPPROVED-SECRET-CONTENT")?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+
+        // When
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/rendered/list",
+            &[("workspacePath", &workspace), ("root", UNAPPROVED_ROOT)],
+        )
+        .await?;
+
+        // Then
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error": UNAPPROVED_ROOT_ERROR}));
+
+        // When: traversal into the unapproved root is rejected before resolution.
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/rendered/list",
+            &[
+                ("workspacePath", &workspace),
+                ("root", ".artifacts/../.secrets"),
+            ],
+        )
+        .await?;
+
+        // Then
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error": "root escapes workspace"}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn file_endpoint_mounted_refuses_unapproved_root_and_outside_workspace()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Given: the same file exists under both the approved and unapproved roots.
+        let fixture = artifact_fixture()?;
+        let unapproved = fixture.workspace.join(UNAPPROVED_ROOT);
+        fs::create_dir_all(&unapproved)?;
+        fs::write(unapproved.join("report.txt"), "UNAPPROVED-SECRET-CONTENT")?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+
+        // When: the file endpoint is asked for a readable file under an unapproved root.
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/file",
+            &[
+                ("workspacePath", &workspace),
+                ("path", &format!("{UNAPPROVED_ROOT}/report.txt")),
+            ],
+        )
+        .await?;
+
+        // Then: refusal happens before any content is read.
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error": UNAPPROVED_ROOT_ERROR}));
+
+        // When: the workspace itself lies outside the browsable root.
+        let (status, body) = get_mounted(
+            &router,
+            "/web/workspace/file",
+            &[
+                ("workspacePath", "/usr/share"),
+                ("path", &format!("{APPROVED_RENDERED_ROOT}/report.txt")),
+            ],
+        )
+        .await?;
+
+        // Then
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body, json!({"error": "Path is outside the browsable root"}));
         Ok(())
     }
 }
