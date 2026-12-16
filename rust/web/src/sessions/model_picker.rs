@@ -29,6 +29,8 @@ struct ModelCatalog {
     #[serde(default)]
     model_packs: Vec<ModelPack>,
     #[serde(default)]
+    default_model_pack_id: Option<String>,
+    #[serde(default)]
     model_selection: Value,
     #[serde(default)]
     models: Vec<CatalogModel>,
@@ -104,13 +106,27 @@ async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, Str
     Ok(SessionModels { address, catalog })
 }
 
-fn choices(data: &SessionModels) -> Vec<Choice> {
-    let mut options = vec![Choice {
+/// The server saves "Factory default" as the factory's default model pack and refuses
+/// it when no such pack is set, so the choice is only offered when one exists.
+fn default_choice(catalog: &ModelCatalog) -> Choice {
+    let has_default = catalog
+        .default_model_pack_id
+        .as_deref()
+        .is_some_and(|id| catalog.model_packs.iter().any(|pack| pack.id == id));
+    Choice {
         key: "default".to_owned(),
-        label: "Factory default".to_owned(),
+        label: if has_default {
+            "Factory default".to_owned()
+        } else {
+            "Factory default (no default pack set)".to_owned()
+        },
         selection: json!({"kind":"default"}),
-        disabled: false,
-    }];
+        disabled: !has_default,
+    }
+}
+
+fn choices(data: &SessionModels) -> Vec<Choice> {
+    let mut options = vec![default_choice(&data.catalog)];
     options.extend(data.catalog.model_packs.iter().map(|pack| Choice {
         key: format!("pack:{}", pack.id),
         label: format!("Pack: {}", pack.name),
@@ -290,5 +306,40 @@ pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> El
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog(value: Value) -> ModelCatalog {
+        serde_json::from_value(value).unwrap_or_else(|error| panic!("catalog: {error}"))
+    }
+
+    #[test]
+    fn factory_default_needs_a_default_pack() {
+        let without = default_choice(&catalog(json!({
+            "modelPacks": [], "defaultModelPackId": null, "modelSelection": {"kind":"model"}, "models": []
+        })));
+        assert!(without.disabled);
+        assert_eq!(without.label, "Factory default (no default pack set)");
+
+        let missing = default_choice(&catalog(json!({
+            "modelPacks": [{"id":"fast","name":"Fast","models":[]}],
+            "defaultModelPackId": "gone",
+            "models": []
+        })));
+        assert!(missing.disabled);
+
+        let set = default_choice(&catalog(json!({
+            "modelPacks": [{"id":"fast","name":"Fast","models":[]}],
+            "defaultModelPackId": "fast",
+            "models": []
+        })));
+        assert!(!set.disabled);
+        assert_eq!(set.key, "default");
+        assert_eq!(set.label, "Factory default");
+        assert_eq!(set.selection, json!({"kind":"default"}));
     }
 }

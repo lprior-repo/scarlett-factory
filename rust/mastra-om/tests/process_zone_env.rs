@@ -1,5 +1,5 @@
 use mastra_om::observe::observer_datetime::{
-    format_observer_date, format_observer_time, observer_zone,
+    ObserverZone, format_observer_date, format_observer_time, observer_zone, parse_zone,
 };
 use serde_json::Value;
 use std::error::Error;
@@ -31,6 +31,16 @@ fn public_path_matches_node_for_each_tz_value() -> Result<(), Box<dyn Error>> {
     let instant = vectors["instantMs"]
         .as_i64()
         .ok_or("instantMs is an integer")?;
+    // The vectors were recorded on a host whose zone is `hostTimeZone`. Cases where Node
+    // fell back to that host zone depend on the machine, so they are checked against the
+    // zone of the machine running the test instead.
+    let recorded_host = vectors["hostTimeZone"]
+        .as_str()
+        .ok_or("hostTimeZone is a string")?;
+    let host = iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|name| parse_zone(&name))
+        .unwrap_or(ObserverZone::Fixed(0));
     let exe = std::env::current_exe()?;
     let mut mismatches = Vec::new();
     for case in vectors["cases"].as_array().ok_or("cases is an array")? {
@@ -49,11 +59,19 @@ fn public_path_matches_node_for_each_tz_value() -> Result<(), Box<dyn Error>> {
             .lines()
             .find_map(|line| line.split_once(MARKER).map(|(_, result)| result))
             .ok_or_else(|| format!("TZ={tz:?}: probe printed no result: {stdout}"))?;
-        let expected = format!(
-            "{}|{}",
-            case["date"].as_str().ok_or("date is a string")?,
-            case["time"].as_str().ok_or("time is a string")?
-        );
+        let expected = if case["resolved"].as_str() == Some(recorded_host) {
+            format!(
+                "{}|{}",
+                format_observer_date(instant, host),
+                format_observer_time(instant, host)
+            )
+        } else {
+            format!(
+                "{}|{}",
+                case["date"].as_str().ok_or("date is a string")?,
+                case["time"].as_str().ok_or("time is a string")?
+            )
+        };
         if got != expected {
             mismatches.push(format!(
                 "TZ={tz:?} (instant {instant}): got {got}, Node gave {expected}"

@@ -25,6 +25,8 @@ use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
+const RUN_ACTIVE: &str =
+    "An agent run is still working on this card. Wait for the run to end, then move the card.";
 
 struct Input<'a> {
     board: &'a str,
@@ -215,12 +217,12 @@ pub(super) async fn handle(
     };
     match commit(pool, &request, |from| {
         phase_kind(from).map(|_| {
-            if !is_resting(from) {
-                Allowance::Outside
-            } else if allowed(&board.definition, from, input.stage) {
+            if !allowed(&board.definition, from, input.stage) {
+                Allowance::Refused(refusal(&board.definition, from, input.stage))
+            } else if is_resting(from) {
                 Allowance::Allowed
             } else {
-                Allowance::Refused(refusal(&board.definition, from, input.stage))
+                Allowance::AllowedWhenIdle
             }
         })
     })
@@ -231,6 +233,7 @@ pub(super) async fn handle(
             "native_route_unavailable",
             headers,
         ),
+        Ok(Outcome::RunActive) => error(StatusCode::CONFLICT, RUN_ACTIVE, headers),
         Ok(Outcome::Replay(result)) => respond(result, headers),
         Ok(Outcome::Rejected {
             result,
