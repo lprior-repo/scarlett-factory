@@ -245,6 +245,8 @@ mod observability_score_aggregate;
 #[cfg(test)]
 #[path = "factory-observability-score-aggregate-tests.rs"]
 mod observability_score_aggregate_tests;
+#[path = "factory-observability-numeric-aggregate.rs"]
+mod observability_numeric_aggregate;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
 #[path = "factory-observability-traces.rs"]
