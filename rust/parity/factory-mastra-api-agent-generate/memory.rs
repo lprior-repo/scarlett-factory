@@ -62,11 +62,11 @@ pub(super) struct Run {
     model_id: String,
     thread: String,
     resource: String,
-    inputs: Vec<InputMessage>,
+    pub(super) inputs: Vec<InputMessage>,
     history: Vec<Value>,
     active_observations: bool,
     observation_parts: Vec<Value>,
-    estimated: bool,
+    pub(super) estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
 }
@@ -77,10 +77,10 @@ impl Run {
     }
 }
 
-struct InputMessage {
-    id: String,
-    role: String,
-    text: String,
+pub(super) struct InputMessage {
+    pub(super) id: String,
+    pub(super) role: String,
+    pub(super) text: String,
 }
 
 struct TaskStep {
@@ -506,7 +506,7 @@ fn tool_part(call: &Value, at: i64) -> Value {
     json!({"type":"tool-invocation","toolInvocation":invocation,"providerMetadata":options,"updatedAt":at})
 }
 
-struct Reply {
+pub(super) struct Reply {
     provider: &'static str,
     text: String,
     item_id: Option<String>,
@@ -515,7 +515,7 @@ struct Reply {
 }
 
 impl Reply {
-    fn new(provider: WireKind, response: &Value) -> Self {
+    pub(super) fn new(provider: WireKind, response: &Value) -> Self {
         match provider {
             WireKind::OpenAi => Self {
                 provider: "openai",
@@ -554,7 +554,7 @@ struct Row {
 }
 
 impl Run {
-    fn input_rows(
+    pub(super) fn input_rows(
         &self,
         started_at: DateTime<Utc>,
     ) -> impl Iterator<Item = (&InputMessage, DateTime<Utc>, Value)> {
@@ -575,7 +575,7 @@ impl Run {
             .filter(|m| m["role"] == role && m["id"] == input.id)
     }
 
-    fn continuation(&self) -> Option<&Value> {
+    pub(super) fn continuation(&self) -> Option<&Value> {
         self.recalled("assistant").filter(|m| {
             self.task_steps.is_empty()
                 && m["content"]["parts"]
@@ -795,7 +795,7 @@ impl Run {
         super::AgentProvider::from(self.provider).name()
     }
 
-    fn assistant_metadata(&self) -> Value {
+    pub(super) fn assistant_metadata(&self) -> Value {
         let mut metadata = json!({"modelId":self.model_id,"provider":self.provider_name()});
         if let Some(credential) = &self.credential {
             credential.stamp(&mut metadata);
@@ -1397,7 +1397,7 @@ async fn last_messages(
     Ok(messages)
 }
 
-fn stamp(at: DateTime<Utc>) -> (i64, String) {
+pub(super) fn stamp(at: DateTime<Utc>) -> (i64, String) {
     (
         at.timestamp_millis(),
         at.to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -1461,7 +1461,7 @@ fn stored_content(text: &str, created_at: i64) -> Value {
     })
 }
 
-fn assistant_content(reply: &Reply, metadata: &Value, created_at: i64, estimated: bool) -> Value {
+pub(super) fn assistant_content(reply: &Reply, metadata: &Value, created_at: i64, estimated: bool) -> Value {
     json!({
         "format":2,
         "content":reply.text,
@@ -1470,7 +1470,7 @@ fn assistant_content(reply: &Reply, metadata: &Value, created_at: i64, estimated
     })
 }
 
-fn assistant_text_part(
+pub(super) fn assistant_text_part(
     text: &str,
     item_id: Option<&str>,
     created_at: i64,
@@ -1490,7 +1490,7 @@ fn assistant_text_part(
     part
 }
 
-fn assistant_error_part(error: &Value, created_at: i64) -> Value {
+pub(super) fn assistant_error_part(error: &Value, created_at: i64) -> Value {
     let mut stored = json!({"name":error["name"],"message":error["message"]});
     if let Some(status) = error.get("statusCode") {
         stored["statusCode"] = status.clone();

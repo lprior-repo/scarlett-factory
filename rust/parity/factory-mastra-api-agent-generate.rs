@@ -25,6 +25,9 @@ mod completion;
 mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
+#[path = "factory-mastra-api-agent-generate/stored_unary_turn.rs"]
+#[allow(dead_code)]
+mod stored_unary_turn;
 #[path = "factory-mastra-api-agent-generate/observer_commit.rs"]
 mod observer_commit;
 #[path = "factory-mastra-api-agent-generate/observer_provider.rs"]
