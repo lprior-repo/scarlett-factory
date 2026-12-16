@@ -8,6 +8,9 @@ use sqlx::PgPool;
 use super::factory_mastra_api_stored_agents::{received, received_or_undefined};
 use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 
+#[path = "factory-mastra-api-memory-search.rs"]
+mod memory_search_impl;
+
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
@@ -101,7 +104,7 @@ async fn handle_get(
         return observational_memory(agent_id, headers);
     }
     if path == "/api/memory/search" {
-        return memory_search(query, headers);
+        return memory_search_impl::memory_search(pool, query, headers).await;
     }
     if path.starts_with("/api/memory/threads/") {
         return thread_read(pool, path, agent_id, query, headers).await;
@@ -129,29 +132,6 @@ fn observational_memory(agent_id: Option<&str>, headers: &axum::http::HeaderMap)
         ),
         None => invalid_agent_id(headers),
     }
-}
-
-fn memory_search(
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let Some(search_query) = value(query, "searchQuery") else {
-        return invalid_query_field(headers, "searchQuery");
-    };
-    if value(query, "resourceId").is_none() {
-        return invalid_query_field(headers, "resourceId");
-    }
-    native_json(
-        StatusCode::OK,
-        json!({
-            "results":[],
-            "count":0,
-            "query":search_query,
-            "searchScope":"resource",
-            "searchType":"text"
-        }),
-        headers,
-    )
 }
 
 fn invalid_query_field(headers: &axum::http::HeaderMap, field: &str) -> Response {
@@ -390,7 +370,7 @@ fn invalid_order_by(headers: &axum::http::HeaderMap, field: &str) -> Response {
     )
 }
 
-fn storage_failure(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn storage_failure(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -414,7 +394,7 @@ fn invalid_agent_id(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn value<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)], name: &str) -> Option<&'a str> {
+pub(super) fn value<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)], name: &str) -> Option<&'a str> {
     query
         .iter()
         .find(|(key, _)| key == name)
@@ -508,7 +488,7 @@ fn json_string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-fn issue(field: &str, message: &str) -> Value {
+pub(super) fn issue(field: &str, message: &str) -> Value {
     json!({"field":field,"message":message})
 }
 
@@ -528,7 +508,7 @@ fn agent_not_found(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-async fn agent_gate(
+pub(super) async fn agent_gate(
     pool: &PgPool,
     agent_id: &str,
     headers: &axum::http::HeaderMap,
@@ -992,3 +972,7 @@ async fn update_working_memory(
         Err(_) => storage_failure(headers),
     }
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-memory-lifecycle-tests.rs"]
+mod memory_lifecycle_tests;
