@@ -4,10 +4,21 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[path = "factory-observability-changes-status.rs"]
+mod changes_status;
+
 #[path = "factory-observability-signal-changes.rs"]
 mod signal_changes;
 #[path = "factory-observability-trace-changes.rs"]
 pub(crate) mod trace_changes;
+
+#[cfg(test)]
+#[path = "factory-observability-changes-concurrency-tests.rs"]
+mod changes_concurrency_tests;
+
+#[cfg(test)]
+#[path = "factory-observability-changes-restore-tests.rs"]
+mod changes_restore_tests;
 
 #[cfg(test)]
 #[derive(Clone)]
