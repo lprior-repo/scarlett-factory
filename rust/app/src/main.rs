@@ -350,7 +350,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let integration_readiness =
         units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
-    let native_only = launch_root::native_only();
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
@@ -453,8 +452,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         github_configured: source_control_config.github.is_some()
             || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some()
                 && integrations.contains(&"github"),
-        cold_run_queue: native_only
-            && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
+        dispatch_enabled,
         sandbox_env_key,
         integrations_readiness: integration_readiness,
         sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),

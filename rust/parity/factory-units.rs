@@ -615,7 +615,7 @@ pub struct ProjectReads {
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub github_configured: bool,
-    pub cold_run_queue: bool,
+    pub dispatch_enabled: bool,
     pub sandbox_env_key: SandboxEnvKey,
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,

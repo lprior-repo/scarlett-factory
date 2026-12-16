@@ -819,7 +819,6 @@ async fn run_queue_or_original(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let _ = storage.cold_run_queue;
     if request.method() != Method::GET {
         return factory_request_gate::not_found(&request);
     }
@@ -833,18 +832,20 @@ async fn run_queue_or_original(
             request.headers(),
         );
     };
-    let run_slots = RunSlots::new(&storage.run_slots, storage.dispatch_limits);
-    let slots = factory_run_queue::Slots {
-        automated: factory_run_queue::SlotUsage {
-            in_use: run_slots.in_use,
-            cap: run_slots.cap,
-        },
-        interactive: factory_run_queue::SlotUsage {
-            in_use: run_slots.interactive.in_use,
-            cap: run_slots.interactive.cap,
-        },
-    };
-    match factory_run_queue::read(&storage.pool, "local", &id, Some(slots)).await {
+    let slots = storage.dispatch_enabled.then(|| {
+        let run_slots = RunSlots::new(&storage.run_slots, storage.dispatch_limits);
+        factory_run_queue::Slots {
+            automated: factory_run_queue::SlotUsage {
+                in_use: run_slots.in_use,
+                cap: run_slots.cap,
+            },
+            interactive: factory_run_queue::SlotUsage {
+                in_use: run_slots.interactive.in_use,
+                cap: run_slots.interactive.cap,
+            },
+        }
+    });
+    match factory_run_queue::read(&storage.pool, "local", &id, slots).await {
         Ok(factory_run_queue::Read::Found(body)) => {
             native_json(StatusCode::OK, body, request.headers())
         }

@@ -1131,7 +1131,7 @@ pub(crate) mod test_support {
             native_features: false,
             mcp_configuration: None,
             github_configured: false,
-            cold_run_queue: false,
+            dispatch_enabled: false,
             sandbox_env_key: sandbox_key,
             cold_model_catalog: false,
             catalog_state: crate::catalog_environment::CatalogState::Unavailable,
