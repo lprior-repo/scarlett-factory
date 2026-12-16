@@ -243,6 +243,7 @@ pub(super) async fn start(
 
     let untrusted = accepted.untrusted_checkout || accepted.externally_authored;
     let existing = controller.thread_resource(request.session).await?;
+    let missing_thread = existing.is_none();
     let resource = match existing {
         Some(Some(resource)) if resource == request.session => resource,
         existing if !untrusted => existing
@@ -257,7 +258,7 @@ pub(super) async fn start(
         None => request.session.to_owned(),
     };
 
-    if request.message.is_some() {
+    if missing_thread || request.message.is_some() {
         super::factory_mastra_api_agent_controller::ensure_thread(
             pool,
             request.session,

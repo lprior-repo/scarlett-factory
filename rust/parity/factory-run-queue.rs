@@ -329,6 +329,88 @@ pub(super) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use std::sync::Arc;
+    use tokio::sync::{Notify, watch};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn mounted_queue_preserves_scoped_work_when_dispatcher_is_disabled()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+            ('bb193bc0-e112-4f28-88a0-bd904be90aa8', 'local', 'owner', 'Local', now(), now()),
+            ('bb193bc0-e112-4f28-88a0-bd904be90aa9', 'other', 'owner', 'Foreign', now(), now())").await?;
+        db.apply(r#"
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                idempotency_key, causal_chain, decision, status, attempts, available_at, created_at, updated_at)
+            VALUES ('bbc2ac60-42c6-4caf-818a-a07b4c85b7ff', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'eval-local', 'job-local', '[]',
+                '{"type":"invokeSkill","skillName":"qa-local"}', 'pending', 0,
+                '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+        "#).await?;
+        let (_stop, shutdown) = watch::channel(false);
+        let router = |dispatch_enabled| {
+            let storage = units::ProjectReads {
+                dispatch_enabled,
+                ..storage.clone()
+            };
+            let runtime = units::DispatchRuntime::new(storage.pool.clone(), shutdown.clone());
+            units::router(
+                storage,
+                Arc::default(),
+                Arc::new(Notify::new()),
+                units::Original::Disabled,
+                runtime,
+            )
+        };
+        let local = "bb193bc0-e112-4f28-88a0-bd904be90aa8";
+        let (status, disabled) = queue_response(router(false), local).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(disabled.get("slots"), Some(&Value::Null));
+        assert_eq!(disabled["queuedCount"], 1);
+        assert_eq!(
+            disabled["queued"][0]["decisionId"],
+            "bbc2ac60-42c6-4caf-818a-a07b4c85b7ff"
+        );
+        assert_eq!(disabled["queued"][0]["skillName"], "qa-local");
+        let (status, enabled) = queue_response(router(true), local).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            enabled["slots"],
+            json!({"scope":"server","inUse":0,"cap":8,
+            "interactive":{"inUse":0,"cap":2}})
+        );
+        assert_eq!(enabled["queued"], disabled["queued"]);
+        let (status, _) =
+            queue_response(router(false), "bb193bc0-e112-4f28-88a0-bd904be90aa9").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        drop(storage);
+        db.stop().await?;
+        Ok(())
+    }
+
+    async fn queue_response(
+        router: Router,
+        project: &str,
+    ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+        let request = Request::builder()
+            .uri(format!("/web/factory/projects/{project}/run-queue"))
+            .header("host", "localhost")
+            .body(Body::empty())?;
+        let response = router.oneshot(request).await?;
+        let status = response.status();
+        let payload = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+        Ok((status, payload))
+    }
 
     fn decision(id: &str, status: &str, available: DateTime<Utc>) -> Decision {
         Decision {

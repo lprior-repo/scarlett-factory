@@ -13,6 +13,9 @@ use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json};
 
+#[cfg(test)]
+#[path = "factory-attention-receipts-lifecycle-tests.rs"]
+mod lifecycle_tests;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const AUTOMATION_FAILED: &str = "automation-failed";
 const AUTOMATION_PROPOSED: &str = "automation-proposed";

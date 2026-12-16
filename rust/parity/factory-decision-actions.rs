@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool};
 use super::factory_attention_receipts::project_exists;
 use super::factory_audit_write;
 use super::factory_decision_list::{
-    DECISION_COLUMNS, Decision, ReadError, stored_projection_ready, work_roles,
+    DECISION_COLUMNS, Decision, ReadError, work_board_ready, work_roles,
 };
 use super::factory_decision_retry::{self, RetryRefusal};
 use super::factory_projects::is_uuid;
@@ -170,7 +170,7 @@ async fn settle(
     }
     let decision = match action {
         Action::Approve | Action::Dismiss => {
-            if !stored_projection_ready(&mut tx, LOCAL, &path.id).await? {
+            if !work_board_ready(&mut tx, LOCAL, &path.id).await? {
                 return Ok(Err(Refusal::NeedsMigration));
             }
             let statement = if matches!(action, Action::Approve) {

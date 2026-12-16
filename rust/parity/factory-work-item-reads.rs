@@ -18,7 +18,7 @@ use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
 use super::factory_legacy_work_items;
 use super::factory_metrics_storage::{
-    MetricsStorageError, require_seeded_work, require_stored_work,
+    MetricsStorageError, require_seeded_work_among_boards, require_stored_work_among_boards,
 };
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
@@ -309,7 +309,7 @@ async fn read(
     }
     let mut activity_work_done = true;
     if matches!(filter, Filter::Activity(_)) {
-        let cold = match require_seeded_work(&mut *tx, org_id, project_id).await {
+        let cold = match require_seeded_work_among_boards(&mut *tx, org_id, project_id).await {
             Ok(()) => false,
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
             Err(_) => true,
@@ -329,7 +329,7 @@ async fn read(
             .fetch_optional(&mut *tx)
             .await?;
         activity_orphan_error(orphan)?;
-        match require_seeded_work(&mut *tx, org_id, project_id).await {
+        match require_seeded_work_among_boards(&mut *tx, org_id, project_id).await {
             Ok(()) => {}
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
             Err(_) => {
@@ -339,7 +339,7 @@ async fn read(
                 if !work_stored {
                     activity_work_done = false;
                 } else {
-                    match require_stored_work(&mut *tx, org_id, project_id).await {
+                    match require_stored_work_among_boards(&mut *tx, org_id, project_id).await {
                         Ok(()) => {}
                         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
                         Err(_) => return Err(WorkItemReadError::Unavailable),

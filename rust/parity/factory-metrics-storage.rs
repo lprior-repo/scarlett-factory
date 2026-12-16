@@ -367,12 +367,12 @@ pub(super) async fn require_seeded_work_among_boards<'c>(
     work_phases_ready(executor, org_id, project_id, true, true).await
 }
 
-pub(super) async fn require_stored_work<'c>(
+pub(super) async fn require_stored_work_among_boards<'c>(
     executor: impl Executor<'c, Database = Postgres>,
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, false, false).await
+    work_phases_ready(executor, org_id, project_id, false, true).await
 }
 
 async fn work_phases_ready<'c>(

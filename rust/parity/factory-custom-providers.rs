@@ -76,6 +76,9 @@ fn ensure_custom_turn_supported(hosted: bool) -> Result<(), TurnProviderError> {
 pub(super) struct TurnErrorRedactor(std::sync::Arc<diagnostics::Secrets>);
 
 #[cfg(test)]
+#[path = "factory-custom-provider-lifecycle-tests.rs"]
+mod lifecycle_tests;
+#[cfg(test)]
 #[path = "factory-custom-provider-turn-tests.rs"]
 mod turn_tests;
 
