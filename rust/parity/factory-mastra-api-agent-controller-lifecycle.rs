@@ -306,7 +306,12 @@ impl Registry {
             return Ok(false);
         };
         session
-            .persist_model(&storage.pool, model, thinking, Some(json!({"kind":"model"})))
+            .persist_model(
+                &storage.pool,
+                model,
+                thinking,
+                Some(json!({"kind":"model"})),
+            )
             .await
             .map_err(|error| match error {
                 sqlx::Error::RowNotFound => CreateError::Denied,
@@ -770,7 +775,9 @@ async fn attach(
     };
     let thread = if create_thread {
         let mut metadata = thread_metadata(tags.clone(), "mastra-code", model);
-        if live.is_some() || (resource != create.id && super::super::factory_projects::is_uuid(resource)) {
+        if live.is_some()
+            || (resource != create.id && super::super::factory_projects::is_uuid(resource))
+        {
             metadata.insert("factorySessionId".to_owned(), json!(create.id));
         }
         insert_thread(&mut tx, thread.as_deref(), resource, metadata).await?
@@ -932,17 +939,34 @@ mod tests {
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let storage = storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply(include_str!("sql/web-project-source-control-fixtures.sql")).await?;
+        db.apply(include_str!("sql/web-project-source-control-fixtures.sql"))
+            .await?;
         let host = "sc-fixture-session-local";
         let resource = "5c000000-0000-4000-8000-0000000000c1";
         let draft = "workspace-draft";
         ensure_thread(&storage.pool, host, resource, "").await?;
-        let created = handle(&registry(), &storage, "code", Some(&json!({"sessionId":host,"threadId":draft})), false, &json_headers()).await;
+        let created = handle(
+            &registry(),
+            &storage,
+            "code",
+            Some(&json!({"sessionId":host,"threadId":draft})),
+            false,
+            &json_headers(),
+        )
+        .await;
         assert_eq!(created.status(), StatusCode::OK);
-        ensure_thread(&storage.pool, "other-session-in-the-same-project", resource, "").await?;
+        ensure_thread(
+            &storage.pool,
+            "other-session-in-the-same-project",
+            resource,
+            "",
+        )
+        .await?;
         let cold = registry();
         let mut shard = cold.shard(host).lock().await;
-        let resumed = resume_session(&mut shard, &storage, host).await?.ok_or("saved draft could not be resumed")?;
+        let resumed = resume_session(&mut shard, &storage, host)
+            .await?
+            .ok_or("saved draft could not be resumed")?;
         assert_eq!(resumed.resource, resource);
         assert_eq!(resumed.thread, draft);
         Ok(())

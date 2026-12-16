@@ -17,14 +17,14 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
+#[path = "factory-agent-reads.rs"]
+mod agent_reads;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
 #[path = "factory-verification.rs"]
 mod verification;
-#[path = "factory-agent-reads.rs"]
-mod agent_reads;
 
 async fn native_route_registry_guard(
     State(original): State<Original>,

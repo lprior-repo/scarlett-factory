@@ -238,13 +238,13 @@ mod observability_events;
 mod observability_feedback_review;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
-#[path = "factory-observability-signal-delta.rs"]
-mod observability_signal_delta;
 #[path = "factory-observability-score-aggregate.rs"]
 mod observability_score_aggregate;
 #[cfg(test)]
 #[path = "factory-observability-score-aggregate-tests.rs"]
 mod observability_score_aggregate_tests;
+#[path = "factory-observability-signal-delta.rs"]
+mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
 #[path = "factory-observability-trace-delete.rs"]
