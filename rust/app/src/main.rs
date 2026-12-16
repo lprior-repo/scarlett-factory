@@ -641,6 +641,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let notifications = (dispatch_enabled && projects.gitlab.is_some())
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
+    let schedule_wake = units::ScheduleWake::default();
+    let schedules = dispatch_enabled.then(|| {
+        tokio::spawn(units::run_schedules(
+            projects.pool.clone(),
+            stop.subscribe(),
+            schedule_wake.clone(),
+        ))
+    });
     let dispatcher = dispatch_enabled.then(|| {
         tokio::spawn(
             runtime
@@ -650,6 +658,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .layer(axum::Extension(route_again_wake))
+        .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
@@ -680,12 +689,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
     stop.send_replace(true);
-    let (stage_result, intake_result, notification_result, custom_provider_result, dispatch_result) = tokio::join!(
-        drain_dispatch_worker("stage-message", stage_messages),
-        drain_dispatch_worker("route-again", route_again),
-        drain_dispatch_worker("notification", notifications),
+    let (
+        stage_result,
+        intake_result,
+        notification_result,
+        schedule_result,
+        custom_provider_result,
+        dispatch_result,
+    ) = tokio::join!(
+        drain_dispatch_worker("stage-message", stage_messages, Duration::from_secs(5)),
+        drain_dispatch_worker("route-again", route_again, Duration::from_secs(5)),
+        drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
+        drain_dispatch_worker("schedule", schedules, units::SCHEDULE_DRAIN_BUDGET),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
-        drain_dispatch_worker("dispatch", dispatcher),
+        drain_dispatch_worker("dispatch", dispatcher, Duration::from_secs(5)),
     );
     if let Some(backfill) = backfill {
         drop(backfill.await);
@@ -694,6 +711,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     stage_result?;
     intake_result?;
     notification_result?;
+    schedule_result?;
     custom_provider_result??;
     dispatch_result?;
     Ok(())
@@ -711,11 +729,12 @@ async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dy
 async fn drain_dispatch_worker(
     lane: &str,
     worker: Option<tokio::task::JoinHandle<u64>>,
+    budget: Duration,
 ) -> std::io::Result<()> {
     let Some(mut worker) = worker else {
         return Ok(());
     };
-    match tokio::time::timeout(Duration::from_secs(5), &mut worker).await {
+    match tokio::time::timeout(budget, &mut worker).await {
         Ok(Ok(settled)) => {
             eprintln!("Native {lane} worker drained; {settled} decisions settled");
             Ok(())
