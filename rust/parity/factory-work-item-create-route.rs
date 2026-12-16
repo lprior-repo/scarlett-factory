@@ -11,7 +11,7 @@ use sqlx::PgPool;
 
 use super::factory_audit_write::{self, Event};
 use super::factory_decision_list::work_board_ready;
-use super::factory_feed_events::{Feed, bump_board_version};
+use super::factory_feed_events::Feed;
 use super::factory_intake_bootstrap::ensure as ensure_intake_routes;
 use super::factory_intake_order_compare::{
     ArrivalBoard, PhaseKind, match_order, match_route_list, no_match_reason,
@@ -21,9 +21,7 @@ use super::factory_intake_order_store::{read_order, uses_intake_order};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
-use super::factory_work_item_create_store::{
-    BoardEntry, Filing, Placement, enter_work_item, file_work_card,
-};
+use super::factory_work_item_create_store::{BoardEntry, Filing, Opened, file_work_card};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
@@ -157,7 +155,7 @@ pub(super) async fn handle(
         Ok(false) => return unavailable(headers),
         Err(failure) => return internal(failure, headers),
     }
-    let written = match file_work_card(
+    let opened = match file_work_card(
         &storage.pool,
         &storage.split_window,
         LOCAL,
@@ -168,29 +166,47 @@ pub(super) async fn handle(
     )
     .await
     {
-        Ok(Placement::Written(written)) => written,
-        Ok(Placement::OutsideContract) => return unavailable(headers),
-        Ok(Placement::InvalidParent(message)) => {
+        Ok(opened) => opened,
+        Err(failure) => return internal(failure, headers),
+    };
+    let (written, mut filing) = match opened {
+        Opened::Filing(written, filing) => (written, filing),
+        Opened::OutsideContract => return unavailable(headers),
+        Opened::InvalidParent(message) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"invalid_work_item_relation", "message": message}),
                 headers,
             );
         }
-        Err(failure) => return internal(failure, headers),
     };
-    if let (Some(route_id), Filing::New(id)) = (route_id.as_deref(), &written)
-        && let Err(failure) = stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
+    if let (Some(route_id), Filing::New(item)) = (route_id.as_deref(), &written)
+        && let Err(failure) = filing
+            .stamp_intake_route(LOCAL, &project, item, route_id)
+            .await
     {
         return internal(failure, headers);
     }
-    if let Err(failure) = bump_board_version(&storage.pool, LOCAL, &project).await {
+    if let Err(failure) = filing.bump_board_version(LOCAL, &project).await {
         return internal(failure, headers);
     }
-    feed.touch(&project);
-    let id = match written {
-        Filing::New(id) => id,
+    let item = match written {
+        Filing::New(id) => match filing.enter_work_item(LOCAL, &project, &id, entry).await {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                return native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"status":"rejected", "code":"invalid_transition", "reason":"Work item not found."}),
+                    headers,
+                );
+            }
+            Err(failure) => return internal(failure, headers),
+        },
         Filing::Reused { item, fields } => {
+            if let Err(failure) = filing.commit().await {
+                return internal(failure, headers);
+            }
+            feed.touch(&project);
             audit(
                 &storage.pool,
                 &project,
@@ -203,17 +219,10 @@ pub(super) async fn handle(
             return native_json(StatusCode::OK, json!({"workItem":item}), headers);
         }
     };
-    let item = match enter_work_item(&storage.pool, LOCAL, &project, &id, entry).await {
-        Ok(Some(item)) => item,
-        Ok(None) => {
-            return native_json(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"status":"rejected", "code":"invalid_transition", "reason":"Work item not found."}),
-                headers,
-            );
-        }
-        Err(failure) => return internal(failure, headers),
-    };
+    if let Err(failure) = filing.commit().await {
+        return internal(failure, headers);
+    }
+    feed.touch(&project);
     audit(
         &storage.pool,
         &project,
@@ -311,27 +320,6 @@ fn create_facts(input: &Map<String, Value>) -> Result<Map<String, Value>, String
     card_rule_facts(&Value::Object(card)).map_err(|error| error.to_string())
 }
 
-async fn stamp_intake_route(
-    pool: &PgPool,
-    org: &str,
-    project: &str,
-    item: &str,
-    route: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE factory_board_items SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('intakeRouteId', $4), \
-         revision = revision + 1, updated_at = GREATEST(date_trunc('milliseconds', statement_timestamp()), updated_at + interval '1 millisecond'), \
-         changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(item)
-    .bind(route)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
 async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
     if !is_uuid(project) {
         return Ok(false);

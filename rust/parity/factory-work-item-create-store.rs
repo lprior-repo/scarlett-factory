@@ -1,7 +1,8 @@
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction, types::Json};
 use thiserror::Error;
+use tokio::sync::OwnedMutexGuard;
 
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_card_update as card_update;
@@ -9,6 +10,10 @@ use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_split_migration::copy_legacy_card_on;
 use super::factory_work_item_wire::{CardWireError, card_wire};
+
+#[cfg(test)]
+#[path = "factory-work-item-create-route-tests.rs"]
+mod factory_work_item_create_route_tests;
 
 #[derive(Debug, Error)]
 pub(super) enum Error {
@@ -31,6 +36,77 @@ pub(super) enum Filing {
     Reused { item: Value, fields: Vec<String> },
 }
 
+pub(super) enum Opened {
+    Filing(Filing, OpenFiling),
+    OutsideContract,
+    InvalidParent(&'static str),
+}
+
+/// An uncommitted filing: the caller stamps, bumps, and commits on this same
+/// transaction so a pre-response failure rolls the whole write back.
+pub(super) struct OpenFiling {
+    tx: Transaction<'static, Postgres>,
+    _guard: Option<OwnedMutexGuard<()>>,
+}
+
+fn opened(
+    placement: Placement,
+    guard: Option<OwnedMutexGuard<()>>,
+    tx: Transaction<'static, Postgres>,
+) -> Opened {
+    match placement {
+        Placement::Written(filing) => Opened::Filing(filing, OpenFiling { tx, _guard: guard }),
+        Placement::InvalidParent(message) => Opened::InvalidParent(message),
+        Placement::OutsideContract => Opened::OutsideContract,
+    }
+}
+
+impl OpenFiling {
+    pub(super) async fn stamp_intake_route(
+        &mut self,
+        org: &str,
+        project: &str,
+        item: &str,
+        route: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE factory_board_items SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('intakeRouteId', $4), \
+             revision = revision + 1, updated_at = GREATEST(date_trunc('milliseconds', statement_timestamp()), updated_at + interval '1 millisecond'), \
+             changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
+             WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(item)
+        .bind(route)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn bump_board_version(
+        &mut self,
+        org: &str,
+        project: &str,
+    ) -> Result<(), sqlx::Error> {
+        super::factory_feed_events::bump_board_version(&mut *self.tx, org, project).await
+    }
+
+    pub(super) async fn enter_work_item(
+        &mut self,
+        org: &str,
+        project: &str,
+        id: &str,
+        entry: BoardEntry<'_>,
+    ) -> Result<Option<Value>, Error> {
+        enter_work_item(&mut *self.tx, org, project, id, entry).await
+    }
+
+    pub(super) async fn commit(self) -> Result<(), sqlx::Error> {
+        self.tx.commit().await
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct BoardEntry<'a> {
     pub(super) key: &'a str,
@@ -45,7 +121,7 @@ pub(super) async fn file_work_card(
     project: &str,
     entry: BoardEntry<'_>,
     mut input: Map<String, Value>,
-) -> Result<Placement, Error> {
+) -> Result<Opened, Error> {
     match file_once(pool, window, org, user, project, entry, &mut input).await {
         Err(Error::Database(ref error))
             if error.as_database_error().and_then(|db| db.constraint())
@@ -65,10 +141,10 @@ async fn file_once(
     project: &str,
     entry: BoardEntry<'_>,
     input: &mut Map<String, Value>,
-) -> Result<Placement, Error> {
+) -> Result<Opened, Error> {
     let issue = input.get("externalSource").and_then(Issue::parse);
     let parent = input.get("parentWorkItemId").and_then(Value::as_str);
-    let (_guard, mut tx) = if issue.is_none() || parent.is_some() {
+    let (guard, mut tx) = if issue.is_none() || parent.is_some() {
         let (guard, tx) = factory_work_item_parent::begin(pool, org, project).await?;
         (Some(guard), tx)
     } else {
@@ -77,10 +153,7 @@ async fn file_once(
     if let Some(issue) = &issue
         && let Some(placement) = issue.reuse(&mut tx, org, project, entry.key, input).await?
     {
-        if matches!(placement, Placement::Written(_)) {
-            tx.commit().await?;
-        }
-        return Ok(placement);
+        return Ok(opened(placement, guard, tx));
     }
     let (id, number) = if issue.is_none() {
         let (id, highest): (String, f64) = sqlx::query_as(
@@ -122,14 +195,22 @@ async fn file_once(
                 {
                     Relation::Valid => {}
                     Relation::Legacy => {
-                        return Ok(Placement::InvalidParent(
-                            "Related work item not found in this project.",
+                        return Ok(opened(
+                            Placement::InvalidParent(
+                                "Related work item not found in this project.",
+                            ),
+                            guard,
+                            tx,
                         ));
                     }
-                    Relation::Invalid(message) => return Ok(Placement::InvalidParent(message)),
+                    Relation::Invalid(message) => {
+                        return Ok(opened(Placement::InvalidParent(message), guard, tx));
+                    }
                 }
             }
-            Relation::Invalid(message) => return Ok(Placement::InvalidParent(message)),
+            Relation::Invalid(message) => {
+                return Ok(opened(Placement::InvalidParent(message), guard, tx));
+            }
         }
     }
     let now = Utc::now().trunc_subsecs(3);
@@ -195,8 +276,7 @@ async fn file_once(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(Placement::Written(Filing::New(id)))
+    Ok(opened(Placement::Written(Filing::New(id)), guard, tx))
 }
 
 fn take_object(value: Option<Value>) -> Map<String, Value> {
@@ -206,8 +286,8 @@ fn take_object(value: Option<Value>) -> Map<String, Value> {
     }
 }
 
-pub(super) async fn enter_work_item(
-    pool: &PgPool,
+async fn enter_work_item<'e>(
+    executor: impl PgExecutor<'e>,
     org: &str,
     project: &str,
     id: &str,
@@ -242,7 +322,7 @@ pub(super) async fn enter_work_item(
     .bind(id)
     .bind(entry.key)
     .bind(entry.initial)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
     rows.map(|(board, work, Json(sources))| card_wire(&board, &work, &sources))
         .transpose()
@@ -266,7 +346,7 @@ mod tests {
     }
 
     async fn filed_sessions(pool: &PgPool, input: Value) -> Result<Value, Box<dyn Error>> {
-        let Placement::Written(Filing::New(id)) = file_work_card(
+        let Opened::Filing(Filing::New(id), filing) = file_work_card(
             pool,
             &SplitWindow::default(),
             "local",
@@ -282,6 +362,7 @@ mod tests {
         else {
             return Err("card was not filed as a new work item".into());
         };
+        filing.commit().await?;
         let sessions: Json<Value> =
             sqlx::query_scalar("SELECT sessions FROM factory_board_items WHERE id = $1::uuid")
                 .bind(&id)
