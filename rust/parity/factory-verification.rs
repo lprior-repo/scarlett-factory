@@ -149,12 +149,33 @@ async fn status(State(board): State<Arc<Board>>, request: Request) -> Response {
     native_json(StatusCode::OK, board.snapshot(), request.headers())
 }
 
-async fn review(State(board): State<Arc<Board>>, request: Request) -> Response {
+async fn review(
+    State(board): State<Arc<Board>>,
+    axum::Extension(storage): axum::Extension<super::ProjectReads>,
+    request: Request,
+) -> Response {
     // Complete and release the lease even if the browser disconnects.
     let job = board.clone();
-    let (status, snapshot) = tokio::spawn(async move { job.review().await })
-        .await
-        .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, board.snapshot()));
+    let (status, snapshot) = tokio::spawn(async move {
+        let started = chrono::Utc::now();
+        let result = job.review().await;
+        if result.0 == StatusCode::OK && super::observability_store::enabled() {
+            let write = super::observability_store::record_review(
+                &storage.pool,
+                started,
+                &result.1["certificate"],
+            );
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(2), write).await,
+                Ok(Ok(()))
+            ) {
+                tracing::warn!("Could not persist verification telemetry");
+            }
+        }
+        result
+    })
+    .await
+    .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, board.snapshot()));
     native_json(status, snapshot, request.headers())
 }
 

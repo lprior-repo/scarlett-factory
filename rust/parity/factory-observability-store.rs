@@ -1,0 +1,87 @@
+//! Opt-in storage for a dedicated, single-user native installation.
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub(super) fn enabled() -> bool {
+    matches!(
+        crate::launch_environment::var("SCARLETT_LOCAL_OBSERVABILITY").as_deref(),
+        Some("1" | "true")
+    )
+}
+
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    if !enabled() {
+        return Ok(());
+    }
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS scarlett_observability_events (
+             kind text NOT NULL CHECK (kind IN ('metric','log','score','feedback')),
+             id text NOT NULL,
+             payload jsonb NOT NULL CHECK (jsonb_typeof(payload)='object'),
+             timestamp timestamptz NOT NULL DEFAULT now(),
+             PRIMARY KEY(kind, id)
+         );
+         CREATE INDEX IF NOT EXISTS scarlett_observability_events_by_time
+           ON scarlett_observability_events(kind, timestamp DESC, id DESC);
+         CREATE INDEX IF NOT EXISTS scarlett_observability_events_by_trace
+           ON scarlett_observability_events((payload->>'traceId'), (payload->>'spanId'));",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// Only persist timing and aggregate verdicts. Never copy source, findings,
+// credentials, file paths or command output into telemetry.
+pub(super) async fn record_review(
+    pool: &PgPool,
+    started: DateTime<Utc>,
+    certificate: &Value,
+) -> Result<(), sqlx::Error> {
+    let Some(approved) = certificate["approved"].as_bool() else {
+        return Ok(());
+    };
+    let ended = Utc::now();
+    let elapsed = (ended - started).num_milliseconds().max(0);
+    let trace = Uuid::new_v4().simple().to_string();
+    let span = Uuid::new_v4().simple().to_string()[..16].to_owned();
+    let mut tx = pool.begin().await?;
+    sqlx::query(r#"INSERT INTO mastra_ai_spans
+        ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt", "createdAt",
+         "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ")
+        VALUES ($1,$2,'Verification review','workflow_run',false,$3,$4,$4,
+                'workflow_run','verified-factory','Verified Factory','scarlett','local','["verification"]'::jsonb,$5,$6,$7,$7)"#)
+        .bind(&trace).bind(&span).bind(started.naive_utc()).bind(ended.naive_utc())
+        .bind(json!({"approved":approved})).bind(started).bind(ended).execute(&mut *tx).await?;
+    for (kind, mut event) in [
+        (
+            "metric",
+            json!({"name":"verification.duration_ms","value":elapsed,"labels":{"verdict": if approved {"approved"} else {"rejected"}}}),
+        ),
+        (
+            "log",
+            json!({"level":"info","message": if approved {"Verification approved"} else {"Verification rejected"}}),
+        ),
+        (
+            "score",
+            json!({"scorerId":"verified-factory","score":u8::from(approved),"scoreSource":"automated"}),
+        ),
+    ] {
+        let id = Uuid::new_v4().to_string();
+        event[format!("{kind}Id")] = json!(id);
+        event["timestamp"] = json!(ended.to_rfc3339());
+        event["traceId"] = json!(trace);
+        event["spanId"] = json!(span);
+        event["entityType"] = json!("workflow_run");
+        event["entityName"] = json!("Verified Factory");
+        event["entityId"] = json!("verified-factory");
+        event["environment"] = json!("local");
+        event["serviceName"] = json!("scarlett");
+        event["tags"] = json!(["verification"]);
+        sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES ($1,$2,$3,$4)")
+            .bind(kind).bind(&id).bind(event).bind(ended).execute(&mut *tx).await?;
+    }
+    tx.commit().await
+}

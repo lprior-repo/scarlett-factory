@@ -5,12 +5,56 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::native_json;
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
 fn registry_value() -> Result<Value, serde_json::Error> {
     serde_json::from_str(REGISTRY_SNAPSHOT)
+}
+
+fn validate_registry(value: Value) -> Result<Value, String> {
+    let object = value
+        .as_object()
+        .ok_or("Provider registry must be a JSON object")?;
+    for key in ["processorProviders", "toolProviders"] {
+        let providers = object
+            .get(key)
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("Provider registry requires object field {key}"))?;
+        for (id, provider) in providers {
+            if id.trim().is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                || !provider.is_object()
+                || provider["info"]["id"].as_str() != Some(id.as_str())
+                || (key == "processorProviders" && !provider["availablePhases"].is_array())
+            {
+                return Err(format!(
+                    "Provider registry {key}.{id} has invalid ID or metadata"
+                ));
+            }
+        }
+    }
+    Ok(value)
+}
+
+async fn configured_registry() -> Result<Option<Value>, String> {
+    let Some(path) = crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY") else {
+        return Ok(None);
+    };
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return Err("SCARLETT_PROVIDER_REGISTRY must be an absolute path".into());
+    }
+    let raw = tokio::fs::read_to_string(path)
+        .await
+        .map_err(|e| format!("Unable to read provider registry: {e}"))?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid provider registry JSON: {e}"))?;
+    Ok(Some(validate_registry(value)?))
 }
 
 fn editor_error_key(path: &str) -> Option<&'static str> {
@@ -381,8 +425,119 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     }
     issues
 }
-fn provider_error(path: &str, headers: &axum::http::HeaderMap) -> Response {
+async fn provider_read(path: &str, request: Request) -> Response {
+    let headers = request.headers();
     let key = editor_error_key(path).unwrap_or("toolProviders");
+    match configured_registry().await {
+        Ok(Some(registry)) => {
+            let Some(providers) = registry.get(key).and_then(Value::as_object) else {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Invalid provider registry",
+                    headers,
+                );
+            };
+            let tail = path
+                .strip_prefix(if key == "processorProviders" {
+                    "/api/processor-providers"
+                } else {
+                    "/api/tool-providers"
+                })
+                .unwrap_or("");
+            if tail.is_empty() {
+                let is_processor = key == "processorProviders";
+                let list = providers
+                    .values()
+                    .map(|provider| {
+                        let mut item = provider
+                            .get("info")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        for field in if is_processor {
+                            &["availablePhases"][..]
+                        } else {
+                            &["displayName", "capabilities"][..]
+                        } {
+                            if let Some(value) = provider.get(field) {
+                                item.insert((*field).to_owned(), value.clone());
+                            }
+                        }
+                        Value::Object(item)
+                    })
+                    .collect::<Vec<_>>();
+                return native_json(StatusCode::OK, json!({"providers": list}), headers);
+            }
+            let Some(rest) = tail.strip_prefix('/') else {
+                return error(StatusCode::NOT_FOUND, "Not found", headers);
+            };
+            let (id, route) = rest.split_once('/').unwrap_or((rest, ""));
+            let Some(provider) = providers.get(id) else {
+                return error(StatusCode::NOT_FOUND, "Provider not found", headers);
+            };
+            if key == "processorProviders" {
+                if route.is_empty() {
+                    let mut detail = provider
+                        .get("info")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    for field in ["availablePhases", "configSchema"] {
+                        if let Some(value) = provider.get(field) {
+                            detail.insert(field.to_owned(), value.clone());
+                        }
+                    }
+                    return native_json(StatusCode::OK, Value::Object(detail), headers);
+                }
+                return error(StatusCode::NOT_FOUND, "Not found", headers);
+            }
+            let toolkit = query_value(&request, "toolkit");
+            let (field, subroute) = if route == "connections" {
+                ("connections", toolkit.as_deref().unwrap_or_default())
+            } else if let Some(x) = route.strip_prefix("auth-status/") {
+                ("authStatus", x)
+            } else if let Some(x) = route
+                .strip_prefix("connections/")
+                .and_then(|x| x.strip_suffix("/usage"))
+            {
+                ("usage", x)
+            } else if let Some(x) = route
+                .strip_prefix("tools/")
+                .and_then(|x| x.strip_suffix("/schema"))
+            {
+                ("schemas", x)
+            } else {
+                (route, "")
+            };
+            let value = provider.get(field).and_then(|v| {
+                if subroute.is_empty() {
+                    Some(v.clone())
+                } else {
+                    v.get(subroute).cloned()
+                }
+            });
+            match value {
+                Some(value) if field == "authStatus" => {
+                    native_json(StatusCode::OK, json!({"status":value}), headers)
+                }
+                Some(value) => native_json(StatusCode::OK, value, headers),
+                None => error(
+                    StatusCode::NOT_FOUND,
+                    "Provider resource not found",
+                    headers,
+                ),
+            }
+        }
+        Ok(None) => missing_editor(key, headers),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid provider registry",
+            headers,
+        ),
+    }
+}
+
+fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
     match registry_value().and_then(|snapshot| {
         snapshot
             .get(key)
@@ -396,6 +551,17 @@ fn provider_error(path: &str, headers: &axum::http::HeaderMap) -> Response {
             headers,
         ),
     }
+}
+
+fn provider_write_unavailable(headers: &HeaderMap) -> Response {
+    if crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY").is_none() {
+        return missing_editor("toolProviders", headers);
+    }
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "Provider registry is read-only",
+        headers,
+    )
 }
 
 fn valid_processor_messages(value: &Value) -> bool {
@@ -530,14 +696,16 @@ async fn handle_tool_provider(request: Request, path: String) -> Response {
         if !issues.is_empty() {
             return validation_errors("request body", issues, &parts.headers);
         }
-        return provider_error(&path, &parts.headers);
+        return provider_write_unavailable(&parts.headers);
     }
-
     let issues = tool_provider_query_issues(&request, &path);
     if !issues.is_empty() {
         return validation_errors("query parameters", issues, request.headers());
     }
-    provider_error(&path, request.headers())
+    if request.method() != Method::GET {
+        return provider_write_unavailable(request.headers());
+    }
+    provider_read(&path, request).await
 }
 
 pub(super) async fn handle(request: Request) -> Response {
@@ -566,7 +734,7 @@ pub(super) async fn handle(request: Request) -> Response {
         if !processor_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return provider_error(&path, request.headers());
+        return provider_read(&path, request).await;
     }
     if request.method() != Method::GET {
         return error(StatusCode::NOT_FOUND, "Not found", request.headers());
@@ -609,5 +777,43 @@ pub(super) async fn handle(request: Request) -> Response {
             json!({"error": "Unable to load Mastra API registry"}),
             request.headers(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod configured_registry_tests {
+    use super::*;
+
+    #[test]
+    fn fixture_registry_has_valid_provider_maps_and_nested_get_payloads() {
+        let registry: Value =
+            serde_json::from_str(include_str!("../tools/fixtures/provider-registry.json")).unwrap();
+        for key in ["processorProviders", "toolProviders"] {
+            assert!(registry.get(key).and_then(Value::as_object).is_some());
+        }
+        let tool = &registry["toolProviders"]["sample-tools"];
+        for key in [
+            "toolkits",
+            "tools",
+            "schemas",
+            "health",
+            "authStatus",
+            "connections",
+            "connection-fields",
+            "usage",
+        ] {
+            assert!(tool.get(key).is_some(), "missing {key}");
+        }
+    }
+
+    #[test]
+    fn configured_registry_rejects_malformed_maps_and_mismatched_ids() {
+        let malformed = json!({"processorProviders": [], "toolProviders": {}});
+        assert!(validate_registry(malformed).is_err());
+        let mut sample: Value =
+            serde_json::from_str(include_str!("../tools/fixtures/provider-registry.json")).unwrap();
+        assert!(validate_registry(sample.clone()).is_ok());
+        sample["toolProviders"]["sample-tools"]["info"]["id"] = json!("other");
+        assert!(validate_registry(sample).is_err());
     }
 }

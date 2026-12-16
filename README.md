@@ -56,6 +56,51 @@ SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-native-api.py --review --mutat
 SCARLETT_DISPOSABLE_DB=1 SCARLETT_UI_BASE_URL=http://127.0.0.1:4112/dioxus python3 rust/tools/smoke-verification-ui.py
 ```
 
+## Local observability and provider registry
+
+Use a dedicated, single-user database. Set these variables before starting
+the native server to enable both integrations.
+
+```sh
+export SCARLETT_LOCAL_OBSERVABILITY=1
+export SCARLETT_PROVIDER_REGISTRY="$PWD/deploy/provider-registry.example.json"
+```
+
+A completed verification review writes a workflow span, duration metric,
+log entry and verdict score in one PostgreSQL transaction. The latest
+certificate stays in memory. The telemetry omits source code, findings,
+credentials and command output. The local API reads records where both
+the user and organization IDs are either absent or `local`. This includes
+unscoped spans already in the database.
+
+The read API covers full and lightweight traces, branches, individual
+spans, trajectories, metrics, logs, scores, feedback and discovery.
+Use `GET /api/observability/capabilities` to check availability.
+Advanced queries, aggregates, delta polling and external signal ingestion
+are unsupported by this local adapter.
+
+The [empty registry](deploy/provider-registry.example.json) returns empty
+provider lists. Populate a separate file using the
+[test fixture](rust/tools/fixtures/provider-registry.json) as a format
+example. The server rereads the file on each provider GET. Include only
+public metadata and response data. The file supports read-only processor
+and tool provider lookups. It cannot authenticate to or execute a provider.
+
+Run the following checks on a disposable instance. The seeded check uses
+Docker and psql with the `scarlett-factory-pg` container, `factory` user
+and `factory` database by default. Override them using
+`SCARLETT_PG_CONTAINER`, `SCARLETT_PG_USER` and `SCARLETT_PG_DATABASE`.
+The review check requires the CLI setup above and retains its telemetry.
+
+```sh
+python3 rust/tools/check-native-reads.py --local-integrations
+SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-observability.py
+SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-review-telemetry.py
+# On a test server launched with SCARLETT_PROVIDER_REGISTRY pointing
+# to the absolute path of rust/tools/fixtures/provider-registry.json
+python3 rust/tools/smoke-provider-registry.py
+```
+
 ## Velvet feeder
 
 `velvet-feed` launches the native Rust feeder in `rust/velvet-feeder-rs`:

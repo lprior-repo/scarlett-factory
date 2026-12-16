@@ -11,7 +11,11 @@ use super::{Original, native_json};
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_BODY_LIMIT: usize = 262_144;
 
-pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(_original): State<Original>,
+    axum::Extension(storage): axum::Extension<super::ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
@@ -29,11 +33,25 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
         return native_json(status, payload, &headers);
     }
     let headers = request.headers();
-    if is_score_path(&path) {
+    let local = super::observability_store::enabled();
+    if !local && is_score_path(&path) {
         return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
     }
     if path == "/api/observability/capabilities" {
-        return native_json(StatusCode::OK, capabilities(), headers);
+        let mut info = capabilities();
+        if local {
+            info["observabilityStorageType"] = json!("pg");
+            let flags = &mut info["capabilities"];
+            for flag in ["logs", "metrics", "feedback"] {
+                flags[flag] = json!(true);
+            }
+            if let Some(discovery) = flags["discovery"].as_object_mut() {
+                for value in discovery.values_mut() {
+                    *value = json!(true);
+                }
+            }
+        }
+        return native_json(StatusCode::OK, info, headers);
     }
     if path == "/api/observability/discovery/metric-label-keys"
         && !query_has(request.uri().query(), "metricName")
@@ -68,6 +86,52 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
         let query = request.uri().query();
         if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
             return validation_error;
+        }
+        if local && (request.method() == Method::GET || request.method() == Method::HEAD) {
+            if query_has_value(query, "mode", "delta") {
+                return native_json(
+                    StatusCode::NOT_IMPLEMENTED,
+                    json!({"error":"Delta polling is not supported by the local store"}),
+                    headers,
+                );
+            }
+            if query_has(query, "limit") {
+                return observability_unavailable(query, headers);
+            }
+            let query = query.unwrap_or_default();
+            let pool = &storage.pool;
+            let result = if is_score_path(&path) {
+                let mut parts = path.split('/').skip(4);
+                let filters = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("traceId", parts.next().unwrap_or_default())
+                    .append_pair("spanId", parts.next().unwrap_or_default())
+                    .finish();
+                super::observability_events::read(
+                    pool,
+                    "/api/observability/scores",
+                    &format!("{filters}&{query}"),
+                )
+                .await
+            } else if path.starts_with("/api/observability/discovery/") {
+                super::observability_discovery::read(pool, &path, query).await
+            } else if path.starts_with("/api/observability/traces")
+                || path == "/api/observability/branches"
+            {
+                super::observability_traces::read(pool, &path, query).await
+            } else {
+                super::observability_events::read(pool, &path, query).await
+            };
+            return match result {
+                Ok((status, body)) => native_json(status, body, headers),
+                Err(error) => {
+                    tracing::warn!(%error, "Observability read failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Observability read failed"}),
+                        headers,
+                    )
+                }
+            };
         }
         return observability_unavailable(query, headers);
     }

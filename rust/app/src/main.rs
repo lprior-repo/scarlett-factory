@@ -310,6 +310,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    units::observability_store::ensure_schema(&pool).await?;
     match scarlett_events_rs::ensure_schema(&pool).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
