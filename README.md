@@ -48,12 +48,14 @@ The route census includes expected client errors and unavailable services.
 A matching status alone does not verify a successful provider call.
 
 ```sh
-python3 rust/tools/check-native-reads.py
-python3 rust/tools/smoke-native-api.py
+cargo build --locked --manifest-path rust/tools/native-smoke/Cargo.toml
+smoke=rust/tools/native-smoke/target/debug/native-smoke
+"$smoke" check-native-reads
+"$smoke" native-api
 # On a disposable instance with verification enabled only
-SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-native-api.py --review --mutate
-# Requires Python Playwright and Chromium
-SCARLETT_DISPOSABLE_DB=1 SCARLETT_UI_BASE_URL=http://127.0.0.1:4112/dioxus python3 rust/tools/smoke-verification-ui.py
+SCARLETT_DISPOSABLE_DB=1 "$smoke" native-api --review --mutate
+# Requires Chromium and matching ChromeDriver
+SCARLETT_DISPOSABLE_DB=1 SCARLETT_UI_BASE_URL=http://127.0.0.1:4112/dioxus "$smoke" verification-ui
 ```
 
 ## Local observability and provider registry
@@ -90,15 +92,18 @@ Run the following checks on a disposable instance. The seeded check uses
 Docker and psql with the `scarlett-factory-pg` container, `factory` user
 and `factory` database by default. Override them using
 `SCARLETT_PG_CONTAINER`, `SCARLETT_PG_USER` and `SCARLETT_PG_DATABASE`.
+For a local disposable PostgreSQL server instead of Docker, set
+`SCARLETT_PG_TEST_SOCKET_DIR` to its absolute Unix socket directory and
+`SCARLETT_PG_DATABASE` to the app's disposable database name.
 The review check requires the CLI setup above and retains its telemetry.
 
 ```sh
-python3 rust/tools/check-native-reads.py --local-integrations
-SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-observability.py
-SCARLETT_DISPOSABLE_DB=1 python3 rust/tools/smoke-review-telemetry.py
+"$smoke" check-native-reads --local-integrations
+SCARLETT_DISPOSABLE_DB=1 "$smoke" observability
+SCARLETT_DISPOSABLE_DB=1 "$smoke" review-telemetry
 # On a test server launched with SCARLETT_PROVIDER_REGISTRY pointing
 # to the absolute path of rust/tools/fixtures/provider-registry.json
-python3 rust/tools/smoke-provider-registry.py
+"$smoke" provider-registry
 ```
 
 ## Velvet feeder
