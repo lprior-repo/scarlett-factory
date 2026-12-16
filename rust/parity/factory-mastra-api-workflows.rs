@@ -456,6 +456,49 @@ pub(crate) async fn run_result(
     .await?;
     Ok(run.map(|run| run_result_value(run, fields)))
 }
+async fn cancel_workflow_run(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let found = sqlx::query_scalar::<_, bool>(
+        r#"WITH target AS MATERIALIZED (
+               SELECT workflow_name, run_id, snapshot->>'status' AS status
+                 FROM mastra_workflow_snapshot
+                WHERE workflow_name = $1 AND run_id = $2
+                  FOR NO KEY UPDATE
+           ), canceled AS (
+               UPDATE mastra_workflow_snapshot AS run
+                  SET snapshot = jsonb_set(run.snapshot, '{status}', '"canceled"'::jsonb),
+                      "updatedAt" = now() AT TIME ZONE 'UTC', "updatedAtZ" = now()
+                 FROM target
+                WHERE run.workflow_name = target.workflow_name AND run.run_id = target.run_id
+                  AND coalesce(target.status, '') NOT IN ('success', 'failed', 'canceled', 'tripwire', 'bailed')
+           )
+           SELECT EXISTS(SELECT 1 FROM target)"#,
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await;
+    match found {
+        Ok(found) if found || ephemeral_run_exists(workflow_id, run_id) => native_json(
+            StatusCode::OK,
+            json!({"message":"Workflow run cancelled"}),
+            headers,
+        ),
+        Ok(_) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+        Err(cause) => {
+            tracing::warn!(%cause, "Could not cancel workflow run");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error canceling workflow run",
+                headers,
+            )
+        }
+    }
+}
 async fn resume_async_conflict(
     pool: &PgPool,
     workflow_id: &str,
@@ -1312,31 +1355,7 @@ pub(super) async fn handle(
                 };
             }
             if let [_, "runs", run_id, "cancel"] = segments.as_slice() {
-                let canceled = sqlx::query_scalar::<_, String>(
-                    "DELETE FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 RETURNING run_id",
-                )
-                .bind(*workflow_id)
-                .bind(*run_id)
-                .fetch_optional(&storage.pool)
-                .await;
-                return match canceled {
-                    Ok(Some(_)) => native_json(
-                        StatusCode::OK,
-                        json!({"message":"Workflow run cancelled"}),
-                        headers,
-                    ),
-                    Ok(None) if forget_ephemeral_run(workflow_id, run_id) => native_json(
-                        StatusCode::OK,
-                        json!({"message":"Workflow run cancelled"}),
-                        headers,
-                    ),
-                    Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-                    Err(_) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Error canceling workflow run",
-                        headers,
-                    ),
-                };
+                return cancel_workflow_run(&storage.pool, workflow_id, run_id, headers).await;
             }
         }
         if request.method() == Method::POST
@@ -1405,6 +1424,9 @@ pub(super) async fn handle(
     }
 }
 
+#[cfg(test)]
+#[path = "factory-mastra-api-workflows-cancel-tests.rs"]
+mod cancel_tests;
 #[cfg(test)]
 mod processor_tests {
     use serde_json::json;
