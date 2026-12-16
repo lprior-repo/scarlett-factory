@@ -1,11 +1,94 @@
 use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::types::PgRange;
+
+const MODE_ENUM: &str = "Invalid option: expected one of \"page\"|\"delta\"";
+const DIRECTION_ENUM: &str = "Invalid option: expected one of \"ASC\"|\"DESC\"";
+const AFTER_MIN: &str = "Too small: expected string to have >=1 characters";
+const AFTER_DELTA_ONLY: &str = "`after` is only allowed when `mode=delta`";
+const LIMIT_DELTA_ONLY: &str = "`limit` is only allowed when `mode=delta`";
+const STRING_ARRAY: &str = "Invalid input: expected string, received array";
+const ARRAY_NONEMPTY: &str = "Too small: expected array to be >=1";
+
+/// Keys transported as jsonb containment equality filters (upstream
+/// `commonFilterFields` plus the metrics/log extras this table stores).
+const EQ_KEYS: [&str; 19] = [
+    "traceId",
+    "spanId",
+    "scorerId",
+    "level",
+    "feedbackType",
+    "entityId",
+    "entityName",
+    "entityType",
+    "serviceName",
+    "environment",
+    "runId",
+    "threadId",
+    "resourceId",
+    "sessionId",
+    "reviewStatus",
+    "executionSource",
+    "provider",
+    "model",
+    "costUnit",
+];
+
+/// Keys bound as explicit tenant-scope equality on top of the trusted local
+/// baseline (null telemetry coalesces to `local`). A requested scope outside
+/// the baseline intersects to an honest empty list, never local fallback data.
+const SCOPE_KEYS: [&str; 2] = ["userId", "organizationId"];
+
+#[derive(Debug, PartialEq)]
+enum Bind {
+    Text(String),
+    Json(String),
+    Timestamp(Option<DateTime<Utc>>),
+    Range(Option<PgRange<DateTime<Utc>>>),
+    TextArray(Vec<String>),
+    I64(i64),
+}
+
+macro_rules! apply_binds {
+    ($query:expr, $binds:expr) => {
+        for bind in $binds {
+            $query = match bind {
+                Bind::Text(value) => $query.bind(value),
+                Bind::Json(value) => $query.bind(value),
+                Bind::Timestamp(value) => $query.bind(value),
+                Bind::Range(value) => $query.bind(value),
+                Bind::TextArray(values) => $query.bind(values),
+                Bind::I64(value) => $query.bind(value),
+            };
+        }
+    };
+}
+
+#[derive(Debug, PartialEq)]
+struct ParsedQuery {
+    order_dir: &'static str,
+    page: i64,
+    per_page: i64,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    time_range: Option<PgRange<DateTime<Utc>>>,
+    filters: serde_json::Map<String, Value>,
+    scope: Vec<(&'static str, String)>,
+    tags: Option<Vec<String>>,
+    labels: Option<Value>,
+    names: Option<Vec<String>>,
+}
 
 /// Read locally stored observability events. Supported routes are GET collection
 /// paths `/api/observability/{metrics,logs,scores,feedback}` and their `/:id`
-/// detail forms. Collections support page/perPage, time, trace/span, and resource filters.
-/// Only local records with null or `local` user/organization IDs are visible.
+/// detail forms. Collections support page/perPage, time, trace/span, resource,
+/// and explicit tenant-scope filters. The trusted local baseline keeps null or
+/// `local` user/organization telemetry visible; requested scopes intersect it
+/// fail-closed. `name`/`tags` accept native scalar values alongside JSON
+/// arrays. `mode=delta` is rejected by the router; `after`/`limit` without
+/// delta and unknown modes/directions are rejected here with pinned issues.
 pub(super) async fn read(
     client: &PgPool,
     path: &str,
@@ -26,119 +109,295 @@ pub(super) async fn read(
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .into_owned()
         .collect();
-    let get = |key: &str| {
-        pairs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
-    let per_page = get("perPage")
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(10)
-        .clamp(1, 500);
-    let page = get("page")
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0)
-        .max(0);
-    let Some(offset) = page.checked_mul(per_page) else {
+    let mut issues: Vec<(String, String)> = Vec::new();
+    let mut parsed = parse_query(&pairs, &mut issues);
+    if !issues.is_empty() {
+        return Ok((StatusCode::BAD_REQUEST, validation_body(&issues)));
+    }
+    let Some(offset) = parsed.page.checked_mul(parsed.per_page) else {
         return Ok((
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid pagination"}),
         ));
     };
-    let from = match get("from")
-        .map(chrono::DateTime::parse_from_rfc3339)
-        .transpose()
-    {
-        Ok(value) => value.map(|d| d.with_timezone(&chrono::Utc)),
-        Err(error) => {
-            return Ok((
-                StatusCode::BAD_REQUEST,
-                json!({"error":format!("invalid from timestamp: {error}")}),
-            ));
+    match parse_timestamps(&pairs) {
+        Ok((from, to)) => {
+            parsed.from = from;
+            parsed.to = to;
         }
-    };
-    let to = match get("to")
-        .map(chrono::DateTime::parse_from_rfc3339)
-        .transpose()
-    {
-        Ok(value) => value.map(|d| d.with_timezone(&chrono::Utc)),
-        Err(error) => {
-            return Ok((
-                StatusCode::BAD_REQUEST,
-                json!({"error":format!("invalid to timestamp: {error}")}),
-            ));
-        }
-    };
-    let time = match super::observability_range::parse("timestamp", get("timestamp")) {
-        Ok(range) => range,
+        Err(response) => return Ok(response),
+    }
+    match super::observability_range::parse("timestamp", get(&pairs, "timestamp")) {
+        Ok(time_range) => parsed.time_range = time_range,
         Err(issue) => return Ok((StatusCode::BAD_REQUEST, issue)),
-    };
-    let mut filters = serde_json::Map::new();
-    for key in [
-        "traceId",
-        "spanId",
-        "scorerId",
-        "name",
-        "level",
-        "feedbackType",
-        "entityId",
-        "entityName",
-        "entityType",
-        "serviceName",
-        "environment",
-        "runId",
-        "threadId",
-        "resourceId",
-        "sessionId",
-        "reviewStatus",
-    ] {
-        if let Some(value) = get(key) {
-            filters.insert(key.to_owned(), json!(value));
+    }
+
+    let mut transaction = client.begin().await.map_err(db_error)?;
+    sqlx::query("SET LOCAL statement_timeout = '4s'")
+        .execute(&mut *transaction)
+        .await
+        .map_err(db_error)?;
+    let result = fetch(&mut transaction, kind, id, &parsed, offset).await;
+    let finalized = transaction.rollback().await.map_err(db_error);
+    match result {
+        Ok(response) => {
+            finalized?;
+            Ok(response)
+        }
+        Err(error) => {
+            if let Err(finalize_error) = finalized {
+                tracing::warn!(%finalize_error, "Read-only observability transaction did not close cleanly");
+            }
+            Err(error)
         }
     }
+}
+
+fn db_error(error: sqlx::Error) -> String {
+    error.to_string()
+}
+
+async fn fetch(
+    transaction: &mut sqlx::PgConnection,
+    kind: &str,
+    id: Option<&str>,
+    parsed: &ParsedQuery,
+    offset: i64,
+) -> Result<(StatusCode, Value), String> {
     if let Some(id) = id {
-        let record:Option<Value> = sqlx::query_scalar("SELECT payload FROM scarlett_observability_events WHERE kind=$1 AND id=$2 AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'")
-            .bind(kind).bind(id).fetch_optional(client).await.map_err(|e| e.to_string())?;
+        let (sql, binds) = build_detail_sql(kind, id, parsed);
+        let mut detail_query = sqlx::query_scalar::<_, Value>(&sql);
+        apply_binds!(detail_query, binds);
+        let record: Option<Value> = detail_query
+            .fetch_optional(transaction)
+            .await
+            .map_err(db_error)?;
         return Ok((StatusCode::OK, detail_response(kind, record)));
     }
-    let (count, data): (i64, Value) = sqlx::query_as(
-        r#"
-        WITH filtered AS (
-            SELECT payload, timestamp, id FROM scarlett_observability_events
-            WHERE kind=$1 AND COALESCE(payload->>'organizationId','local')='local'
-              AND COALESCE(payload->>'userId','local')='local'
-              AND ($2::timestamptz IS NULL OR timestamp >= $2)
-              AND ($3::timestamptz IS NULL OR timestamp <= $3)
-              AND ($4::tstzrange IS NULL OR $4 @> timestamp)
-              AND payload @> $5
-        ), page AS (
-            SELECT payload FROM filtered ORDER BY timestamp DESC, id DESC LIMIT $6 OFFSET $7
-        )
-        SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(payload),'[]'::jsonb) FROM page
-    "#,
-    )
-    .bind(kind)
-    .bind(from)
-    .bind(to)
-    .bind(time)
-    .bind(Value::Object(filters))
-    .bind(per_page)
-    .bind(offset)
-    .fetch_one(client)
-    .await
-    .map_err(|e| e.to_string())?;
-    let has_more = offset.saturating_add(per_page) < count;
-    let key = match kind {
-        "metric" => "metrics",
-        "log" => "logs",
-        "score" => "scores",
-        _ => "feedback",
-    };
+
+    let (sql, binds) = build_list_sql(kind, parsed, offset);
+    let mut list_query = sqlx::query_as::<_, (i64, Value)>(&sql);
+    apply_binds!(list_query, binds);
+    let (count, data): (i64, Value) = list_query.fetch_one(transaction).await.map_err(db_error)?;
+    let has_more = offset.saturating_add(parsed.per_page) < count;
+    let key = response_key(kind);
     Ok((
         StatusCode::OK,
-        json!({key:data,"pagination":{"page":page,"perPage":per_page,"total":count,"hasMore":has_more}}),
+        json!({key: data, "pagination": {"page": parsed.page, "perPage": parsed.per_page, "total": count, "hasMore": has_more}}),
     ))
+}
+
+fn parse_query(pairs: &[(String, String)], issues: &mut Vec<(String, String)>) -> ParsedQuery {
+    let mut filters = serde_json::Map::new();
+    let mut scope: Vec<(&'static str, String)> = Vec::new();
+    let mut tags: Option<Vec<String>> = None;
+    let mut labels: Option<Value> = None;
+    let mut names: Option<Vec<String>> = None;
+
+    for key in EQ_KEYS {
+        match collect(pairs, key).as_slice() {
+            [] => {}
+            [single] => {
+                filters.insert(key.to_owned(), json!(single));
+            }
+            _ => issues.push((key.to_owned(), STRING_ARRAY.to_owned())),
+        }
+    }
+    for key in SCOPE_KEYS {
+        match collect(pairs, key).as_slice() {
+            [] => {}
+            [single] => scope.push((key, (*single).to_owned())),
+            _ => issues.push((key.to_owned(), STRING_ARRAY.to_owned())),
+        }
+    }
+    match collect(pairs, "name").as_slice() {
+        [] => {}
+        [single] => match parse_scalar_or_array(single) {
+            Ok(items) if items.is_empty() => {
+                issues.push(("name".to_owned(), ARRAY_NONEMPTY.to_owned()))
+            }
+            Ok(items) => names = Some(items),
+            Err(message) => issues.push(("name".to_owned(), message)),
+        },
+        many => names = Some(many.iter().map(|value| value.to_string()).collect()),
+    }
+    match collect(pairs, "tags").as_slice() {
+        [] => {}
+        [single] => match parse_scalar_or_array(single) {
+            Ok(items) => tags = Some(items),
+            Err(message) => issues.push(("tags".to_owned(), message)),
+        },
+        many => tags = Some(many.iter().map(|value| value.to_string()).collect()),
+    }
+    match collect(pairs, "labels").as_slice() {
+        [] => {}
+        [single] => match parse_labels(single) {
+            Ok(value) => labels = Some(value),
+            Err(message) => issues.push(("labels".to_owned(), message)),
+        },
+        _ => issues.push(("labels".to_owned(), STRING_ARRAY.to_owned())),
+    }
+
+    let mode_values = collect(pairs, "mode");
+    let delta = matches!(mode_values.as_slice(), ["delta"]);
+    if let [single] = mode_values.as_slice() {
+        if !matches!(*single, "page" | "delta") {
+            issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
+        }
+    }
+    let order_dir = parse_direction(pairs, issues);
+    // Primary logs-query semantics: an empty cursor fails the length rule AND,
+    // when delta is not active, the delta-gating rule; both issues are emitted.
+    if let [single] = collect(pairs, "after").as_slice() {
+        if single.is_empty() {
+            issues.push(("after".to_owned(), AFTER_MIN.to_owned()));
+        }
+        if !delta {
+            issues.push(("after".to_owned(), AFTER_DELTA_ONLY.to_owned()));
+        }
+    }
+    if !delta && collect(pairs, "limit").len() == 1 {
+        issues.push(("limit".to_owned(), LIMIT_DELTA_ONLY.to_owned()));
+    }
+
+    let per_page = get(pairs, "perPage")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(10)
+        .clamp(1, 500);
+    let page = get(pairs, "page")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
+
+    ParsedQuery {
+        order_dir,
+        page,
+        per_page,
+        from: None,
+        to: None,
+        time_range: None,
+        filters,
+        scope,
+        tags,
+        labels,
+        names,
+    }
+}
+
+fn parse_direction(pairs: &[(String, String)], issues: &mut Vec<(String, String)>) -> &'static str {
+    match collect(pairs, "direction").as_slice() {
+        ["ASC"] => "ASC",
+        ["DESC"] => "DESC",
+        [_] => {
+            issues.push(("direction".to_owned(), DIRECTION_ENUM.to_owned()));
+            "DESC"
+        }
+        _ => "DESC",
+    }
+}
+
+fn parse_timestamps(
+    pairs: &[(String, String)],
+) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), (StatusCode, Value)> {
+    let parse = |key: &str| -> Result<Option<DateTime<Utc>>, (StatusCode, Value)> {
+        match get(pairs, key)
+            .map(chrono::DateTime::parse_from_rfc3339)
+            .transpose()
+        {
+            Ok(value) => Ok(value.map(|stamp| stamp.with_timezone(&Utc))),
+            Err(error) => Err((
+                StatusCode::BAD_REQUEST,
+                json!({"error": format!("invalid {key} timestamp: {error}")}),
+            )),
+        }
+    };
+    Ok((parse("from")?, parse("to")?))
+}
+
+fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec<Bind>) {
+    let mut conditions: Vec<String> = vec![
+        "kind=$1".to_owned(),
+        "COALESCE(payload->>'organizationId','local')='local'".to_owned(),
+        "COALESCE(payload->>'userId','local')='local'".to_owned(),
+        "($2::timestamptz IS NULL OR timestamp >= $2)".to_owned(),
+        "($3::timestamptz IS NULL OR timestamp <= $3)".to_owned(),
+        "($4::tstzrange IS NULL OR $4 @> timestamp)".to_owned(),
+    ];
+    let mut binds: Vec<Bind> = vec![
+        Bind::Text(kind.to_owned()),
+        Bind::Timestamp(parsed.from),
+        Bind::Timestamp(parsed.to),
+        Bind::Range(parsed.time_range),
+    ];
+    let mut next: i32 = 5;
+    if !parsed.filters.is_empty() {
+        conditions.push(format!("payload @> ${next}::jsonb"));
+        binds.push(Bind::Json(
+            Value::Object(parsed.filters.clone()).to_string(),
+        ));
+        next += 1;
+    }
+    for (key, value) in &parsed.scope {
+        conditions.push(format!("payload->>'{key}' = ${next}::text"));
+        binds.push(Bind::Text(value.clone()));
+        next += 1;
+    }
+    if let Some(tags) = &parsed.tags {
+        conditions.push(format!("payload->'tags' @> ${next}::jsonb"));
+        binds.push(Bind::Json(
+            Value::Array(tags.iter().map(|tag| json!(tag)).collect()).to_string(),
+        ));
+        next += 1;
+    }
+    if let Some(labels) = &parsed.labels {
+        conditions.push(format!("payload->'labels' @> ${next}::jsonb"));
+        binds.push(Bind::Json(labels.to_string()));
+        next += 1;
+    }
+    if let Some(names) = &parsed.names {
+        conditions.push(format!("payload->>'name' = ANY(${next}::text[])"));
+        binds.push(Bind::TextArray(names.clone()));
+        next += 1;
+    }
+    let sql = format!(
+        "WITH filtered AS (SELECT payload, timestamp, id FROM scarlett_observability_events WHERE {}), page AS (SELECT payload, timestamp, id FROM filtered ORDER BY timestamp {order}, id {order} LIMIT ${} OFFSET ${}) SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(payload ORDER BY timestamp {order}, id {order}),'[]'::jsonb) FROM page",
+        conditions.join(" AND "),
+        next,
+        next + 1,
+        order = parsed.order_dir,
+    );
+    binds.push(Bind::I64(parsed.per_page));
+    binds.push(Bind::I64(offset));
+    (sql, binds)
+}
+
+fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<Bind>) {
+    let mut conditions: Vec<String> = vec![
+        "kind=$1".to_owned(),
+        "id=$2".to_owned(),
+        "COALESCE(payload->>'organizationId','local')='local'".to_owned(),
+        "COALESCE(payload->>'userId','local')='local'".to_owned(),
+    ];
+    let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned()), Bind::Text(id.to_owned())];
+    let mut next: i32 = 3;
+    for (key, value) in &parsed.scope {
+        conditions.push(format!("payload->>'{key}' = ${next}::text"));
+        binds.push(Bind::Text(value.clone()));
+        next += 1;
+    }
+    let sql = format!(
+        "SELECT payload FROM scarlett_observability_events WHERE {}",
+        conditions.join(" AND ")
+    );
+    (sql, binds)
+}
+
+fn validation_body(issues: &[(String, String)]) -> Value {
+    let items = issues
+        .iter()
+        .map(|(field, message)| json!({"field": field, "message": message}))
+        .collect::<Vec<_>>();
+    json!({"error":"Invalid query parameters","issues":items})
 }
 
 fn detail_response(kind: &str, record: Option<Value>) -> Value {
@@ -148,6 +407,15 @@ fn detail_response(kind: &str, record: Option<Value>) -> Value {
         _ => "record",
     };
     json!({key:record.unwrap_or(Value::Null)})
+}
+
+fn response_key(kind: &str) -> &'static str {
+    match kind {
+        "metric" => "metrics",
+        "log" => "logs",
+        "score" => "scores",
+        _ => "feedback",
+    }
 }
 
 fn kind_for(resource: &str) -> Result<&'static str, String> {
@@ -160,18 +428,82 @@ fn kind_for(resource: &str) -> Result<&'static str, String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
 
-    #[test]
-    fn collection_and_detail_paths_map_to_local_kinds() {
-        assert_eq!(kind_for("metrics").unwrap(), "metric");
-        assert_eq!(kind_for("logs").unwrap(), "log");
-        assert_eq!(kind_for("scores").unwrap(), "score");
-        assert_eq!(kind_for("feedback").unwrap(), "feedback");
-        assert!(kind_for("traces").is_err());
-        assert_eq!(detail_response("score", None), json!({"score":null}));
-        assert_eq!(detail_response("feedback", None), json!({"feedback":null}));
+fn collect<'a>(pairs: &'a [(String, String)], key: &str) -> Vec<&'a str> {
+    pairs
+        .iter()
+        .filter(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+/// Native scalar compatibility: the native app accepts a bare query value as a
+/// single-item name/tag filter. A value that parses as a JSON array keeps the
+/// strict contract (empty arrays and non-string items are rejected precisely);
+/// every other value is the literal scalar.
+fn parse_scalar_or_array(raw: &str) -> Result<Vec<String>, String> {
+    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) {
+        let mut result = Vec::with_capacity(items.len());
+        for item in items {
+            match item {
+                Value::String(text) => result.push(text),
+                other => {
+                    return Err(format!(
+                        "Invalid input: expected string, received {}",
+                        json_type_name(&other)
+                    ));
+                }
+            }
+        }
+        Ok(result)
+    } else {
+        Ok(vec![raw.to_owned()])
     }
 }
+
+fn parse_labels(raw: &str) -> Result<Value, String> {
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|error| format!("Invalid JSON: {error}"))?;
+    let Value::Object(object) = parsed else {
+        return Err(format!(
+            "Invalid input: expected object, received {}",
+            json_type_name(&parsed)
+        ));
+    };
+    let mut result = serde_json::Map::new();
+    for (key, value) in object {
+        match value {
+            Value::String(text) => {
+                result.insert(key, Value::String(text));
+            }
+            other => {
+                return Err(format!(
+                    "Invalid input: expected string, received {}",
+                    json_type_name(&other)
+                ));
+            }
+        }
+    }
+    Ok(Value::Object(result))
+}
+
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+#[cfg(test)]
+#[path = "factory-observability-events-tests.rs"]
+mod tests;
