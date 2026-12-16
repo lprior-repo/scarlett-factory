@@ -34,6 +34,12 @@ pub(super) async fn handle(
     }
     let headers = request.headers();
     let local = super::observability_store::enabled();
+    #[cfg(test)]
+    let local = local
+        || request
+            .extensions()
+            .get::<super::observability_store::LocalObservabilityForTest>()
+            .is_some();
     if !local && is_score_path(&path) {
         return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
     }
@@ -88,19 +94,28 @@ pub(super) async fn handle(
             return validation_error;
         }
         if local && (request.method() == Method::GET || request.method() == Method::HEAD) {
-            if query_has_value(query, "mode", "delta") {
-                return native_json(
-                    StatusCode::NOT_IMPLEMENTED,
-                    json!({"error":"Delta polling is not supported by the local store"}),
-                    headers,
+            let pool = &storage.pool;
+            let trace_delta = query.is_some_and(is_delta_query)
+                && matches!(
+                    path.as_str(),
+                    "/api/observability/traces" | "/api/observability/traces/light"
                 );
-            }
-            if query_has(query, "limit") {
-                return observability_unavailable(query, headers);
+            if !trace_delta {
+                if query_has_value(query, "mode", "delta") {
+                    return native_json(
+                        StatusCode::NOT_IMPLEMENTED,
+                        json!({"error":"Delta polling is not supported by the local store"}),
+                        headers,
+                    );
+                }
+                if query_has(query, "limit") {
+                    return observability_unavailable(query, headers);
+                }
             }
             let query = query.unwrap_or_default();
-            let pool = &storage.pool;
-            let result = if is_score_path(&path) {
+            let result = if trace_delta {
+                super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
+            } else if is_score_path(&path) {
                 let mut parts = path.split('/').skip(4);
                 let filters = url::form_urlencoded::Serializer::new(String::new())
                     .append_pair("traceId", parts.next().unwrap_or_default())
@@ -337,6 +352,14 @@ fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMa
         json!({"error":DOMAIN_UNAVAILABLE}),
         headers,
     )
+}
+
+fn is_delta_query(query: &str) -> bool {
+    form_urlencoded::parse(query.as_bytes())
+        .filter(|(name, _)| name == "mode")
+        .map(|(_, value)| value)
+        .last()
+        .is_some_and(|mode| mode == "delta")
 }
 
 fn query_has(query: Option<&str>, key: &str) -> bool {

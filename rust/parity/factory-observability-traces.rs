@@ -3,6 +3,21 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 
+#[path = "factory-observability-trace-delta.rs"]
+mod delta;
+
+#[cfg(test)]
+#[path = "factory-observability-trace-delta-tests.rs"]
+mod delta_tests;
+
+pub(super) async fn read_delta(
+    pool: &PgPool,
+    query: &str,
+    light: bool,
+) -> Result<(StatusCode, Value), String> {
+    delta::read(pool, query, light).await
+}
+
 const SCOPE: &str = "(\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
 const FIELDS: &str = r#"to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'startedAtZ' - 'endedAtZ' || jsonb_build_object('createdAt',(s."createdAt" AT TIME ZONE 'UTC'),'updatedAt',(s."updatedAt" AT TIME ZONE 'UTC'),'startedAt',(s."startedAt" AT TIME ZONE 'UTC'),'endedAt',(s."endedAt" AT TIME ZONE 'UTC'))"#;
 

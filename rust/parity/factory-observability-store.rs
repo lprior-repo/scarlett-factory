@@ -4,6 +4,13 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[path = "factory-observability-trace-changes.rs"]
+pub(crate) mod trace_changes;
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct LocalObservabilityForTest;
+
 pub(super) fn enabled() -> bool {
     matches!(
         crate::launch_environment::var("SCARLETT_LOCAL_OBSERVABILITY").as_deref(),
@@ -15,6 +22,10 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     if !enabled() {
         return Ok(());
     }
+    install(pool).await
+}
+
+pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS scarlett_observability_events (
              kind text NOT NULL CHECK (kind IN ('metric','log','score','feedback')),
@@ -30,7 +41,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
-    Ok(())
+    trace_changes::install(pool).await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,
