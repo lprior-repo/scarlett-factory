@@ -50,6 +50,8 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
 
+use super::factory_hono_query::{pg_array_text, project};
+
 const DATE_LIMIT_MS: i64 = 8_640_000_000_000_000;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
@@ -184,74 +186,6 @@ pub(super) async fn handle(
         .map_err(|_| "score aggregate deadline elapsed".to_owned())?
 }
 
-/// Pinned normalizeQueryParams (server-adapter-BiJgaEVB.js:809): bracket keys
-/// `parent[child]` group into a JSON-stringified object under the parent when no
-/// plain key exists; plain keys keep every value so repeated keys stay arrays.
-fn query_projection(query: Option<&str>) -> Vec<(String, Vec<String>)> {
-    let Some(query) = query else {
-        return Vec::new();
-    };
-    let mut plain: Vec<(String, Vec<String>)> = Vec::new();
-    let mut brackets: indexmap::IndexMap<String, serde_json::Map<String, Value>> =
-        indexmap::IndexMap::new();
-    for (key, value) in super::factory_hono_query::pairs(Some(query)) {
-        let key = key.into_owned();
-        let value = value.into_owned();
-        match split_bracket_key(&key) {
-            Some((parent, child)) => {
-                if is_query_fallback(&parent) && is_safe_object_key(&child) {
-                    brackets
-                        .entry(parent)
-                        .or_default()
-                        .entry(child)
-                        .or_insert(Value::String(value));
-                }
-            }
-            None => {
-                if is_query_fallback(&key) {
-                    match plain.iter_mut().find(|(name, _)| *name == key) {
-                        Some((_, values)) => values.push(value),
-                        None => plain.push((key, vec![value])),
-                    }
-                }
-            }
-        }
-    }
-    for (parent, children) in brackets {
-        if plain.iter().any(|(name, _)| *name == parent) {
-            continue;
-        }
-        plain.push((parent, vec![Value::Object(children).to_string()]));
-    }
-    plain
-}
-
-/// Mirrors pinned `^([^[]+)\[([^\]]+)\]$`: no bracket inside the parent, no `]`
-/// inside the child, terminated by the final `]`.
-fn split_bracket_key(key: &str) -> Option<(String, String)> {
-    let open = key.find('[')?;
-    if open == 0 || !key.ends_with(']') {
-        return None;
-    }
-    let close = key.len() - 1;
-    if close <= open + 1 {
-        return None;
-    }
-    let child = key.get(open + 1..close)?;
-    if child.contains(']') {
-        return None;
-    }
-    Some((key.get(..open)?.to_owned(), child.to_owned()))
-}
-
-fn is_query_fallback(key: &str) -> bool {
-    matches!(key, "scoreSource" | "comparePeriod")
-}
-
-fn is_safe_object_key(key: &str) -> bool {
-    !matches!(key, "__proto__" | "prototype" | "constructor")
-}
-
 /// Pinned dispatch merge `{...queryParams, ...body}` (index.js:3989-4000) with
 /// pickParams projection (route-builder-Dz18c3qm.js:4091): body wins per key and
 /// only optional fields fall back to the query string. Query `filters` stays
@@ -259,26 +193,26 @@ fn is_safe_object_key(key: &str) -> bool {
 /// string/array value and finds none; `scorerId` and `aggregation` are
 /// zod-required and always present from the body.
 fn apply_query_fallbacks(request: &mut Validated, query: Option<&str>) {
-    let projection = query_projection(query);
+    let mut projection = project(query, &["scoreSource", "comparePeriod"]);
     if request.score_source.is_none() {
-        request.score_source = projection
-            .iter()
-            .find(|(name, _)| name == "scoreSource")
-            .map(|(_, values)| match values.as_slice() {
-                [value] => value.clone(),
-                _ => pg_array_text(values),
-            });
+        request.score_source = projection.shift_remove("scoreSource").and_then(|values| {
+            if values.len() == 1 {
+                values.into_iter().next()
+            } else {
+                Some(pg_array_text(&values))
+            }
+        });
     }
     if request.compare_period.is_none() {
         // A lone empty string is falsy. An array is truthy and does not match
         // a named period, even when all of its elements are empty.
-        request.compare_period = projection
-            .iter()
-            .find(|(name, _)| name == "comparePeriod")
-            .and_then(|(_, values)| match values.as_slice() {
-                [value] => (!value.is_empty()).then(|| value.clone()),
-                _ => Some("previous_period".to_owned()),
-            });
+        request.compare_period = projection.shift_remove("comparePeriod").and_then(|values| {
+            if values.len() == 1 {
+                values.into_iter().next().filter(|value| !value.is_empty())
+            } else {
+                Some("previous_period".to_owned())
+            }
+        });
     }
 }
 
@@ -288,25 +222,6 @@ struct Validated {
     aggregation: &'static str,
     filters: Option<Filters>,
     compare_period: Option<String>,
-}
-
-fn pg_array_text(values: &[String]) -> String {
-    let mut out = String::from("{");
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        out.push('"');
-        for ch in value.chars() {
-            if matches!(ch, '"' | '\\') {
-                out.push('\\');
-            }
-            out.push(ch);
-        }
-        out.push('"');
-    }
-    out.push('}');
-    out
 }
 
 struct Filters {

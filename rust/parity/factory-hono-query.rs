@@ -1,5 +1,8 @@
 use std::borrow::Cow;
 
+use indexmap::IndexMap;
+use serde_json::{Map, Value};
+
 pub(super) fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
     raw.unwrap_or_default()
         .split('&')
@@ -9,6 +12,62 @@ pub(super) fn pairs(raw: Option<&str>) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
             (!key.is_empty()).then(|| (key, decode(value)))
         })
         .collect()
+}
+
+// Pinned normalizeQueryParams: gather repeated values, and JSON-stringify
+// bracket children only when the corresponding plain key is absent.
+pub(super) fn project<'a>(
+    raw: Option<&str>,
+    keys: &'a [&'a str],
+) -> IndexMap<&'a str, Vec<String>> {
+    let mut plain: IndexMap<_, Vec<_>> = IndexMap::new();
+    let mut brackets: IndexMap<_, Map<String, Value>> = IndexMap::new();
+    for (key, value) in pairs(raw) {
+        if let Some((parent, child)) = bracket_key(&key) {
+            if let Some(&key) = keys.iter().find(|&&key| key == parent)
+                && !matches!(child, "__proto__" | "prototype" | "constructor")
+            {
+                brackets
+                    .entry(key)
+                    .or_default()
+                    .entry(child)
+                    .or_insert_with(|| Value::String(value.into_owned()));
+            }
+        } else if let Some(&key) = keys.iter().find(|&&name| name == key) {
+            plain.entry(key).or_default().push(value.into_owned());
+        }
+    }
+    for (parent, children) in brackets {
+        plain
+            .entry(parent)
+            .or_insert_with(|| vec![Value::Object(children).to_string()]);
+    }
+    plain
+}
+
+fn bracket_key(key: &str) -> Option<(&str, &str)> {
+    let (parent, rest) = key.split_once('[')?;
+    let child = rest.strip_suffix(']')?;
+    (!parent.is_empty() && !child.is_empty() && !child.contains(']')).then_some((parent, child))
+}
+
+pub(super) fn pg_array_text(values: &[String]) -> String {
+    let mut out = String::from("{");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for ch in value.chars() {
+            if matches!(ch, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+    }
+    out.push('}');
+    out
 }
 
 fn decode(raw: &str) -> Cow<'_, str> {
