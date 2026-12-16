@@ -240,6 +240,7 @@ mod observability_traces;
 mod factory_mastra_api_providers;
 #[path = "factory-mastra-api-schedules.rs"]
 mod factory_mastra_api_schedules;
+pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;
 #[path = "factory-mastra-api-scores-json.rs"]

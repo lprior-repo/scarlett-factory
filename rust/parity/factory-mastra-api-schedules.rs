@@ -8,12 +8,15 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 
+#[cfg(test)]
 use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 #[path = "factory-mastra-api-schedule-actions.rs"]
 mod schedule_actions;
+#[path = "factory-mastra-api-schedules-create.rs"]
+mod schedule_create;
 #[path = "factory-mastra-api-schedule-cron.rs"]
 mod schedule_cron;
 #[path = "factory-mastra-api-schedule-cron-errors.rs"]
@@ -22,13 +25,20 @@ mod schedule_cron_errors;
 mod schedule_pattern;
 #[path = "factory-mastra-api-schedules-run.rs"]
 mod schedule_run;
+#[path = "factory-mastra-api-schedules-worker.rs"]
+mod schedule_worker;
 use super::{ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json};
+pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run_schedules};
+#[cfg(test)]
+#[path = "factory-mastra-api-schedules-tests.rs"]
+mod tests;
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
 const PACKAGES: &str = include_str!("factory-mastra-packages-response.json");
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,
+    wake: Option<Extension<ScheduleWake>>,
     request: axum::extract::Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -42,7 +52,9 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    match (method, path.as_str()) {
+    let schedules_changed = path.starts_with("/api/schedules")
+        && matches!(method, Method::POST | Method::PATCH | Method::DELETE);
+    let response = match (method, path.as_str()) {
         (Method::GET, "/api/system/api-schema") => {
             native_raw_json(StatusCode::OK, API_SCHEMA, &headers)
         }
@@ -60,7 +72,7 @@ pub(super) async fn handle(
             resume_task(request).await
         }
         (Method::GET, "/api/schedules") => list_schedules(&projects.pool, &query, &headers).await,
-        (Method::POST, "/api/schedules") => create_schedule(request).await,
+        (Method::POST, "/api/schedules") => create_schedule(&projects.pool, request).await,
         (Method::GET, schedule_path) if schedule_path.starts_with("/api/schedules/") => {
             schedule_get_or_triggers(&projects.pool, schedule_path, &query, &headers).await
         }
@@ -78,7 +90,14 @@ pub(super) async fn handle(
         }
         (Method::PUT, p) if p.starts_with("/api/schedules/") => plain_not_found(&headers),
         _ => plain_not_found(&headers),
+    };
+    if schedules_changed
+        && response.status().is_success()
+        && let Some(Extension(wake)) = wake
+    {
+        wake.notify();
     }
+    response
 }
 
 fn query_values(query: &str) -> HashMap<String, String> {
@@ -230,6 +249,7 @@ async fn resume_task(request: axum::extract::Request) -> Response {
     )
 }
 
+#[cfg(test)]
 const SCHEDULE_COLUMNS: &[Column] = &[
     Column {
         primary_key: true,
@@ -251,6 +271,7 @@ const SCHEDULE_COLUMNS: &[Column] = &[
     Column::new("end_at", ColumnType::Bigint).nullable(),
 ];
 
+#[cfg(test)]
 const TRIGGER_COLUMNS: &[Column] = &[
     Column {
         primary_key: true,
@@ -267,6 +288,7 @@ const TRIGGER_COLUMNS: &[Column] = &[
     Column::new("metadata", ColumnType::Json).nullable(),
 ];
 
+#[cfg(test)]
 const SCHEDULE_SCHEMA: CollectionSchema = CollectionSchema {
     name: "mastra_schedules",
     columns: SCHEDULE_COLUMNS,
@@ -274,6 +296,7 @@ const SCHEDULE_SCHEMA: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
+#[cfg(test)]
 const TRIGGER_SCHEMA: CollectionSchema = CollectionSchema {
     name: "mastra_schedule_triggers",
     columns: TRIGGER_COLUMNS,
@@ -313,6 +336,7 @@ struct TriggerRow {
     metadata: Option<Json<Value>>,
 }
 
+#[cfg(test)]
 async fn ensure_schedule_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
     ensure_collection(pool, &SCHEDULE_SCHEMA).await?;
     ensure_collection(pool, &TRIGGER_SCHEMA).await?;
@@ -410,6 +434,18 @@ async fn fetch_schedule(pool: &PgPool, id: &str) -> Result<Option<ScheduleRow>, 
     .await
 }
 
+async fn lock_schedule(
+    conn: &mut PgConnection,
+    id: &str,
+) -> Result<Option<ScheduleRow>, sqlx::Error> {
+    sqlx::query_as::<_, ScheduleRow>(
+        "SELECT id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, created_at, updated_at, metadata, run_at, end_at FROM public.mastra_schedules WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
 fn database_error(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -437,9 +473,6 @@ fn plain_not_found(headers: &axum::http::HeaderMap) -> Response {
 }
 
 async fn list_schedules(pool: &PgPool, query: &str, headers: &axum::http::HeaderMap) -> Response {
-    if ensure_schedule_storage(pool).await.is_err() {
-        return database_error(headers);
-    }
     let rows = match sqlx::query_as::<_, ScheduleRow>(
         "SELECT id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, created_at, updated_at, metadata, run_at, end_at FROM \"mastra_schedules\" ORDER BY created_at ASC",
     )
@@ -546,9 +579,6 @@ async fn schedule_get_or_triggers(
             Ok(values) => values,
             Err(error) => return native_json(StatusCode::BAD_REQUEST, error, headers),
         };
-        if ensure_schedule_storage(pool).await.is_err() {
-            return database_error(headers);
-        }
         let rows = match sqlx::query_as::<_, TriggerRow>(
             "SELECT id, schedule_id, run_id, scheduled_fire_at, actual_fire_at, outcome, error, trigger_kind, parent_trigger_id, metadata FROM \"mastra_schedule_triggers\" WHERE schedule_id = $1 AND ($2::bigint IS NULL OR actual_fire_at >= $2) AND ($3::bigint IS NULL OR actual_fire_at < $3) ORDER BY actual_fire_at DESC",
         )
@@ -569,9 +599,6 @@ async fn schedule_get_or_triggers(
     }
     if tail.is_empty() || tail.contains('/') {
         return schedule_not_found(headers);
-    }
-    if ensure_schedule_storage(pool).await.is_err() {
-        return database_error(headers);
     }
     match fetch_schedule(pool, tail).await {
         Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), headers),
@@ -635,7 +662,7 @@ async fn request_json_body(
     }
 }
 
-async fn create_schedule(request: axum::extract::Request) -> Response {
+async fn create_schedule(pool: &PgPool, request: axum::extract::Request) -> Response {
     let (body, headers) = match request_json_body(request).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -643,6 +670,9 @@ async fn create_schedule(request: axum::extract::Request) -> Response {
     let Some(body) = body.as_object() else {
         return invalid_create_body(&headers, "root", "Invalid input");
     };
+    if body.contains_key("workflowId") && body.contains_key("agentId") {
+        return invalid_create_body(&headers, "root", "Invalid input");
+    }
     let workflow_id = body.get("workflowId").and_then(Value::as_str);
     let agent_id = body.get("agentId").and_then(Value::as_str);
     if workflow_id.is_some() == agent_id.is_some() {
@@ -655,6 +685,9 @@ async fn create_schedule(request: axum::extract::Request) -> Response {
             "Too small: expected string to have >=1 characters",
         );
     }
+    if let Some(workflow_id) = workflow_id {
+        return schedule_create::create(pool, body, workflow_id, &headers).await;
+    }
     let cron = body
         .get("cron")
         .and_then(Value::as_str)
@@ -665,13 +698,6 @@ async fn create_schedule(request: axum::extract::Request) -> Response {
     }
     if body.contains_key("endAt") && cron.is_none() {
         return invalid_create_body(&headers, "endAt", "`endAt` is only supported with `cron`");
-    }
-    if let Some(workflow_id) = workflow_id {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": format!("Workflow \"{workflow_id}\" not found")}),
-            &headers,
-        );
     }
     if let Some(agent_id) = agent_id {
         if body.get("prompt").and_then(Value::as_str).is_none() {
@@ -690,23 +716,6 @@ async fn create_schedule(request: axum::extract::Request) -> Response {
     invalid_create_body(&headers, "root", "Invalid input")
 }
 
-fn local_factory_request_context() -> Value {
-    let user = json!({
-        "id": "local",
-        "name": "Local user",
-        "organizationId": "local",
-        "organizationMembershipIds": ["local"],
-    });
-    json!({
-        "factoryInteractive": true,
-        "mastra__authMode": "server",
-        "mastra__messageAuthor": {"id": "local", "name": "Local user"},
-        "mastra__normalizedUser": {"id": "local", "name": "Local user"},
-        "mastra__user": user,
-        "user": user,
-    })
-}
-
 fn schedule_id_from_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
     let tail = path.strip_prefix("/api/schedules/")?;
     let id = tail.strip_suffix(suffix)?;
@@ -721,16 +730,37 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
     let Some(body) = body.as_object() else {
         return invalid_create_body(&headers, "root", "Invalid input: expected object");
     };
-    if body
-        .get("cron")
-        .and_then(Value::as_str)
-        .is_some_and(str::is_empty)
-    {
+    for field in ["cron", "timezone", "resourceId"] {
+        if body.get(field).is_some_and(|value| !value.is_string()) {
+            return invalid_create_body(&headers, field, "Invalid input: expected string");
+        }
+    }
+    if body.get("cron").and_then(Value::as_str) == Some("") {
         return invalid_create_body(
             &headers,
             "cron",
             "Too small: expected string to have >=1 characters",
         );
+    }
+    for field in ["requestContext", "metadata"] {
+        if body.get(field).is_some_and(|value| !value.is_object()) {
+            return invalid_create_body(&headers, field, "Invalid input: expected object");
+        }
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    for field in ["runAt", "endAt"] {
+        if let Some(value) = body.get(field)
+            && !(field == "endAt" && value.is_null())
+            && !value.as_i64().is_some_and(|ms| {
+                ms > now && DateTime::<chrono::Utc>::from_timestamp_millis(ms).is_some()
+            })
+        {
+            return invalid_create_body(
+                &headers,
+                field,
+                "Expected a valid timestamp in the future",
+            );
+        }
     }
     let Some(id) = schedule_id_from_path(path, "") else {
         return schedule_not_found(&headers);
@@ -744,14 +774,28 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
             "Invalid option: expected one of \"active\"|\"paused\"",
         );
     }
-    if ensure_schedule_storage(pool).await.is_err() {
+    let Ok(mut transaction) = pool.begin().await else {
         return database_error(&headers);
-    }
-    let mut row = match fetch_schedule(pool, id).await {
+    };
+    let mut row = match lock_schedule(&mut transaction, id).await {
         Ok(Some(row)) => row,
         Ok(None) => return schedule_not_found(&headers),
         Err(_) => return database_error(&headers),
     };
+    if row.run_at.is_some() && (body.contains_key("cron") || body.contains_key("endAt")) {
+        return invalid_create_body(
+            &headers,
+            "cron",
+            "`cron` and `endAt` cannot be set on a one-off schedule",
+        );
+    }
+    if row.run_at.is_none() && body.contains_key("runAt") {
+        return invalid_create_body(
+            &headers,
+            "runAt",
+            "`runAt` can only be set on a one-off schedule",
+        );
+    }
     let mut target = row.target.0;
     let workflow_target = target.get("type").and_then(Value::as_str) == Some("workflow");
     let target_fields: &[&str] = if workflow_target {
@@ -769,10 +813,35 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
         ]
     };
     if workflow_target
-        && !body.contains_key("requestContext")
-        && let Some(target) = target.as_object_mut()
+        && [
+            "prompt",
+            "name",
+            "signalType",
+            "tagName",
+            "attributes",
+            "ifActive",
+            "ifIdle",
+            "providerOptions",
+        ]
+        .iter()
+        .any(|field| body.contains_key(*field))
     {
-        target.insert("requestContext".to_owned(), local_factory_request_context());
+        return invalid_create_body(
+            &headers,
+            "root",
+            "Agent fields cannot be set on a workflow schedule",
+        );
+    }
+    if !workflow_target
+        && ["threadId", "resourceId"]
+            .iter()
+            .any(|field| body.contains_key(*field))
+    {
+        return invalid_create_body(
+            &headers,
+            "root",
+            "Agent schedule thread and resource cannot be changed",
+        );
     }
     if let Some(target) = target.as_object_mut() {
         for field in target_fields {
@@ -804,31 +873,49 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
     let status = body
         .get("status")
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| row.status.clone());
+        .map_or(row.status.as_str(), |status| status);
+    if row.status == "completed" && status != "completed" {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Completed schedules cannot be reactivated"}),
+            &headers,
+        );
+    }
     let run_at = body.get("runAt").and_then(Value::as_i64).or(row.run_at);
     let end_at = match body.get("endAt") {
         Some(Value::Null) => None,
         Some(value) => value.as_i64().or(row.end_at),
         None => row.end_at,
     };
-    let next_fire_at = body
-        .get("runAt")
-        .and_then(Value::as_i64)
-        .or_else(|| {
-            (status == "active" && row.status != "active")
-                .then_some(row.run_at)
-                .flatten()
-        })
-        .unwrap_or(row.next_fire_at);
+    let updated_at = chrono::Utc::now().timestamp_millis();
+    let timing_changed = ["cron", "timezone", "endAt"]
+        .into_iter()
+        .any(|field| body.contains_key(field));
+    let (status, next_fire_at) = if status != "completed"
+        && (timing_changed || (status == "active" && row.status != "active"))
+        && run_at.is_none()
+    {
+        match schedule_cron::next_fire_at(&cron, timezone.as_deref(), updated_at) {
+            Ok(Some(next)) if end_at.is_none_or(|end| next <= end) => (status, next),
+            Ok(_) => ("completed", row.next_fire_at),
+            Err(message) => {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":format!("schedules.update: {message}")}),
+                    &headers,
+                );
+            }
+        }
+    } else {
+        (status, run_at.map_or(row.next_fire_at, |run_at| run_at))
+    };
     let metadata = body
         .get("metadata")
         .and_then(Value::as_object)
         .map(|value| Json(Value::Object(value.clone())))
         .or_else(|| row.metadata.take());
-    let updated_at = chrono::Utc::now().timestamp_millis();
-    let result = sqlx::query(
-        "UPDATE \"mastra_schedules\" SET target = $1, cron = $2, timezone = $3, status = $4, next_fire_at = $5, updated_at = $6, metadata = $7, run_at = $8, end_at = $9 WHERE id = $10",
+    let result = sqlx::query_as::<_, ScheduleRow>(
+        "UPDATE public.mastra_schedules SET target = $1, cron = $2, timezone = $3, status = $4, next_fire_at = $5, updated_at = $6, metadata = $7, run_at = $8, end_at = $9 WHERE id = $10 RETURNING *",
     )
     .bind(Json(target))
     .bind(cron)
@@ -840,15 +927,13 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
     .bind(run_at)
     .bind(end_at)
     .bind(id)
-    .execute(pool)
+    .fetch_one(&mut *transaction)
     .await;
-    if result.is_err() {
-        return database_error(&headers);
-    }
-    match fetch_schedule(pool, id).await {
-        Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-        Ok(None) => schedule_not_found(&headers),
-        Err(_) => database_error(&headers),
+    match result {
+        Ok(row) if transaction.commit().await.is_ok() => {
+            native_json(StatusCode::OK, schedule_response(row), &headers)
+        }
+        _ => database_error(&headers),
     }
 }
 
@@ -856,18 +941,14 @@ async fn delete_schedule(pool: &PgPool, path: &str, headers: &axum::http::Header
     let Some(id) = schedule_id_from_path(path, "") else {
         return schedule_not_found(headers);
     };
-    if ensure_schedule_storage(pool).await.is_err() {
+    let Ok(mut transaction) = pool.begin().await else {
         return database_error(headers);
-    }
-    match fetch_schedule(pool, id).await {
+    };
+    match lock_schedule(&mut transaction, id).await {
         Ok(Some(_)) => {}
         Ok(None) => return schedule_not_found(headers),
         Err(_) => return database_error(headers),
     }
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(_) => return database_error(headers),
-    };
     if sqlx::query("DELETE FROM \"mastra_schedule_triggers\" WHERE schedule_id = $1")
         .bind(id)
         .execute(&mut *transaction)

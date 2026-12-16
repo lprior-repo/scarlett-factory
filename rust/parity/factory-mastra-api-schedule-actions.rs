@@ -4,8 +4,8 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::{
-    database_error, ensure_schedule_storage, fetch_schedule, native_json, schedule_cron,
-    schedule_cron_errors, schedule_not_found, schedule_response,
+    ScheduleRow, database_error, lock_schedule, native_json,
+    schedule_cron, schedule_cron_errors, schedule_not_found, schedule_response,
 };
 
 pub(super) async fn schedule_action(
@@ -13,126 +13,75 @@ pub(super) async fn schedule_action(
     path: &str,
     request: axum::extract::Request,
 ) -> Response {
-    let Some(tail) = path.strip_prefix("/api/schedules/") else {
-        return schedule_not_found(request.headers());
-    };
-    let mut segments = tail.split('/');
-    let Some(id) = segments.next().filter(|value| !value.is_empty()) else {
-        return schedule_not_found(request.headers());
-    };
-    let Some(action) = segments.next() else {
+    let Some((id, action @ ("pause" | "resume" | "run"))) = path
+        .strip_prefix("/api/schedules/")
+        .and_then(|tail| tail.split_once('/'))
+        .filter(|(id, _)| !id.is_empty())
+    else {
         return schedule_not_found(request.headers());
     };
     let headers = request.headers().clone();
-    if segments.next().is_some() || !matches!(action, "pause" | "resume" | "run") {
-        return schedule_not_found(&headers);
+    if action == "run" {
+        return super::schedule_run::handle(pool, id, headers).await;
     }
-    if ensure_schedule_storage(pool).await.is_err() {
+    let Ok(mut tx) = pool.begin().await else {
         return database_error(&headers);
-    }
-    let row = match fetch_schedule(pool, id).await {
+    };
+    let row = match lock_schedule(&mut tx, id).await {
         Ok(Some(row)) => row,
         Ok(None) => return schedule_not_found(&headers),
         Err(_) => return database_error(&headers),
     };
-    if action == "run" {
-        return super::schedule_run::handle(pool, row, headers).await;
-    }
-    if action == "resume" {
-        if row.status == "active" {
-            return native_json(StatusCode::OK, schedule_response(row), &headers);
-        }
-        if row.status == "completed" {
-            return native_json(
-                StatusCode::CONFLICT,
-                json!({"error": format!("schedules.resume: schedule \"{id}\" is completed and can no longer be resumed.")}),
-                &headers,
-            );
-        }
-        if let Some(run_at) = row.run_at {
-            if sqlx::query(
-                "UPDATE \"mastra_schedules\" SET status = 'active', next_fire_at = $1, updated_at = $2 WHERE id = $3",
-            )
-            .bind(run_at)
-            .bind(chrono::Utc::now().timestamp_millis())
-            .bind(id)
-            .execute(pool)
-            .await
-            .is_err()
-            {
-                return database_error(&headers);
-            }
-            return match fetch_schedule(pool, id).await {
-                Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-                Ok(None) => schedule_not_found(&headers),
-                Err(_) => database_error(&headers),
-            };
-        }
-        if let Some(message) = schedule_cron_errors::pattern_error(&row.cron) {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": message}),
-                &headers,
-            );
-        }
-        let now = chrono::Utc::now().timestamp_millis();
-        let (status, next_fire_at) =
-            match schedule_cron::next_fire_at(&row.cron, row.timezone.as_deref(), now) {
-                Ok(Some(next)) if row.end_at.is_none_or(|end_at| next <= end_at) => {
-                    ("active", next)
-                }
-                Ok(_) => ("completed", row.next_fire_at),
-                Err(message) => {
-                    return native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error": message}),
-                        &headers,
-                    );
-                }
-            };
-        if sqlx::query(
-            "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",
-        )
-        .bind(status)
-        .bind(next_fire_at)
-        .bind(now)
-        .bind(id)
-        .execute(pool)
-        .await
-        .is_err()
-        {
-            return database_error(&headers);
-        }
-        return match fetch_schedule(pool, id).await {
-            Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-            Ok(None) => schedule_not_found(&headers),
-            Err(_) => database_error(&headers),
-        };
+    let resume = action == "resume";
+    let target_status = if resume { "active" } else { "paused" };
+    if row.status == target_status {
+        return native_json(StatusCode::OK, schedule_response(row), &headers);
     }
     if row.status == "completed" {
         return native_json(
             StatusCode::CONFLICT,
-            json!({"error": format!("schedules.pause: schedule \"{id}\" is completed and can no longer be paused.")}),
+            json!({"error":format!("schedules.{action}: schedule \"{id}\" is completed and can no longer be {action}d.")}),
             &headers,
         );
     }
-    if row.status == "paused" {
-        return native_json(StatusCode::OK, schedule_response(row), &headers);
-    }
-    if sqlx::query(
-        "UPDATE \"mastra_schedules\" SET status = 'paused', updated_at = $1 WHERE id = $2",
+    let now = chrono::Utc::now().timestamp_millis();
+    let (status, next) = if resume {
+        match resume_slot(&row, now) {
+            Ok(slot) => slot,
+            Err(message) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":message}),
+                    &headers,
+                );
+            }
+        }
+    } else {
+        ("paused", row.next_fire_at)
+    };
+    let result = sqlx::query_as::<_, ScheduleRow>(
+        "UPDATE public.mastra_schedules SET status=$1, next_fire_at=$2, updated_at=$3 WHERE id=$4 RETURNING *",
     )
-    .bind(chrono::Utc::now().timestamp_millis())
-    .bind(id)
-    .execute(pool)
-    .await
-    .is_err()
-    {
-        return database_error(&headers);
+    .bind(status).bind(next).bind(now).bind(id).fetch_one(&mut *tx).await;
+    match result {
+        Ok(updated) if tx.commit().await.is_ok() => {
+            native_json(StatusCode::OK, schedule_response(updated), &headers)
+        }
+        _ => database_error(&headers),
     }
-    match fetch_schedule(pool, id).await {
-        Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-        Ok(None) => schedule_not_found(&headers),
-        Err(_) => database_error(&headers),
+}
+
+fn resume_slot(row: &ScheduleRow, now: i64) -> Result<(&'static str, i64), String> {
+    if let Some(run_at) = row.run_at {
+        return Ok(("active", run_at));
     }
+    if let Some(message) = schedule_cron_errors::pattern_error(&row.cron) {
+        return Err(message);
+    }
+    Ok(
+        match schedule_cron::next_fire_at(&row.cron, row.timezone.as_deref(), now)? {
+            Some(next) if row.end_at.is_none_or(|end| next <= end) => ("active", next),
+            _ => ("completed", row.next_fire_at),
+        },
+    )
 }

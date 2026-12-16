@@ -390,15 +390,11 @@ fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
             .is_none_or(|fields| fields.is_empty() || fields.contains(field))
     };
     let context = snapshot.get("context").and_then(Value::as_object);
-    let steps = context
-        .map(|context| {
-            context
-                .iter()
-                .filter(|(key, _)| *key != "input" && *key != "__state")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect::<Map<String, Value>>()
-        })
-        .unwrap_or_default();
+    let steps = snapshot
+        .get("steps")
+        .and_then(Value::as_object)
+        .filter(|_| context.is_some_and(|context| context.contains_key("scheduleTrigger")))
+        .or(context);
     let initial_state = snapshot
         .get("value")
         .filter(|value| value.as_object().is_some_and(|object| !object.is_empty()));
@@ -427,6 +423,12 @@ fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
         result.insert("payload".to_owned(), input.clone());
     }
     if include("steps") {
+        let steps = steps
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| *key != "input" && *key != "__state")
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         result.insert("steps".to_owned(), Value::Object(steps));
     }
     ["activeStepsPath", "serializedStepGraph"]
@@ -750,7 +752,7 @@ fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
     )
 }
 
-fn is_processor_workflow(workflow_id: &str) -> bool {
+pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     matches!(
         workflow_id,
         "code-agent-input-processor" | "code-agent-output-processor"
@@ -884,6 +886,47 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
         |step_id, input| processor_output(workflow_id, step_id, input),
     );
     dev::workflow::engine::response(run_id, run)
+}
+
+pub(super) async fn persist_scheduled_processor(
+    conn: &mut sqlx::PgConnection,
+    start: WorkflowRunStart<'_>,
+    timestamp: chrono::DateTime<Utc>,
+) -> Result<Value, sqlx::Error> {
+    let result = processor_run(start.workflow_id, start.run_id, start.input_data.clone());
+    let initial_state = start.initial_state.clone().unwrap_or_else(|| json!({}));
+    let mut context = Map::new();
+    for (key, value) in [
+        ("input", start.input_data),
+        ("initialState", start.initial_state),
+        ("requestContext", start.request_context),
+        ("scheduleTrigger", start.schedule_trigger),
+    ] {
+        if let Some(value) = value {
+            context.insert(key.to_owned(), value);
+        }
+    }
+    let mut snapshot = result
+        .as_object()
+        .cloned()
+        .map_or_else(Map::new, |fields| fields);
+    snapshot.insert("timestamp".to_owned(), json!(timestamp.timestamp_millis()));
+    snapshot.insert("value".to_owned(), initial_state);
+    snapshot.insert("context".to_owned(), Value::Object(context));
+    sqlx::query(
+        r#"INSERT INTO public.mastra_workflow_snapshot
+           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, $2, $3, $4, $5, $5, $6, $6)"#,
+    )
+    .bind(start.workflow_id)
+    .bind(start.run_id)
+    .bind(start.resource_id)
+    .bind(Value::Object(snapshot))
+    .bind(timestamp.naive_utc())
+    .bind(timestamp)
+    .execute(conn)
+    .await?;
+    Ok(result)
 }
 
 pub(super) async fn start_workflow_run(
