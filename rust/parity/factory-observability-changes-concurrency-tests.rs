@@ -97,8 +97,6 @@ async fn concurrent_install(db: &ReplayDb, pool: &PgPool) -> TestResult<()> {
     };
     let (start_second, second_go) = oneshot::channel();
     let (start_reader, reader_go) = oneshot::channel();
-    let (reader_has_lock, reader_ready) = oneshot::channel();
-    let (second_done, release_reader) = oneshot::channel();
     tokio::try_join!(
         release_writer(pool, writer, pids, start_second, start_reader),
         async {
@@ -109,16 +107,20 @@ async fn concurrent_install(db: &ReplayDb, pool: &PgPool) -> TestResult<()> {
         async {
             second_go.await?;
             trace_changes::install(&second).await?;
-            reader_ready.await?;
-            signal(second_done)
+            Ok(())
         },
         async {
             reader_go.await?;
+            // Acquire behind the first installer's queued ACCESS EXCLUSIVE so
+            // the orchestrator can confirm the queue order, then release at
+            // once. Gating the release on the second installer's completion
+            // deadlocks: the first installer holds the advisory lock while
+            // queued behind this AS lock, the second installer blocks on that
+            // advisory lock, and the first installer never reaches its
+            // migration until this lock drops.
             sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS SHARE MODE")
                 .execute(&mut *reader)
                 .await?;
-            signal(reader_has_lock)?;
-            release_reader.await?;
             Ok(reader.rollback().await?)
         },
     )?;

@@ -192,11 +192,9 @@ async fn signal_busy_ledger_refuses_bounded_then_succeeds() -> TestResult<()> {
 
     let mut blocker = sqlx::PgConnection::connect(&db.url()).await?;
     let mut blocker_tx = blocker.begin().await?;
-    sqlx::query(
-        "LOCK TABLE public.scarlett_signal_changes_schema IN ACCESS EXCLUSIVE MODE",
-    )
-    .execute(&mut *blocker_tx)
-    .await?;
+    sqlx::query("LOCK TABLE public.scarlett_signal_changes_schema IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker_tx)
+        .await?;
 
     let started = Instant::now();
     let result = tokio::time::timeout(Duration::from_secs(15), signal_changes::install(&pool))
@@ -277,8 +275,9 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         .max_connections(1)
         .connect(&db.url())
         .await?;
-    let installer_pid: i32 =
-        sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&install_pool).await?;
+    let installer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&install_pool)
+        .await?;
     let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
     let mut restore = restore_conn.begin().await?;
     sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
@@ -331,6 +330,131 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
     Ok(())
 }
 
+/// Given a Ready signal feed and a restore holding the feed advisory lock in an
+/// open transaction,
+/// when install() runs,
+/// then the bounded advisory wait refuses with the retryable busy diagnostic
+/// within lock_timeout, and succeeds unchanged once the holder commits.
+#[tokio::test]
+async fn advisory_busy_refuses_bounded_then_succeeds() -> TestResult<()> {
+    let (db, pool) = signal_fixture().await?;
+    sqlx::query(EVENTS_SEED).execute(&pool).await?;
+    signal_changes::install(&pool).await?;
+    let before = signal_tuples(&pool).await?;
+
+    let mut blocker = sqlx::PgConnection::connect(&db.url()).await?;
+    let mut blocker_tx = blocker.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7_214_013_109)")
+        .execute(&mut *blocker_tx)
+        .await?;
+
+    let started = Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(15), signal_changes::install(&pool))
+        .await
+        .map_err(|_| "advisory wait was not bounded")?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(4),
+        "busy refusal returned in {elapsed:?} without waiting out the bound"
+    );
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "busy refusal took {elapsed:?}"
+    );
+    assert_eq!(
+        protocol_message(result.expect_err("held advisory lock must refuse the fast path")).await?,
+        "signal feed readiness feed advisory lock is busy: a writer or restore holds a required relation lock; retry after it commits"
+    );
+    assert_eq!(signal_tuples(&pool).await?, before);
+
+    blocker_tx.commit().await?;
+    signal_changes::install(&pool).await?;
+    assert_eq!(signal_tuples(&pool).await?, before);
+    pool.close().await;
+    Ok(())
+}
+
+/// Given a pristine trace feed and a restore holding the base writer lock while
+/// it creates an outbox and a text-versioned ledger behind it,
+/// when install() acquires the base lock and resolves outbox/ledger presence
+/// under that fence,
+/// then the ledger statement classifies the text version column and refuses
+/// with the explicit malformed-ledger diagnostic instead of migrating blind
+/// onto a text ledger.
+#[tokio::test]
+async fn presence_drift_behind_base_lock_refuses_explicitly() -> TestResult<()> {
+    let (db, pool) = trace_fixture().await?;
+    sqlx::query(ROOTS_SEED).execute(&pool).await?;
+
+    let install_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&db.url())
+        .await?;
+    let installer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&install_pool)
+        .await?;
+    let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
+    let mut restore = restore_conn.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *restore)
+        .await?;
+    let restore_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *restore)
+        .await?;
+
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(
+            async { Ok::<_, Box<dyn Error>>(trace_changes::install(&install_pool).await) },
+            async {
+                wait_for_blocker(&pool, installer_pid, restore_pid).await?;
+                sqlx::raw_sql(
+                    "CREATE TABLE public.scarlett_span_changes_schema (version text PRIMARY KEY);
+                     INSERT INTO public.scarlett_span_changes_schema VALUES ('1');
+                     CREATE TABLE public.scarlett_span_changes (
+                         trace_id text NOT NULL,
+                         span_id text NOT NULL,
+                         removed boolean NOT NULL DEFAULT false,
+                         cursor_id bigint NOT NULL
+                     );",
+                )
+                .execute(&mut *restore)
+                .await?;
+                restore.commit().await?;
+                Ok(())
+            }
+        )
+    })
+    .await??;
+    let result = result.expect_err("text-versioned ledger created behind the lock must refuse");
+    install_pool.close().await;
+    assert_eq!(
+        protocol_message(result).await?,
+        "trace ledger version column is text; expected an integer version column"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT version FROM public.scarlett_span_changes_schema ORDER BY version"
+        )
+        .fetch_all(&pool)
+        .await?,
+        vec!["1".to_owned()]
+    );
+    let outbox_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_span_changes")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(outbox_rows, 0);
+    assert_eq!(
+        trigger_enabled_count(
+            &pool,
+            "public.mastra_ai_spans",
+            "scarlett_span_changes_root_audit"
+        )
+        .await?,
+        0
+    );
+    pool.close().await;
+    Ok(())
+}
 /// Given a Ready trace feed with the trigger dropped, a restore that holds the
 /// base writer lock and then drops the outbox before committing,
 /// when install() proceeds after acquiring the base lock,
@@ -349,8 +473,9 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
         .max_connections(1)
         .connect(&db.url())
         .await?;
-    let installer_pid: i32 =
-        sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&install_pool).await?;
+    let installer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&install_pool)
+        .await?;
     let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
     let mut restore = restore_conn.begin().await?;
     sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
