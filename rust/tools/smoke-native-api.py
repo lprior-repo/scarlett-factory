@@ -78,7 +78,7 @@ class NativeAPI:
         ]:
             self.check(path, [field])
         if not isinstance(self.check("/web/config/models").get("models"), list):
-            raise ValueError("invalid model catalog")
+            raise TypeError("invalid model catalog")
         self.check("/web/config/om", ["config"])
         self.check("/api/mcp/builtin", ["enabled"])
         self.check(
@@ -178,5 +178,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError) as exc:
         sys.exit(f"FAIL {exc}")

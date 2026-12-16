@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Headless verification UI smoke; mutations are restricted to an opted-in disposable DB."""
 
-import json, os, sys, time, urllib.request
+import json
+import os
+import sys
+import time
+import urllib.request
 from urllib.parse import urlparse
+
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 UI_BASE = os.getenv("SCARLETT_UI_BASE_URL", "http://127.0.0.1:3000/dioxus").rstrip("/")
@@ -137,18 +143,24 @@ def main():
                 print(
                     "PASS verification review returned approved certificate (9/9 reviewers)"
                 )
-            except Exception as exc:
+            except (
+                PlaywrightError,
+                AssertionError,
+                ValueError,
+                TypeError,
+                KeyError,
+            ) as exc:
                 failures.append(f"UI flow: {exc}")
             finally:
                 browser.close()
-    except Exception as exc:
+    except (PlaywrightError, OSError, ValueError, KeyError, TypeError) as exc:
         failures.append(f"Project setup failed: {exc}")
     finally:
         if project_id:
             try:
                 api("DELETE", f"/web/factory/projects/{project_id}")
                 print(f"PASS cleanup deleted smoke project {project_id}")
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 failures.append(f"Cleanup failed for owned project {project_id}: {exc}")
     if console_errors:
         failures.append("Browser console errors: " + repr(console_errors))
