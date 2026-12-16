@@ -75,6 +75,266 @@ async fn subscribe(router: &Router, project: &str) -> Result<BodyDataStream, Box
     Ok(stream)
 }
 
+struct TransitionFixture {
+    _db: ReplayDb,
+    router: Router,
+    pool: sqlx::PgPool,
+    path: String,
+    card: String,
+    project: String,
+}
+
+impl TransitionFixture {
+    async fn start(next: Option<Value>) -> Result<Self, Box<dyn Error>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let mut storage =
+            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        storage.native_features = true;
+        let pool = storage.pool.clone();
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let (_shutdown, shutdown_rx) = watch::channel(false);
+        let router = crate::units::router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            crate::units::Original::Disabled,
+            crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
+        );
+        let project = project(&router, "Compiled transition edges").await?;
+        let root = format!("/web/factory/projects/{project}");
+        let mut queued = json!({"key":"queued","name":"Queued","kind":"resting"});
+        if let Some(next) = next {
+            queued["nextPhases"] = next;
+        }
+        let response = request(
+            &router,
+            Method::POST,
+            &format!("{root}/boards"),
+            Some(json!({
+                "key":"move-test","name":"Move Test","phases":[queued,
+                    {"key":"held","name":"Held","kind":"resting"},
+                    {"key":"busy","name":"Busy","kind":"working","nextPhases":["held"]},
+                    {"key":"done","name":"Done","kind":"terminal","nextPhases":["queued"]}]
+            })),
+        )
+        .await?;
+        response_json(response, StatusCode::CREATED).await?;
+        let items = format!("{root}/work-items");
+        let response = request(
+            &router,
+            Method::POST,
+            &items,
+            Some(json!({
+                "board":"move-test","title":"Test card"
+            })),
+        )
+        .await?;
+        let card = response_json(response, StatusCode::OK).await?["workItem"]["id"]
+            .as_str()
+            .ok_or("work item ID missing")?
+            .to_owned();
+        let path = format!("{items}/{card}/transition");
+        Ok(Self {
+            _db: db,
+            router,
+            pool,
+            path,
+            card,
+            project,
+        })
+    }
+
+    async fn placement(&self) -> Result<(Value, Value, i32), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT stages, stage_history, revision FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(&self.card)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    async fn board_version(&self) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT version FROM factory_board_versions WHERE org_id = 'local' AND factory_project_id = $1",
+        )
+        .bind(&self.project)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    async fn effects(&self, id: uuid::Uuid) -> Result<(i64, i64, i64), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT count(i.id), count(e.id), count(d.id) FROM factory_rule_ingress i
+            LEFT JOIN factory_rule_evaluations e ON e.ingress_id = i.id::text
+            LEFT JOIN factory_deferred_decisions d ON d.evaluation_id = e.id::text
+            WHERE i.org_id = 'local' AND i.factory_project_id = $1 AND i.identity = $2",
+        )
+        .bind(&self.project)
+        .bind(format!("human:local:{id}"))
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    async fn move_to(
+        &self,
+        stage: &str,
+        revision: i32,
+        id: uuid::Uuid,
+        status: StatusCode,
+    ) -> Result<Value, Box<dyn Error>> {
+        let response = request(&self.router, Method::POST, &self.path, Some(json!({
+            "board":"move-test","stage":stage,"expectedRevision":revision,"requestId":id.to_string(),"cause":"Move from mounted fixture"
+        }))).await?;
+        Ok(response_json(response, status).await?["result"].clone())
+    }
+}
+
+#[tokio::test]
+async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let before = f.placement().await?;
+    assert_eq!(before.0, json!(["queued"]));
+    let id = uuid::Uuid::new_v4();
+    let stale = f
+        .move_to("not-a-phase", before.2 + 1, id, StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(stale["code"], "stale");
+    assert_eq!(
+        stale["reason"],
+        format!(
+            "The card changed (now revision {}, in queued). Retry with expectedRevision {} if the move still applies.",
+            before.2, before.2
+        )
+    );
+    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    let invalid = f
+        .move_to(
+            "not-a-phase",
+            before.2,
+            id,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+    assert_eq!(invalid["code"], "invalid_transition");
+    assert_eq!(invalid["itemId"], f.card);
+    assert_eq!(
+        invalid["reason"],
+        "The Move Test board does not allow moving from queued to not-a-phase. Next stages declared from queued: held, busy, done."
+    );
+    let replay = f
+        .move_to("held", before.2 + 1, id, StatusCode::UNPROCESSABLE_ENTITY)
+        .await?;
+    assert_eq!(replay, invalid);
+    assert_eq!(f.placement().await?, before);
+    assert_eq!(f.effects(id).await?, (1, 1, 0));
+    let version = f.board_version().await?;
+    let mut feed = subscribe(&f.router, &f.project).await?;
+    let accepted = f
+        .move_to("held", before.2, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(accepted["stage"], "held");
+    assert_eq!(accepted["revision"], before.2 + 1);
+    let (stage, history, revision) = f.placement().await?;
+    assert_eq!(stage, json!(["held"]));
+    assert_eq!(
+        history
+            .as_array()
+            .and_then(|entries| entries.last())
+            .and_then(|entry| entry.get("stage")),
+        Some(&json!("held"))
+    );
+    assert_eq!(revision, before.2 + 1);
+    assert_ne!(f.board_version().await?, version);
+    assert_eq!(
+        timeout(DELIVERY_LIMIT, feed.next())
+            .await?
+            .ok_or("feed closed after move")??,
+        Bytes::from_static(b"event: feed\ndata: {}\n\n")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_transition_preserves_explicit_empty_edges_and_same_phase_revision()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(Some(json!([]))).await?;
+    let before = f.placement().await?;
+    let invalid = f
+        .move_to(
+            "held",
+            before.2,
+            uuid::Uuid::new_v4(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+    assert_eq!(invalid["code"], "invalid_transition");
+    assert_eq!(
+        invalid["reason"],
+        "The Move Test board does not allow moving from queued to held. No next stage is declared from queued."
+    );
+    let same = f
+        .move_to("queued", before.2, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(same["stage"], "queued");
+    assert_eq!(same["revision"], before.2);
+    assert_eq!(f.placement().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_transition_preserves_explicit_edges_and_does_not_enable_terminal_reopens()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(Some(json!(["done"]))).await?;
+    let before = f.placement().await?;
+    let invalid = f
+        .move_to(
+            "held",
+            before.2,
+            uuid::Uuid::new_v4(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+    assert_eq!(invalid["code"], "invalid_transition");
+    let accepted = f
+        .move_to("done", before.2, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(accepted["stage"], "done");
+    let after = f.placement().await?;
+    assert_eq!(after.0, json!(["done"]));
+    let id = uuid::Uuid::new_v4();
+    f.move_to("queued", after.2, id, StatusCode::NOT_IMPLEMENTED)
+        .await?;
+    assert_eq!(f.placement().await?, after);
+    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_transition_allows_null_edges_but_keeps_working_moves_disabled()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(Some(Value::Null)).await?;
+    let (_, _, revision) = f.placement().await?;
+    let moved = f
+        .move_to("held", revision, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(moved["stage"], "held");
+    // Seed a card placed by another writer. This endpoint cannot enter a working
+    // phase on a custom board; that destination check is not what we exercise here.
+    sqlx::query("UPDATE factory_board_items SET stages = '[\"busy\"]' WHERE id = $1::uuid")
+        .bind(&f.card)
+        .execute(&f.pool)
+        .await?;
+    let before = f.placement().await?;
+    assert_eq!(before.0, json!(["busy"]));
+    let id = uuid::Uuid::new_v4();
+    f.move_to("held", before.2, id, StatusCode::NOT_IMPLEMENTED)
+        .await?;
+    assert_eq!(f.placement().await?, before);
+    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    Ok(())
+}
+
 #[tokio::test]
 async fn mounted_feed_delivers_to_uppercase_subscription_without_notifying_other_project()
 -> Result<(), Box<dyn Error>> {

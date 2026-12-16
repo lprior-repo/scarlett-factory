@@ -72,9 +72,6 @@ struct Legacy {
 
 pub(super) enum Outcome {
     OutsideContract,
-    /// A person asked to move a card out of a working or terminal phase
-    /// while an agent run still holds it. Nothing was recorded.
-    RunActive,
     Replay(Value),
     Rejected {
         result: Value,
@@ -92,9 +89,6 @@ pub(super) enum Outcome {
 
 pub(super) enum Allowance {
     Allowed,
-    /// Allowed only when no agent run holds the card: an active run binding
-    /// or a run-starting decision that has not settled yet.
-    AllowedWhenIdle,
     Refused(String),
     Outside,
 }
@@ -191,9 +185,6 @@ async fn commit_once(
         .fetch_one(&mut *tx)
         .await?;
         if exists {
-            if binding_id.is_none() && run_holds_card(&mut tx, request, false).await? {
-                return Ok(Outcome::RunActive);
-            }
             return Ok(Outcome::OutsideContract);
         }
         return refuse_absent(tx, request).await;
@@ -201,14 +192,14 @@ async fn commit_once(
     let Some(from) = stage(&stages) else {
         return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
     };
-    let needs_idle = match verdict(from, allows) {
-        Ok(needs_idle) => needs_idle,
+    match verdict(from, allows) {
+        Ok(()) => {}
         Err(None) => return Ok(Outcome::OutsideContract),
         Err(Some(_)) if i64::from(snapshot_revision) != request.expected => {
             return stale_before_verdict(tx, request, title, from, snapshot_revision).await;
         }
         Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
-    };
+    }
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
     }
@@ -253,9 +244,6 @@ async fn commit_once(
     }
     if current != from {
         return Ok(Outcome::OutsideContract);
-    }
-    if needs_idle && run_holds_card(&mut tx, request, true).await? {
-        return Ok(Outcome::RunActive);
     }
 
     let moved = from != request.stage;
@@ -339,8 +327,8 @@ async fn commit_legacy(
             .await
             .map(Some);
     };
-    let needs_idle = match verdict(from, allows) {
-        Ok(needs_idle) => needs_idle,
+    match verdict(from, allows) {
+        Ok(()) => {}
         Err(None) => return Ok(Some(Outcome::OutsideContract)),
         Err(Some(_)) if i64::from(revision) != request.expected => {
             return Ok(Some(
@@ -350,12 +338,9 @@ async fn commit_legacy(
         Err(Some(reason)) => {
             return Ok(Some(refuse(tx, request, title, Some(from), &reason).await?));
         }
-    };
+    }
     if !lock_board(&mut tx, request).await? {
         return Ok(Some(Outcome::OutsideContract));
-    }
-    if needs_idle && run_holds_card(&mut tx, request, true).await? {
-        return Ok(Some(Outcome::RunActive));
     }
     let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
@@ -487,41 +472,13 @@ const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w
    AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)
  FOR UPDATE OF w";
 
-/// `Ok(true)` when the move is allowed only while no agent run holds the card.
-fn verdict(
-    from: &str,
-    allows: &impl Fn(&str) -> Option<Allowance>,
-) -> Result<bool, Option<String>> {
+fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
     match allows(from) {
-        Some(Allowance::Allowed) => Ok(false),
-        Some(Allowance::AllowedWhenIdle) => Ok(true),
+        Some(Allowance::Allowed) => Ok(()),
         Some(Allowance::Outside) => Err(None),
         Some(Allowance::Refused(reason)) => Err(Some(reason)),
         None => Err(Some(CANONICAL_PHASE_REASON.to_owned())),
     }
-}
-
-/// Whether an agent run holds the card: an active run binding or, when
-/// `pending` is set, a run-starting decision that has not been delivered yet.
-async fn run_holds_card(
-    connection: &mut PgConnection,
-    request: &Move<'_>,
-    pending: bool,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM factory_run_bindings WHERE org_id = $1
-             AND factory_project_id = $2 AND work_item_id = $3 AND status = 'active')
-         OR ($4 AND EXISTS (SELECT 1 FROM factory_deferred_decisions WHERE org_id = $1
-             AND factory_project_id = $2 AND work_item_id = $3
-             AND status IN ('pending', 'retry', 'leased')
-             AND (decision->>'type' = 'invokeSkill' OR decision->'prepareBinding' = 'true'::jsonb)))",
-    )
-    .bind(request.org)
-    .bind(request.project)
-    .bind(request.card)
-    .bind(pending)
-    .fetch_one(connection)
-    .await
 }
 
 async fn lock_board(
@@ -1025,110 +982,5 @@ mod tests {
             Some(Allowance::Allowed)
         })
         .await
-    }
-
-    async fn bind_run(pool: &PgPool, status: &str) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
-                 thread_id, resource_id, session_id, branch, status, created_at)
-             VALUES (gen_random_uuid(), 'local', $1, $2, 'build', 'run-thread', 'run-resource',
-                 'run-thread', 'main', $3, now())",
-        )
-        .bind(PROJECT)
-        .bind(CARD)
-        .bind(status)
-        .execute(pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn defer(pool: &PgPool, decision: &str, status: &str) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
-                 work_item_id, idempotency_key, causal_chain, decision, status, attempts, available_at, created_at, updated_at)
-             VALUES (gen_random_uuid(), 'local', $1, 'evaluation', $2, gen_random_uuid()::text,
-                 '[]'::jsonb, $3::jsonb, $4, 0, now(), now(), now())",
-        )
-        .bind(PROJECT)
-        .bind(CARD)
-        .bind(decision)
-        .bind(status)
-        .execute(pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn assert_run_active(lab: Lab, ingress: &str) -> Result<(), Box<dyn Error>> {
-        let before: (Value, i32) =
-            sqlx::query_as("SELECT stages, revision FROM factory_board_items WHERE id = $1::uuid")
-                .bind(CARD)
-                .fetch_one(&lab.pool)
-                .await?;
-        let outcome = commit(&lab.pool, &request(ingress, 1, 3), |_| {
-            Some(Allowance::AllowedWhenIdle)
-        })
-        .await?;
-        assert!(matches!(outcome, Outcome::RunActive));
-        let after: (Value, i32) =
-            sqlx::query_as("SELECT stages, revision FROM factory_board_items WHERE id = $1::uuid")
-                .bind(CARD)
-                .fetch_one(&lab.pool)
-                .await?;
-        assert_eq!(after, before);
-        let receipts: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
-                .bind(ingress)
-                .fetch_one(&lab.pool)
-                .await?;
-        assert_eq!(receipts, 0);
-        lab.finish().await
-    }
-
-    #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn move_out_of_a_working_stage_waits_for_an_active_run() -> Result<(), Box<dyn Error>> {
-        let Some(lab) = Lab::open("transition_active_run").await? else {
-            return Ok(());
-        };
-        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
-        bind_run(&lab.pool, "active").await?;
-        assert_run_active(lab, "barrier-active-run").await
-    }
-
-    #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn move_out_of_a_working_stage_waits_for_a_queued_run_start() -> Result<(), Box<dyn Error>>
-    {
-        let Some(lab) = Lab::open("transition_queued_run").await? else {
-            return Ok(());
-        };
-        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
-        defer(&lab.pool, r#"{"type":"invokeSkill"}"#, "pending").await?;
-        assert_run_active(lab, "barrier-queued-run").await
-    }
-
-    #[tokio::test]
-    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn move_out_of_a_working_stage_goes_through_once_runs_end() -> Result<(), Box<dyn Error>>
-    {
-        let Some(lab) = Lab::open("transition_idle_card").await? else {
-            return Ok(());
-        };
-        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
-        bind_run(&lab.pool, "revoked").await?;
-        defer(&lab.pool, r#"{"type":"invokeSkill"}"#, "succeeded").await?;
-        defer(&lab.pool, r#"{"type":"notify"}"#, "pending").await?;
-        let outcome = commit(&lab.pool, &request("barrier-idle-card", 1, 3), |_| {
-            Some(Allowance::AllowedWhenIdle)
-        })
-        .await?;
-        assert!(matches!(outcome, Outcome::Evaluated { changed: true, .. }));
-        let stages: Value =
-            sqlx::query_scalar("SELECT stages FROM factory_board_items WHERE id = $1::uuid")
-                .bind(CARD)
-                .fetch_one(&lab.pool)
-                .await?;
-        assert_eq!(stages, json!(["held"]));
-        lab.finish().await
     }
 }

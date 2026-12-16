@@ -4,6 +4,7 @@ use serde_json::Value;
 pub(super) struct CompiledBoard {
     pub initial_phase: String,
     pub phases: Vec<(String, String)>,
+    pub edges: Vec<(String, Vec<String>)>,
     pub pr_review_phase: Option<String>,
     pub build_phase: Option<String>,
     pub roles: Vec<(String, String)>,
@@ -63,6 +64,10 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
         return None;
     }
     let ordered = js_object_order(parsed);
+    let edges = ordered
+        .iter()
+        .map(|phase| (phase.key.clone(), phase.exits.clone()))
+        .collect();
     let pr_review_phase = ordered
         .iter()
         .find(|phase| {
@@ -112,10 +117,19 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
             .into_iter()
             .map(|phase| (phase.key.clone(), phase.kind.to_owned()))
             .collect(),
+        edges,
         pr_review_phase,
         build_phase,
         roles,
     })
+}
+
+pub(super) fn human_edges<'a>(compiled: &'a CompiledBoard, phase: &str) -> Option<&'a [String]> {
+    compiled
+        .edges
+        .iter()
+        .find(|(key, _)| key == phase)
+        .map(|(_, exits)| exits.as_slice())
 }
 
 pub(super) fn valid_create_input(board: &Value) -> bool {
@@ -180,6 +194,7 @@ struct Phase {
     key: String,
     kind: &'static str,
     next: Vec<String>,
+    exits: Vec<String>,
     context: String,
     tools: Vec<String>,
 }
@@ -215,6 +230,7 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
             .collect::<Option<Vec<_>>>()?,
         _ => return None,
     };
+    let exits = next.clone();
     let runner = phase.get("runner").filter(|value| js_truthy(value));
     let auto_start = phase.get("autoStart").is_some_and(js_truthy);
     let auto_start_when = phase.get("autoStartWhen").filter(|value| !value.is_null());
@@ -280,6 +296,7 @@ fn parse_phase(value: &Value, keys: &[String]) -> Option<Phase> {
         key,
         kind,
         next,
+        exits,
         context,
         tools,
     })
@@ -573,6 +590,26 @@ pub(super) fn identifier_of_max(value: &str, maximum: usize) -> bool {
     valid_first
         && value.encode_utf16().count() <= maximum
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+#[test]
+fn terminal_human_exits_only_come_from_explicit_next_phases() {
+    let board = compile(&serde_json::json!({
+        "key": "work", "name": "Work",
+        "phases": [
+            {"key": "intake", "name": "Intake", "kind": "resting"},
+            {"key": "absent", "name": "Absent", "kind": "terminal"},
+            {"key": "null", "name": "Null", "kind": "terminal", "nextPhases": null},
+            {"key": "reopen", "name": "Reopen", "kind": "terminal", "nextPhases": ["intake"]}
+        ]
+    }))
+    .expect("valid board");
+    assert_eq!(human_edges(&board, "absent"), Some([].as_slice()));
+    assert_eq!(human_edges(&board, "null"), Some([].as_slice()));
+    assert_eq!(
+        human_edges(&board, "reopen"),
+        Some([String::from("intake")].as_slice())
+    );
 }
 
 #[test]
