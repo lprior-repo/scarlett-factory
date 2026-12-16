@@ -487,3 +487,398 @@ async fn audit(pool: &PgPool, project: &str, item: &Value, headers: &axum::http:
         eprintln!("Native working pull request audit failed: {error}");
     }
 }
+
+#[cfg(test)]
+mod working_pr_pg_regression {
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Method, Request as HttpRequest, StatusCode, header};
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use serde_json::{Value, json};
+    use sqlx::PgPool;
+    use std::error::Error;
+    use std::sync::Arc;
+    use tokio::sync::{Notify, watch};
+    use tower::ServiceExt;
+
+    const PROJECT: &str = "0a000000-0000-4000-8000-000000000001";
+    const OTHER_PROJECT: &str = "0a000000-0000-4000-8000-000000000002";
+    const MISSING_PROJECT: &str = "0a000000-0000-4000-8000-000000000099";
+    const CARD: &str = "0c000000-0000-4000-8000-000000000001";
+    const WORK_ITEM: &str = "0e000000-0000-4000-8000-000000000001";
+    const INSTALLATION: &str = "0b000000-0000-4000-8000-000000000001";
+    const CONNECTION: &str = "0d000000-0000-4000-8000-000000000001";
+    const PROJECT_REPOSITORY: &str = "0f000000-0000-4000-8000-000000000001";
+    const SCM_REPOSITORY: &str = "0e100000-0000-4000-8000-000000000001";
+    const REPOSITORY_SLUG: &str = "acme/alpha";
+    const REPOSITORY_EXTERNAL_ID: &str = "5001";
+    const OPEN_PULL_REQUEST: i64 = 7;
+    const CLOSED_PULL_REQUEST: i64 = 9;
+    const UNLINKED_PULL_REQUEST: i64 = 42;
+
+    async fn working_pr_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
+        let mut storage =
+            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        storage.session_repository_registered = true;
+        let pool = storage.pool.clone();
+        let (_shutdown, receiver) = watch::channel(false);
+        let runtime = crate::units::DispatchRuntime::new(pool.clone(), receiver);
+        let router = crate::units::router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            crate::units::Original::Disabled,
+            runtime,
+        );
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?)
+            .await
+            .map_err(|error| error.to_string())?;
+        seed_working_pr_rows(&pool).await?;
+        Ok((router, pool))
+    }
+
+    async fn seed_working_pr_rows(pool: &PgPool) -> Result<(), sqlx::Error> {
+        for project in [PROJECT, OTHER_PROJECT] {
+            sqlx::query(
+                "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+                 VALUES ($1::uuid, 'local', 'local', 'Working PR regression', now(), now())",
+            )
+            .bind(project)
+            .execute(pool)
+            .await?;
+        }
+        sqlx::query(
+            "INSERT INTO source_control_installations
+             (id, integration_id, org_id, connected_by_user_id, external_id, provider_metadata, created_at)
+             VALUES ($1::uuid, 'github', 'local', 'local', 'gh-inst-1', '{}', now())",
+        )
+        .bind(INSTALLATION)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO source_control_repositories
+             (id, installation_id, external_id, slug, provider_metadata, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, $4, '{}', now(), now())",
+        )
+        .bind(SCM_REPOSITORY)
+        .bind(INSTALLATION)
+        .bind(REPOSITORY_EXTERNAL_ID)
+        .bind(REPOSITORY_SLUG)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_project_source_control_connections
+             (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at)
+             VALUES ($1::uuid, $2, 'github', $3, 'local', now())",
+        )
+        .bind(CONNECTION)
+        .bind(PROJECT)
+        .bind(INSTALLATION)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_project_repositories
+             (id, connection_id, repository_id, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, now(), now())",
+        )
+        .bind(PROJECT_REPOSITORY)
+        .bind(CONNECTION)
+        .bind(SCM_REPOSITORY)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_items
+             (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions,
+              metadata, revision, created_by, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"todo\"]', '[]', '{}',
+                     '{\"labels\":[\"regression\"]}', 1, 'local', now(), now())",
+        )
+        .bind(CARD)
+        .bind(PROJECT)
+        .bind(WORK_ITEM)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_work_items
+             (id, org_id, factory_project_id, title, created_at, updated_at)
+             VALUES ($1::uuid, 'local', $2, 'Working PR regression card', now(), now())",
+        )
+        .bind(WORK_ITEM)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        let sources = [
+            (
+                "commit",
+                "c0ffee",
+                r#"{"githubRepositoryId":"5001"}"#,
+                None,
+                None,
+                "2 minutes",
+            ),
+            (
+                "pull-request",
+                "pr-7",
+                r#"{"githubPullRequestNumber":7,"state":"open"}"#,
+                Some("open"),
+                Some("attached"),
+                "1 minute",
+            ),
+            (
+                "pull-request",
+                "pr-9",
+                r#"{"githubPullRequestNumber":9,"state":"closed"}"#,
+                Some("closed"),
+                Some("attached"),
+                "0 seconds",
+            ),
+        ];
+        for (source_type, external_id, metadata, state, role, age) in sources {
+            sqlx::query(
+                "INSERT INTO factory_work_item_sources
+                 (id, org_id, factory_project_id, work_item_id, provider, integration_id, source_type,
+                  external_id, labels, metadata, state, role, created_at, updated_at)
+                 VALUES (gen_random_uuid(), 'local', $1, $2, 'github', 'github', $3,
+                         $4, '[]', $5::jsonb, $6, $7, now() - $8::interval, now())",
+            )
+            .bind(PROJECT)
+            .bind(WORK_ITEM)
+            .bind(source_type)
+            .bind(external_id)
+            .bind(metadata)
+            .bind(state)
+            .bind(role)
+            .bind(age)
+            .execute(pool)
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn send(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        body: Value,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let request = HttpRequest::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))?;
+        let response = router.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65_536).await?;
+        Ok((
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        ))
+    }
+
+    fn working_pr_uri(project: &str, card: &str) -> String {
+        format!("/web/factory/projects/{project}/work-items/{card}/working-pull-request")
+    }
+
+    fn session_repository_uri(project: &str, card: &str) -> String {
+        format!("/web/factory/projects/{project}/work-items/{card}/session-repository")
+    }
+
+    async fn board_row(pool: &PgPool) -> Result<(Option<i64>, i32), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT (metadata ->> 'openPullRequestNumber')::bigint, revision \
+             FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(pool)
+        .await
+    }
+
+    async fn replay_db() -> ReplayDb {
+        ReplayDb::start(ToolPaths::from_path().expect("PostgreSQL replay tools"))
+            .await
+            .expect("replay database starts")
+    }
+
+    #[tokio::test]
+    async fn session_repository_resolves_the_linked_repository() {
+        let db = replay_db().await;
+        let (router, _pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let (status, body) = send(
+            &router,
+            Method::GET,
+            &session_repository_uri(PROJECT, CARD),
+            json!({}),
+        )
+        .await
+        .expect("session repository request");
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["status"], "resolved");
+        assert_eq!(body["projectRepositoryId"], PROJECT_REPOSITORY);
+        assert_eq!(body["slug"], REPOSITORY_SLUG);
+    }
+
+    #[tokio::test]
+    async fn session_repository_wrong_project_is_not_found() {
+        let db = replay_db().await;
+        let (router, _pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let (status, body) = send(
+            &router,
+            Method::GET,
+            &session_repository_uri(OTHER_PROJECT, CARD),
+            json!({}),
+        )
+        .await
+        .expect("other project request");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "Work item not found");
+
+        let (status, body) = send(
+            &router,
+            Method::GET,
+            &session_repository_uri(MISSING_PROJECT, CARD),
+            json!({}),
+        )
+        .await
+        .expect("missing project request");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "Project not found");
+    }
+
+    #[tokio::test]
+    async fn working_pull_request_selects_the_open_pr_and_persists_it() {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            &working_pr_uri(PROJECT, CARD),
+            json!({"pullRequest": OPEN_PULL_REQUEST, "expectedRevision": 1}),
+        )
+        .await
+        .expect("working pull request update");
+        assert_eq!(status, StatusCode::OK);
+        let card = &body["workItem"];
+        assert_eq!(card["id"], CARD);
+        assert_eq!(card["metadata"]["openPullRequestNumber"], OPEN_PULL_REQUEST);
+        assert_eq!(card["workItem"]["id"], WORK_ITEM);
+        let sources = card["workItem"]["sources"]
+            .as_array()
+            .expect("sources array");
+        let selected = sources
+            .iter()
+            .find(|source| {
+                source["sourceType"] == "pull-request"
+                    && source["metadata"]["githubPullRequestNumber"] == json!(OPEN_PULL_REQUEST)
+            })
+            .expect("selected pull request source");
+        assert_eq!(selected["state"], "open");
+
+        let (open_number, revision) = board_row(&pool).await.expect("board re-read");
+        assert_eq!(open_number, Some(OPEN_PULL_REQUEST));
+        assert_eq!(revision, 2);
+        let head_sha: Option<Value> = sqlx::query_scalar(
+            "SELECT metadata -> 'pullRequestHeadSha' FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&pool)
+        .await
+        .expect("head sha re-read");
+        assert_eq!(head_sha, Some(Value::Null));
+
+        let versions: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM factory_board_versions \
+             WHERE org_id = 'local' AND factory_project_id = $1",
+        )
+        .bind(PROJECT)
+        .fetch_one(&pool)
+        .await
+        .expect("board version count");
+        assert_eq!(versions, 1);
+
+        let audits: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_events \
+             WHERE org_id = 'local' AND action = 'factory.work_item.updated' \
+               AND factory_project_id = $1",
+        )
+        .bind(PROJECT)
+        .fetch_one(&pool)
+        .await
+        .expect("audit count");
+        assert_eq!(audits, 1);
+    }
+
+    #[tokio::test]
+    async fn working_pull_request_stale_revision_conflicts() {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let first = send(
+            &router,
+            Method::PUT,
+            &working_pr_uri(PROJECT, CARD),
+            json!({"pullRequest": OPEN_PULL_REQUEST, "expectedRevision": 1}),
+        )
+        .await
+        .expect("first working pull request update");
+        assert_eq!(first.0, StatusCode::OK);
+
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            &working_pr_uri(PROJECT, CARD),
+            json!({"pullRequest": OPEN_PULL_REQUEST, "expectedRevision": 1}),
+        )
+        .await
+        .expect("stale working pull request update");
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"], "stale");
+
+        let (_open_number, revision) = board_row(&pool).await.expect("board re-read");
+        assert_eq!(revision, 2);
+    }
+
+    #[tokio::test]
+    async fn working_pull_request_closed_pr_is_unprocessable() {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            &working_pr_uri(PROJECT, CARD),
+            json!({"pullRequest": CLOSED_PULL_REQUEST, "expectedRevision": 1}),
+        )
+        .await
+        .expect("closed pull request update");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], "pull_request_not_open");
+        assert_eq!(body["message"], "That pull request is closed.");
+
+        let (open_number, revision) = board_row(&pool).await.expect("board re-read");
+        assert_eq!(open_number, None);
+        assert_eq!(revision, 1);
+    }
+
+    #[tokio::test]
+    async fn working_pull_request_unlinked_number_is_unprocessable() {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            &working_pr_uri(PROJECT, CARD),
+            json!({"pullRequest": UNLINKED_PULL_REQUEST, "expectedRevision": 1}),
+        )
+        .await
+        .expect("unlinked pull request update");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], "pull_request_not_linked");
+        assert_eq!(
+            body["message"],
+            "That pull request is not linked to this card."
+        );
+
+        let (open_number, revision) = board_row(&pool).await.expect("board re-read");
+        assert_eq!(open_number, None);
+        assert_eq!(revision, 1);
+    }
+}
