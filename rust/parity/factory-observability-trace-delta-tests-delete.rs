@@ -141,6 +141,45 @@ async fn delete_cascades_only_visible_rows_and_captures_removal_once() -> TestRe
 }
 
 #[tokio::test]
+async fn multipart_delete_cascades_the_decoded_trace_ids_only() -> TestResult<()> {
+    let fx = fixture().await?;
+    seed_cascade(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    let raw = concat!(
+        "--trace-fixture\r\nContent-Disposition: form-data; name=\"traceIds\"\r\n\r\n[\"keep\"]\r\n",
+        "--trace-fixture\r\nContent-Disposition: form-data; name=\"traceIds\"\r\n\r\n[\"expire\"]\r\n",
+        "--trace-fixture--\r\n"
+    );
+    let response = delete_with_type(
+        &router,
+        raw.to_owned(),
+        None,
+        "multipart/form-data; boundary=trace-fixture",
+    )
+    .await?;
+    assert_eq!(
+        response_json(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
+    assert_eq!(
+        span_keys(&fx.pool).await?,
+        [
+            ("expire".to_owned(), "peer-org".to_owned()),
+            ("expire".to_owned(), "peer-user".to_owned()),
+            ("keep".to_owned(), "other-root".to_owned()),
+        ]
+    );
+    assert!(
+        event_keys(&fx.pool)
+            .await?
+            .iter()
+            .all(|(_, id)| id != "remove")
+    );
+    assert_eq!(change_counts(&fx.pool).await?, (1, 8));
+    Ok(())
+}
+
+#[tokio::test]
 async fn delete_rolls_back_spans_signals_and_audit_when_storage_rejects_a_delete() -> TestResult<()>
 {
     // Given an existing cascade and a storage failure on one of its signal rows.
@@ -257,6 +296,16 @@ async fn delete_distinguishes_missing_and_malformed_json() -> TestResult<()> {
         response_json(malformed, StatusCode::BAD_REQUEST).await?,
         json!({"error":"Invalid request body","issues":[{"field":"body","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}]})
     );
+    for content_type in [
+        "multipart/form-data",
+        "multipart/form-data; boundary=trace-fixture",
+    ] {
+        let malformed = delete_with_type(&router, "invalid".to_owned(), None, content_type).await?;
+        assert_eq!(
+            response_json(malformed, StatusCode::BAD_REQUEST).await?,
+            json!({"error":"Invalid request body","issues":[{"field":"body","message":"Failed to parse body as FormData."}]})
+        );
+    }
     assert_eq!(change_counts(&fx.pool).await?, (0, 4));
     assert_eq!(span_keys(&fx.pool).await?.len(), 5);
     assert_eq!(event_keys(&fx.pool).await?.len(), 20);

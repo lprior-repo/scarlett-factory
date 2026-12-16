@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 use super::{Original, native_json};
 
+#[path = "factory-observability-media.rs"]
+mod media;
+
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_BODY_LIMIT: usize = 262_144;
 
@@ -23,7 +26,8 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
-        let body = match to_bytes(request.into_body(), QUERY_BODY_LIMIT).await {
+        let (parts, body) = request.into_parts();
+        let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
             Err(_) => {
                 return native_json(
@@ -34,9 +38,14 @@ pub(super) async fn handle(
             }
         };
         if path == "/api/observability/scores/aggregate" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
             return match super::observability_score_aggregate::handle(
                 &storage.pool,
-                body.as_ref(),
+                parts.uri.query(),
+                parsed,
                 local,
             )
             .await
@@ -213,32 +222,9 @@ async fn delete_traces(pool: &sqlx::PgPool, request: Request) -> Response {
             headers,
         );
     };
-    let is_json = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("application/json"));
-    let input = String::from_utf8_lossy(&bytes);
-    let input = input
-        .strip_prefix('\u{feff}')
-        .map_or(input.as_ref(), |text| text);
-    let parsed = if is_json && !input.trim().is_empty() {
-        match serde_json::from_str(input) {
-            Ok(value) => Some(value),
-            Err(_) => {
-                let message = mastra_contracts::v8_json_diagnostic::json_parse_error(input)
-                    .map_or_else(
-                        || "Invalid JSON in request body".to_owned(),
-                        |message| message,
-                    );
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),
-                    headers,
-                );
-            }
-        }
-    } else {
-        None
+    let parsed = match media::parse(headers, bytes).await {
+        Ok(parsed) => parsed,
+        Err(error) => return media::bad_request(headers, error),
     };
     match super::observability_trace_delete::handle(pool, parsed, local).await {
         Ok((status, payload)) => native_json(status, payload, headers),
