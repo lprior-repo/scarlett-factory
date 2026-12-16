@@ -4,6 +4,7 @@
   "cases": [
     {
       "tz": null,
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
@@ -31,6 +32,12 @@
       "date": "Jul 4 2026",
       "time": "8:00 AM",
       "resolved": "America/New_York"
+    },
+    {
+      "tz": "America/Chicago",
+      "date": "Jul 4 2026",
+      "time": "7:00 AM",
+      "resolved": "America/Chicago"
     },
     {
       "tz": "America/New_York",
@@ -130,6 +137,7 @@
     },
     {
       "tz": "UTC+3:30",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
@@ -160,42 +168,49 @@
     },
     {
       "tz": "+05:30",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "<+03>-3",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "EST5EDT,M3.2.0,M11.1.0",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "EST166",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "EST000",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "EST9999999999999999999999",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
     },
     {
       "tz": "UTC+99999999999999999999",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"
@@ -232,6 +247,7 @@
     },
     {
       "tz": "EST100",
+      "usesHostZone": true,
       "date": "Jul 4 2026",
       "time": "7:00 AM",
       "resolved": "America/Chicago"

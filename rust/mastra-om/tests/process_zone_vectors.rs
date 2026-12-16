@@ -53,6 +53,30 @@ fn process_zone_matches_node_for_each_tz_value() -> TestResult {
 }
 
 #[test]
+fn only_host_fallbacks_follow_a_different_non_utc_host() -> TestResult {
+    let vectors = vectors()?;
+    let instant = vectors["instantMs"]
+        .as_i64()
+        .ok_or("instantMs is an integer")?;
+    let host = parse_zone("Europe/Paris").ok_or("Paris is a recognized zone")?;
+    for case in vectors["cases"].as_array().ok_or("cases is an array")? {
+        let tz = case["tz"].as_str();
+        let zone = process_zone_from(tz, || host);
+        let (date, time) = if case["usesHostZone"].as_bool() == Some(true) {
+            ("Jul 4 2026", "2:00 PM")
+        } else {
+            (
+                case["date"].as_str().ok_or("date is a string")?,
+                case["time"].as_str().ok_or("time is a string")?,
+            )
+        };
+        assert_eq!(format_observer_date(instant, zone), date, "TZ={tz:?}");
+        assert_eq!(format_observer_time(instant, zone), time, "TZ={tz:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn oversized_posix_offsets_are_rejected() {
     assert!(PosixZone::parse("EST167").is_some());
     assert!(PosixZone::parse("EST5EDT,M3.2.0,M11.1.0").is_some());

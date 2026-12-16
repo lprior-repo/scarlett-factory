@@ -31,12 +31,8 @@ fn public_path_matches_node_for_each_tz_value() -> Result<(), Box<dyn Error>> {
     let instant = vectors["instantMs"]
         .as_i64()
         .ok_or("instantMs is an integer")?;
-    // The vectors were recorded on a host whose zone is `hostTimeZone`. Cases where Node
-    // fell back to that host zone depend on the machine, so they are checked against the
-    // zone of the machine running the test instead.
-    let recorded_host = vectors["hostTimeZone"]
-        .as_str()
-        .ok_or("hostTimeZone is a string")?;
+    // Only known host fallbacks vary by machine. A named zone may happen to
+    // equal the recording host's zone without being a fallback.
     let host = iana_time_zone::get_timezone()
         .ok()
         .and_then(|name| parse_zone(&name))
@@ -59,7 +55,7 @@ fn public_path_matches_node_for_each_tz_value() -> Result<(), Box<dyn Error>> {
             .lines()
             .find_map(|line| line.split_once(MARKER).map(|(_, result)| result))
             .ok_or_else(|| format!("TZ={tz:?}: probe printed no result: {stdout}"))?;
-        let expected = if case["resolved"].as_str() == Some(recorded_host) {
+        let expected = if case["usesHostZone"].as_bool() == Some(true) {
             format!(
                 "{}|{}",
                 format_observer_date(instant, host),
