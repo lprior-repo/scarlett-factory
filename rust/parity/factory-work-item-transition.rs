@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use super::factory_audit_write::{self, Event};
 use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
-use super::factory_intake_board_compile::{compile, identifier};
+use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_mastra_api_agent_controller::TurnRuntime;
@@ -217,10 +217,10 @@ pub(super) async fn handle(
         phase_kind(from).map(|_| {
             if !is_resting(from) {
                 Allowance::Outside
-            } else if allowed(&board.definition, from, input.stage) {
+            } else if allowed(&compiled, from, input.stage) {
                 Allowance::Allowed
             } else {
-                Allowance::Refused(refusal(&board.definition, from, input.stage))
+                Allowance::Refused(refusal(&compiled, &board.definition, from, input.stage))
             }
         })
     })
@@ -286,14 +286,11 @@ pub(super) async fn handle(
     }
 }
 
-fn allowed(board: &Value, from: &str, to: &str) -> bool {
+fn allowed(compiled: &CompiledBoard, from: &str, to: &str) -> bool {
     if from == to {
         return true;
     }
-    let phase = board["phases"]
-        .as_array()
-        .and_then(|phases| phases.iter().find(|p| p["key"] == from));
-    phase.is_some_and(|phase| allows_destination(phase, to))
+    human_edges(compiled, from).is_some_and(|exits| exits.iter().any(|target| target == to))
 }
 
 pub(super) fn allows_destination(phase: &Value, to: &str) -> bool {
@@ -304,19 +301,13 @@ pub(super) fn allows_destination(phase: &Value, to: &str) -> bool {
     }
 }
 
-fn refusal(board: &Value, from: &str, to: &str) -> String {
+fn refusal(compiled: &CompiledBoard, board: &Value, from: &str, to: &str) -> String {
     let mut declared: Vec<&str> = Vec::new();
-    let phase = board["phases"]
-        .as_array()
-        .and_then(|phases| phases.iter().find(|p| p["key"] == from));
-    for next in phase
-        .and_then(|phase| phase["nextPhases"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if !declared.contains(&next) {
-            declared.push(next);
+    if let Some(exits) = human_edges(compiled, from) {
+        for target in exits.iter().map(String::as_str) {
+            if !declared.contains(&target) {
+                declared.push(target);
+            }
         }
     }
     let stages = if declared.is_empty() {
@@ -324,10 +315,11 @@ fn refusal(board: &Value, from: &str, to: &str) -> String {
     } else {
         format!("Next stages declared from {from}: {}.", declared.join(", "))
     };
-    format!(
-        "The {} board does not allow moving from {from} to {to}. {stages}",
-        board["name"].as_str().unwrap_or_default()
-    )
+    let name = match board.get("name").and_then(Value::as_str) {
+        Some(name) => name,
+        None => "",
+    };
+    format!("The {name} board does not allow moving from {from} to {to}. {stages}")
 }
 
 async fn audit(

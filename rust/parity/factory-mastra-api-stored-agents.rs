@@ -1139,7 +1139,7 @@ pub(super) fn hono_routed_path(raw: &str) -> String {
     decode_percent(&raw.replace("%25", "%2525"), is_uri_reserved)
 }
 
-fn hono_param(raw: &str) -> String {
+pub(super) fn hono_param(raw: &str) -> String {
     decode_percent(raw, never_keep)
 }
 
