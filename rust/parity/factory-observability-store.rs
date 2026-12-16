@@ -4,6 +4,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// Shared restore-state fence primitives used by both changes feeds. Declared
+/// once here so the two feeds reference it via `super::changes_status` and the
+/// file is never loaded as a module multiple times.
+#[path = "factory-observability-changes-status.rs"]
+pub(crate) mod changes_status;
+
 #[path = "factory-observability-signal-changes.rs"]
 mod signal_changes;
 #[path = "factory-observability-trace-changes.rs"]
