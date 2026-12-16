@@ -247,6 +247,8 @@ mod observability_score_aggregate;
 mod observability_score_aggregate_tests;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
+#[path = "factory-observability-trace-delete.rs"]
+mod observability_trace_delete;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};

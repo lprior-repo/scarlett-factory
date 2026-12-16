@@ -17,6 +17,9 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
+    if request.method() == Method::POST && path == "/api/observability/traces/delete" {
+        return delete_traces(&storage.pool, request).await;
+    }
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
@@ -197,6 +200,57 @@ fn local_enabled(_request: &Request) -> bool {
             .get::<super::observability_store::LocalObservabilityForTest>()
             .is_some();
     local
+}
+
+async fn delete_traces(pool: &sqlx::PgPool, request: Request) -> Response {
+    let local = local_enabled(&request);
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(bytes) = to_bytes(body, QUERY_BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            headers,
+        );
+    };
+    let is_json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    let input = String::from_utf8_lossy(&bytes);
+    let input = input
+        .strip_prefix('\u{feff}')
+        .map_or(input.as_ref(), |text| text);
+    let parsed = if is_json && !input.trim().is_empty() {
+        match serde_json::from_str(input) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                let message = mastra_contracts::v8_json_diagnostic::json_parse_error(input)
+                    .map_or_else(
+                        || "Invalid JSON in request body".to_owned(),
+                        |message| message,
+                    );
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),
+                    headers,
+                );
+            }
+        }
+    } else {
+        None
+    };
+    match super::observability_trace_delete::handle(pool, parsed, local).await {
+        Ok((status, payload)) => native_json(status, payload, headers),
+        Err(error) => {
+            tracing::warn!(%error, "Trace cascade failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error deleting traces"}),
+                headers,
+            )
+        }
+    }
 }
 
 fn feedback_review_id(path: &str) -> Option<&str> {
