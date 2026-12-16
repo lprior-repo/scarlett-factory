@@ -26,10 +26,6 @@ impl JsValue {
             Self::Object(_) => "object",
         }
     }
-
-    pub(super) fn text(text: &str) -> Self {
-        Self::String(text.encode_utf16().collect())
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,10 +35,6 @@ pub(super) struct JsObject {
 }
 
 impl JsObject {
-    pub(super) fn insert(&mut self, key: &str, value: JsValue) {
-        self.insert_units(key.encode_utf16().collect(), value);
-    }
-
     pub(super) fn insert_units(&mut self, key: Vec<u16>, value: JsValue) {
         if let Some(&slot) = self.positions.get(&key) {
             self.entries[slot].1 = value;
@@ -56,6 +48,10 @@ impl JsObject {
         let units: Vec<u16> = key.encode_utf16().collect();
         let slot = *self.positions.get(&units)?;
         Some(std::mem::replace(&mut self.entries[slot].1, JsValue::Null))
+    }
+
+    pub(super) fn entries(&self) -> &[(Vec<u16>, JsValue)] {
+        &self.entries
     }
 
     pub(super) fn to_json(&self) -> String {

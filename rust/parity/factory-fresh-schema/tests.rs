@@ -396,3 +396,119 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         .await?;
     Ok(())
 }
+
+/// Legacy pre-owner mastra_scorers shape: the canonical DDL without the
+/// "userId" owner column, as found on databases created before this change.
+const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.mastra_scorers (
+    id text NOT NULL,
+    "scorerId" text NOT NULL,
+    "traceId" text,
+    "spanId" text,
+    "runId" text NOT NULL,
+    scorer jsonb NOT NULL,
+    "preprocessStepResult" jsonb,
+    "extractStepResult" jsonb,
+    "analyzeStepResult" jsonb,
+    score double precision NOT NULL,
+    reason text,
+    metadata jsonb,
+    "preprocessPrompt" text,
+    "extractPrompt" text,
+    "generateScorePrompt" text,
+    "generateReasonPrompt" text,
+    "analyzePrompt" text,
+    "reasonPrompt" text,
+    input jsonb NOT NULL,
+    output jsonb NOT NULL,
+    "additionalContext" jsonb,
+    "requestContext" jsonb,
+    "entityType" text,
+    entity jsonb,
+    "entityId" text,
+    source text NOT NULL,
+    "resourceId" text,
+    "threadId" text,
+    "organizationId" text,
+    "projectId" text,
+    "batchId" text,
+    "datasetId" text,
+    "datasetItemId" text,
+    "createdAt" timestamp without time zone NOT NULL,
+    "updatedAt" timestamp without time zone NOT NULL,
+    "createdAtZ" timestamp with time zone DEFAULT now(),
+    "updatedAtZ" timestamp with time zone DEFAULT now(),
+    CONSTRAINT mastra_scorers_pkey PRIMARY KEY (id)
+)"#;
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_column()
+-> Result<(), Box<dyn Error>> {
+    let (Ok(database_url), Ok("yes")) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+    ) else {
+        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        return Ok(());
+    };
+    let (mut admin, options, scratch) = scratch_database(&database_url, "scorers_upgrade").await?;
+    let mut connection = PgConnection::connect_with(&options).await?;
+
+    sqlx::query(LEGACY_SCORERS_DDL)
+        .execute(&mut connection)
+        .await?;
+    sqlx::query(
+        "INSERT INTO public.mastra_scorers (id, \"scorerId\", \"runId\", scorer, score, source, \"organizationId\", input, output, \"createdAt\", \"updatedAt\")
+         VALUES ('legacy-scorer-1', 'sentiment', 'run-legacy', '{\"name\":\"sentiment\"}'::jsonb, 0.75, 'LIVE', 'org-legacy', '{}'::jsonb, '{}'::jsonb, now(), now())",
+    )
+    .execute(&mut connection)
+    .await?;
+
+    let outcome = ensure_public_schema(&mut connection).await?;
+    match outcome {
+        StartupSchemaOutcome::Completed { missing, .. } => {
+            eprintln!("upgraded fixture completed {missing} missing tables");
+        }
+        other => return Err(format!("expected Completed, got {other:?}").into()),
+    }
+
+    let pool = sqlx::PgPool::connect_with(options).await?;
+    let altered = super::reconcile_mastra_tables(&pool).await?;
+    assert_eq!(
+        altered, 1,
+        "reconcile must add the userId owner column to exactly the legacy mastra_scorers table"
+    );
+
+    let row: (String, String, f64, Option<String>) = sqlx::query_as(
+        "SELECT id, \"runId\", score, \"userId\" FROM public.mastra_scorers WHERE id = 'legacy-scorer-1'",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert_eq!(row.0, "legacy-scorer-1");
+    assert_eq!(row.1, "run-legacy");
+    assert_eq!(row.2, 0.75);
+    assert_eq!(
+        row.3, None,
+        "legacy row keeps NULL ownership; reconcile must not backfill"
+    );
+
+    let column: (String, String, Option<String>) = sqlx::query_as(
+        "SELECT is_nullable, data_type, column_default FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'mastra_scorers' AND column_name = 'userId'",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert_eq!(column.0, "YES", "userId owner column must be nullable");
+    assert_eq!(column.1, "text", "userId owner column must be text");
+    assert_eq!(column.2, None, "userId owner column must carry no default");
+
+    let altered_second = super::reconcile_mastra_tables(&pool).await?;
+    assert_eq!(altered_second, 0, "second reconcile pass must be a no-op");
+
+    pool.close().await;
+    connection.close().await?;
+    sqlx::query(&format!("DROP DATABASE {scratch}"))
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}

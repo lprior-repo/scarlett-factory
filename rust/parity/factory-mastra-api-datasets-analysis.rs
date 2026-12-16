@@ -1,3 +1,4 @@
+use super::super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::structured::{generate_clusters, generate_items, load_dataset_details};
 use super::*;
 
@@ -6,6 +7,16 @@ pub(super) async fn compare_experiments(
     request: Request,
     dataset_id: &str,
 ) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => {
+            let (status, message) = match error {
+                RequestAuthError::AuthRequired => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                RequestAuthError::OrgRequired => (StatusCode::FORBIDDEN, "organization_required"),
+            };
+            return native_json(status, json!({"error": message}), request.headers());
+        }
+    };
     let (headers, body) = match parse_body_with_empty_issue(request, "Invalid input").await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -151,9 +162,11 @@ pub(super) async fn compare_experiments(
 
         let score_rows = if scores_table_available {
             match sqlx::query_as::<_, (String, String, Option<f64>)>(
-                "SELECT \"scorerId\",\"entityId\",score FROM public.mastra_scorers WHERE \"runId\"=$1 ORDER BY \"createdAt\" DESC",
+                "SELECT \"scorerId\",\"entityId\",score FROM public.mastra_scorers WHERE \"runId\"=$1 AND \"userId\" IS NOT DISTINCT FROM $2 AND \"organizationId\" IS NOT DISTINCT FROM $3 ORDER BY \"createdAt\" DESC",
             )
             .bind(experiment_id)
+            .bind(&auth.user_id)
+            .bind(&auth.org_id)
             .fetch_all(pool)
             .await
             {

@@ -1027,6 +1027,7 @@ static SCORERS: &[Column] = &[
     Column::new("resourceId", ColumnType::Text).nullable(),
     Column::new("threadId", ColumnType::Text).nullable(),
     Column::new("organizationId", ColumnType::Text).nullable(),
+    Column::new("userId", ColumnType::Text).nullable(),
     Column::new("projectId", ColumnType::Text).nullable(),
     Column::new("batchId", ColumnType::Text).nullable(),
     Column::new("datasetId", ColumnType::Text).nullable(),

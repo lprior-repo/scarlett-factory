@@ -876,6 +876,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_scorers (
     "resourceId" text,
     "threadId" text,
     "organizationId" text,
+    "userId" text,
     "projectId" text,
     "batchId" text,
     "datasetId" text,

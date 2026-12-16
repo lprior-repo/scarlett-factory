@@ -1,40 +1,75 @@
 use axum::{
     Extension,
-    body::to_bytes,
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::{SecondsFormat, Utc};
-use mastra_contracts::v8_json_diagnostic::json_parse_error;
-use serde_json::{Value, json};
-use sqlx::PgPool;
-use uuid::Uuid;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Row};
 
+use super::factory_hono_query;
 use super::factory_mastra_api_agents;
-use super::factory_mastra_api_scores_json::{JsObject, JsValue, Malformed, parse};
-use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body};
+use super::factory_mastra_api_stored_agents::get_resolved;
 use super::factory_mastra_api_workflows::workflow_map;
-use super::{Original, ProjectReads, hono_decode_component, native_json, native_raw_json};
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
+use super::{Original, ProjectReads, hono_decode_component, native_json};
 
-const BODY_LIMIT: usize = 4_718_592;
-
+#[path = "factory-mastra-api-scores-save.rs"]
+mod score_save;
 const SCORERS: &str = include_str!("factory-mastra-api-scores-registry.json");
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
+const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+
+const ENTITY_TYPES: &[&str] = &[
+    "AGENT",
+    "WORKFLOW",
+    "TRAJECTORY",
+    "STEP",
+    "SCORER",
+    "PROCESSOR",
+    "EXTERNAL",
+    "agent_run",
+    "scorer_run",
+    "classifier_evaluation",
+    "scorer_step",
+    "generic",
+    "model_generation",
+    "model_step",
+    "model_inference",
+    "model_chunk",
+    "mcp_tool_call",
+    "mcp_server_request",
+    "processor_run",
+    "tool_call",
+    "client_tool_call",
+    "provider_tool_call",
+    "workflow_run",
+    "workflow_step",
+    "workflow_conditional",
+    "workflow_conditional_eval",
+    "workflow_parallel",
+    "workflow_loop",
+    "workflow_sleep",
+    "workflow_wait_event",
+    "memory_operation",
+    "workspace_action",
+    "rag_ingestion",
+    "rag_embedding",
+    "rag_vector_operation",
+    "rag_action",
+    "graph_action",
+    "mapping",
+    "skill_resolution",
+    "skill_action",
+];
+
+const PROJ_COLS: &str = "\"id\" AS id,\"scorerId\" AS scorer_id,\"traceId\" AS trace_id,\"spanId\" AS span_id,\"runId\" AS run_id,scorer,\"preprocessStepResult\" AS preprocess_step_result,\"extractStepResult\" AS extract_step_result,\"analyzeStepResult\" AS analyze_step_result,score,reason,metadata,\"preprocessPrompt\" AS preprocess_prompt,\"extractPrompt\" AS extract_prompt,\"generateScorePrompt\" AS generate_score_prompt,\"generateReasonPrompt\" AS generate_reason_prompt,\"analyzePrompt\" AS analyze_prompt,\"reasonPrompt\" AS reason_prompt,input,output,\"additionalContext\" AS additional_context,\"requestContext\" AS request_context,\"entityType\" AS entity_type,entity,\"entityId\" AS entity_id,source,\"resourceId\" AS resource_id,\"threadId\" AS thread_id,\"organizationId\" AS organization_id,\"projectId\" AS project_id,\"batchId\" AS batch_id,\"datasetId\" AS dataset_id,\"datasetItemId\" AS dataset_item_id,\"createdAt\" AS created_at,\"createdAtZ\" AS created_at_z,\"updatedAt\" AS updated_at,\"updatedAtZ\" AS updated_at_z";
 
 pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
     serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
-}
-
-enum Listing<'a> {
-    Run,
-    Scorer,
-    Entity {
-        entity_type: &'a str,
-        entity_id: &'a str,
-    },
 }
 
 pub(super) async fn handle(
@@ -42,58 +77,95 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let path = request.uri().path();
-    if path == "/api/scores" {
-        return if request.method() == Method::POST {
-            save(request).await
-        } else {
-            not_found()
-        };
-    }
-    if request.method() != Method::GET {
-        return not_found();
-    }
+    let path = request.uri().path().to_owned();
+    let query = request.uri().query().map(str::to_owned);
+    let method = request.method().clone();
+    let headers = request.headers().clone();
     if path == "/api/scores/scorers" {
-        return registry(request.headers(), None);
+        return registry(&headers, None);
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        let id = hono_decode_component(id);
-        return registry(request.headers(), Some(&id));
+        return registry(&headers, Some(&hono_decode_component(id)));
     }
-    let Some(listing) = listing(path) else {
-        return not_found();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(&headers, error),
     };
-    let (page, per_page) = match pagination(request.uri().query()) {
-        Ok(pagination) => pagination,
-        Err((field, message)) => return invalid_query(request.headers(), field, message),
-    };
-    if let Listing::Entity {
-        entity_type,
-        entity_id,
-    } = listing
-    {
-        let entity_type = hono_decode_component(entity_type);
-        let entity_id = hono_decode_component(entity_id);
-        match entity_error(&storage.pool, &entity_type, &entity_id).await {
-            Ok(None) => {}
-            Ok(Some((status, message))) => {
-                return native_json(status, json!({"error": message}), request.headers());
-            }
-            Err(error) => {
-                eprintln!("Native score entity lookup error: {error}");
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Internal server error"}),
-                    request.headers(),
-                );
-            }
+    if path == "/api/scores" {
+        if method == Method::POST {
+            return score_save::save(&storage.pool, &auth, request).await;
         }
+        return not_found();
     }
-    native_json(
-        StatusCode::OK,
-        empty_list(page, per_page),
-        request.headers(),
-    )
+    if method != Method::GET {
+        return not_found();
+    }
+    let pagination = parse_pagination(query.as_deref());
+    if let Some(run_id) = path.strip_prefix("/api/scores/run/") {
+        let run_id = hono_decode_component(run_id).into_owned();
+        return list_scoped(
+            &storage.pool,
+            &auth,
+            &headers,
+            pagination,
+            query.as_deref(),
+            Filter::Run(run_id),
+        )
+        .await;
+    }
+    if let Some(scorer_id) = path.strip_prefix("/api/scores/scorer/") {
+        let scorer_id = hono_decode_component(scorer_id).into_owned();
+        return list_scoped(
+            &storage.pool,
+            &auth,
+            &headers,
+            pagination,
+            query.as_deref(),
+            Filter::Scorer(scorer_id),
+        )
+        .await;
+    }
+    if let Some(rest) = path.strip_prefix("/api/scores/entity/") {
+        let Some((entity_type, entity_id)) = rest.split_once('/') else {
+            return not_found();
+        };
+        if entity_id.contains('/') {
+            return not_found();
+        }
+        let entity_type = hono_decode_component(entity_type).into_owned();
+        let entity_id = hono_decode_component(entity_id).into_owned();
+        if entity_type.is_empty() || entity_id.is_empty() {
+            return not_found();
+        }
+        return list_entity(
+            &storage.pool,
+            &auth,
+            &headers,
+            pagination,
+            query.as_deref(),
+            &entity_type,
+            &entity_id,
+        )
+        .await;
+    }
+    not_found()
+}
+
+fn auth_failure(headers: &HeaderMap, error: RequestAuthError) -> Response {
+    let (status, message) = match error {
+        RequestAuthError::AuthRequired => (StatusCode::UNAUTHORIZED, "unauthorized"),
+        RequestAuthError::OrgRequired => (StatusCode::FORBIDDEN, "organization_required"),
+    };
+    native_json(status, json!({"error": message}), headers)
+}
+
+fn not_found() -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    response
 }
 
 fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
@@ -109,88 +181,400 @@ fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
         }
     };
     let body = match scorer_id {
-        Some(id) => match registry.get(id) {
-            Some(value) => value.clone(),
-            None => Value::Null,
-        },
+        Some(id) => registry.get(id).cloned().unwrap_or(Value::Null),
         None => registry,
     };
     native_json(StatusCode::OK, body, headers)
 }
 
-fn listing(path: &str) -> Option<Listing<'_>> {
-    if path.starts_with("/api/scores/run/") {
-        Some(Listing::Run)
-    } else if path.starts_with("/api/scores/scorer/") {
-        Some(Listing::Scorer)
-    } else {
-        parse_entity_path(path)
+struct ScoreRow {
+    id: String,
+    scorer_id: String,
+    trace_id: Option<String>,
+    span_id: Option<String>,
+    run_id: String,
+    scorer: Value,
+    preprocess_step_result: Option<Value>,
+    extract_step_result: Option<Value>,
+    analyze_step_result: Option<Value>,
+    score: f64,
+    reason: Option<String>,
+    metadata: Option<Value>,
+    preprocess_prompt: Option<String>,
+    extract_prompt: Option<String>,
+    generate_score_prompt: Option<String>,
+    generate_reason_prompt: Option<String>,
+    analyze_prompt: Option<String>,
+    reason_prompt: Option<String>,
+    input: Value,
+    output: Value,
+    additional_context: Option<Value>,
+    request_context: Option<Value>,
+    entity_type: Option<String>,
+    entity: Option<Value>,
+    entity_id: String,
+    source: String,
+    resource_id: Option<String>,
+    thread_id: Option<String>,
+    project_id: Option<String>,
+    batch_id: Option<String>,
+    dataset_id: Option<String>,
+    dataset_item_id: Option<String>,
+    created_at: NaiveDateTime,
+    created_at_z: Option<DateTime<Utc>>,
+    updated_at: NaiveDateTime,
+    updated_at_z: Option<DateTime<Utc>>,
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ScoreRow {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            scorer_id: row.try_get("scorer_id")?,
+            trace_id: row.try_get("trace_id")?,
+            span_id: row.try_get("span_id")?,
+            run_id: row.try_get("run_id")?,
+            scorer: row.try_get("scorer")?,
+            preprocess_step_result: row.try_get("preprocess_step_result")?,
+            extract_step_result: row.try_get("extract_step_result")?,
+            analyze_step_result: row.try_get("analyze_step_result")?,
+            score: row.try_get("score")?,
+            reason: row.try_get("reason")?,
+            metadata: row.try_get("metadata")?,
+            preprocess_prompt: row.try_get("preprocess_prompt")?,
+            extract_prompt: row.try_get("extract_prompt")?,
+            generate_score_prompt: row.try_get("generate_score_prompt")?,
+            generate_reason_prompt: row.try_get("generate_reason_prompt")?,
+            analyze_prompt: row.try_get("analyze_prompt")?,
+            reason_prompt: row.try_get("reason_prompt")?,
+            input: row.try_get("input")?,
+            output: row.try_get("output")?,
+            additional_context: row.try_get("additional_context")?,
+            request_context: row.try_get("request_context")?,
+            entity_type: row.try_get("entity_type")?,
+            entity: row.try_get("entity")?,
+            entity_id: row.try_get("entity_id")?,
+            source: row.try_get("source")?,
+            resource_id: row.try_get("resource_id")?,
+            thread_id: row.try_get("thread_id")?,
+            project_id: row.try_get("project_id")?,
+            batch_id: row.try_get("batch_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            dataset_item_id: row.try_get("dataset_item_id")?,
+            created_at: row.try_get("created_at")?,
+            created_at_z: row.try_get("created_at_z")?,
+            updated_at: row.try_get("updated_at")?,
+            updated_at_z: row.try_get("updated_at_z")?,
+        })
     }
 }
 
-fn parse_entity_path(path: &str) -> Option<Listing<'_>> {
-    let suffix = path.strip_prefix("/api/scores/entity/")?;
-    let (entity_type, entity_id) = suffix.split_once('/')?;
-    (!entity_type.is_empty() && !entity_id.is_empty() && !entity_id.contains('/')).then_some(
-        Listing::Entity {
-            entity_type,
-            entity_id,
-        },
-    )
+fn format_ts(z: Option<DateTime<Utc>>, naive: NaiveDateTime) -> String {
+    let dt = z.unwrap_or_else(|| DateTime::from_naive_utc_and_offset(naive, Utc));
+    dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
-    query?.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        (name == key).then_some(value)
-    })
+fn project_row(row: &ScoreRow, trusted_org: &str) -> Map<String, Value> {
+    let mut map = Map::new();
+    map.insert("id".into(), json!(row.id.clone()));
+    map.insert("scorerId".into(), json!(row.scorer_id.clone()));
+    if let Some(value) = &row.trace_id {
+        map.insert("traceId".into(), json!(value));
+    }
+    if let Some(value) = &row.span_id {
+        map.insert("spanId".into(), json!(value));
+    }
+    map.insert("runId".into(), json!(row.run_id.clone()));
+    map.insert("scorer".into(), row.scorer.clone());
+    if let Some(value) = &row.preprocess_step_result {
+        map.insert("preprocessStepResult".into(), value.clone());
+    }
+    if let Some(value) = &row.extract_step_result {
+        map.insert("extractStepResult".into(), value.clone());
+    }
+    if let Some(value) = &row.analyze_step_result {
+        map.insert("analyzeStepResult".into(), value.clone());
+    }
+    map.insert("score".into(), json!(row.score));
+    if let Some(value) = &row.reason {
+        map.insert("reason".into(), json!(value));
+    }
+    if let Some(value) = &row.metadata {
+        map.insert("metadata".into(), value.clone());
+    }
+    if let Some(value) = &row.preprocess_prompt {
+        map.insert("preprocessPrompt".into(), json!(value));
+    }
+    if let Some(value) = &row.extract_prompt {
+        map.insert("extractPrompt".into(), json!(value));
+    }
+    if let Some(value) = &row.generate_score_prompt {
+        map.insert("generateScorePrompt".into(), json!(value));
+    }
+    if let Some(value) = &row.generate_reason_prompt {
+        map.insert("generateReasonPrompt".into(), json!(value));
+    }
+    if let Some(value) = &row.analyze_prompt {
+        map.insert("analyzePrompt".into(), json!(value));
+    }
+    if let Some(value) = &row.reason_prompt {
+        map.insert("reasonPrompt".into(), json!(value));
+    }
+    map.insert("input".into(), row.input.clone());
+    map.insert("output".into(), row.output.clone());
+    if let Some(value) = &row.additional_context {
+        map.insert("additionalContext".into(), value.clone());
+    }
+    if let Some(value) = &row.request_context {
+        map.insert("requestContext".into(), value.clone());
+    }
+    if let Some(value) = &row.entity_type {
+        map.insert("entityType".into(), json!(value));
+    }
+    if let Some(value) = &row.entity {
+        map.insert("entity".into(), value.clone());
+    }
+    map.insert("entityId".into(), json!(row.entity_id.clone()));
+    map.insert("source".into(), json!(row.source.clone()));
+    if let Some(value) = &row.resource_id {
+        map.insert("resourceId".into(), json!(value));
+    }
+    if let Some(value) = &row.thread_id {
+        map.insert("threadId".into(), json!(value));
+    }
+    map.insert("organizationId".into(), json!(trusted_org));
+    if let Some(value) = &row.project_id {
+        map.insert("projectId".into(), json!(value));
+    }
+    if let Some(value) = &row.batch_id {
+        map.insert("batchId".into(), json!(value));
+    }
+    if let Some(value) = &row.dataset_id {
+        map.insert("datasetId".into(), json!(value));
+    }
+    if let Some(value) = &row.dataset_item_id {
+        map.insert("datasetItemId".into(), json!(value));
+    }
+    map.insert(
+        "createdAt".into(),
+        json!(format_ts(row.created_at_z, row.created_at)),
+    );
+    map.insert(
+        "updatedAt".into(),
+        json!(format_ts(row.updated_at_z, row.updated_at)),
+    );
+    map
 }
 
-fn pagination(query: Option<&str>) -> Result<(i64, i64), (&'static str, &'static str)> {
-    let page = match query_value(query, "page") {
-        Some(value) => parse_pagination_value(value).map_err(|message| ("page", message))?,
-        None => DEFAULT_PAGE,
-    };
-    let per_page = match query_value(query, "perPage") {
-        Some(value) => parse_pagination_value(value).map_err(|message| ("perPage", message))?,
-        None => DEFAULT_PER_PAGE,
-    };
-    Ok((page, per_page.min(MAX_PER_PAGE)))
-}
-
-fn parse_pagination_value(value: &str) -> Result<i64, &'static str> {
-    let number = if value.is_empty() {
-        0.0
-    } else {
-        value
-            .parse::<f64>()
-            .map_err(|_| "Invalid input: expected number, received NaN")?
-    };
-    if !number.is_finite() {
-        return Err("Invalid input: expected number, received NaN");
-    }
-    if number.fract() != 0.0 {
-        return Err("Invalid input: expected int, received number");
-    }
-    if number < 0.0 {
-        return Err("Too small: expected number to be >=0");
-    }
-    if number > i64::MAX as f64 {
-        return Err("Too big: expected number to be <=9007199254740991");
-    }
-    Ok(number as i64)
-}
-
-fn invalid_query(headers: &HeaderMap, field: &str, message: &str) -> Response {
+fn internal_error(headers: &HeaderMap) -> Response {
     native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"Internal server error"}),
         headers,
     )
 }
 
-fn empty_list(page: i64, per_page: i64) -> Value {
-    json!({"pagination":{"total":0,"page":page,"perPage":per_page,"hasMore":false},"scores":[]})
+fn query_filter(query: Option<&str>, name: &str) -> Option<String> {
+    factory_hono_query::pairs(query)
+        .into_iter()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| (!value.is_empty()).then(|| value.into_owned()))
+}
+
+fn apply_trace_overlay(row: &ScoreRow, projected: &mut Map<String, Value>) {
+    let Some(trace_id) = row.trace_id.as_deref() else {
+        return;
+    };
+    let mut segments = trace_id.split('-');
+    let head = segments.next().unwrap_or_default();
+    let tail = segments.next().unwrap_or_default();
+    if !head.is_empty() {
+        projected.insert("traceId".into(), json!(head));
+    }
+    if !tail.is_empty() {
+        projected.insert("spanId".into(), json!(tail));
+    }
+}
+enum Filter {
+    Run(String),
+    Scorer(String),
+    Entity {
+        entity_type: String,
+        entity_id: String,
+    },
+}
+
+async fn list_scoped(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    headers: &HeaderMap,
+    pagination: Result<(i64, i64), Vec<Value>>,
+    query: Option<&str>,
+    filter: Filter,
+) -> Response {
+    let (page, per_page) = match pagination {
+        Ok(pagination) => pagination,
+        Err(issues) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":issues}),
+                headers,
+            );
+        }
+    };
+    let offset = page.saturating_mul(per_page);
+    let mut where_parts: Vec<String> = vec![
+        "\"userId\" IS NOT DISTINCT FROM $1".to_string(),
+        "\"organizationId\" IS NOT DISTINCT FROM $2".to_string(),
+    ];
+    let mut bound_filters: Vec<String> = Vec::new();
+    let mut param = 3;
+    match &filter {
+        Filter::Run(value) => {
+            where_parts.push(format!("\"runId\" = ${param}"));
+            bound_filters.push(value.clone());
+            param += 1;
+        }
+        Filter::Scorer(value) => {
+            where_parts.push(format!("\"scorerId\" = ${param}"));
+            bound_filters.push(value.clone());
+            param += 1;
+        }
+        Filter::Entity {
+            entity_type,
+            entity_id,
+        } => {
+            where_parts.push(format!("\"entityId\" = ${param}"));
+            bound_filters.push(entity_id.clone());
+            param += 1;
+            where_parts.push(format!("\"entityType\" = ${param}"));
+            bound_filters.push(entity_type.clone());
+            param += 1;
+        }
+    }
+    if matches!(filter, Filter::Scorer(_)) {
+        if let Some(value) = query_filter(query, "entityId") {
+            where_parts.push(format!("\"entityId\" = ${param}"));
+            bound_filters.push(value);
+            param += 1;
+        }
+        if let Some(value) = query_filter(query, "entityType") {
+            where_parts.push(format!("\"entityType\" = ${param}"));
+            bound_filters.push(value);
+            param += 1;
+        }
+    }
+    let where_sql = where_parts.join(" AND ");
+    let limit_idx = param;
+    let offset_idx = param + 1;
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(_) => return internal_error(headers),
+    };
+    if sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return internal_error(headers);
+    }
+    let count_sql =
+        format!("SELECT COUNT(*) AS total FROM public.mastra_scorers WHERE {where_sql}");
+    let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
+    count_query = count_query.bind(&auth.user_id).bind(&auth.org_id);
+    for value in &bound_filters {
+        count_query = count_query.bind(value);
+    }
+    let total: i64 = match count_query.fetch_one(&mut *transaction).await {
+        Ok(total) => total,
+        Err(_) => return internal_error(headers),
+    };
+    if total == 0 {
+        return native_json(
+            StatusCode::OK,
+            json!({"pagination":{"total":0,"page":page,"perPage":per_page,"hasMore":false},"scores":[]}),
+            headers,
+        );
+    }
+    let page_sql = format!(
+        "SELECT {cols} FROM public.mastra_scorers WHERE {where_sql} ORDER BY \"createdAt\" DESC, \"id\" ASC LIMIT ${limit_idx} OFFSET ${offset_idx}",
+        cols = PROJ_COLS,
+        where_sql = where_sql,
+        limit_idx = limit_idx,
+        offset_idx = offset_idx
+    );
+    let mut page_query = sqlx::query_as::<_, ScoreRow>(&page_sql);
+    page_query = page_query.bind(&auth.user_id).bind(&auth.org_id);
+    for value in &bound_filters {
+        page_query = page_query.bind(value);
+    }
+    let rows: Vec<ScoreRow> = match page_query
+        .bind(per_page as i64)
+        .bind(offset)
+        .fetch_all(&mut *transaction)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return internal_error(headers),
+    };
+    let scores: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut projected = project_row(row, &auth.org_id);
+            apply_trace_overlay(row, &mut projected);
+            json!(projected)
+        })
+        .collect();
+    let has_more = offset + per_page < total;
+    if let Err(error) = transaction.rollback().await {
+        eprintln!("Native score read transaction cleanup failed: {error}");
+        return internal_error(headers);
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":has_more},"scores":scores}),
+        headers,
+    )
+}
+
+async fn list_entity(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    headers: &HeaderMap,
+    pagination: Result<(i64, i64), Vec<Value>>,
+    query: Option<&str>,
+    entity_type: &str,
+    entity_id: &str,
+) -> Response {
+    if let Err(issues) = &pagination {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":issues}),
+            headers,
+        );
+    }
+    match entity_error(pool, entity_type, entity_id).await {
+        Ok(None) => {}
+        Ok(Some((status, message))) => {
+            return native_json(status, json!({"error": message}), headers);
+        }
+        Err(error) => {
+            eprintln!("Native score entity lookup error: {error}");
+            return internal_error(headers);
+        }
+    }
+    list_scoped(
+        pool,
+        auth,
+        headers,
+        pagination,
+        query,
+        Filter::Entity {
+            entity_type: entity_type.to_string(),
+            entity_id: entity_id.to_string(),
+        },
+    )
+    .await
 }
 
 async fn entity_error(
@@ -218,7 +602,6 @@ async fn entity_error(
                 ))),
             }
         }
-
         "WORKFLOW" => {
             let workflows = workflow_map().map_err(|error| error.to_string())?;
             if workflows.get(entity_id).is_some() {
@@ -251,94 +634,112 @@ fn code_agent_exists(agent_id: &str) -> bool {
     })
 }
 
-async fn save(request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let headers = &parts.headers;
-    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
-        return invalid_body(headers);
+fn coerce_query_number(value: &str) -> Result<i64, &'static str> {
+    let trimmed =
+        value.trim_matches(|ch: char| ch != '\u{85}' && ch.is_whitespace() || ch == '\u{feff}');
+    let number = if trimmed.is_empty() {
+        0.0
+    } else {
+        js_number(trimmed).ok_or("Invalid input: expected number, received NaN")?
     };
-    if bytes.is_empty() {
-        return invalid_body(headers);
+    if !number.is_finite() {
+        return Err("Invalid input: expected number, received NaN");
     }
-    let body = match parse(&bytes) {
-        Ok(body) => body,
-        Err(Malformed) => return malformed_body(&bytes, headers),
-    };
-    let mut object = match body {
-        JsValue::Object(object) => object,
-        other => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", other.type_name())}]}),
-                headers,
-            );
+    if number.fract() != 0.0 {
+        return Err("Invalid input: expected int, received number");
+    }
+    if number < 0.0 {
+        return Err("Too small: expected number to be >=0");
+    }
+    if number > MAX_SAFE {
+        return Err("Too big: expected number to be <=9007199254740991");
+    }
+    Ok(number as i64)
+}
+
+fn js_number(text: &str) -> Option<f64> {
+    if let Some((digits, radix)) = [
+        ("0x", 16),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ]
+    .into_iter()
+    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)))
+    {
+        if digits.is_empty() {
+            return None;
+        }
+        return digits.chars().try_fold(0.0, |value, digit| {
+            digit
+                .to_digit(radix)
+                .map(|digit| value * f64::from(radix) + f64::from(digit))
+        });
+    }
+    if !text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'e' | b'E' | b'.' | b'+' | b'-'))
+    {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn parse_pagination(query: Option<&str>) -> Result<(i64, i64), Vec<Value>> {
+    let mut issues: Vec<Value> = Vec::new();
+    let mut page_value = None;
+    let mut per_page_value = None;
+    let mut page_multi = false;
+    let mut per_page_multi = false;
+    for (name, value) in factory_hono_query::pairs(query) {
+        match name.as_ref() {
+            "page" => page_multi |= page_value.replace(value).is_some(),
+            "perPage" => per_page_multi |= per_page_value.replace(value).is_some(),
+            _ => {}
+        }
+    }
+    let page = if page_multi {
+        issues
+            .push(json!({"field":"page","message":"Invalid input: expected number, received NaN"}));
+        DEFAULT_PAGE
+    } else {
+        match page_value.as_deref() {
+            None => DEFAULT_PAGE,
+            Some(value) => match coerce_query_number(value) {
+                Ok(number) => number,
+                Err(message) => {
+                    issues.push(json!({"field":"page","message":message}));
+                    DEFAULT_PAGE
+                }
+            },
         }
     };
-    let score = match object.take("score") {
-        None => return score_read_error("undefined", headers),
-        Some(JsValue::Null) => return score_read_error("null", headers),
-        Some(score) => score,
-    };
-    let stored = stored_score(score);
-    native_raw_json(StatusCode::OK, format!("{{\"score\":{stored}}}"), headers)
-}
-
-fn malformed_body(bytes: &[u8], headers: &HeaderMap) -> Response {
-    let decoded = String::from_utf8_lossy(bytes);
-    let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
-    let message = json_parse_error(text).unwrap_or_default();
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
-        headers,
-    )
-}
-
-fn score_read_error(missing: &str, headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": format!("Cannot read properties of {missing} (reading 'id')")}),
-        headers,
-    )
-}
-
-fn stored_score(score: JsValue) -> String {
-    let mut fields = match score {
-        JsValue::Object(fields) => fields,
-        JsValue::Array(items) => index_keys(items),
-        JsValue::String(units) => {
-            index_keys(units.into_iter().map(|unit| JsValue::String(vec![unit])))
+    let per_page = if per_page_multi {
+        issues.push(
+            json!({"field":"perPage","message":"Invalid input: expected number, received NaN"}),
+        );
+        DEFAULT_PER_PAGE
+    } else {
+        match per_page_value.as_deref() {
+            None => DEFAULT_PER_PAGE,
+            Some(value) => match coerce_query_number(value) {
+                Ok(number) => number,
+                Err(message) => {
+                    issues.push(json!({"field":"perPage","message":message}));
+                    DEFAULT_PER_PAGE
+                }
+            },
         }
-        _ => JsObject::default(),
     };
-    let id = match fields.take("id") {
-        None | Some(JsValue::Null) => JsValue::text(&Uuid::new_v4().to_string()),
-        Some(id) => id,
-    };
-    let now = timestamp();
-    fields.insert("id", id);
-    fields.insert("createdAt", JsValue::text(&now));
-    fields.insert("updatedAt", JsValue::text(&now));
-    fields.to_json()
-}
-
-fn timestamp() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-fn index_keys(values: impl IntoIterator<Item = JsValue>) -> JsObject {
-    let mut fields = JsObject::default();
-    for (index, value) in values.into_iter().enumerate() {
-        fields.insert(&index.to_string(), value);
+    if issues.is_empty() {
+        Ok((page, per_page.min(MAX_PER_PAGE)))
+    } else {
+        Err(issues)
     }
-    fields
 }
 
-fn not_found() -> Response {
-    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
-    response.headers_mut().insert(
-        axum::http::header::CONTENT_TYPE,
-        axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
-    );
-    response
-}
+#[cfg(test)]
+#[path = "factory-mastra-api-scores-tests.rs"]
+mod tests;
