@@ -1,4 +1,12 @@
 use super::*;
+use sqlx::types::Json;
+
+#[path = "factory-mastra-api-datasets-experiment-input.rs"]
+mod input;
+
+use input::{create_experiment_version, missing_scorer_ids, target_exists};
+
+const SETTLED_RESULT_ECHO_ROW_LIMIT: i64 = 512;
 
 pub(super) async fn create_experiment(
     _original: State<Original>,
@@ -30,14 +38,16 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let issues = create_experiment_body_issues(&value);
-    if !issues.is_empty() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":issues}),
-            &headers,
-        );
-    }
+    let requested_version = match create_experiment_version(&value) {
+        Ok(version) => version,
+        Err(issues) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":issues}),
+                &headers,
+            );
+        }
+    };
     let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
     let target_type = value.get("targetType").and_then(Value::as_str);
     let target_id = value.get("targetId").and_then(Value::as_str);
@@ -73,11 +83,8 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
+    let version = requested_version.map_or(current_version, |version| version);
     if start_requested {
-        let version = value
-            .get("version")
-            .and_then(Value::as_i64)
-            .map_or(current_version, |version| version as i32);
         let item_count = match sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"datasetVersion\"<=$2 AND (\"validTo\" IS NULL OR \"validTo\">$2) AND NOT \"isDeleted\"",
         )
@@ -142,10 +149,13 @@ pub(super) async fn create_experiment(
                 String,
                 i32,
                 Option<i32>,
+                i32,
+                i32,
+                Option<String>,
                 Option<String>,
             ),
         >(
-            "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM mastra_experiments WHERE id=$1",
+            "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",\"succeededCount\",\"failedCount\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,CASE WHEN \"completedAt\" IS NULL THEN NULL ELSE to_char(\"completedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM mastra_experiments WHERE id=$1",
         )
         .bind(id)
         .fetch_optional(pool)
@@ -158,7 +168,10 @@ pub(super) async fn create_experiment(
                 existing_status,
                 total_items,
                 dataset_version,
+                succeeded_count,
+                failed_count,
                 started_at,
+                completed_at,
             ))) if existing_dataset_id == dataset_id
                 && existing_target_type.as_deref() == target_type
                 && existing_target_id.as_deref() == target_id =>
@@ -183,6 +196,59 @@ pub(super) async fn create_experiment(
                 } else {
                     (existing_status.as_str(), started_at)
                 };
+                let (succeeded_count, failed_count, completed_at, results) = if status
+                    == "completed"
+                    || status == "failed"
+                {
+                    let echo = sqlx::query_as::<_, (i64, Option<Value>)>(
+                            r#"WITH bounded AS MATERIALIZED (
+                                SELECT (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
+                                    || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$2::text) AS body,
+                                    r."startedAt" AS started_at, r.id AS id
+                                FROM mastra_experiment_results r WHERE r."experimentId"=$1
+                                ORDER BY r."startedAt",r.id LIMIT $3
+                            ), summary AS (
+                                SELECT count(*) AS rows, coalesce(sum(octet_length(body::text)::bigint),0) AS bytes
+                                FROM bounded
+                            )
+                            SELECT rows, CASE WHEN rows < $3 AND bytes + 2 * rows + 2 <= $4
+                                THEN (SELECT COALESCE(jsonb_agg(body ORDER BY started_at,id),'[]'::jsonb) FROM bounded)
+                            END FROM summary"#,
+                        )
+                        .bind(id)
+                        .bind(&existing_target_type)
+                        .bind(SETTLED_RESULT_ECHO_ROW_LIMIT + 1)
+                        .bind(BODY_LIMIT as i64)
+                        .fetch_one(pool)
+                        .await;
+                    let (echoed_rows, results) = match echo {
+                        Ok(echo) => echo,
+                        Err(_) => {
+                            return native_json(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                json!({"error":"Error creating experiment"}),
+                                &headers,
+                            );
+                        }
+                    };
+                    if echoed_rows > SETTLED_RESULT_ECHO_ROW_LIMIT {
+                        return native_json(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            json!({"error":format!("Experiment {id} has {echoed_rows} results; the explicit-id echo is bounded to {SETTLED_RESULT_ECHO_ROW_LIMIT} rows")}),
+                            &headers,
+                        );
+                    }
+                    let Some(results) = results else {
+                        return native_json(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            json!({"error":format!("Experiment {id} result echo exceeds the {BODY_LIMIT}-byte bound")}),
+                            &headers,
+                        );
+                    };
+                    (succeeded_count, failed_count, completed_at, results)
+                } else {
+                    (0, 0, None, json!([]))
+                };
                 return native_json(
                     StatusCode::OK,
                     json!({
@@ -190,11 +256,11 @@ pub(super) async fn create_experiment(
                         "status":status,
                         "totalItems":total_items,
                         "datasetVersion":dataset_version.map_or(current_version, |version| version),
-                        "succeededCount":0,
-                        "failedCount":0,
+                        "succeededCount":succeeded_count,
+                        "failedCount":failed_count,
                         "startedAt":started_at,
-                        "completedAt":null,
-                        "results":[]
+                        "completedAt":completed_at,
+                        "results":results
                     }),
                     &headers,
                 );
@@ -224,10 +290,6 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
-    let version = value
-        .get("version")
-        .and_then(Value::as_i64)
-        .map_or(current_version, |version| version as i32);
     let item_count = match sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"datasetVersion\"<=$2 AND (\"validTo\" IS NULL OR \"validTo\">$2) AND NOT \"isDeleted\"",
     )
@@ -252,24 +314,31 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
+    let Ok(experiment_item_count) = i32::try_from(item_count) else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Experiment item count exceeds the supported range"}),
+            &headers,
+        );
+    };
     let result = sqlx::query_as::<_, (String, String)>(
         "INSERT INTO mastra_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now()) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
     .bind(id)
     .bind(value.get("name").and_then(Value::as_str))
     .bind(value.get("description").and_then(Value::as_str))
-    .bind(json_field(&value, "metadata"))
-    .bind(json_field(&value, "provenance"))
+    .bind(value.get("metadata").filter(|value| !value.is_null()).map(Json))
+    .bind(value.get("provenance").filter(|value| !value.is_null()).map(Json))
     .bind(value.pointer("/grouping/experimentSetId").and_then(Value::as_str))
     .bind(value.pointer("/grouping/comparisonId").and_then(Value::as_str))
     .bind(value.pointer("/grouping/variantId").and_then(Value::as_str))
-    .bind(value.pointer("/grouping/trialIndex").and_then(Value::as_i64))
+    .bind(value.pointer("/grouping/trialIndex").and_then(Value::as_i64).and_then(|index| i32::try_from(index).ok()))
     .bind(dataset_id)
     .bind(version)
     .bind(value.get("targetType").and_then(Value::as_str))
     .bind(value.get("targetId").and_then(Value::as_str))
-    .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Value::to_string))
-    .bind(item_count)
+    .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Json))
+    .bind(experiment_item_count)
     .bind(organization_id)
     .bind(project_id)
     .fetch_one(pool)
@@ -607,86 +676,81 @@ pub(super) async fn submit_result(
             &headers,
         );
     };
-    let experiment = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<i32>, i32, Option<String>, Option<String>)>(
-        "SELECT \"targetType\",\"targetId\",status,\"datasetVersion\",\"totalItems\",\"organizationId\",\"projectId\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
-    )
-    .bind(experiment_id)
-    .bind(dataset_id)
-    .fetch_optional(pool)
-    .await;
-    let (target_type, target_id, status, dataset_version, _, organization_id, project_id) =
-        match experiment {
-            Ok(Some(experiment)) => experiment,
-            Ok(None) => {
-                return native_json(
-                    StatusCode::NOT_FOUND,
-                    json!({"error":format!("Experiment not found: {experiment_id}")}),
-                    &headers,
-                );
-            }
-            Err(_) => {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error submitting experiment result"}),
-                    &headers,
-                );
-            }
+    let outcome = async {
+        let mut transaction = pool.begin().await?;
+        let experiment = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<i32>, i32, Option<String>, Option<String>)>(
+            "SELECT \"targetType\",\"targetId\",status,\"datasetVersion\",\"totalItems\",\"organizationId\",\"projectId\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2 FOR UPDATE",
+        )
+        .bind(experiment_id)
+        .bind(dataset_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some((target_type, target_id, status, dataset_version, _, organization_id, project_id)) = experiment else {
+            return Ok::<Response, sqlx::Error>(native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {experiment_id}")}),
+                &headers,
+            ));
         };
-    if let Some(target_type) = target_type {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":format!("Experiment {experiment_id} has a target ({target_type} \"{}\"); results are produced by Mastra, not ingested. Use runExperimentItem instead.", target_id.as_deref().map_or("undefined", |target_id| target_id))}),
-            &headers,
-        );
-    }
-    if status == "completed" || status == "failed" {
-        return native_json(
-            StatusCode::CONFLICT,
-            json!({"error":format!("Experiment {experiment_id} is already {status}; no further results can be submitted")}),
-            &headers,
-        );
-    }
-    let item = sqlx::query_as::<_, (Value, Option<Value>, Option<Value>)>(
-        "SELECT input,\"groundTruth\",metadata FROM mastra_dataset_items WHERE id=$1 AND \"datasetId\"=$2 AND \"datasetVersion\"<=COALESCE($3,\"datasetVersion\") AND (\"validTo\" IS NULL OR \"validTo\">COALESCE($3,\"datasetVersion\")) AND NOT \"isDeleted\" ORDER BY \"datasetVersion\" DESC LIMIT 1",
-    )
-    .bind(item_id)
-    .bind(dataset_id)
-    .bind(dataset_version)
-    .fetch_optional(pool)
-    .await;
-    let (item_input, item_ground_truth, item_metadata) = match item {
-        Ok(Some(item)) => item,
-        Ok(None) => {
-            return native_json(
+        if let Some(target_type) = target_type {
+            return Ok(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":format!("Experiment {experiment_id} has a target ({target_type} \"{}\"); results are produced by Mastra, not ingested. Use runExperimentItem instead.", target_id.as_deref().map_or("undefined", |target_id| target_id))}),
+                &headers,
+            ));
+        }
+        if status == "completed" || status == "failed" {
+            return Ok(native_json(
+                StatusCode::CONFLICT,
+                json!({"error":format!("Experiment {experiment_id} is already {status}; no further results can be submitted")}),
+                &headers,
+            ));
+        }
+        let item = sqlx::query_as::<_, (Value, Option<Value>, Option<Value>)>(
+            "SELECT input,\"groundTruth\",metadata FROM mastra_dataset_items WHERE id=$1 AND \"datasetId\"=$2 AND \"datasetVersion\"<=COALESCE($3,\"datasetVersion\") AND (\"validTo\" IS NULL OR \"validTo\">COALESCE($3,\"datasetVersion\")) AND NOT \"isDeleted\" ORDER BY \"datasetVersion\" DESC LIMIT 1",
+        )
+        .bind(item_id)
+        .bind(dataset_id)
+        .bind(dataset_version)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some((item_input, item_ground_truth, item_metadata)) = item else {
+            return Ok(native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":format!("Item {item_id} not found in dataset {dataset_id} at version {}", dataset_version.map_or("undefined".to_owned(), |version| version.to_string()))}),
                 &headers,
-            );
-        }
-        Err(_) => {
-            return native_json(
+            ));
+        };
+        let result = upsert_result(
+            &mut transaction,
+            &body,
+            experiment_id,
+            item_id,
+            ExperimentResultDefaults {
+                item_version: dataset_version.map_or(0, |version| version),
+                organization_id,
+                project_id,
+                item_input,
+                item_ground_truth,
+                item_metadata,
+            },
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(native_json(StatusCode::OK, result, &headers))
+    }
+    .await;
+    match outcome {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::error!(%error, "Could not submit dataset experiment result");
+            native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error submitting experiment result"}),
                 &headers,
-            );
+            )
         }
-    };
-    upsert_result(
-        pool,
-        &headers,
-        &body,
-        experiment_id,
-        item_id,
-        ExperimentResultDefaults {
-            item_version: dataset_version.map_or(0, |version| version),
-            organization_id,
-            project_id,
-            item_input,
-            item_ground_truth,
-            item_metadata,
-        },
-    )
-    .await
+    }
 }
 
 pub(super) struct ExperimentResultDefaults {
@@ -698,14 +762,13 @@ pub(super) struct ExperimentResultDefaults {
     item_metadata: Option<Value>,
 }
 
-pub(super) async fn upsert_result(
-    pool: &PgPool,
-    headers: &HeaderMap,
+async fn upsert_result(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     body: &Value,
     experiment_id: &str,
     item_id: &str,
     defaults: ExperimentResultDefaults,
-) -> Response {
+) -> sqlx::Result<Value> {
     let ExperimentResultDefaults {
         item_version,
         organization_id,
@@ -727,20 +790,19 @@ pub(super) async fn upsert_result(
     );
     let started_at = body.get("startedAt").and_then(Value::as_str);
     let completed_at = body.get("completedAt").and_then(Value::as_str);
-    let result = sqlx::query_scalar::<_, Value>(
+    sqlx::query_scalar::<_, Value>(
         r#"WITH existing AS (
             SELECT id FROM mastra_experiment_results
-            WHERE "experimentId"=$1 AND "itemId"=$2 AND COALESCE(attempt,0)=$3
+            WHERE "experimentId"=$1 AND "itemId"=$2 AND COALESCE(attempt,0)=$3::bigint::integer
             LIMIT 1
         ), updated AS (
             UPDATE mastra_experiment_results
-            SET "itemDatasetVersion"=$4, input=$5::jsonb, output=$6::jsonb, "groundTruth"=$7::jsonb,
-                metadata=$8::jsonb, error=$9::jsonb,
-                "startedAt"=COALESCE($13::timestamptz,now()) AT TIME ZONE 'UTC',
-                "startedAtZ"=COALESCE($13::timestamptz,now()),
-                "completedAt"=COALESCE($14::timestamptz,now()) AT TIME ZONE 'UTC',
-                "completedAtZ"=COALESCE($14::timestamptz,now()),
-                "retryCount"=0, attempt=$3, "traceId"=$10
+            SET "itemDatasetVersion"=$4, input=$5, output=$6, "groundTruth"=$7, metadata=$8, error=$9,
+                "startedAt"=COALESCE($13::text::timestamptz,now()) AT TIME ZONE 'UTC',
+                "startedAtZ"=COALESCE($13::text::timestamptz,now()),
+                "completedAt"=COALESCE($14::text::timestamptz,now()) AT TIME ZONE 'UTC',
+                "completedAtZ"=COALESCE($14::text::timestamptz,now()),
+                "retryCount"=0, attempt=$3::bigint::integer, "traceId"=$10
             WHERE id=(SELECT id FROM existing) RETURNING *
         ), inserted AS (
             INSERT INTO mastra_experiment_results(
@@ -748,40 +810,32 @@ pub(super) async fn upsert_result(
                 "startedAt","startedAtZ","completedAt","completedAtZ","retryCount",attempt,"traceId",
                 "organizationId","projectId","createdAt","createdAtZ"
             )
-            SELECT gen_random_uuid()::text,$1,$2,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,
-                COALESCE($13::timestamptz,now()) AT TIME ZONE 'UTC',COALESCE($13::timestamptz,now()),
-                COALESCE($14::timestamptz,now()) AT TIME ZONE 'UTC',COALESCE($14::timestamptz,now()),
-                0,$3,$10,$11,$12,now(),now()
+            SELECT gen_random_uuid()::text,$1,$2,$4,$5,$6,$7,$8,$9,
+                COALESCE($13::text::timestamptz,now()) AT TIME ZONE 'UTC',COALESCE($13::text::timestamptz,now()),
+                COALESCE($14::text::timestamptz,now()) AT TIME ZONE 'UTC',COALESCE($14::text::timestamptz,now()),
+                0,$3::bigint::integer,$10,$11,$12,now(),now()
             WHERE NOT EXISTS(SELECT 1 FROM existing) RETURNING *
         )
         SELECT (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
-            || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',NULL)
+            || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',NULL::text)
         FROM (SELECT * FROM updated UNION ALL SELECT * FROM inserted) r"#,
     )
         .bind(experiment_id)
         .bind(item_id)
         .bind(attempt)
         .bind(item_version)
-        .bind(input.to_string())
-        .bind(body.get("output").and_then(|value| (!value.is_null()).then(|| value.to_string())))
-        .bind((!ground_truth.is_null()).then(|| ground_truth.to_string()))
-        .bind(item_metadata.map(|value| value.to_string()))
-        .bind(body.get("error").and_then(|value| (!value.is_null()).then(|| value.to_string())))
+        .bind(Json(input))
+        .bind(body.get("output").filter(|value| !value.is_null()).map(Json))
+        .bind((!ground_truth.is_null()).then_some(Json(ground_truth)))
+        .bind(item_metadata.map(Json))
+        .bind(body.get("error").filter(|value| !value.is_null()).map(Json))
         .bind(body.get("traceId").and_then(Value::as_str))
         .bind(organization_id)
         .bind(project_id)
         .bind(started_at)
         .bind(completed_at)
-        .fetch_one(pool)
-        .await;
-    match result {
-        Ok(result) => native_json(StatusCode::OK, result, headers),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error submitting experiment result"}),
-            headers,
-        ),
-    }
+        .fetch_one(&mut **transaction)
+        .await
 }
 
 pub(super) async fn finalize_experiment(
@@ -790,12 +844,26 @@ pub(super) async fn finalize_experiment(
     dataset_id: &str,
     experiment_id: &str,
 ) -> Response {
-    let result = sqlx::query("WITH item_outcomes AS (SELECT \"itemId\",bool_or(error IS NULL) AS succeeded FROM mastra_experiment_results WHERE \"experimentId\"=$1 GROUP BY \"itemId\"), counts AS (SELECT count(*) FILTER (WHERE succeeded)::integer AS succeeded,count(*) FILTER (WHERE NOT succeeded)::integer AS failed,count(*)::integer AS recorded FROM item_outcomes) UPDATE mastra_experiments e SET status='completed',\"succeededCount\"=counts.succeeded,\"failedCount\"=counts.failed,\"skippedCount\"=GREATEST(0,e.\"totalItems\"-counts.recorded),\"completedAt\"=now(),\"updatedAt\"=now(),\"updatedAtZ\"=now() FROM counts WHERE e.id=$1 AND e.\"datasetId\"=$2 AND e.status NOT IN ('completed','failed')")
+    let finalized = async {
+        let mut transaction = pool.begin().await?;
+        sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2 FOR UPDATE",
+        )
         .bind(experiment_id)
         .bind(dataset_id)
-        .execute(pool)
-        .await;
-    if result.is_err() {
+        .fetch_optional(&mut *transaction)
+        .await?;
+        sqlx::query("WITH item_outcomes AS (SELECT \"itemId\",bool_or(error IS NULL) AS succeeded FROM mastra_experiment_results WHERE \"experimentId\"=$1 GROUP BY \"itemId\"), counts AS (SELECT count(*) FILTER (WHERE succeeded)::integer AS succeeded,count(*) FILTER (WHERE NOT succeeded)::integer AS failed,count(*)::integer AS recorded FROM item_outcomes) UPDATE mastra_experiments e SET status='completed',\"succeededCount\"=counts.succeeded,\"failedCount\"=counts.failed,\"skippedCount\"=GREATEST(0,e.\"totalItems\"-counts.recorded),\"completedAt\"=now(),\"updatedAt\"=now(),\"updatedAtZ\"=now() FROM counts WHERE e.id=$1 AND e.\"datasetId\"=$2 AND e.status NOT IN ('completed','failed')")
+            .bind(experiment_id)
+            .bind(dataset_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok::<_, sqlx::Error>(())
+    }
+    .await;
+    if let Err(error) = finalized {
+        tracing::error!(%error, "Could not finalize dataset experiment");
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error finalizing experiment"}),
@@ -859,14 +927,14 @@ pub(super) async fn update_experiment_result(
             &headers,
         );
     }
-    let result = sqlx::query_scalar::<_, Value>("UPDATE mastra_experiment_results r SET status=CASE WHEN $4 THEN $5 ELSE r.status END,tags=CASE WHEN $6 THEN $7::jsonb ELSE r.tags END,comment=CASE WHEN $8 THEN $9 ELSE r.comment END WHERE r.id=$1 AND r.\"experimentId\"=$2 AND EXISTS(SELECT 1 FROM mastra_experiments e WHERE e.id=$2 AND e.\"datasetId\"=$3) RETURNING (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$10)")
+    let result = sqlx::query_scalar::<_, Value>("UPDATE mastra_experiment_results r SET status=CASE WHEN $4 THEN $5 ELSE r.status END,tags=CASE WHEN $6 THEN $7 ELSE r.tags END,comment=CASE WHEN $8 THEN $9 ELSE r.comment END WHERE r.id=$1 AND r.\"experimentId\"=$2 AND EXISTS(SELECT 1 FROM mastra_experiments e WHERE e.id=$2 AND e.\"datasetId\"=$3) RETURNING (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$10::text)")
         .bind(result_id)
         .bind(experiment_id)
         .bind(dataset_id)
         .bind(patch.get("status").is_some())
         .bind(patch.get("status").and_then(Value::as_str))
         .bind(patch.get("tags").is_some())
-        .bind(patch.get("tags").and_then(|value| (!value.is_null()).then(|| value.to_string())))
+        .bind(patch.get("tags").map(Json))
         .bind(patch.get("comment").is_some())
         .bind(patch.get("comment").and_then(Value::as_str))
         .bind(target_type)
@@ -885,65 +953,4 @@ pub(super) async fn update_experiment_result(
             &headers,
         ),
     }
-}
-
-fn create_experiment_body_issues(value: &Value) -> Vec<Value> {
-    let mut issues = Vec::new();
-    if let Some(start) = value.get("start").filter(|start| !start.is_boolean()) {
-        issues.push(json!({"field":"start","message":format!("Invalid input: expected boolean, received {}", json_type_name(Some(start)))}));
-    }
-    if value
-        .get("targetType")
-        .is_some_and(|target| !matches!(target.as_str(), Some("agent" | "workflow" | "scorer")))
-    {
-        issues.push(json!({"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"workflow\"|\"scorer\""}));
-    }
-    if let Some(target_id) = value.get("targetId").filter(|target| !target.is_string()) {
-        issues.push(json!({"field":"targetId","message":format!("Invalid input: expected string, received {}", json_type_name(Some(target_id)))}));
-    }
-    if let Some(scorers) = value.get("scorerIds") {
-        match scorers.as_array() {
-            Some(items) => {
-                for (index, item) in items.iter().enumerate().filter(|(_, item)| !item.is_string()) {
-                    issues.push(json!({"field":format!("scorerIds.{index}"),"message":format!("Invalid input: expected string, received {}", json_type_name(Some(item)))}));
-                }
-            }
-            None => issues.push(json!({"field":"scorerIds","message":format!("Invalid input: expected array, received {}", json_type_name(Some(scorers)))})),
-        }
-    }
-    if value.get("agentModel").is_some() {
-        if value.get("targetType").and_then(Value::as_str) != Some("agent") {
-            issues.push(json!({"field":"agentModel","message":"agentModel is only supported when targetType is \"agent\""}));
-        }
-        if value.get("start").and_then(Value::as_bool) == Some(false) {
-            issues.push(json!({"field":"agentModel","message":"agentModel is not supported for create-only experiments (start: false)"}));
-        }
-    }
-    issues
-}
-
-fn target_exists(target_type: &str, target_id: &str) -> bool {
-    match target_type {
-        "agent" => super::super::factory_mastra_api_agents::agent_is_registered(target_id),
-        "workflow" => super::super::factory_mastra_api_workflows::workflow_is_registered(target_id),
-        _ => super::super::factory_mastra_api_scores::scorer_is_registered(target_id),
-    }
-}
-
-fn missing_scorer_ids(value: &Value) -> Vec<&str> {
-    let mut missing: Vec<&str> = Vec::new();
-    for id in value
-        .get("scorerIds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if !missing.contains(&id)
-            && !super::super::factory_mastra_api_scores::scorer_is_registered(id)
-        {
-            missing.push(id);
-        }
-    }
-    missing
 }

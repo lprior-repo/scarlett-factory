@@ -25,10 +25,7 @@ pub async fn ensure_public_schema(
     connection: &mut PgConnection,
 ) -> Result<StartupSchemaOutcome, StartupSchemaError> {
     let mut transaction = connection.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(STARTUP_SCHEMA_LOCK)
-        .execute(&mut *transaction)
-        .await?;
+    lock_schema_initialization(&mut transaction).await?;
 
     let existing: Vec<String> =
         sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
@@ -69,6 +66,16 @@ pub async fn ensure_public_schema(
             altered: 0,
         })
     }
+}
+
+pub(crate) async fn lock_schema_initialization(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(STARTUP_SCHEMA_LOCK)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
 }
 
 pub async fn reconcile_mastra_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
