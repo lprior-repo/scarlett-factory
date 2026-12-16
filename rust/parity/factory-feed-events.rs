@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,6 +27,14 @@ const BUFFER: usize = 32;
 const PING: &[u8] = b": ping\n\n";
 const FEED_FRAME: &str = "event: feed\ndata: {}\n\n";
 
+fn project_key(project: &str) -> Cow<'_, str> {
+    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(project.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(project)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Feed {
     topics: Mutex<HashMap<String, broadcast::Sender<Event>>>,
@@ -36,7 +45,8 @@ impl Feed {
         self.topics.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn subscribe(self: Arc<Self>, project: String) -> Subscription {
+    fn subscribe(self: Arc<Self>, mut project: String) -> Subscription {
+        project.make_ascii_lowercase();
         let receiver = self
             .topics()
             .entry(project.clone())
@@ -73,7 +83,8 @@ impl Feed {
     }
 
     fn publish(&self, project: &str, event: Event) {
-        if let Some(topic) = self.topics().get(project) {
+        let key = project_key(project);
+        if let Some(topic) = self.topics().get(key.as_ref()) {
             let _ = topic.send(event);
         }
     }
@@ -186,6 +197,10 @@ pub(super) async fn handle(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "factory-feed-mounted-tests.rs"]
+mod mounted_tests;
 
 #[cfg(test)]
 mod tests {
