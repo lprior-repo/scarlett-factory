@@ -21,10 +21,35 @@ enum Frame {
         #[serde(rename = "toolCallId")]
         id: String,
     },
-    AgentEnd,
-    Error,
+    AgentStart {
+        #[serde(rename = "threadId")]
+        thread_id: Option<String>,
+    },
+    TranscriptCommitted {
+        #[serde(rename = "threadId")]
+        thread_id: String,
+        #[serde(rename = "persistedErrorMessageId")]
+        persisted_error_message_id: Option<String>,
+    },
+    AgentEnd {
+        #[serde(rename = "threadId")]
+        thread_id: Option<String>,
+        reason: Option<String>,
+        #[serde(rename = "persistedErrorMessageId")]
+        persisted_error_message_id: Option<String>,
+    },
+    Error {
+        #[serde(rename = "threadId")]
+        thread_id: Option<String>,
+    },
     #[serde(other)]
     Other,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) enum TurnFailure {
+    Unsaved,
+    Saved(String),
 }
 
 #[derive(Deserialize)]
@@ -38,6 +63,7 @@ pub(super) fn ToolApprovals(
     session_id: String,
     thread_id: String,
     on_end: EventHandler<()>,
+    on_failure: EventHandler<Option<TurnFailure>>,
 ) -> Element {
     let url = super::session_url(&session_id);
     let mut pending = use_signal(|| None::<Request>);
@@ -46,8 +72,10 @@ pub(super) fn ToolApprovals(
     let mut failure = use_signal(|| None::<String>);
 
     feed::use_events(&format!("{url}/stream"), |events| {
-        events.listen("open", move |_| pending.set(None))?;
-        events.listen("error", move |_| pending.set(None))?;
+        events.listen("open", move |_| {
+            pending.set(None);
+            on_end.call(());
+        })?;
         events.listen("message", move |event| match feed::decode(event) {
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
                 submitted.set(None);
@@ -57,7 +85,32 @@ pub(super) fn ToolApprovals(
             Some(Frame::ToolEnd { id }) => {
                 clear_matching(pending, &id);
             }
-            Some(Frame::AgentEnd | Frame::Error) => {
+            Some(Frame::AgentStart {
+                thread_id: event_thread,
+            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => on_failure.call(None),
+            Some(Frame::TranscriptCommitted {
+                thread_id: event_thread,
+                persisted_error_message_id,
+            }) if event_thread == thread_id => {
+                if let Some(id) = persisted_error_message_id {
+                    on_failure.call(Some(TurnFailure::Saved(id)));
+                }
+                on_end.call(());
+            }
+            Some(Frame::AgentEnd {
+                thread_id: event_thread,
+                reason,
+                persisted_error_message_id,
+            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+                pending.set(None);
+                on_failure.call((reason.as_deref() == Some("error")).then(|| {
+                    persisted_error_message_id.map_or(TurnFailure::Unsaved, TurnFailure::Saved)
+                }));
+                on_end.call(());
+            }
+            Some(Frame::Error {
+                thread_id: event_thread,
+            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
                 pending.set(None);
                 on_end.call(());
             }

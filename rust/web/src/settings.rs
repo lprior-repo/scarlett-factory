@@ -202,6 +202,54 @@ pub(super) enum AccountState {
     SignedIn(Session),
 }
 
+pub(super) async fn draft_resource_id() -> Result<Option<String>, String> {
+    let account = load_account().await.map_err(|error| error.to_string())?;
+    draft_resource_for_account(account)
+}
+
+fn draft_resource_for_account(account: AccountState) -> Result<Option<String>, String> {
+    match account {
+        AccountState::AuthDisabled => Ok(None),
+        AccountState::SignedOut => Err("Sign in before starting a session.".to_owned()),
+        AccountState::SignedIn(session) => session
+            .user
+            .and_then(|user| user.user_id)
+            .filter(|id| !id.is_empty())
+            .map(Some)
+            .ok_or_else(|| "The signed-in account is missing its user ID.".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod draft_resource_tests {
+    use super::*;
+
+    #[test]
+    fn draft_resource_follows_account_state() -> serde_json::Result<()> {
+        assert_eq!(
+            draft_resource_for_account(AccountState::AuthDisabled),
+            Ok(None)
+        );
+        assert_eq!(
+            draft_resource_for_account(AccountState::SignedOut),
+            Err("Sign in before starting a session.".to_owned())
+        );
+        let account = |user: serde_json::Value| {
+            serde_json::from_value::<Session>(serde_json::json!({"authenticated":true,"user":user}))
+                .map(AccountState::SignedIn)
+        };
+        assert_eq!(
+            draft_resource_for_account(account(serde_json::json!({"userId":"local"}))?),
+            Ok(Some("local".to_owned()))
+        );
+        assert_eq!(
+            draft_resource_for_account(account(serde_json::json!({"userId":""}))?),
+            Err("The signed-in account is missing its user ID.".to_owned())
+        );
+        Ok(())
+    }
+}
+
 pub(super) async fn load_account() -> Result<AccountState, ApiError> {
     match api::get::<Session>(AUTH_ME).await {
         Ok(session) if session.authenticated => Ok(AccountState::SignedIn(session)),

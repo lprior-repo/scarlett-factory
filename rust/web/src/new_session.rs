@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, FactoryShell, Redirect, Route, api};
+use crate::{ErrorNotice, FactoryShell, Redirect, Route, api, settings};
 
 fn draft_id() -> String {
     format!(
@@ -22,20 +22,17 @@ fn DraftSession(
     draft_session_id: String,
     work_item_id: Option<String>,
 ) -> Element {
-    let created = use_resource({
-        let project_id = project_id.clone();
-        let draft_session_id = draft_session_id.clone();
-        move || {
-            let project_id = project_id.clone();
-            let draft_session_id = draft_session_id.clone();
-            async move { api::create_session(&draft_session_id, &project_id).await }
-        }
-    });
+    let created = use_resource(use_reactive!(|draft_session_id| async move {
+        let resource = settings::draft_resource_id().await?;
+        api::create_session(&draft_session_id, &draft_session_id, resource.as_deref())
+            .await
+            .map_err(|error| error.to_string())
+    }));
 
     match &*created.read_unchecked() {
         None => rsx! { p { role: "status", "Starting session…" } },
-        Some(Ok(_)) => rsx! {
-            Redirect { to: Route::UserSession { project_id, thread_id: draft_session_id } }
+        Some(Ok(session)) => rsx! {
+            Redirect { to: Route::UserSession { project_id, thread_id: session.thread_id.clone() } }
         },
         Some(Err(err)) => rsx! {
             ErrorNotice { message: err.to_string() }
@@ -70,20 +67,16 @@ pub(crate) fn WorkspaceNewSession(
     workspace_id: String,
     draft_session_id: String,
 ) -> Element {
-    let created = use_resource({
-        let workspace_id = workspace_id.clone();
-        let draft_session_id = draft_session_id.clone();
-        move || {
-            let workspace_id = workspace_id.clone();
-            let draft_session_id = draft_session_id.clone();
-            async move { api::create_session(&draft_session_id, &workspace_id).await }
+    let created = use_resource(use_reactive!(
+        |(workspace_id, draft_session_id)| async move {
+            api::create_session(&workspace_id, &draft_session_id, None).await
         }
-    });
+    ));
 
     let child = match &*created.read_unchecked() {
         None => rsx! { p { role: "status", "Starting session…" } },
-        Some(Ok(_)) => rsx! {
-            Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: workspace_id.clone(), thread_id: draft_session_id } }
+        Some(Ok(session)) => rsx! {
+            Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: session.session_id.clone(), thread_id: session.thread_id.clone() } }
         },
         Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
     };

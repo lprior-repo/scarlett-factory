@@ -306,7 +306,7 @@ impl Registry {
             return Ok(false);
         };
         session
-            .persist_model(&storage.pool, model, thinking, None)
+            .persist_model(&storage.pool, model, thinking, Some(json!({"kind":"model"})))
             .await
             .map_err(|error| match error {
                 sqlx::Error::RowNotFound => CreateError::Denied,
@@ -386,9 +386,10 @@ pub(super) async fn resume_session<'a>(
         None
     } else {
         let mut connection = pool.acquire().await?;
-        let row = match lookup_thread(&mut connection, session_id, &resource).await? {
+        let scope = Map::from_iter([("factorySessionId".to_owned(), json!(session_id))]);
+        let row = match latest_thread(&mut connection, &resource, &scope).await? {
             Some(row) => Some(row),
-            None => latest_thread(&mut connection, &resource, &Map::new()).await?,
+            None => lookup_thread(&mut connection, session_id, &resource).await?,
         };
         let Some(row) = row else { return Ok(None) };
         if row.resource_id != resource {
@@ -769,7 +770,7 @@ async fn attach(
     };
     let thread = if create_thread {
         let mut metadata = thread_metadata(tags.clone(), "mastra-code", model);
-        if live.is_some() {
+        if live.is_some() || (resource != create.id && super::super::factory_projects::is_uuid(resource)) {
             metadata.insert("factorySessionId".to_owned(), json!(create.id));
         }
         insert_thread(&mut tx, thread.as_deref(), resource, metadata).await?
@@ -924,6 +925,28 @@ async fn insert_thread(
 mod tests {
     use super::super::test_support::{registry, storage_at};
     use super::*;
+
+    #[tokio::test]
+    async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply(include_str!("sql/web-project-source-control-fixtures.sql")).await?;
+        let host = "sc-fixture-session-local";
+        let resource = "5c000000-0000-4000-8000-0000000000c1";
+        let draft = "workspace-draft";
+        ensure_thread(&storage.pool, host, resource, "").await?;
+        let created = handle(&registry(), &storage, "code", Some(&json!({"sessionId":host,"threadId":draft})), false, &json_headers()).await;
+        assert_eq!(created.status(), StatusCode::OK);
+        ensure_thread(&storage.pool, "other-session-in-the-same-project", resource, "").await?;
+        let cold = registry();
+        let mut shard = cold.shard(host).lock().await;
+        let resumed = resume_session(&mut shard, &storage, host).await?.ok_or("saved draft could not be resumed")?;
+        assert_eq!(resumed.resource, resource);
+        assert_eq!(resumed.thread, draft);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn clear_thread_binding_and_stream_track_live_session() {

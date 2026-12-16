@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 mod approvals;
+mod composer;
 mod model_picker;
 mod title;
 
@@ -17,6 +18,7 @@ use crate::{
 
 const CONTROLLER_ID: &str = "code";
 const TRANSCRIPT_PAGE_SIZE: u32 = 100;
+const MAX_EXTRA_REFRESH_PAGES: u32 = 16;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +116,7 @@ enum Part {
         #[serde(rename = "toolInvocation")]
         invocation: Option<Invocation>,
     },
+    Error,
     #[serde(other)]
     Other,
 }
@@ -131,6 +134,7 @@ struct Invocation {
 enum PartView<'a> {
     Text(&'a str),
     Reasoning(&'a str),
+    Error,
     File {
         name: &'a str,
         mime: Option<&'a str>,
@@ -375,9 +379,9 @@ fn session_url(session_id: &str) -> String {
     )
 }
 
-fn messages_url(session_id: &str, thread_id: &str, page: u32) -> String {
+fn messages_url(session_id: &str, thread_id: &str, page: u32, per_page: u64) -> String {
     format!(
-        "{}/threads/{}/messages?page={page}&perPage={TRANSCRIPT_PAGE_SIZE}",
+        "{}/threads/{}/messages?page={page}&perPage={per_page}",
         session_url(session_id),
         encode(thread_id)
     )
@@ -468,6 +472,7 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
     match part {
         Part::Text { text } => non_blank(text).map(PartView::Text),
         Part::Reasoning { reasoning } => non_blank(reasoning).map(PartView::Reasoning),
+        Part::Error => Some(PartView::Error),
         Part::File {
             filename,
             mime_type,
@@ -485,6 +490,9 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
 fn part_element(part: PartView<'_>) -> Element {
     match part {
         PartView::Text(text) => rsx! { div { class: "message-text", "{text}" } },
+        PartView::Error => {
+            rsx! { p { class: "error", "The model provider could not return a reply." } }
+        }
         PartView::Reasoning(text) => rsx! {
             details { class: "message-reasoning",
                 summary { "Reasoning" }
@@ -534,43 +542,59 @@ fn message_element(message: &Message) -> Option<Element> {
 
 struct Feed {
     messages: Vec<Message>,
+    pages: u32,
     next_page: Option<u32>,
-    loading_older: bool,
+    pending_pages: Option<u32>,
     older_error: Option<String>,
 }
 
 impl Feed {
-    fn first(response: MessagesResponse) -> Self {
-        let mut feed = Feed {
-            messages: Vec::new(),
-            next_page: None,
-            loading_older: false,
+    fn snapshot(response: MessagesResponse, pages: u32) -> Self {
+        Self {
+            messages: response.messages.into_iter().rev().collect(),
+            pages,
+            next_page: (response.has_more == Some(true)).then_some(pages),
+            pending_pages: None,
             older_error: None,
-        };
-        feed.prepend(response, 0);
-        feed
+        }
     }
 
-    fn prepend(&mut self, response: MessagesResponse, page: u32) {
-        let more = response.has_more == Some(true);
-        let mut older: Vec<Message> = {
-            let known: HashSet<&str> = self.messages.iter().map(|m| m.id.as_str()).collect();
-            response
-                .messages
-                .into_iter()
-                .rev()
-                .filter(|m| !known.contains(m.id.as_str()))
-                .collect()
+    fn begin_refresh(&mut self, older: bool) -> Option<u32> {
+        let pages = if older {
+            if self.pending_pages.is_some() {
+                return None;
+            }
+            self.next_page?.checked_add(1)?
+        } else {
+            self.pending_pages.unwrap_or(self.pages)
         };
-        older.append(&mut self.messages);
-        self.messages = older;
-        self.next_page = more.then_some(page + 1);
+        self.pending_pages = Some(pages);
+        self.older_error = None;
+        Some(pages)
+    }
+}
+
+fn show_turn_failure(failure: Option<&approvals::TurnFailure>, feed: Option<&Feed>) -> bool {
+    match failure {
+        None => false,
+        Some(approvals::TurnFailure::Unsaved) => true,
+        Some(approvals::TurnFailure::Saved(id)) => !feed.is_some_and(|feed| {
+            feed.messages.iter().any(|message| {
+                message.id == *id
+                    && message.role == "assistant"
+                    && message
+                        .content
+                        .parts
+                        .iter()
+                        .any(|part| matches!(part, Part::Error))
+            })
+        }),
     }
 }
 
 fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
     let messages: Vec<Element> = feed.messages.iter().filter_map(message_element).collect();
-    let label = if feed.loading_older {
+    let label = if feed.pending_pages.is_some_and(|pages| pages > feed.pages) {
         "Loading older messages…"
     } else {
         "Load older messages"
@@ -583,7 +607,7 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
                 button {
                     r#type: "button",
                     class: "load-older",
-                    disabled: feed.loading_older,
+                    disabled: feed.pending_pages.is_some(),
                     onclick: move |_| on_older.call(()),
                     "{label}"
                 }
@@ -667,46 +691,88 @@ fn sidebar_body(project_id: &str, response: &RowsResponse, query: SessionQuery) 
 async fn load_page(
     session_id: &str,
     thread_id: &str,
-    page: u32,
+    pages: u32,
 ) -> Result<MessagesResponse, ApiError> {
-    api::get::<MessagesResponse>(&messages_url(session_id, thread_id, page)).await
+    let per_page = u64::from(TRANSCRIPT_PAGE_SIZE) * u64::from(pages);
+    api::get::<MessagesResponse>(&messages_url(session_id, thread_id, 0, per_page)).await
 }
 
-fn load_older(
+fn covers_loaded_history(snapshot: &MessagesResponse, loaded: &[Message]) -> bool {
+    if snapshot.has_more != Some(true) || loaded.is_empty() {
+        return true;
+    }
+    let fresh: HashSet<_> = snapshot
+        .messages
+        .iter()
+        .map(|message| message.id.as_str())
+        .collect();
+    loaded
+        .iter()
+        .all(|message| fresh.contains(message.id.as_str()))
+}
+
+fn refresh_transcript(
     mut feed: Signal<Option<Result<Feed, String>>>,
-    generation: Signal<u64>,
+    mut generation: Signal<u64>,
     session_id: String,
     thread_id: String,
+    older: bool,
 ) {
-    let token = *generation.peek();
-    let page = {
+    let pages = {
         let mut state = feed.write();
-        let Some(Ok(current)) = state.as_mut() else {
-            return;
-        };
-        let Some(page) = current.next_page else {
-            return;
-        };
-        if current.loading_older {
-            return;
+        match state.as_mut() {
+            Some(Ok(current)) => current.begin_refresh(older),
+            _ => (!older).then_some(1),
         }
-        current.loading_older = true;
-        current.older_error = None;
-        page
     };
+    let Some(mut pages) = pages else { return };
+    let token = (*generation.peek()).wrapping_add(1);
+    generation.set(token);
     spawn(async move {
-        let result = load_page(&session_id, &thread_id, page).await;
-        if *generation.peek() != token {
-            return;
-        }
-        let mut state = feed.write();
-        let Some(Ok(current)) = state.as_mut() else {
-            return;
+        let max = pages.saturating_add(MAX_EXTRA_REFRESH_PAGES);
+        let result = loop {
+            let result = load_page(&session_id, &thread_id, pages).await;
+            if *generation.peek() != token {
+                return;
+            }
+            match result {
+                Ok(snapshot)
+                    if feed.peek().as_ref().is_some_and(|state| {
+                        state.as_ref().is_ok_and(|current| {
+                            !covers_loaded_history(&snapshot, &current.messages)
+                        })
+                    }) =>
+                {
+                    if pages == max {
+                        if let Some(Ok(current)) = feed.write().as_mut() {
+                            current.pending_pages = None;
+                            current.older_error = Some("Could not refresh the loaded history. Reload the page to show the newest messages.".to_owned());
+                        }
+                        return;
+                    }
+                    pages = pages.saturating_add((pages / 2).max(1)).min(max);
+                }
+                result => break result,
+            }
         };
-        current.loading_older = false;
+        let mut state = feed.write();
         match result {
-            Ok(response) => current.prepend(response, page),
-            Err(error) => current.older_error = Some(error.to_string()),
+            Ok(snapshot) => *state = Some(Ok(Feed::snapshot(snapshot, pages))),
+            Err(error) => {
+                if !matches!(
+                    &error,
+                    ApiError::Http {
+                        status: 401 | 403 | 404,
+                        ..
+                    }
+                ) && let Some(Ok(current)) = state.as_mut()
+                {
+                    current.pending_pages = None;
+                    current.older_error = Some(error.to_string());
+                } else {
+                    *state = Some(Err(error.to_string()));
+                }
+            }
         }
     });
 }
@@ -761,34 +827,35 @@ pub(super) fn SessionPage(
     workspace_id: Option<String>,
     thread_id: String,
 ) -> Element {
-    let mut feed = use_signal(|| None::<Result<Feed, String>>);
-    let mut generation = use_signal(|| 0_u64);
+    let feed = use_signal(|| None::<Result<Feed, String>>);
+    let generation = use_signal(|| 0_u64);
     let mut revision = use_signal(|| 0_u64);
+    let mut turn_failure = use_signal(|| None::<approvals::TurnFailure>);
 
     use_effect(use_reactive!(|workspace_id, thread_id| {
         revision.read();
-        let token = (*generation.peek()).wrapping_add(1);
-        generation.set(token);
-        feed.set(None);
         let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
-        spawn(async move {
-            let result = load_page(&session_id, &thread_id, 0).await;
-            if *generation.peek() != token {
-                return;
-            }
-            feed.set(Some(
-                result.map(Feed::first).map_err(|error| error.to_string()),
-            ));
-        });
+        refresh_transcript(feed, generation, session_id, thread_id, false);
     }));
 
     let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
     let controller = session_id.clone();
     let older_thread = thread_id.clone();
     let on_older = EventHandler::new(move |()| {
-        load_older(feed, generation, session_id.clone(), older_thread.clone());
+        refresh_transcript(
+            feed,
+            generation,
+            session_id.clone(),
+            older_thread.clone(),
+            true,
+        );
     });
     let state = feed.read();
+    let failure = turn_failure.read();
+    let show_failure = show_turn_failure(
+        failure.as_ref(),
+        state.as_ref().and_then(|result| result.as_ref().ok()),
+    );
     let body = match &*state {
         None => rsx! { p { role: "status", "Loading transcript…" } },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
@@ -816,11 +883,114 @@ pub(super) fn SessionPage(
             }
             approvals::ToolApprovals {
                 key: "{share_url}",
-                session_id: controller,
-                thread_id,
+                session_id: controller.clone(),
+                thread_id: thread_id.clone(),
                 on_end: move |()| revision += 1,
+                on_failure: move |failure| turn_failure.set(failure),
+            }
+            if show_failure {
+                p { class: "error", role: "alert", "The assistant could not complete the turn." }
             }
             {body}
+            if matches!(&*state, Some(Ok(_))) {
+                composer::Composer {
+                    key: "{share_url}",
+                    session_id: controller,
+                    thread_id,
+                    on_sent: move |()| revision += 1,
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn page(ids: &[&str], has_more: bool) -> MessagesResponse {
+        MessagesResponse {
+            messages: ids
+                .iter()
+                .map(|id| Message {
+                    id: (*id).into(),
+                    role: "assistant".into(),
+                    content: Content::default(),
+                })
+                .collect(),
+            has_more: Some(has_more),
+        }
+    }
+
+    #[test]
+    fn reconnect_preserves_requested_depth_and_replaces_offsets_from_one_snapshot() {
+        let mut before = Feed::snapshot(page(&["newer", "new", "older", "old"], true), 2);
+        assert_eq!(before.begin_refresh(false), Some(2));
+        let after = Feed::snapshot(page(&["fresh", "newer", "new", "older", "old"], true), 2);
+        assert_eq!(
+            after
+                .messages
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["old", "older", "new", "newer", "fresh"]
+        );
+        assert_eq!(after.next_page, Some(2));
+    }
+
+    #[test]
+    fn a_full_refresh_window_cannot_displace_the_oldest_loaded_message() {
+        let before = Feed::snapshot(page(&["newer", "new", "older", "old"], true), 2);
+        assert!(!covers_loaded_history(
+            &page(&["fresh", "newer", "new", "older"], true),
+            &before.messages
+        ));
+        assert!(!covers_loaded_history(
+            &page(&["newer", "new", "old"], true),
+            &before.messages
+        ));
+        assert!(covers_loaded_history(
+            &page(&["fresh", "newer", "new", "older", "old"], true),
+            &before.messages
+        ));
+        assert!(covers_loaded_history(
+            &page(&["newer"], false),
+            &before.messages
+        ));
+    }
+
+    #[test]
+    fn multiple_refreshes_keep_an_in_flight_older_page_in_the_requested_snapshot() {
+        let mut before = Feed::snapshot(page(&["first"], true), 1);
+        assert_eq!(before.begin_refresh(true), Some(2));
+        assert_eq!(before.begin_refresh(true), None);
+        assert_eq!(before.begin_refresh(false), Some(2));
+        assert_eq!(before.begin_refresh(false), Some(2));
+    }
+
+    #[test]
+    fn banner_stays_until_the_exact_persisted_assistant_error_is_visible()
+    -> Result<(), serde_json::Error> {
+        let old_failure =
+            json!({"id":"old-error","role":"assistant","content":{"parts":[{"type":"error"}]}});
+        let new_failure =
+            json!({"id":"new-error","role":"assistant","content":{"parts":[{"type":"error"}]}});
+        let held = approvals::TurnFailure::Saved("new-error".to_owned());
+        let before = Feed::snapshot(
+            serde_json::from_value(json!({"messages":[old_failure.clone()]}))?,
+            1,
+        );
+        assert!(show_turn_failure(Some(&held), Some(&before)));
+        let after = Feed::snapshot(
+            serde_json::from_value(json!({"messages":[new_failure, old_failure]}))?,
+            1,
+        );
+        assert!(!show_turn_failure(Some(&held), Some(&after)));
+        assert!(show_turn_failure(
+            Some(&approvals::TurnFailure::Unsaved),
+            Some(&after)
+        ));
+        Ok(())
     }
 }

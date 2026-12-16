@@ -256,7 +256,11 @@ async fn list(
     };
     let direction = query.direction.as_sql();
     let base_sql = format!(
-        "SELECT id, content::text AS content, role, type AS kind, \"createdAtZ\" AS created_at_z, \"createdAt\" AS created_at, thread_id, \"resourceId\" AS resource_id, (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 ORDER BY \"createdAt\" {direction}, \"id\" {direction}"
+        r#"SELECT id, content::text AS content, role, type AS kind, "createdAtZ" AS created_at_z,
+            "createdAt" AS created_at, thread_id, "resourceId" AS resource_id, count(*) OVER () AS total
+            FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2
+            ORDER BY date_trunc('milliseconds', COALESCE("createdAtZ", "createdAt" AT TIME ZONE current_setting('TimeZone'))) {direction} NULLS LAST,
+                id COLLATE "C" {direction}"#
     );
     let rows = match query.per_page {
         PerPage::All => {
@@ -288,24 +292,8 @@ async fn list(
                 .await? as u64
         }
     };
-    let mut rows: Vec<MessageRow> = rows
-        .into_iter()
-        .filter(|row| row.role != "system")
-        .collect();
-    rows.sort_unstable_by(|a, b| {
-        let am = message_time(a)
-            .map(|at| at.timestamp_millis())
-            .unwrap_or(i64::MIN);
-        let bm = message_time(b)
-            .map(|at| at.timestamp_millis())
-            .unwrap_or(i64::MIN);
-        match query.direction {
-            Direction::Asc => am.cmp(&bm).then_with(|| a.id.cmp(&b.id)),
-            Direction::Desc => bm.cmp(&am).then_with(|| b.id.cmp(&a.id)),
-        }
-    });
     let mut messages = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows.iter().filter(|row| row.role != "system") {
         let created = message_time(row).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
         let (content, typed) = transcript_content(&row.content).unwrap_or_else(|| {
             let fallback = serde_json::from_str::<Value>(&row.content).unwrap_or_else(|_| {
@@ -432,5 +420,55 @@ pub(super) async fn handle(
     match list(&storage.pool, &thread_id, &resource, &query).await {
         Ok(body) => native_json(StatusCode::OK, body, &headers),
         Err(error) => storage_error(error, &headers),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replay_db_rs::{ReplayDb, ToolPaths};
+
+    #[tokio::test]
+    async fn offset_pages_and_widened_prefix_use_the_same_timestamp_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        db.apply(r#"
+            CREATE TABLE mastra_messages (id text PRIMARY KEY, thread_id text, content text, role text, type text,
+                "createdAt" timestamp NOT NULL, "createdAtZ" timestamptz, "resourceId" text);
+            INSERT INTO mastra_messages VALUES
+            ('a','thread','first','user','text','2026-01-02','2026-01-01T00:00:00Z','resource'),
+            ('b','thread','second','assistant','text','2026-01-01','2026-01-02T00:00:00Z','resource'),
+            ('c','thread','legacy','user','text','2026-01-03',NULL,'resource'),
+            ('private','thread','peer','user','text','2026-01-04',NULL,'peer');
+        "#).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        let read = |page, count| {
+            let pool = &pool;
+            async move {
+                list(
+                    pool,
+                    "thread",
+                    "resource",
+                    &MessagesQuery {
+                        page,
+                        per_page: PerPage::Count(count),
+                        direction: Direction::Desc,
+                        reverse: false,
+                    },
+                )
+                .await
+            }
+        };
+        let all = read(0, 3).await?;
+        assert_eq!(all["messages"][0]["id"], "c");
+        assert_eq!(all["messages"][1]["id"], "b");
+        assert_eq!(all["messages"][2]["id"], "a");
+        assert_eq!(all["hasMore"], false);
+        for page in 0..3 {
+            let single = read(page, 1).await?;
+            assert_eq!(single["messages"], json!([all["messages"][page as usize]]));
+            assert_eq!(single["hasMore"], page < 2);
+        }
+        Ok(())
     }
 }

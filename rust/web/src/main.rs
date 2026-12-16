@@ -786,13 +786,13 @@ fn Settings(project_id: String, section: String) -> Element {
 
 #[component]
 fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { project_id: project_id.clone(), workspace_id: Some(workspace_id), thread_id } };
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}", project_id: project_id.clone(), workspace_id: Some(workspace_id), thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
 #[component]
 fn UserSession(project_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { project_id: project_id.clone(), thread_id } };
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{thread_id}", project_id: project_id.clone(), thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 

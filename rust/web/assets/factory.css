@@ -343,6 +343,9 @@ button:disabled { opacity: .55; }
 .error-page h1 { margin: 0; }
 .session-page-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; }
 .session-page-nav { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.session-composer { display: grid; gap: .5rem; margin-block: 1rem; }
+.session-composer button { justify-self: start; }
+.session-composer textarea { width: 100%; min-width: 0; resize: vertical; }
 .session-sharing { position: relative; display: inline-grid; gap: .25rem; }
 .session-sharing-panel { display: grid; gap: .35rem; }
 .session-sharing-url { inline-size: min(28rem, 100%); }

@@ -167,6 +167,38 @@ mod tests {
 
     const PIN: &[u8] = include_bytes!("rust-controller-model-select-glm-original.json");
 
+    #[tokio::test]
+    async fn switching_models_replaces_the_previous_pack_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let storage = super::super::test_support::storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply(include_str!(
+            "sql/factory-controller-model-select-glm-fixtures.sql"
+        ))
+        .await?;
+        sqlx::query(r#"UPDATE mastra_threads SET metadata = '{"factoryModelSelection":{"kind":"pack","packId":"old-pack"},"currentModelId":"openai/old"}' WHERE id = 'ms-live'"#)
+            .execute(&storage.pool).await?;
+        let (status, _) = replay_with(
+            &registry(),
+            &storage,
+            "code",
+            "ms-live",
+            Some(br#"{"modelId":"anthropic/new","thinkingLevel":"high"}"#),
+            Some("application/json"),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let chosen: Value =
+            sqlx::query_scalar("SELECT metadata FROM mastra_threads WHERE id = 'ms-live'")
+                .fetch_one(&storage.pool)
+                .await?;
+        assert_eq!(chosen["currentModelId"], "anthropic/new");
+        assert_eq!(chosen["thinkingLevel"], "high");
+        assert_eq!(chosen["factoryModelSelection"], json!({"kind":"model"}));
+        Ok(())
+    }
+
     fn rows() -> Vec<Value> {
         let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
         pin["requests"].as_array().expect("requests").clone()

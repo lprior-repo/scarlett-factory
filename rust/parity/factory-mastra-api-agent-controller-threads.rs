@@ -243,6 +243,7 @@ pub(super) fn reserved(key: &str) -> bool {
                 | "tokenUsage"
                 | "ownerId"
                 | "createdBy"
+                | "factorySessionId"
                 | "thinkingLevel"
                 | "notifications"
                 | "permissionRules"

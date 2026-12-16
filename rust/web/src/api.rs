@@ -407,44 +407,31 @@ pub(super) fn feed_path(id: &str) -> String {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateSession<'a> {
-    resource_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource_id: Option<&'a str>,
     session_id: &'a str,
-    tags: serde_json::Map<String, serde_json::Value>,
     thread_id: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CreatedSession {
+    pub(super) session_id: String,
+    pub(super) thread_id: String,
 }
 
 pub(super) async fn create_session(
     session_id: &str,
-    resource_id: &str,
-) -> Result<serde_json::Value, ApiError> {
+    thread_id: &str,
+    resource_id: Option<&str>,
+) -> Result<CreatedSession, ApiError> {
     post(
         "/api/agent-controller/code/sessions",
         &CreateSession {
             resource_id,
             session_id,
-            tags: serde_json::Map::new(),
-            thread_id: session_id,
+            thread_id,
         },
     )
     .await
-}
-
-#[cfg(test)]
-mod create_session_tests {
-    use super::CreateSession;
-
-    #[test]
-    fn tags_serialize_as_an_object_the_controller_accepts() {
-        let body = serde_json::to_value(CreateSession {
-            resource_id: "local",
-            session_id: "draft-1",
-            tags: serde_json::Map::new(),
-            thread_id: "draft-1",
-        })
-        .ok();
-        assert_eq!(
-            body.as_ref().map(|body| body["tags"].is_object()),
-            Some(true)
-        );
-    }
 }
