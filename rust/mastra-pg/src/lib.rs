@@ -1,3 +1,4 @@
+pub mod agent_turn_admission;
 pub mod controller_turn_messages;
 pub mod factory_board_workflow;
 pub mod factory_dispatch_admission;
