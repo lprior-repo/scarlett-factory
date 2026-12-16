@@ -25,7 +25,12 @@ fn resolve(project_root: &Path, installed: Option<&Path>, cache: Option<&Path>) 
 }
 
 pub(crate) fn installed_dioxus_dist() -> Option<PathBuf> {
-    installed_dir().filter(|path| has_index(path))
+    installed_dioxus_dist_at(&std::env::current_exe().ok()?)
+}
+
+fn installed_dioxus_dist_at(executable: &Path) -> Option<PathBuf> {
+    let path = executable.parent()?.join("ui");
+    has_index(&path).then_some(path)
 }
 
 fn installed_dir() -> Option<PathBuf> {
@@ -47,7 +52,7 @@ fn has_index(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{installed_dioxus_dist_at, resolve};
     use std::fs;
     use tempfile::TempDir;
 
@@ -92,6 +97,18 @@ mod tests {
             resolve(root.path(), None, Some(cache.path())),
             Some(cache.path().to_path_buf())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn dioxus_bundle_is_discovered_next_to_the_installed_executable() -> std::io::Result<()> {
+        let release = TempDir::new()?;
+        let binary = release.path().join("scarlett-native");
+        let ui = release.path().join("ui");
+        spa(&release.path().join("share/scarlett/studio"))?;
+        assert_eq!(installed_dioxus_dist_at(&binary), None);
+        spa(&ui)?;
+        assert_eq!(installed_dioxus_dist_at(&binary), Some(ui));
         Ok(())
     }
 
