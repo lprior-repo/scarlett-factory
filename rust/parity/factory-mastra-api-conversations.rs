@@ -12,6 +12,7 @@ use super::factory_mastra_api_auth::{
 use super::factory_mastra_api_stored_agents::hono_param;
 use super::factory_router::BODY_LIMIT;
 use super::native_json;
+use super::factory_js_text::{JsValue, json_stringify, json_value};
 use mastra_pg::locale_order::id_collator;
 use mastra_pg::memory_threads::{
     MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread_locked, get_thread_by_id,
@@ -362,6 +363,13 @@ struct StoredMessage {
     created_at: String,
 }
 
+fn js_str_value(value: &JsValue) -> Option<String> {
+    match value {
+        JsValue::String(units) => Some(String::from_utf16_lossy(units)),
+        _ => None,
+    }
+}
+
 fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
     if messages.is_empty() {
         return Vec::new();
@@ -389,7 +397,7 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
                 continue;
             };
             let call_id = invocation_call_id(&message.id, index, invocation);
-            let tool_name = invocation.get("toolName").and_then(Value::as_str);
+            let tool_name = invocation.get("toolName").and_then(js_str_value);
             if message.role == "assistant" {
                 if let Some(name) = tool_name.filter(|name| !name.is_empty()) {
                     if !emitted_calls.contains(&call_id) {
@@ -447,137 +455,80 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
 
 /// Mirrors mastra-pg `listed()`: format-2 documents keep their parts; anything
 /// else becomes a single text part (parsed string content or the raw text).
-fn content_parts(content: &str) -> Vec<Value> {
-    let parsed = serde_json::from_str::<Value>(content).ok();
-    let is_v2 = parsed
-        .as_ref()
-        .and_then(|value| value.get("format"))
-        .and_then(Value::as_f64)
-        == Some(2.0);
-    if is_v2 {
-        return parsed
-            .as_ref()
-            .and_then(|value| value.get("parts"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-    }
-    match parsed {
-        Some(Value::String(text)) => vec![json!({"type": "text", "text": text})],
-        None => vec![json!({"type": "text", "text": content})],
-        _ => Vec::new(),
+fn content_parts(content: &str) -> Vec<JsValue> {
+    match json_value(content.as_bytes()) {
+        Ok(value @ JsValue::Object(_)) => {
+            let is_v2 = value
+                .get("format")
+                .is_some_and(|field| matches!(field, JsValue::Number(number) if *number == 2.0));
+            if is_v2 {
+                return value
+                    .get("parts")
+                    .and_then(|field| match field {
+                        JsValue::Array(items) => Some(items.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+            }
+            Vec::new()
+        }
+        Ok(text_part @ JsValue::String(_)) => vec![text_part],
+        Ok(_) => Vec::new(),
+        Err(_) => vec![JsValue::String(content.encode_utf16().collect())],
     }
 }
 
-fn tool_invocation(part: &Value) -> Option<&Value> {
-    let part = part.as_object()?;
-    if part.get("type").and_then(Value::as_str) != Some("tool-invocation") {
+fn tool_invocation(part: &JsValue) -> Option<&JsValue> {
+    let part_type = part.get("type").and_then(js_str_value);
+    if part_type.as_deref() != Some("tool-invocation") {
         return None;
     }
-    part.get("toolInvocation").filter(|value| value.is_object())
+    part.get("toolInvocation")
 }
 
-fn invocation_call_id(message_id: &str, index: usize, invocation: &Value) -> String {
+fn invocation_call_id(message_id: &str, index: usize, invocation: &JsValue) -> String {
     invocation
         .get("toolCallId")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+        .and_then(js_str_value)
         .unwrap_or_else(|| format!("{message_id}:{index}"))
 }
 
-fn joined_text(parts: &[Value]) -> String {
+fn joined_text(parts: &[JsValue]) -> String {
     parts
         .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .filter_map(|part| match part {
+            JsValue::String(units) => Some(String::from_utf16_lossy(units)),
+            JsValue::Object(_) => {
+                let kind = part.get("type").and_then(js_str_value);
+                if kind.as_deref() == Some("text") {
+                    part.get("text").and_then(js_str_value)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
         .collect::<Vec<_>>()
         .join("")
 }
 
-fn stringify_tool_arguments(value: Option<&Value>) -> String {
-    if let Some(Value::Object(map)) = value {
-        if let Some(raw) = map.get("__raw").and_then(Value::as_str) {
-            return raw.to_owned();
-        }
+fn stringify_tool_arguments(value: Option<&JsValue>) -> String {
+    if let Some(raw) = value.and_then(|value| value.get("__raw")).and_then(js_str_value) {
+        return raw;
     }
     match value {
-        None | Some(Value::Null) => "{}".to_owned(),
+        None => "{}".to_owned(),
+        Some(JsValue::Null) => "null".to_owned(),
         Some(other) => stringify_tool_payload(other),
     }
 }
 
-fn stringify_tool_payload(value: &Value) -> String {
+fn stringify_tool_payload(value: &JsValue) -> String {
     match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "null".to_owned(),
-        other => js_stringify(other),
+        JsValue::String(units) => String::from_utf16_lossy(units),
+        JsValue::Null => "null".to_owned(),
+        other => json_stringify(other),
     }
-}
-
-/// JSON.stringify semantics: integer-like object keys sort numerically first,
-/// remaining keys keep insertion order; whole floats print without decimals.
-fn js_stringify(value: &Value) -> String {
-    match value {
-        Value::Number(number) => number_js(number),
-        Value::String(text) => js_quote(text),
-        Value::Array(items) => format!(
-            "[{}]",
-            items.iter().map(js_stringify).collect::<Vec<_>>().join(",")
-        ),
-        Value::Object(map) => {
-            let mut integer_keys: Vec<(i128, &String)> = Vec::new();
-            let mut ordered_keys: Vec<(&String, &Value)> = Vec::new();
-            for (key, entry) in map {
-                match js_integer_key(key) {
-                    Some(index) => integer_keys.push((index, key)),
-                    None => ordered_keys.push((key, entry)),
-                }
-            }
-            integer_keys.sort_by_key(|(index, _)| *index);
-            let mut parts: Vec<String> = integer_keys
-                .into_iter()
-                .map(|(_, key)| {
-                    let entry = &map[key];
-                    format!("{}:{}", js_quote(key), js_stringify(entry))
-                })
-                .collect();
-            parts.extend(ordered_keys.into_iter().map(|(key, entry)| {
-                format!("{}:{}", js_quote(key), js_stringify(entry))
-            }));
-            format!("{{{}}}", parts.join(","))
-        }
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => {
-            if *flag { "true".to_owned() } else { "false".to_owned() }
-        }
-    }
-}
-
-fn number_js(number: &serde_json::Number) -> String {
-    if let Some(integer) = number.as_i64() {
-        return integer.to_string();
-    }
-    match number.as_f64() {
-        Some(float) if float.is_finite() && float.fract() == 0.0 && float.abs() < 9.007199254740992e15 => {
-            format!("{}", float as i64)
-        }
-        Some(float) => format!("{float}"),
-        None => String::new(),
-    }
-}
-
-fn js_quote(text: &str) -> String {
-    serde_json::Value::String(text.to_owned()).to_string()
-}
-
-fn js_integer_key(key: &str) -> Option<i128> {
-    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    if key.len() > 1 && key.starts_with('0') {
-        return None;
-    }
-    key.parse::<i128>().ok()
 }
 
 fn internal_error(headers: &HeaderMap) -> Response {
