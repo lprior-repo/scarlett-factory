@@ -74,7 +74,7 @@ struct NativeApi {
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let options = parse_args(args)?;
-    if options.mutate {
+    if options.mutate || options.review {
         require_disposable_env()?;
     }
     let mut api = NativeApi {

@@ -169,7 +169,9 @@ fn run_browser_project(
                 Ok(found) => *diagnostics = found,
                 Err(error) => failures.push(format!("Browser diagnostics failed: {error}")),
             }
-            drop(delete_session(&driver_client, &session_id));
+            if let Err(error) = delete_session(&driver_client, &session_id) {
+                failures.push(format!("Browser session cleanup failed: {error}"));
+            }
         }
     }
 }

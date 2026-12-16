@@ -145,9 +145,23 @@ impl SmokeRun {
     }
 
     fn seed_sql(&self) -> String {
+        let foreign = EventRow {
+            kind: "metric".to_owned(),
+            id: self.foreign_id.clone(),
+            payload: json!({
+                "id": self.foreign_id,
+                "organizationId": "other-org",
+                "userId": "other-user",
+                "name": format!("{}-foreign", self.prefix),
+                "value": 99,
+                "metricType": "counter",
+                "timestamp": "2026-01-01T00:00:00Z"
+            }),
+        };
         let event_rows: Vec<String> = self
             .events
             .iter()
+            .chain(std::iter::once(&foreign))
             .map(|row| {
                 format!(
                     "('{kind}', '{id}', '{payload}'::jsonb, '2026-01-01T00:00:00Z')",

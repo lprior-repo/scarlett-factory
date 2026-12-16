@@ -151,7 +151,11 @@ fn parse_timeout(text: &str) -> Result<Duration, String> {
 fn load_registry(path: &str) -> Result<Registry, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("invalid provider registry: could not read {path}: {error}"))?;
-    let registry: Value = serde_json::from_str(&text)
+    parse_registry(&text)
+}
+
+fn parse_registry(text: &str) -> Result<Registry, String> {
+    let registry: Value = serde_json::from_str(text)
         .map_err(|error| format!("invalid provider registry: {error}"))?;
     let root = registry
         .as_object()
@@ -186,9 +190,7 @@ fn provider_map(root: &Map<String, Value>, name: &str) -> Result<Map<String, Val
 }
 
 fn build_checks(registry: &Registry) -> Result<Vec<Check>, String> {
-    // serde_json maps are sorted, so "first" is lexicographic rather than the
-    // Python fixture's insertion order; the checked-in fixture holds exactly
-    // one processor and one tool provider, so the selection is identical.
+    // The smoke probes the first configured provider in file order.
     let processor_id = first_provider_id(&registry.processors, "processor")?;
     let tool_id = first_provider_id(&registry.tools, "tool")?;
     let processor = registry
@@ -437,5 +439,33 @@ fn run_check(client: &Client, check: &Check) -> Outcome {
                 Outcome::Failed
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_registry_probes_first_configured_ids_not_alphabetical_ids() -> Result<(), String> {
+        let registry = parse_registry(
+            r#"{"processorProviders":{"z-first":{},"a-second":{}},
+                "toolProviders":{"z-tool":{"authStatus":{"z-auth":{},"a-auth":{}},
+                                           "usage":{"z-conn":{},"a-conn":{}}},"a-tool":{}}}"#,
+        )?;
+        let checks = build_checks(&registry)?;
+        [
+            "/api/processor-providers/z-first",
+            "/api/tool-providers/z-tool/auth-status/z-auth",
+            "/api/tool-providers/z-tool/connections/z-conn/usage",
+        ]
+        .into_iter()
+        .for_each(|path| {
+            assert!(
+                checks.iter().any(|check| check.path == path),
+                "missing {path}"
+            )
+        });
+        Ok(())
     }
 }
