@@ -12,13 +12,26 @@ macro_rules! record_columns {
     () => { "admission_id, thread_id, resource_id, seq, state, payload, retry_key, generation, attempt_owner, effect_token, lease_expires_at, effect_lease_expires_at, created_at, updated_at, effect_started_at, settled_at, outcome_detail" };
 }
 
+macro_rules! projection_columns {
+    () => { "admission_id, thread_id, resource_id, seq, state, retry_key, generation, lease_expires_at, effect_lease_expires_at, created_at, updated_at, effect_started_at, settled_at, outcome_detail" };
+}
+
 pub(crate) const LOCK_THREAD: &str =
     r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#;
+
+pub(crate) const LOCK_THREAD_SHARE: &str =
+    r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR SHARE"#;
 
 pub(crate) const LOCK_ADMISSION: &str = concat!(
     "SELECT ",
     record_columns!(),
     " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR UPDATE"
+);
+
+pub(crate) const LOCK_ADMISSION_SHARE: &str = concat!(
+    "SELECT ",
+    projection_columns!(),
+    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR SHARE"
 );
 
 pub(crate) const HEAD_ADMISSION: &str = concat!(
@@ -30,7 +43,7 @@ pub(crate) const HEAD_ADMISSION: &str = concat!(
 pub(crate) const RETRY_LOOKUP: &str = concat!(
     "SELECT ",
     record_columns!(),
-    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND retry_key = $2 FOR UPDATE"
+    ", payload = $3 AS payload_matches FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND retry_key = $2 FOR UPDATE"
 );
 
 pub(crate) const DEPTH_COUNT: &str = "SELECT count(*) FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND state IN ('queued','reserved','effect_started','outcome_unknown')";
@@ -100,7 +113,7 @@ pub(crate) const SETTLE_ADMISSION: &str = concat!(
 
 pub(crate) const LIST_ADMISSIONS: &str = concat!(
     "SELECT ",
-    record_columns!(),
+    projection_columns!(),
     " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT $3"
 );
 
@@ -127,17 +140,39 @@ pub(crate) struct FullRow {
     pub outcome_detail: Option<Value>,
 }
 
+fn field<T>(row: &PgRow, column: &'static str) -> Result<T, QueueAdmissionError>
+where
+    T: for<'r> sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
+{
+    row.try_get(column)
+        .map_err(|source| QueueAdmissionError::Sql {
+            operation: "decode_admission",
+            source,
+        })
+}
+
+pub(crate) fn decode_projection(row: &PgRow) -> Result<RedactedAdmission, QueueAdmissionError> {
+    let state: String = field(row, "state")?;
+    let detail: Option<sqlx::types::Json<Value>> = field(row, "outcome_detail")?;
+    Ok(RedactedAdmission {
+        admission_id: field(row, "admission_id")?,
+        thread_id: field(row, "thread_id")?,
+        resource_id: field(row, "resource_id")?,
+        seq: field(row, "seq")?,
+        state: AdmissionState::from_db(&state)?,
+        generation: field(row, "generation")?,
+        retry_key: field(row, "retry_key")?,
+        lease_expires_at: field(row, "lease_expires_at")?,
+        effect_lease_expires_at: field(row, "effect_lease_expires_at")?,
+        created_at: field(row, "created_at")?,
+        updated_at: field(row, "updated_at")?,
+        effect_started_at: field(row, "effect_started_at")?,
+        settled_at: field(row, "settled_at")?,
+        outcome_detail: detail.map(|detail| detail.0),
+    })
+}
+
 pub(crate) fn decode_full(row: &PgRow) -> Result<FullRow, QueueAdmissionError> {
-    fn field<T>(row: &PgRow, column: &'static str) -> Result<T, QueueAdmissionError>
-    where
-        T: for<'r> sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
-    {
-        row.try_get(column)
-            .map_err(|source| QueueAdmissionError::Sql {
-                operation: "decode_admission",
-                source,
-            })
-    }
     let state_raw: String = field(row, "state")?;
     let payload: sqlx::types::Json<Value> = field(row, "payload")?;
     let outcome_detail: Option<sqlx::types::Json<Value>> = field(row, "outcome_detail")?;

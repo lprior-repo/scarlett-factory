@@ -1,6 +1,11 @@
 use super::QueueAdmissionError;
 use sqlx::PgPool;
 
+// Constraint names mirrored verbatim in the DDL below; the parent module's
+// bound-violation mapping matches these exact names against CHECK violations.
+pub(crate) const PAYLOAD_CHECK_CONSTRAINT: &str = "mastra_agent_turn_admissions_payload_check";
+pub(crate) const DETAIL_CHECK_CONSTRAINT: &str = "mastra_agent_turn_admissions_detail_check";
+
 const STATEMENTS: [&str; 7] = [
     r#"CREATE TABLE IF NOT EXISTS mastra_agent_turn_admissions (
         admission_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
@@ -46,10 +51,6 @@ const STATEMENTS: [&str; 7] = [
          ORDER BY seq ASC
          LIMIT 1;
         IF blocked_admission IS NOT NULL THEN
-            IF TG_OP = 'DELETE' THEN
-                RAISE EXCEPTION 'thread % has nonterminal agent-turn admission %', OLD.id, blocked_admission
-                    USING ERRCODE = 'P0002';
-            END IF;
             RAISE EXCEPTION 'thread % has nonterminal agent-turn admission %', OLD.id, blocked_admission
                 USING ERRCODE = 'P0001';
         END IF;
@@ -72,6 +73,16 @@ pub async fn ensure_admission_schema(pool: &PgPool) -> Result<(), QueueAdmission
         .await
         .map_err(|source| QueueAdmissionError::Sql {
             operation: "begin",
+            source,
+        })?;
+    // Serialize concurrent installs so catalog writes and the trigger
+    // drop/recreate cannot race between sessions.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind("mastra_agent_turn_admissions_schema")
+        .execute(&mut *tx)
+        .await
+        .map_err(|source| QueueAdmissionError::Sql {
+            operation: "advisory_lock",
             source,
         })?;
     let threads_present: Option<String> =

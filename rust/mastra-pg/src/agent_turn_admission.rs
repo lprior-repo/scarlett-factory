@@ -9,10 +9,13 @@
 //! `outcome_unknown`, which stays durable and blocked. No reconciliation API in
 //! this slice: unknown stays unknown. Thread lifecycle triggers reject
 //! resourceId transfer and delete while any nonterminal admission exists.
+//! A successful resourceId transfer deletes every admission row for the
+//! thread - terminal receipts included - so the new owner starts from an
+//! empty queue and the sequence restarts at 1.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 mod schema;
 mod transitions;
@@ -221,12 +224,19 @@ pub enum QueueAdmissionError {
     InvalidAdmissionId,
     #[error("seq must not be negative")]
     NegativeSeq,
+    #[error("limit must be at least 1")]
+    LimitTooSmall,
     #[error("limit out of range")]
     LimitTooLarge,
     #[error("invalid admission state {found:?}")]
     InvalidState { found: String },
     #[error("transcript append failed")]
     TranscriptAppend { source: MemoryError },
+    #[error("admission JSON encode failed during {operation}")]
+    JsonEncode {
+        operation: &'static str,
+        source: serde_json::Error,
+    },
     #[error("admission storage query failed during {operation}")]
     Sql {
         operation: &'static str,
@@ -236,6 +246,34 @@ pub enum QueueAdmissionError {
 
 fn sql_err(operation: &'static str) -> impl Fn(sqlx::Error) -> QueueAdmissionError {
     move |source| QueueAdmissionError::Sql { operation, source }
+}
+
+/// Maps a database CHECK violation on the bound constraints to the same typed
+/// error the Rust precheck raises, so callers see one error class regardless
+/// of which side of the bound caught the value (the jsonb column bound and
+/// the serde_json text bound can diverge by the jsonb overhead).
+fn bound_violation(source: &sqlx::Error) -> Option<QueueAdmissionError> {
+    let sqlx::Error::Database(db) = source else {
+        return None;
+    };
+    if db.code().as_deref() != Some("23514") {
+        return None;
+    }
+    let message = db.message();
+    if message.contains(schema::PAYLOAD_CHECK_CONSTRAINT) {
+        return Some(QueueAdmissionError::PayloadTooLarge);
+    }
+    if message.contains(schema::DETAIL_CHECK_CONSTRAINT) {
+        return Some(QueueAdmissionError::DetailTooLarge);
+    }
+    None
+}
+
+fn bound_or_sql(source: sqlx::Error, operation: &'static str) -> QueueAdmissionError {
+    match bound_violation(&source) {
+        Some(typed) => typed,
+        None => QueueAdmissionError::Sql { operation, source },
+    }
 }
 
 fn validate_owner(owner: &str) -> Result<(), QueueAdmissionError> {
@@ -275,9 +313,9 @@ fn validate_json_bound(
     max: usize,
     too_large: fn() -> QueueAdmissionError,
 ) -> Result<(), QueueAdmissionError> {
-    let encoded = serde_json::to_vec(value).map_err(|source| QueueAdmissionError::Sql {
+    let encoded = serde_json::to_vec(value).map_err(|source| QueueAdmissionError::JsonEncode {
         operation: "json_bound_encode",
-        source: sqlx::Error::Protocol(source.to_string()),
+        source,
     })?;
     if encoded.len() > max {
         return Err(too_large());
@@ -294,6 +332,21 @@ async fn lock_thread_resource(
         .fetch_optional(&mut **tx)
         .await
         .map_err(sql_err("lock_thread"))?
+        .ok_or(QueueAdmissionError::ThreadNotFound)
+}
+
+/// Shared-lock sibling of [`lock_thread_resource`]: read surfaces hold this so
+/// the resource check and the projection read one consistent snapshot while
+/// writers serialize against them.
+async fn lock_thread_resource_share(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+) -> Result<String, QueueAdmissionError> {
+    sqlx::query_scalar::<_, String>(transitions::LOCK_THREAD_SHARE)
+        .bind(thread_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_err("lock_thread_share"))?
         .ok_or(QueueAdmissionError::ThreadNotFound)
 }
 
@@ -340,6 +393,137 @@ fn fence_settlement(
     Ok(())
 }
 
+async fn current_ms(tx: &mut Transaction<'_, Postgres>) -> Result<i64, QueueAdmissionError> {
+    sqlx::query_scalar(transitions::NOW_SCALAR)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_err("now"))
+}
+
+async fn reserve_head(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+    head: &FullRow,
+    owner: &str,
+    lease_ms: i64,
+) -> Result<ClaimOutcome, QueueAdmissionError> {
+    let reserved = sqlx::query(transitions::RESERVE_HEAD)
+        .bind(thread_id)
+        .bind(owner)
+        .bind(lease_ms)
+        .bind(&head.admission_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_err("reserve_head"))?;
+    match reserved.as_ref().map(decode_full).transpose()? {
+        Some(updated) => Ok(ClaimOutcome::Claimed(redact(&updated), false)),
+        None => Ok(ClaimOutcome::AlreadyReserved(redact(head))),
+    }
+}
+
+async fn reclaim_expired(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+    head: &FullRow,
+    owner: &str,
+    lease_ms: i64,
+) -> Result<ClaimOutcome, QueueAdmissionError> {
+    let now = current_ms(tx).await?;
+    let expired = head.lease_expires_at.is_some_and(|lease| lease <= now);
+    if !expired {
+        return Ok(ClaimOutcome::AlreadyReserved(redact(head)));
+    }
+    let reclaimed = sqlx::query(transitions::RECLAIM_RESERVED)
+        .bind(thread_id)
+        .bind(owner)
+        .bind(lease_ms)
+        .bind(&head.admission_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_err("reclaim_reserved"))?;
+    match reclaimed.as_ref().map(decode_full).transpose()? {
+        Some(reclaimed) => Ok(ClaimOutcome::Claimed(redact(&reclaimed), true)),
+        None => Ok(ClaimOutcome::AlreadyReserved(redact(head))),
+    }
+}
+
+async fn convert_expired_effect(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+    head: &FullRow,
+) -> Result<ClaimOutcome, QueueAdmissionError> {
+    let now = current_ms(tx).await?;
+    let expired = head
+        .effect_lease_expires_at
+        .is_some_and(|deadline| deadline <= now);
+    if !expired {
+        return Ok(ClaimOutcome::EffectInFlight(redact(head)));
+    }
+    let converted = sqlx::query(transitions::CONVERT_EXPIRED_EFFECT)
+        .bind(thread_id)
+        .bind(&head.admission_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_err("convert_expired_effect"))?;
+    match converted.as_ref().map(decode_full).transpose()? {
+        Some(converted) => Ok(ClaimOutcome::Blocked(redact(&converted))),
+        None => Ok(ClaimOutcome::EffectInFlight(redact(head))),
+    }
+}
+
+async fn settle_effect_started(
+    tx: &mut Transaction<'_, Postgres>,
+    thread_id: &str,
+    full: &FullRow,
+    permission: &EffectPermission,
+    outcome: &SettlementOutcome,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<SettlementReceipt, QueueAdmissionError> {
+    let settled = sqlx::query(transitions::SETTLE_ADMISSION)
+        .bind(thread_id)
+        .bind(outcome.state().as_str())
+        .bind(outcome.detail())
+        .bind(permission.admission_id())
+        .bind(&permission.effect_token)
+        .bind(permission.generation())
+        .bind(&permission.attempt_owner)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|source| bound_or_sql(source, "settle_admission"))?
+        .as_ref()
+        .map(decode_full)
+        .transpose()?
+        .ok_or(QueueAdmissionError::StaleSettlement {
+            expected: permission.generation(),
+            found: full.generation,
+        })?;
+    mastra_memory::append_turn_in(tx, messages, prior)
+        .await
+        .map_err(|source| QueueAdmissionError::TranscriptAppend { source })?;
+    Ok(SettlementReceipt {
+        admission_id: settled.admission_id,
+        state: settled.state,
+        already_settled: false,
+    })
+}
+
+fn match_terminal_receipt(
+    full: &FullRow,
+    outcome: &SettlementOutcome,
+) -> Result<SettlementReceipt, QueueAdmissionError> {
+    let same_receipt =
+        full.state == outcome.state() && full.outcome_detail.as_ref() == Some(outcome.detail());
+    if same_receipt {
+        return Ok(SettlementReceipt {
+            admission_id: full.admission_id.clone(),
+            state: full.state,
+            already_settled: true,
+        });
+    }
+    Err(QueueAdmissionError::ConflictingSettlement)
+}
+
 pub async fn admit_turn(
     pool: &PgPool,
     request: &AdmissionRequest<'_>,
@@ -356,15 +540,22 @@ pub async fn admit_turn(
     let thread_resource = lock_thread_resource(&mut tx, request.thread_id).await?;
     check_resource(&thread_resource, request.resource_id)?;
     if let Some(retry_key) = request.retry_key {
+        // Payload equality is decided by jsonb in SQL, not by a Rust Map
+        // comparison: jsonb equality normalizes key order and number form,
+        // which the preserve_order serde map would not.
         let existing = sqlx::query(transitions::RETRY_LOOKUP)
             .bind(request.thread_id)
             .bind(retry_key)
+            .bind(&request.payload)
             .fetch_optional(&mut *tx)
             .await
             .map_err(sql_err("retry_lookup"))?;
         if let Some(row) = existing {
             let full = decode_full(&row)?;
-            if full.payload == request.payload {
+            let payload_matches: bool = row
+                .try_get("payload_matches")
+                .map_err(sql_err("retry_payload_match"))?;
+            if payload_matches {
                 tx.commit().await.map_err(sql_err("commit"))?;
                 return Ok(AdmissionReceipt::Replayed(redact(&full)));
             }
@@ -401,7 +592,7 @@ pub async fn admit_turn(
         .bind(request.retry_key)
         .fetch_one(&mut *tx)
         .await
-        .map_err(sql_err("insert_admission"))?;
+        .map_err(|source| bound_or_sql(source, "insert_admission"))?;
     let full = decode_full(&row)?;
     tx.commit().await.map_err(sql_err("commit"))?;
     Ok(AdmissionReceipt::Admitted(redact(&full)))
@@ -429,70 +620,21 @@ pub async fn claim_next_turn(
     };
     let full = decode_full(&row)?;
     let result = match full.state {
-        AdmissionState::Queued => {
-            let reserved = sqlx::query(transitions::RESERVE_HEAD)
-                .bind(thread_id)
-                .bind(owner)
-                .bind(lease_ms)
-                .bind(&full.admission_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(sql_err("reserve_head"))?;
-            match reserved.as_ref().map(decode_full).transpose()? {
-                Some(updated) => Ok(ClaimOutcome::Claimed(redact(&updated), false)),
-                None => Ok(ClaimOutcome::AlreadyReserved(redact(&full))),
-            }
-        }
+        AdmissionState::Queued => reserve_head(&mut tx, thread_id, &full, owner, lease_ms).await?,
         AdmissionState::Reserved => {
-            let now: i64 = sqlx::query_scalar(transitions::NOW_SCALAR)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(sql_err("now"))?;
-            let expired = full.lease_expires_at.is_some_and(|lease| lease <= now);
-            if !expired {
-                return Ok(ClaimOutcome::AlreadyReserved(redact(&full)));
-            }
-            let reclaimed = sqlx::query(transitions::RECLAIM_RESERVED)
-                .bind(thread_id)
-                .bind(owner)
-                .bind(lease_ms)
-                .bind(&full.admission_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(sql_err("reclaim_reserved"))?;
-            match reclaimed.as_ref().map(decode_full).transpose()? {
-                Some(reclaimed) => Ok(ClaimOutcome::Claimed(redact(&reclaimed), true)),
-                None => Ok(ClaimOutcome::AlreadyReserved(redact(&full))),
-            }
+            reclaim_expired(&mut tx, thread_id, &full, owner, lease_ms).await?
         }
-        AdmissionState::EffectStarted => {
-            let now: i64 = sqlx::query_scalar(transitions::NOW_SCALAR)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(sql_err("now"))?;
-            let expired = full
-                .effect_lease_expires_at
-                .is_some_and(|deadline| deadline <= now);
-            if !expired {
-                return Ok(ClaimOutcome::EffectInFlight(redact(&full)));
-            }
-            let converted = sqlx::query(transitions::CONVERT_EXPIRED_EFFECT)
-                .bind(thread_id)
-                .bind(&full.admission_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(sql_err("convert_expired_effect"))?;
-            match converted.as_ref().map(decode_full).transpose()? {
-                Some(converted) => Ok(ClaimOutcome::Blocked(redact(&converted))),
-                None => Ok(ClaimOutcome::EffectInFlight(redact(&full))),
-            }
+        AdmissionState::EffectStarted => convert_expired_effect(&mut tx, thread_id, &full).await?,
+        AdmissionState::OutcomeUnknown => ClaimOutcome::Blocked(redact(&full)),
+        // HEAD_ADMISSION filters to the four claimable states; a terminal head
+        // means the row diverged from that filter. Surface it as a typed error
+        // instead of masking it as a generic block.
+        AdmissionState::Completed | AdmissionState::KnownFailed => {
+            return Err(QueueAdmissionError::NotClaimed { state: full.state });
         }
-        AdmissionState::OutcomeUnknown
-        | AdmissionState::Completed
-        | AdmissionState::KnownFailed => Ok(ClaimOutcome::Blocked(redact(&full))),
     };
     tx.commit().await.map_err(sql_err("commit_claim"))?;
-    result
+    Ok(result)
 }
 
 pub async fn begin_effect(
@@ -591,50 +733,21 @@ pub async fn settle_admission_turn(
     let full = lock_admission_row(&mut tx, thread_id, permission.admission_id()).await?;
     check_resource(&full.resource_id, resource_id)?;
     fence_settlement(&full, permission)?;
-    match full.state {
+    let receipt = match full.state {
         AdmissionState::EffectStarted => {
-            let settled = sqlx::query(transitions::SETTLE_ADMISSION)
-                .bind(thread_id)
-                .bind(outcome.state().as_str())
-                .bind(outcome.detail())
-                .bind(permission.admission_id())
-                .bind(&permission.effect_token)
-                .bind(permission.generation())
-                .bind(&permission.attempt_owner)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(sql_err("settle_admission"))?
-                .as_ref()
-                .map(decode_full)
-                .transpose()?
-                .ok_or(QueueAdmissionError::StaleSettlement {
-                    expected: permission.generation(),
-                    found: full.generation,
-                })?;
-            mastra_memory::append_turn_in(&mut tx, messages, prior)
-                .await
-                .map_err(|source| QueueAdmissionError::TranscriptAppend { source })?;
+            let receipt = settle_effect_started(
+                &mut tx, thread_id, &full, permission, outcome, messages, prior,
+            )
+            .await?;
             tx.commit().await.map_err(sql_err("commit"))?;
-            Ok(SettlementReceipt {
-                admission_id: settled.admission_id,
-                state: settled.state,
-                already_settled: false,
-            })
+            receipt
         }
         AdmissionState::Completed | AdmissionState::KnownFailed => {
-            let same_receipt = full.state == outcome.state()
-                && full.outcome_detail.as_ref() == Some(outcome.detail());
-            if same_receipt {
-                return Ok(SettlementReceipt {
-                    admission_id: full.admission_id,
-                    state: full.state,
-                    already_settled: true,
-                });
-            }
-            Err(QueueAdmissionError::ConflictingSettlement)
+            match_terminal_receipt(&full, outcome)?
         }
-        other => Err(QueueAdmissionError::NotClaimed { state: other }),
-    }
+        other => return Err(QueueAdmissionError::NotClaimed { state: other }),
+    };
+    Ok(receipt)
 }
 
 pub async fn read_admission(
@@ -645,19 +758,19 @@ pub async fn read_admission(
 ) -> Result<Option<RedactedAdmission>, QueueAdmissionError> {
     validate_admission_id(admission_id)?;
     let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let locked_thread = lock_thread_resource(&mut tx, thread_id).await?;
+    // FOR SHARE on both rows keeps the resource check and the projection on
+    // one consistent snapshot: writers serialize against these readers and
+    // readers never take exclusive locks they do not need.
+    let locked_thread = lock_thread_resource_share(&mut tx, thread_id).await?;
     check_resource(&locked_thread, resource_id)?;
-    let row = sqlx::query(transitions::LOCK_ADMISSION)
+    let row = sqlx::query(transitions::LOCK_ADMISSION_SHARE)
         .bind(thread_id)
         .bind(admission_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(sql_err("read_admission"))?;
     tx.commit().await.map_err(sql_err("commit"))?;
-    row.as_ref()
-        .map(decode_full)
-        .transpose()
-        .map(|full| full.map(|row| redact(&row)))
+    row.as_ref().map(transitions::decode_projection).transpose()
 }
 
 pub async fn list_thread_admissions(
@@ -670,11 +783,14 @@ pub async fn list_thread_admissions(
     if after_seq < 0 {
         return Err(QueueAdmissionError::NegativeSeq);
     }
-    if !(1..=MAX_LIST_LIMIT).contains(&limit) {
+    if limit < 1 {
+        return Err(QueueAdmissionError::LimitTooSmall);
+    }
+    if limit > MAX_LIST_LIMIT {
         return Err(QueueAdmissionError::LimitTooLarge);
     }
     let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let locked_thread = lock_thread_resource(&mut tx, thread_id).await?;
+    let locked_thread = lock_thread_resource_share(&mut tx, thread_id).await?;
     check_resource(&locked_thread, resource_id)?;
     let rows = sqlx::query(transitions::LIST_ADMISSIONS)
         .bind(thread_id)
@@ -684,10 +800,7 @@ pub async fn list_thread_admissions(
         .await
         .map_err(sql_err("list_admissions"))?;
     tx.commit().await.map_err(sql_err("commit"))?;
-    rows.iter()
-        .map(decode_full)
-        .map(|full| full.map(|row| redact(&row)))
-        .collect()
+    rows.iter().map(transitions::decode_projection).collect()
 }
 
 pub async fn thread_admission_depth(
@@ -696,7 +809,7 @@ pub async fn thread_admission_depth(
     thread_id: &str,
 ) -> Result<i64, QueueAdmissionError> {
     let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let locked_thread = lock_thread_resource(&mut tx, thread_id).await?;
+    let locked_thread = lock_thread_resource_share(&mut tx, thread_id).await?;
     check_resource(&locked_thread, resource_id)?;
     let depth: i64 = sqlx::query_scalar(transitions::DEPTH_COUNT)
         .bind(thread_id)
