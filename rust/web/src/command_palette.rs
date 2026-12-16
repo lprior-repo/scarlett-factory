@@ -12,13 +12,11 @@ struct Command {
     route: Route,
 }
 
-fn current_project_id() -> Option<String> {
-    let path = web_sys::window()?.location().pathname().ok()?;
-    let mut parts = path.split('/').filter(|part| !part.is_empty());
-    match (parts.next(), parts.next()) {
-        (Some("factories"), Some(id)) => Some(id.to_string()),
-        _ => None,
-    }
+fn current_project_id(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/factories/")?;
+    rest.split(['/', '?', '#'])
+        .next()
+        .filter(|id| !id.is_empty())
 }
 
 fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command> {
@@ -104,6 +102,7 @@ fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
 #[component]
 pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     let navigator = use_navigator();
+    let route = use_route::<Route>();
     let mut query = use_signal(String::new);
     let mut active = use_signal(|| 0usize);
     let factories = use_resource(move || async move {
@@ -119,14 +118,15 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 
     let needle = query().to_lowercase();
-    let project_id = current_project_id();
+    let path = route.to_string();
+    let project_id = current_project_id(&path);
     let filtered: Vec<Command> = {
         let loaded = factories.read();
         let list: &[Project] = match &*loaded {
             Some(Some(Ok(list))) => list,
             _ => &[],
         };
-        commands(project_id.as_deref(), list)
+        commands(project_id, list)
     }
     .into_iter()
     .filter(|cmd| needle.is_empty() || cmd.label.to_lowercase().contains(&needle))
@@ -286,6 +286,25 @@ mod tests {
         let commands = switch_commands(None, &factories);
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[1].label, "Switch to Beta");
+    }
+
+    #[test]
+    fn factory_route_context_excludes_the_mount_and_query() {
+        let route = Route::Work {
+            project_id: "alpha".into(),
+            item: None,
+        };
+        let path = route.to_string();
+        let commands = commands(current_project_id(&path), &[]);
+        assert!(commands.iter().any(|command| command.route
+            == Route::Attention {
+                project_id: "alpha".into()
+            }));
+        assert_eq!(
+            current_project_id("/factories/alpha?tab=work"),
+            Some("alpha")
+        );
+        assert_eq!(current_project_id("/settings/preferences"), None);
     }
 
     #[test]

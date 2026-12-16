@@ -24,6 +24,10 @@ fn resolve(project_root: &Path, installed: Option<&Path>, cache: Option<&Path>) 
         .map(Path::to_path_buf)
 }
 
+pub(crate) fn installed_dioxus_dist() -> Option<PathBuf> {
+    installed_dir().filter(|path| has_index(path))
+}
+
 fn installed_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join("../share/scarlett/studio"))

@@ -130,12 +130,36 @@ fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
     Uri::builder().path_and_query(path_and_query).build().ok()
 }
 
+fn dioxus_home_redirect(routes: &UiRoutes, request: &Request) -> Option<Response> {
+    if routes.dioxus.is_none()
+        || !matches!(*request.method(), Method::GET | Method::HEAD)
+        || request.uri().path() != "/"
+        || !local_ui_request(request)
+        || !request.headers().get(header::ACCEPT).is_some_and(|value| {
+            value
+                .to_str()
+                .is_ok_and(factory_spa::explicitly_accepts_html)
+        })
+    {
+        return None;
+    }
+    let destination = match request.uri().query() {
+        Some(query) => format!("/dioxus/?{query}"),
+        None => "/dioxus/".to_owned(),
+    };
+    let mut response = (StatusCode::FOUND, [(header::LOCATION, destination)]).into_response();
+    units::add_cors(request.headers(), response.headers_mut());
+    Some(response)
+}
+
 async fn serve_ui(
     State((routes, mcp_discovery_mounted, mcp_enabled)): State<(UiRoutes, bool, bool)>,
     request: Request,
     next: Next,
 ) -> Response {
-    if let Some(response) = units::login_redirect(&request) {
+    if let Some(response) =
+        units::login_redirect(&request).or_else(|| dioxus_home_redirect(&routes, &request))
+    {
         return response;
     }
     // Browsers can request the origin icon before the WASM document link loads.
@@ -212,6 +236,112 @@ async fn serve_ui(
             eprintln!("Could not serve UI asset: {error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod ui_entry_tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn packaged_browser_root_redirects_without_intercepting_api_or_studio()
+    -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("index.html"), "Dioxus bundle")?;
+        std::fs::create_dir(temp.path().join("assets"))?;
+        std::fs::write(temp.path().join("assets/app.js"), "standalone loader")?;
+        let dioxus = UiDist::open(temp.path()).await?;
+        let app = |dioxus| {
+            Router::new()
+                .route("/api/fixture", get(|| async { "API response" }))
+                .fallback(|| async { "Studio fallback" })
+                .layer(middleware::from_fn_with_state(
+                    (
+                        UiRoutes {
+                            studio: None,
+                            dioxus,
+                        },
+                        false,
+                        false,
+                    ),
+                    serve_ui,
+                ))
+        };
+        let request = |method, path, accept| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT, accept)
+                .body(Body::empty())
+        };
+        let mounted = app(Some(dioxus));
+        let response = mounted
+            .clone()
+            .oneshot(request(Method::GET, "/?tab=work%20items", "text/html")?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|header| header.to_str().ok()),
+            Some("/dioxus/?tab=work%20items")
+        );
+        let response = mounted
+            .clone()
+            .oneshot(request(Method::HEAD, "/", "text/html")?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|header| header.to_str().ok()),
+            Some("/dioxus/")
+        );
+        for (app, method, path, accept, expected) in [
+            (
+                mounted.clone(),
+                Method::GET,
+                "/dioxus/",
+                "text/html",
+                "Dioxus bundle",
+            ),
+            (
+                mounted.clone(),
+                Method::GET,
+                "/dioxus/assets/app.js",
+                "*/*",
+                "standalone loader",
+            ),
+            (
+                mounted.clone(),
+                Method::GET,
+                "/api/fixture",
+                "text/html",
+                "API response",
+            ),
+            (
+                mounted.clone(),
+                Method::GET,
+                "/",
+                "application/json",
+                "Studio fallback",
+            ),
+            (mounted, Method::POST, "/", "text/html", "Studio fallback"),
+            (app(None), Method::GET, "/", "text/html", "Studio fallback"),
+        ] {
+            let response = app.oneshot(request(method, path, accept)?).await?;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), 128).await?,
+                expected
+            );
+        }
+        Ok(())
     }
 }
 
@@ -292,7 +422,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         },
         dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            _ => None,
+            Some(_) => None,
+            None => match studio_assets::installed_dioxus_dist() {
+                Some(path) => Some(UiDist::open(path).await?),
+                None => None,
+            },
         },
     };
     let pool = PgPoolOptions::new()

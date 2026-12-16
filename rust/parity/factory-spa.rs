@@ -633,7 +633,7 @@ mod tests {
     }
 }
 
-fn explicitly_accepts_html(accept: &str) -> bool {
+pub(crate) fn explicitly_accepts_html(accept: &str) -> bool {
     split_unquoted(accept, ',').any(|range| {
         let mut parts = split_unquoted(range, ';');
         if !parts
