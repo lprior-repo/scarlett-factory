@@ -226,20 +226,24 @@ mod factory_mastra_api_mcp;
 mod factory_mastra_api_memory;
 #[path = "factory-mastra-api-observability.rs"]
 mod factory_mastra_api_observability;
-#[path = "factory-observability-discovery.rs"]
-mod observability_discovery;
-#[path = "factory-observability-events.rs"]
-mod observability_events;
-#[path = "factory-observability-range.rs"]
-mod observability_range;
-#[path = "factory-observability-store.rs"]
-pub(crate) mod observability_store;
-#[path = "factory-observability-traces.rs"]
-mod observability_traces;
 #[path = "factory-mastra-api-providers.rs"]
 mod factory_mastra_api_providers;
 #[path = "factory-mastra-api-schedules.rs"]
 mod factory_mastra_api_schedules;
+#[path = "factory-observability-discovery.rs"]
+mod observability_discovery;
+#[path = "factory-observability-events.rs"]
+mod observability_events;
+#[path = "factory-observability-feedback-review.rs"]
+mod observability_feedback_review;
+#[path = "factory-observability-range.rs"]
+mod observability_range;
+#[path = "factory-observability-signal-delta.rs"]
+mod observability_signal_delta;
+#[path = "factory-observability-store.rs"]
+pub(crate) mod observability_store;
+#[path = "factory-observability-traces.rs"]
+mod observability_traces;
 pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;

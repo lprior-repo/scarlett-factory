@@ -32,14 +32,13 @@ pub(super) async fn handle(
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
+    let local = local_enabled(&request);
+    if request.method() == Method::PATCH
+        && let Some(id) = feedback_review_id(&path)
+    {
+        return update_feedback_review(&storage.pool, request, id, local).await;
+    }
     let headers = request.headers();
-    let local = super::observability_store::enabled();
-    #[cfg(test)]
-    let local = local
-        || request
-            .extensions()
-            .get::<super::observability_store::LocalObservabilityForTest>()
-            .is_some();
     if !local && is_score_path(&path) {
         return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
     }
@@ -95,12 +94,21 @@ pub(super) async fn handle(
         }
         if local && (request.method() == Method::GET || request.method() == Method::HEAD) {
             let pool = &storage.pool;
-            let trace_delta = query.is_some_and(is_delta_query)
+            let delta = query.is_some_and(is_delta_query);
+            let trace_delta = delta
                 && matches!(
                     path.as_str(),
                     "/api/observability/traces" | "/api/observability/traces/light"
                 );
-            if !trace_delta {
+            let signal_delta = delta
+                && matches!(
+                    path.as_str(),
+                    "/api/observability/logs"
+                        | "/api/observability/metrics"
+                        | "/api/observability/scores"
+                        | "/api/observability/feedback"
+                );
+            if !trace_delta && !signal_delta {
                 if query_has_value(query, "mode", "delta") {
                     return native_json(
                         StatusCode::NOT_IMPLEMENTED,
@@ -115,6 +123,8 @@ pub(super) async fn handle(
             let query = query.unwrap_or_default();
             let result = if trace_delta {
                 super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
+            } else if signal_delta {
+                super::observability_signal_delta::read_delta(pool, &path, query).await
             } else if is_score_path(&path) {
                 let mut parts = path.split('/').skip(4);
                 let filters = url::form_urlencoded::Serializer::new(String::new())
@@ -127,6 +137,12 @@ pub(super) async fn handle(
                     &format!("{filters}&{query}"),
                 )
                 .await
+                .map(|(status, mut body)| {
+                    if let Some(object) = body.as_object_mut() {
+                        object.shift_remove("deltaCursor");
+                    }
+                    (status, body)
+                })
             } else if path.starts_with("/api/observability/discovery/") {
                 super::observability_discovery::read(pool, &path, query).await
             } else if path.starts_with("/api/observability/traces")
@@ -152,6 +168,61 @@ pub(super) async fn handle(
     }
     not_found()
 }
+fn local_enabled(_request: &Request) -> bool {
+    let local = super::observability_store::enabled();
+    #[cfg(test)]
+    let local = local
+        || _request
+            .extensions()
+            .get::<super::observability_store::LocalObservabilityForTest>()
+            .is_some();
+    local
+}
+
+fn feedback_review_id(path: &str) -> Option<&str> {
+    path.strip_prefix("/api/observability/feedback/")?
+        .strip_suffix("/review-status")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
+async fn update_feedback_review(
+    pool: &sqlx::PgPool,
+    request: Request,
+    id: &str,
+    local: bool,
+) -> Response {
+    use super::observability_feedback_review as feedback;
+
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    if !local {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":DOMAIN_UNAVAILABLE}),
+            headers,
+        );
+    }
+    let Ok(body) = to_bytes(body, feedback::BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            headers,
+        );
+    };
+    let id = super::hono_decode_component(id);
+    match feedback::handle(pool, &id, &body).await {
+        Ok((status, body)) => native_json(status, body, headers),
+        Err(error) => {
+            tracing::warn!(%error, "Feedback review update failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Feedback review update failed"}),
+                headers,
+            )
+        }
+    }
+}
+
 fn not_found() -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
     response.headers_mut().insert(

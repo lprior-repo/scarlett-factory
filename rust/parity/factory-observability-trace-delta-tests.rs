@@ -25,9 +25,12 @@ use tower::ServiceExt as _;
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(5);
 const TRACES: &str = "/api/observability/traces";
-const TRACES_LIGHT: &str = "/api/observability/traces/light";
 const DELTA_UNSUPPORTED: &str = "Delta polling is not supported by the local store";
 const INVALID_CURSOR: &str = "Invalid observability delta cursor";
+const TRACES_LIGHT: &str = "/api/observability/traces/light";
+
+#[path = "factory-observability-trace-delta-tests-removal.rs"]
+mod removal;
 
 async fn request(router: &Router, method: Method, path: &str) -> Result<Response, Box<dyn Error>> {
     let request = Request::builder()
@@ -138,6 +141,38 @@ async fn insert_root_rich(
     .bind(json!([tag]))
     .bind(json!({"message":error_msg}))
     .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Same rich root projection as `insert_root_rich`, bound to an open
+/// transaction so the change stays below the poll horizon until commit.
+async fn insert_root_rich_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    trace_id: &str,
+    span_id: &str,
+    started: &str,
+    output_secret: &str,
+    meta_key: i64,
+    tag: &str,
+    error_msg: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO mastra_ai_spans
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
+              "parentSpanId","input","output","metadata","tags","error")
+           VALUES ($1,$2,'Delta fixture','agent_run',false,$3::text::timestamp,$3::text::timestamp,$3::text::timestamp,
+              NULL,$4,$5,$6,$7,$8)"#,
+    )
+    .bind(trace_id)
+    .bind(span_id)
+    .bind(started)
+    .bind(json!({"secret":"full-payload"}))
+    .bind(json!({"secret":output_secret}))
+    .bind(json!({"k":meta_key}))
+    .bind(json!([tag]))
+    .bind(json!({"message":error_msg}))
+    .execute(&mut **tx)
     .await?;
     Ok(())
 }
@@ -559,142 +594,34 @@ async fn delta_hides_deleted_root() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<(), Box<dyn Error>>
+async fn branches_delta_stays_501_and_capabilities_flag_rejects_true() -> Result<(), Box<dyn Error>>
 {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
-    insert_root_rich(
-        &fx.pool,
-        "TP",
-        "p1",
-        "2026-01-01 10:00:00",
-        "full-output-1",
-        1,
-        "verification-1",
-        "boom-1",
+    // The branches list route has no delta implementation: the dispatcher
+    // answers mode=delta there with the pinned 501, unlike the live signal
+    // routes that serve delta from scarlett_signal_changes.
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/observability/branches?mode=delta",
     )
     .await?;
-    let bootstrap = get_delta(&router, "mode=delta").await?;
-    let baseline = bootstrap["deltaCursor"]
-        .as_str()
-        .ok_or("baseline missing")?
-        .to_owned();
-
-    insert_root_rich(
-        &fx.pool,
-        "TP2",
-        "p2",
-        "2026-01-01 11:00:00",
-        "full-output-2",
-        2,
-        "verification-2",
-        "boom-2",
-    )
-    .await?;
-    let query = format!("mode=delta&after={baseline}");
-
-    let full_response = request(&router, Method::GET, &format!("{TRACES}?{query}")).await?;
-    let full = response_json(full_response, StatusCode::OK).await?;
-    let full_span = &full["spans"][0];
-    assert_eq!(full_span["traceId"], json!("TP2"));
-    assert_eq!(full_span["output"]["secret"], json!("full-output-2"));
-    assert_eq!(full_span["metadata"]["k"], json!(2));
-    assert_eq!(full_span["tags"], json!(["verification-2"]));
-    assert_eq!(full_span["error"]["message"], json!("boom-2"));
-    assert_eq!(full_span["status"], json!("error"));
-
-    let light_response = request(&router, Method::GET, &format!("{TRACES_LIGHT}?{query}")).await?;
-    let light = response_json(light_response, StatusCode::OK).await?;
-    let light_span = &light["spans"][0];
-    assert_eq!(light_span["traceId"], json!("TP2"));
-    for key in [
-        "input",
-        "output",
-        "attributes",
-        "metadata",
-        "tags",
-        "links",
-        "error",
-        "requestContext",
-    ] {
-        assert!(
-            light_span.get(key).is_none(),
-            "light projection must drop {key}"
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn review_writer_root_appears_in_delta_poll() -> Result<(), Box<dyn Error>> {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-
-    crate::units::observability_store::record_review(
-        &fx.pool,
-        chrono::Utc::now(),
-        &json!({"approved": true}),
-    )
-    .await?;
-    let bootstrap = get_delta(&router, "mode=delta").await?;
-    let baseline = bootstrap["deltaCursor"]
-        .as_str()
-        .ok_or("baseline missing")?
-        .to_owned();
-
-    crate::units::observability_store::record_review(
-        &fx.pool,
-        chrono::Utc::now(),
-        &json!({"approved": true}),
-    )
-    .await?;
-
-    let resumed = get_delta(&router, &format!("mode=delta&after={baseline}")).await?;
-    let spans = resumed["spans"].as_array().ok_or("spans missing")?;
-    assert_eq!(spans.len(), 1, "only the post-baseline review is visible");
-    let span = &spans[0];
-    assert_eq!(span["name"], json!("Verification review"));
-    assert_eq!(span["output"]["approved"], json!(true));
-    assert_eq!(span["status"], json!("success"));
-
-    let trace_id = span["traceId"].as_str().ok_or("traceId missing")?;
-    let events: Vec<(String, Value)> = sqlx::query_as(
-        "SELECT kind, payload FROM scarlett_observability_events WHERE payload->>'traceId'=$1",
-    )
-    .bind(trace_id)
-    .fetch_all(&fx.pool)
-    .await?;
-    assert_eq!(events.len(), 3, "review writer emits metric, log and score");
-    let score = events
-        .iter()
-        .find(|(kind, _)| kind == "score")
-        .map(|(_, payload)| payload)
-        .ok_or("score event missing")?;
-    assert_eq!(score["score"], json!(1), "approved review scores 1");
-    assert_eq!(score["traceId"], json!(trace_id));
-    Ok(())
-}
-
-#[tokio::test]
-async fn unrelated_signal_delta_stays_501_and_capabilities_flag_false() -> Result<(), Box<dyn Error>>
-{
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-
-    for path in ["/api/observability/logs", "/api/observability/metrics"] {
-        let response = request(&router, Method::GET, &format!("{path}?mode=delta")).await?;
-        let body = response_json(response, StatusCode::NOT_IMPLEMENTED).await?;
-        assert_eq!(
-            body["error"],
-            json!(DELTA_UNSUPPORTED),
-            "{path} delta must be 501"
-        );
-    }
+    let body = response_json(response, StatusCode::NOT_IMPLEMENTED).await?;
+    assert_eq!(
+        body["error"],
+        json!(DELTA_UNSUPPORTED),
+        "branches delta must be 501"
+    );
 
     let (status, caps) = get_json(&router, "/api/observability/capabilities").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(caps["capabilities"]["deltaPolling"], json!(false));
+    assert_eq!(
+        caps["capabilities"]["deltaPolling"],
+        json!(false),
+        "capabilities must reject deltaPolling true while traces delta is pg-backed"
+    );
     assert_eq!(
         caps["observabilityStorageType"],
         json!("pg"),
@@ -797,63 +724,6 @@ async fn delta_rejects_malformed_cursors_with_bad_request() -> Result<(), Box<dy
     let boundary = get_delta(&router, "mode=delta&after=9223372036854775807:0").await?;
     assert_eq!(boundary["spans"], json!([]));
     assert_eq!(boundary["delta"]["hasMore"], json!(false));
-    Ok(())
-}
-
-#[tokio::test]
-async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope()
--> Result<(), Box<dyn Error>> {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let baseline = get_delta(&router, "mode=delta").await?;
-    let after = baseline["deltaCursor"].as_str().ok_or("cursor missing")?;
-    for trace_id in ["wrong-org", "wrong-user", "local"] {
-        insert_root(&fx.pool, trace_id, "old", "2026-01-01 10:00:10", None).await?;
-    }
-    sqlx::query(r#"INSERT INTO public.mastra_ai_spans
-        ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "organizationId", "userId")
-        VALUES ('wrong-org','new','Other org','agent_run',false,now(),now(),'peer','local'),
-               ('wrong-user','new','Other user','agent_run',false,now(),now(),'local','peer')"#)
-        .execute(&fx.pool).await?;
-    let result = get_delta(&router, &format!("mode=delta&after={after}&limit=1")).await?;
-    let spans = result["spans"].as_array().ok_or("spans missing")?;
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0]["traceId"], "local");
-    assert_eq!(result["delta"]["hasMore"], false);
-    Ok(())
-}
-
-#[tokio::test]
-async fn backfill_is_ordered_and_idempotent_on_an_existing_schema() -> Result<(), Box<dyn Error>> {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
-    let pool = &storage.pool;
-    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    insert_root(pool, "later", "root", "2026-01-02 00:00:00", None).await?;
-    insert_root(pool, "earlier", "root", "2026-01-01 00:00:00", None).await?;
-    insert_child(pool, "earlier", "child", "root", "2026-01-01 00:00:01").await?;
-    crate::units::observability_store::install(pool).await?;
-    let markers = "SELECT trace_id FROM public.scarlett_span_changes ORDER BY cursor_id";
-    let before = sqlx::query_scalar::<_, String>(markers)
-        .fetch_all(pool)
-        .await?;
-    assert_eq!(before, ["earlier", "later"]);
-    crate::units::observability_store::install(pool).await?;
-    assert_eq!(
-        sqlx::query_scalar::<_, String>(markers)
-            .fetch_all(pool)
-            .await?,
-        before
-    );
-    insert_root(pool, "after-install", "root", "2026-01-03 00:00:00", None).await?;
-    assert_eq!(
-        sqlx::query_scalar::<_, String>(markers)
-            .fetch_all(pool)
-            .await?,
-        ["earlier", "later", "after-install"]
-    );
-    pool.close().await;
     Ok(())
 }
 

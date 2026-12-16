@@ -1,12 +1,18 @@
 //! Delta polling for the native trace list, mirroring `listTracesDelta` in
-//! @mastra/pg. One statement takes the snapshot: candidate root changes from
-//! `scarlett_span_changes` strictly above the delivered cursor tuple and
-//! strictly below `pg_snapshot_xmin(pg_current_snapshot())`, the newest
-//! visible change per trace survives an anti-join (no horizon on the newer
-//! side), and each trace's live root winner is ranked by that change's
-//! cursor_id before owner scope and the list filters run. The response
-//! carries only live rows — no tombstones — and the cursor points at the
-//! last delivered change, never at the lookahead row.
+//! @mastra/pg. One statement takes the snapshot and enforces these SQL
+//! invariants:
+//!
+//! - The tuple index identifies traces with at least one committed marker
+//!   strictly after the supplied cursor and below the snapshot horizon.
+//! - The most recently written live root wins before owner scope and filters.
+//!   XIDs need not have been allocated in write order. A pending newer write
+//!   never lets an older marker carry the live payload through the gate.
+//! - A removed root can expose a surviving root if its previous write outranked
+//!   the survivor. Deliver at the largest tuple among the surviving write and
+//!   relevant removals, even if a later irrelevant removal committed first or
+//!   last. The resulting tuple must still pass both cursor and horizon gates.
+//! - No tombstones: traces without a live root yield nothing. The cursor is
+//!   the last delivered tuple or, if empty, the same snapshot's `(xmin, 0)`.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 use axum::http::StatusCode;
@@ -151,9 +157,8 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
     })
 }
 
-/// Single-statement delta poll. The horizon, candidates, per-trace anti-join,
-/// live-root ranking, owner scope, and every list filter resolve inside one
-/// snapshot; only the bounded LIMIT+1 page crosses back to Rust.
+/// The candidate window only prunes traces. Canonical root and effective
+/// delivery tuple must consider markers outside that window in the same snapshot.
 fn delta_sql() -> String {
     let fields = super::FIELDS;
     let scope = super::SCOPE;
@@ -161,39 +166,74 @@ fn delta_sql() -> String {
         r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
-cand AS (
-    SELECT c.trace_id, c.xact_id, c.cursor_id
-    FROM public.scarlett_span_changes c
-    CROSS JOIN horizon h
-    WHERE (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
-      AND c.xact_id < h.xid
-      AND NOT EXISTS (
-          SELECT 1 FROM public.scarlett_span_changes newer
-          WHERE newer.trace_id = c.trace_id
-            AND (newer.xact_id, newer.cursor_id) > (c.xact_id, c.cursor_id)
-      )
+candidates AS (
+    SELECT DISTINCT c.trace_id
+    FROM public.scarlett_span_changes c CROSS JOIN horizon h
+    WHERE c.xact_id < h.xid
+      AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
-page AS (
-    SELECT {fields} AS item, c.xact_id, c.cursor_id
-    FROM cand c
+eff AS (
+    SELECT {fields} AS item,
+           s.error, s."startedAt", s."endedAt", s."organizationId", s."userId",
+           delivery.xact_id AS eff_xact, delivery.cursor_id AS eff_cursor
+    FROM candidates c
     CROSS JOIN LATERAL (
-        SELECT root.*
+        SELECT root.*, marker.xact_id AS root_xact, marker.cursor_id AS root_cursor
         FROM public.mastra_ai_spans root
         CROSS JOIN LATERAL (
-            SELECT event.cursor_id
+            SELECT event.xact_id, event.cursor_id
             FROM public.scarlett_span_changes event
             WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
             ORDER BY event.cursor_id DESC LIMIT 1
         ) marker
         WHERE root."traceId" = c.trace_id AND root."parentSpanId" IS NULL
-        ORDER BY marker.cursor_id DESC LIMIT 1
+        ORDER BY marker.cursor_id DESC, root."spanId" LIMIT 1
     ) s
-    WHERE {scope}
-      AND to_jsonb(s) @> $3::jsonb
-      AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
-      AND ($5::tstzrange IS NULL OR $5 @> (s."startedAt" AT TIME ZONE 'UTC'))
-      AND ($6::tstzrange IS NULL OR $6 @> (s."endedAt" AT TIME ZONE 'UTC'))
-    ORDER BY c.xact_id ASC, c.cursor_id ASC
+    CROSS JOIN LATERAL (
+        SELECT m.xact_id, m.cursor_id
+        FROM (
+            SELECT s.root_xact AS xact_id, s.root_cursor AS cursor_id
+            UNION ALL
+            SELECT lost.xact_id, lost.cursor_id
+            FROM public.scarlett_span_changes lost
+            CROSS JOIN LATERAL (
+                SELECT prev.cursor_id, prev.removed
+                FROM public.scarlett_span_changes prev
+                WHERE prev.trace_id = lost.trace_id AND prev.span_id = lost.span_id
+                  AND prev.cursor_id < lost.cursor_id
+                ORDER BY prev.cursor_id DESC LIMIT 1
+            ) prior
+            WHERE lost.trace_id = c.trace_id AND lost.cursor_id > s.root_cursor
+              AND prior.cursor_id > s.root_cursor AND NOT prior.removed
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.scarlett_span_changes newer
+                  WHERE newer.trace_id = lost.trace_id AND newer.span_id = lost.span_id
+                    AND newer.cursor_id > lost.cursor_id
+              )
+              -- Existing v1 markers have no removed flag. The latest marker
+              -- for a key no longer present as a live root was a removal.
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.mastra_ai_spans live
+                  WHERE live."traceId" = lost.trace_id AND live."spanId" = lost.span_id
+                    AND live."parentSpanId" IS NULL
+              )
+        ) m
+        ORDER BY m.xact_id DESC, m.cursor_id DESC LIMIT 1
+    ) delivery
+),
+page AS (
+    SELECT e.item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
+    FROM eff e
+    CROSS JOIN horizon h
+    WHERE e.eff_xact IS NOT NULL
+      AND e.eff_xact < h.xid
+      AND (e.eff_xact, e.eff_cursor) > ($1::text::xid8, $2::bigint)
+      AND {scope}
+      AND e.item @> $3::jsonb
+      AND ($4::text IS NULL OR CASE WHEN e.error IS NOT NULL THEN 'error' WHEN e."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
+      AND ($5::tstzrange IS NULL OR $5 @> (e."startedAt" AT TIME ZONE 'UTC'))
+      AND ($6::tstzrange IS NULL OR $6 @> (e."endedAt" AT TIME ZONE 'UTC'))
+    ORDER BY e.eff_xact ASC, e.eff_cursor ASC
     LIMIT $7
 )
 SELECT COALESCE(jsonb_agg(jsonb_build_object('item', p.item, 'xact', p.xact_id::text, 'cursor', p.cursor_id::text)
@@ -246,7 +286,12 @@ async fn poll(
         .ok_or_else(|| "delta limit overflow".to_owned())?;
     let limit_usize =
         usize::try_from(params.limit).map_err(|_| "delta limit overflow".to_owned())?;
-    let (payload, horizon): (Value, String) = sqlx::query_as::<_, (Value, String)>(&delta_sql())
+    let mut tx = pool.begin().await.map_err(db)?;
+    sqlx::query(super::super::observability_events::SIGNAL_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let result = sqlx::query_as::<_, (Value, String)>(&delta_sql())
         .bind(after.0.to_string())
         .bind(after.1)
         .bind(&params.filters)
@@ -254,9 +299,11 @@ async fn poll(
         .bind(params.started.as_ref())
         .bind(params.ended.as_ref())
         .bind(limit_plus_one)
-        .fetch_one(pool)
-        .await
-        .map_err(db)?;
+        .fetch_one(&mut *tx)
+        .await;
+    let finalized = tx.rollback().await;
+    let (payload, horizon) = result.map_err(db)?;
+    finalized.map_err(db)?;
     let rows = match payload {
         Value::Array(rows) => rows,
         _ => return Err("invalid delta payload".to_owned()),

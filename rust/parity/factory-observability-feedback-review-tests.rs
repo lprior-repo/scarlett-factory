@@ -1,0 +1,273 @@
+use super::*;
+use replay_db_rs::{ReplayDb, ToolPaths};
+use std::time::Duration;
+use tokio::time::timeout;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Fixture {
+    pool: sqlx::PgPool,
+    _db: ReplayDb,
+}
+
+async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    crate::units::observability_store::install(&pool).await?;
+    Ok(Fixture { pool, _db: db })
+}
+
+fn local_payload(id: &str, review_status: &str) -> Value {
+    json!({
+        "id": id,
+        "organizationId": "local",
+        "userId": "local",
+        "reviewStatus": review_status,
+        "comment": "keep-me",
+        "tags": ["alpha"],
+        "traceId": "t-1",
+        "timestamp": "2026-01-01T00:00:00Z",
+    })
+}
+
+async fn seed_feedback(pool: &sqlx::PgPool, id: &str, payload: &Value) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind,id,payload,\"timestamp\")
+         VALUES ('feedback',$1,$2,'2026-01-01T00:00:00Z')",
+    )
+    .bind(id)
+    .bind(payload)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn patch(
+    pool: &sqlx::PgPool,
+    id: &str,
+    body: &[u8],
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let result = timeout(REQUEST_TIMEOUT, super::handle(pool, id, body))
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    result.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+}
+
+async fn detail_payload(
+    pool: &sqlx::PgPool,
+    id: &str,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let path = format!("/api/observability/feedback/{id}");
+    let (status, body) = timeout(
+        REQUEST_TIMEOUT,
+        super::super::observability_events::read(pool, &path, ""),
+    )
+    .await
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    assert_eq!(status, StatusCode::OK);
+    Ok(body["feedback"].clone())
+}
+
+async fn stored_review_status(
+    pool: &sqlx::PgPool,
+    id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT payload->>'reviewStatus' FROM scarlett_observability_events WHERE kind='feedback' AND id=$1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+async fn outbox_count(pool: &sqlx::PgPool, id: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM scarlett_signal_changes WHERE kind='feedback' AND id=$1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+async fn success_returns_updated_record_directly_and_preserves_unchanged_fields()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    seed_feedback(&fx.pool, "fb-ok", &local_payload("fb-ok", "needs-review")).await?;
+    let (status, body) = patch(&fx.pool, "fb-ok", br#"{"reviewStatus":"reviewed"}"#).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reviewStatus"], json!("reviewed"));
+    assert_eq!(body["comment"], json!("keep-me"));
+    assert_eq!(body["tags"], json!(["alpha"]));
+    assert_eq!(body["traceId"], json!("t-1"));
+    assert_eq!(body["id"], json!("fb-ok"));
+    let reloaded = detail_payload(&fx.pool, "fb-ok").await?;
+    assert_eq!(reloaded["reviewStatus"], json!("reviewed"));
+    assert_eq!(reloaded["comment"], json!("keep-me"));
+    assert_eq!(reloaded["tags"], json!(["alpha"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-delta",
+        &local_payload("fb-delta", "needs-review"),
+    )
+    .await?;
+    assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 1);
+    let (status, _) = patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 2);
+    let (delta_status, delta) = timeout(
+        REQUEST_TIMEOUT,
+        super::super::observability_signal_delta::read_delta(
+            &fx.pool,
+            "/api/observability/feedback",
+            "mode=delta&after=0:0",
+        ),
+    )
+    .await
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    assert_eq!(delta_status, StatusCode::OK);
+    let items = delta["feedback"]
+        .as_array()
+        .ok_or("missing feedback delta items")?;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["reviewStatus"], json!("reviewed"));
+    assert_eq!(items[0]["comment"], json!("keep-me"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_tenant_patch_is_denied_without_any_write() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fx = fixture().await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-foreign",
+        &json!({
+            "id": "fb-foreign",
+            "organizationId": "other-org",
+            "userId": "other-user",
+            "comment": "foreign-comment",
+            "traceId": "t-f"
+        }),
+    )
+    .await?;
+    let (status, body) = patch(&fx.pool, "fb-foreign", br#"{"reviewStatus":"reviewed"}"#).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, json!({"error": "Feedback not found"}));
+    assert_eq!(stored_review_status(&fx.pool, "fb-foreign").await?, None);
+    assert_eq!(outbox_count(&fx.pool, "fb-foreign").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_bodies_reject_with_pinned_contract() -> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    seed_feedback(&fx.pool, "fb-val", &local_payload("fb-val", "needs-review")).await?;
+    let enum_body = json!({"error": "Invalid request body", "issues": [{"field": "reviewStatus", "message": super::REVIEW_STATUS_ISSUE}]});
+    for body in [
+        br#"{}"#.as_slice(),
+        br#"{"reviewStatus":"done"}"#,
+        br#"{"reviewStatus":5}"#,
+        br#"{"reviewStatus":null}"#,
+    ] {
+        let (status, got) = patch(&fx.pool, "fb-val", body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+        assert_eq!(got, enum_body);
+    }
+    // Empty and whitespace-only bodies reach the pinned zod fallback: the
+    // server parses `{}`, fails on the missing status, and rethrows the
+    // undefined-root issue.
+    for body in [br#""#.as_slice(), b"   ", b"\t\n"] {
+        let (status, got) = patch(&fx.pool, "fb-val", body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+        assert_eq!(got["issues"][0]["field"], json!("root"), "{body:?}");
+        assert_eq!(
+            got["issues"][0]["message"],
+            json!("Invalid input: expected object, received undefined"),
+            "{body:?}"
+        );
+    }
+    // Malformed JSON reports the raw parse message under field `body`.
+    let (status, got) = patch(&fx.pool, "fb-val", b"not-json").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(got["issues"][0]["field"], json!("body"));
+    assert_eq!(
+        got["issues"][0]["message"],
+        json!("Unexpected token 'o', \"not-json\" is not valid JSON")
+    );
+    let root_cases: &[(&[u8], &str)] = &[
+        (b"[1,2]", "array"),
+        (b"null", "null"),
+        (b"5", "number"),
+        (b"\"str\"", "string"),
+        (b"true", "boolean"),
+    ];
+    for (body, type_name) in root_cases {
+        let (status, got) = patch(&fx.pool, "fb-val", body).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(got["issues"][0]["field"], json!("root"));
+        assert_eq!(
+            got["issues"][0]["message"],
+            json!(format!(
+                "Invalid input: expected object, received {type_name}"
+            ))
+        );
+    }
+    let oversized = vec![b'x'; super::BODY_LIMIT + 1];
+    let (status, got) = patch(&fx.pool, "fb-val", &oversized).await?;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(got, json!({"error": "Request body too large"}));
+    let (status, body) = patch(
+        &fx.pool,
+        "fb-val",
+        br#"{"reviewStatus":"reviewed","junk":true}"#,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reviewStatus"], json!("reviewed"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_feedback_is_404_without_writes() -> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-present",
+        &local_payload("fb-present", "needs-review"),
+    )
+    .await?;
+    let (status, body) = patch(&fx.pool, "fb-absent", br#"{"reviewStatus":"reviewed"}"#).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, json!({"error": "Feedback not found"}));
+    assert_eq!(
+        stored_review_status(&fx.pool, "fb-present").await?,
+        Some("needs-review".to_owned())
+    );
+    assert_eq!(outbox_count(&fx.pool, "fb-absent").await?, 0);
+    Ok(())
+}
+
+#[test]
+fn review_status_parsing_is_exact() {
+    assert_eq!(
+        super::parse_review_status(br#"{"reviewStatus":"reviewed"}"#).ok(),
+        Some("reviewed")
+    );
+    assert_eq!(
+        super::parse_review_status(br#"{"reviewStatus":"needs-review"}"#).ok(),
+        Some("needs-review")
+    );
+    assert!(super::parse_review_status(br#"{}"#).is_err());
+    assert!(super::parse_review_status(br#"[]"#).is_err());
+}

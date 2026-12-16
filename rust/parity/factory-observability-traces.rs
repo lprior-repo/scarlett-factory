@@ -218,8 +218,9 @@ async fn list(
         }
     }
     // Count and select using one snapshot, including pages past the last row.
-    let sql = format!(
-        r#"WITH filtered AS (
+    let sql = if branches {
+        format!(
+            r#"WITH filtered AS (
         SELECT s.* FROM mastra_ai_spans s
         WHERE {predicate} AND {SCOPE} AND to_jsonb(s) @> $1
         AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
@@ -230,27 +231,82 @@ async fn list(
         ORDER BY "startedAt" DESC, "traceId", "spanId" LIMIT $3 OFFSET $4
     )
     SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb) FROM page"#
-    );
-    let (total, rows): (i64, Value) = sqlx::query_as(&sql)
-        .bind(Value::Object(filters))
-        .bind(q.get("status"))
-        .bind(per_page)
-        .bind(offset)
-        .bind(started)
-        .bind(ended)
-        .fetch_one(c)
-        .await
-        .map_err(db)?;
-    let rows = match rows {
-        Value::Array(rows) => rows,
-        _ => return Err("invalid trace page".into()),
+        )
+    } else {
+        // Canonical root per trace, mirroring the delta poll: the living root
+        // whose latest scarlett_span_changes marker carries the greatest
+        // cursor_id wins, chosen before owner scope and list filters run.
+        // Roots without any marker yet survive via LEFT JOIN + NULLS LAST.
+        format!(
+            r#"WITH canon AS (
+        SELECT DISTINCT ON (s."traceId") s.*
+        FROM mastra_ai_spans s
+        LEFT JOIN LATERAL (
+            SELECT event.cursor_id
+            FROM public.scarlett_span_changes event
+            WHERE event.trace_id = s."traceId" AND event.span_id = s."spanId"
+            ORDER BY event.cursor_id DESC LIMIT 1
+        ) marker ON true
+        WHERE s."parentSpanId" IS NULL
+        ORDER BY s."traceId", marker.cursor_id DESC NULLS LAST, s."spanId"
+    ), filtered AS (
+        SELECT s.* FROM canon s
+        WHERE {SCOPE} AND to_jsonb(s) @> $1
+        AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
+        AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
+        AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
+    ), page AS (
+        SELECT {FIELDS} AS item FROM filtered s
+        ORDER BY "startedAt" DESC, "traceId", "spanId" LIMIT $3 OFFSET $4
+    )
+    SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(item),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page"#
+        )
     };
-    let spans: Vec<_> = rows.into_iter().map(|v| span(v, light)).collect();
     let key = if branches { "branches" } else { "spans" };
-    Ok((
-        StatusCode::OK,
-        json!({key:spans,"pagination":{"page":page,"perPage":per_page,"total":total,"hasMore":offset.saturating_add(per_page)<total}}),
-    ))
+    let page_body = |rows: Value,
+                     total: i64,
+                     delta_cursor: Option<String>|
+     -> Result<Value, String> {
+        let rows = match rows {
+            Value::Array(rows) => rows,
+            _ => return Err("invalid trace page".into()),
+        };
+        let spans: Vec<_> = rows.into_iter().map(|v| span(v, light)).collect();
+        let pagination = json!({"page":page,"perPage":per_page,"total":total,"hasMore":offset.saturating_add(per_page)<total});
+        Ok(match delta_cursor {
+            Some(cursor) => json!({key:spans,"deltaCursor":cursor,"pagination":pagination}),
+            None => json!({key:spans,"pagination":pagination}),
+        })
+    };
+    let body = if branches {
+        let (total, rows): (i64, Value) = sqlx::query_as(&sql)
+            .bind(Value::Object(filters))
+            .bind(q.get("status"))
+            .bind(per_page)
+            .bind(offset)
+            .bind(started)
+            .bind(ended)
+            .fetch_one(c)
+            .await
+            .map_err(db)?;
+        page_body(rows, total, None)?
+    } else {
+        // The same statement supplies count, items, and the delta watermark
+        // (current snapshot xmin), so no separate cursor query runs; empty
+        // pages still resolve the scalar alongside the '[]' page.
+        let (total, rows, horizon): (i64, Value, String) = sqlx::query_as(&sql)
+            .bind(Value::Object(filters))
+            .bind(q.get("status"))
+            .bind(per_page)
+            .bind(offset)
+            .bind(started)
+            .bind(ended)
+            .fetch_one(c)
+            .await
+            .map_err(db)?;
+        page_body(rows, total, Some(format!("{horizon}:0")))?
+    };
+    Ok((StatusCode::OK, body))
 }
 fn span(mut v: Value, light: bool) -> Value {
     let status = if v["error"].is_null() {

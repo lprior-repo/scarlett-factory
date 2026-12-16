@@ -5,10 +5,11 @@ use sqlx::PgPool;
 use sqlx::postgres::types::PgRange;
 
 const MODE_ENUM: &str = "Invalid option: expected one of \"page\"|\"delta\"";
+pub(super) const SIGNAL_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '4s'";
 const DIRECTION_ENUM: &str = "Invalid option: expected one of \"ASC\"|\"DESC\"";
 const AFTER_MIN: &str = "Too small: expected string to have >=1 characters";
-const AFTER_DELTA_ONLY: &str = "`after` is only allowed when `mode=delta`";
-const LIMIT_DELTA_ONLY: &str = "`limit` is only allowed when `mode=delta`";
+pub(super) const AFTER_DELTA_ONLY: &str = "`after` is only allowed when `mode=delta`";
+pub(super) const LIMIT_DELTA_ONLY: &str = "`limit` is only allowed when `mode=delta`";
 const STRING_ARRAY: &str = "Invalid input: expected string, received array";
 const ARRAY_NONEMPTY: &str = "Too small: expected array to be >=1";
 
@@ -42,7 +43,7 @@ const EQ_KEYS: [&str; 19] = [
 const SCOPE_KEYS: [&str; 2] = ["userId", "organizationId"];
 
 #[derive(Debug, PartialEq)]
-enum Bind {
+pub(super) enum Bind {
     Text(String),
     Json(String),
     Timestamp(Option<DateTime<Utc>>),
@@ -67,13 +68,13 @@ macro_rules! apply_binds {
 }
 
 #[derive(Debug, PartialEq)]
-struct ParsedQuery {
+pub(super) struct ParsedQuery {
     order_dir: &'static str,
     page: i64,
     per_page: i64,
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
-    time_range: Option<PgRange<DateTime<Utc>>>,
+    pub(super) from: Option<DateTime<Utc>>,
+    pub(super) to: Option<DateTime<Utc>>,
+    pub(super) time_range: Option<PgRange<DateTime<Utc>>>,
     filters: serde_json::Map<String, Value>,
     scope: Vec<(&'static str, String)>,
     tags: Option<Vec<String>>,
@@ -87,8 +88,9 @@ struct ParsedQuery {
 /// and explicit tenant-scope filters. The trusted local baseline keeps null or
 /// `local` user/organization telemetry visible; requested scopes intersect it
 /// fail-closed. `name`/`tags` accept native scalar values alongside JSON
-/// arrays. `mode=delta` is rejected by the router; `after`/`limit` without
-/// delta and unknown modes/directions are rejected here with pinned issues.
+/// arrays. The four signal list routes dispatch `mode=delta` to
+/// `observability_signal_delta::read_delta`; `after`/`limit` without delta and
+/// unknown modes/directions are rejected here with pinned issues.
 pub(super) async fn read(
     client: &PgPool,
     path: &str,
@@ -133,7 +135,7 @@ pub(super) async fn read(
     }
 
     let mut transaction = client.begin().await.map_err(db_error)?;
-    sqlx::query("SET LOCAL statement_timeout = '4s'")
+    sqlx::query(SIGNAL_STATEMENT_TIMEOUT)
         .execute(&mut *transaction)
         .await
         .map_err(db_error)?;
@@ -176,18 +178,21 @@ async fn fetch(
     }
 
     let (sql, binds) = build_list_sql(kind, parsed, offset);
-    let mut list_query = sqlx::query_as::<_, (i64, Value)>(&sql);
+    let mut list_query = sqlx::query_as::<_, (i64, Value, String)>(&sql);
     apply_binds!(list_query, binds);
-    let (count, data): (i64, Value) = list_query.fetch_one(transaction).await.map_err(db_error)?;
+    let (count, data, horizon) = list_query.fetch_one(transaction).await.map_err(db_error)?;
     let has_more = offset.saturating_add(parsed.per_page) < count;
     let key = response_key(kind);
     Ok((
         StatusCode::OK,
-        json!({key: data, "pagination": {"page": parsed.page, "perPage": parsed.per_page, "total": count, "hasMore": has_more}}),
+        json!({key: data, "pagination": {"page": parsed.page, "perPage": parsed.per_page, "total": count, "hasMore": has_more}, "deltaCursor": format!("{horizon}:0")}),
     ))
 }
 
-fn parse_query(pairs: &[(String, String)], issues: &mut Vec<(String, String)>) -> ParsedQuery {
+pub(super) fn parse_query(
+    pairs: &[(String, String)],
+    issues: &mut Vec<(String, String)>,
+) -> ParsedQuery {
     let mut filters = serde_json::Map::new();
     let mut scope: Vec<(&'static str, String)> = Vec::new();
     let mut tags: Option<Vec<String>> = None;
@@ -296,7 +301,7 @@ fn parse_direction(pairs: &[(String, String)], issues: &mut Vec<(String, String)
     }
 }
 
-fn parse_timestamps(
+pub(super) fn parse_timestamps(
     pairs: &[(String, String)],
 ) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), (StatusCode, Value)> {
     let parse = |key: &str| -> Result<Option<DateTime<Utc>>, (StatusCode, Value)> {
@@ -314,57 +319,75 @@ fn parse_timestamps(
     Ok((parse("from")?, parse("to")?))
 }
 
-fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec<Bind>) {
-    let mut conditions: Vec<String> = vec![
-        "kind=$1".to_owned(),
-        "COALESCE(payload->>'organizationId','local')='local'".to_owned(),
-        "COALESCE(payload->>'userId','local')='local'".to_owned(),
-        "($2::timestamptz IS NULL OR timestamp >= $2)".to_owned(),
-        "($3::timestamptz IS NULL OR timestamp <= $3)".to_owned(),
-        "($4::tstzrange IS NULL OR $4 @> timestamp)".to_owned(),
+/// Shared signal-list WHERE fragment: owner baseline, timestamp bounds and
+/// range containment, then the page-mode filters (jsonb containment equality,
+/// tenant scope equality, tags/labels containment, name ANY). `start` numbers
+/// the fixed timestamp binds (from, to, range occupy start..start+2); variable
+/// filters continue from start+3. `col` prefixes the events columns.
+pub(super) fn signal_conditions(
+    parsed: &ParsedQuery,
+    start: i32,
+    col: &str,
+) -> (Vec<String>, Vec<Bind>, i32) {
+    let from_ph = start;
+    let to_ph = start + 1;
+    let range_ph = start + 2;
+    let mut conditions = vec![
+        format!("COALESCE({col}payload->>'organizationId','local')='local'"),
+        format!("COALESCE({col}payload->>'userId','local')='local'"),
+        format!("(${from_ph}::timestamptz IS NULL OR {col}timestamp >= ${from_ph})"),
+        format!("(${to_ph}::timestamptz IS NULL OR {col}timestamp <= ${to_ph})"),
+        format!("(${range_ph}::tstzrange IS NULL OR ${range_ph} @> {col}timestamp)"),
     ];
-    let mut binds: Vec<Bind> = vec![
-        Bind::Text(kind.to_owned()),
+    let mut binds = vec![
         Bind::Timestamp(parsed.from),
         Bind::Timestamp(parsed.to),
         Bind::Range(parsed.time_range),
     ];
-    let mut next: i32 = 5;
+    let mut next = start + 3;
     if !parsed.filters.is_empty() {
-        conditions.push(format!("payload @> ${next}::jsonb"));
+        conditions.push(format!("{col}payload @> ${next}::jsonb"));
         binds.push(Bind::Json(
             Value::Object(parsed.filters.clone()).to_string(),
         ));
         next += 1;
     }
     for (key, value) in &parsed.scope {
-        conditions.push(format!("payload->>'{key}' = ${next}::text"));
+        conditions.push(format!("{col}payload->>'{key}' = ${next}::text"));
         binds.push(Bind::Text(value.clone()));
         next += 1;
     }
     if let Some(tags) = &parsed.tags {
-        conditions.push(format!("payload->'tags' @> ${next}::jsonb"));
+        conditions.push(format!("{col}payload->'tags' @> ${next}::jsonb"));
         binds.push(Bind::Json(
             Value::Array(tags.iter().map(|tag| json!(tag)).collect()).to_string(),
         ));
         next += 1;
     }
     if let Some(labels) = &parsed.labels {
-        conditions.push(format!("payload->'labels' @> ${next}::jsonb"));
+        conditions.push(format!("{col}payload->'labels' @> ${next}::jsonb"));
         binds.push(Bind::Json(labels.to_string()));
         next += 1;
     }
     if let Some(names) = &parsed.names {
-        conditions.push(format!("payload->>'name' = ANY(${next}::text[])"));
+        conditions.push(format!("{col}payload->>'name' = ANY(${next}::text[])"));
         binds.push(Bind::TextArray(names.clone()));
         next += 1;
     }
+    (conditions, binds, next)
+}
+
+fn build_list_sql(kind: &str, parsed: &ParsedQuery, offset: i64) -> (String, Vec<Bind>) {
+    let mut conditions: Vec<String> = vec!["kind=$1".to_owned()];
+    let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned())];
+    let (shared, shared_binds, next) = signal_conditions(parsed, 2, "");
+    conditions.extend(shared);
+    binds.extend(shared_binds);
     let sql = format!(
-        "WITH filtered AS (SELECT payload, timestamp, id FROM scarlett_observability_events WHERE {}), page AS (SELECT payload, timestamp, id FROM filtered ORDER BY timestamp {order}, id {order} LIMIT ${} OFFSET ${}) SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(payload ORDER BY timestamp {order}, id {order}),'[]'::jsonb) FROM page",
+        "WITH filtered AS (SELECT payload, timestamp, id FROM scarlett_observability_events WHERE {}), page AS (SELECT payload, timestamp, id FROM filtered ORDER BY timestamp {order}, id {order} LIMIT ${next} OFFSET ${offset_ph}) SELECT (SELECT COUNT(*) FROM filtered), COALESCE(jsonb_agg(payload ORDER BY timestamp {order}, id {order}),'[]'::jsonb), pg_snapshot_xmin(pg_current_snapshot())::text FROM page",
         conditions.join(" AND "),
-        next,
-        next + 1,
         order = parsed.order_dir,
+        offset_ph = next + 1,
     );
     binds.push(Bind::I64(parsed.per_page));
     binds.push(Bind::I64(offset));
@@ -392,7 +415,7 @@ fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<
     (sql, binds)
 }
 
-fn validation_body(issues: &[(String, String)]) -> Value {
+pub(super) fn validation_body(issues: &[(String, String)]) -> Value {
     let items = issues
         .iter()
         .map(|(field, message)| json!({"field": field, "message": message}))
@@ -409,7 +432,7 @@ fn detail_response(kind: &str, record: Option<Value>) -> Value {
     json!({key:record.unwrap_or(Value::Null)})
 }
 
-fn response_key(kind: &str) -> &'static str {
+pub(super) fn response_key(kind: &str) -> &'static str {
     match kind {
         "metric" => "metrics",
         "log" => "logs",
@@ -418,7 +441,7 @@ fn response_key(kind: &str) -> &'static str {
     }
 }
 
-fn kind_for(resource: &str) -> Result<&'static str, String> {
+pub(super) fn kind_for(resource: &str) -> Result<&'static str, String> {
     match resource {
         "metrics" => Ok("metric"),
         "logs" => Ok("log"),
@@ -428,7 +451,7 @@ fn kind_for(resource: &str) -> Result<&'static str, String> {
     }
 }
 
-fn get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+pub(super) fn get<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
     pairs
         .iter()
         .find(|(name, _)| name == key)

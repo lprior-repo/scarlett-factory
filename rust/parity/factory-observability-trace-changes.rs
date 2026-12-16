@@ -22,10 +22,16 @@ pub(crate) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
         return Ok(());
     }
     let mut transaction = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(SPAN_CHANGES_INSTALL_LOCK)
         .execute(&mut *transaction)
         .await?;
+    if installed(&mut *transaction).await? {
+        return transaction.rollback().await;
+    }
     sqlx::raw_sql("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *transaction)
         .await?;
@@ -38,8 +44,8 @@ pub(crate) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 /// Catalog-only probe: pg_trigger, pg_class and to_regclass take no user-table
 /// locks, so ordinary startups never block concurrent span writes.
-async fn installed(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    let present: bool = sqlx::query_scalar(
+async fn installed(executor: impl sqlx::PgExecutor<'_>) -> Result<bool, sqlx::Error> {
+    let (ready, ledger, outbox): (bool, bool, bool) = sqlx::query_as(
         "SELECT EXISTS (
                  SELECT 1
                  FROM pg_trigger t
@@ -51,10 +57,18 @@ async fn installed(pool: &PgPool) -> Result<bool, sqlx::Error> {
                    AND t.tgenabled = 'O'
                    AND NOT t.tgisinternal
              )
-             AND to_regclass('public.scarlett_span_changes') IS NOT NULL
-             AND to_regclass('public.scarlett_span_changes_schema') IS NOT NULL",
+             AND EXISTS (
+                 SELECT 1 FROM pg_attribute
+                 WHERE attrelid = to_regclass('public.scarlett_span_changes')
+                   AND attname = 'removed' AND NOT attisdropped
+             ),
+             to_regclass('public.scarlett_span_changes_schema') IS NOT NULL,
+             to_regclass('public.scarlett_span_changes') IS NOT NULL",
     )
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
-    Ok(present)
+    if ledger && !outbox {
+        return Err(sqlx::Error::Protocol("trace outbox missing despite an existing migration ledger; restore the outbox to preserve issued cursors".to_owned()));
+    }
+    Ok(ready && ledger && outbox)
 }

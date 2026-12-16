@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[path = "factory-observability-signal-changes.rs"]
+mod signal_changes;
 #[path = "factory-observability-trace-changes.rs"]
 pub(crate) mod trace_changes;
 
@@ -41,7 +43,8 @@ pub(super) async fn install(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
-    trace_changes::install(pool).await
+    trace_changes::install(pool).await?;
+    signal_changes::install(pool).await
 }
 
 // Only persist timing and aggregate verdicts. Never copy source, findings,

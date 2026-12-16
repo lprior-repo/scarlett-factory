@@ -20,9 +20,13 @@ CREATE TABLE IF NOT EXISTS public.scarlett_span_changes (
 -- Ordered tuple scan for the pinned cursor rule:
 -- WHERE (xact_id, cursor_id) > (last_xid, last_cursor) AND xact_id < horizon
 -- ORDER BY xact_id, cursor_id is served directly by the PK btree.
--- The trace-first index resolves each trace's latest change pair without a sort.
-CREATE INDEX IF NOT EXISTS scarlett_span_changes_trace_xact_cursor_idx
-    ON public.scarlett_span_changes (trace_id, xact_id, cursor_id);
+-- V2 preserves existing cursor identity and classifies only new removals;
+-- historical removals cannot be mistaken for live roots because the reader
+-- always joins the live span relation.
+ALTER TABLE public.scarlett_span_changes ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+DROP INDEX IF EXISTS public.scarlett_span_changes_trace_xact_cursor_idx;
+CREATE INDEX IF NOT EXISTS scarlett_span_changes_trace_cursor_idx
+    ON public.scarlett_span_changes (trace_id, cursor_id DESC);
 
 CREATE INDEX IF NOT EXISTS scarlett_span_changes_span_cursor_idx
     ON public.scarlett_span_changes (trace_id, span_id, cursor_id DESC);
@@ -35,8 +39,8 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         -- Root removed: emit the OLD root key. Child-only deletes emit nothing.
         IF OLD."parentSpanId" IS NULL THEN
-            INSERT INTO public.scarlett_span_changes (trace_id, span_id)
-            VALUES (OLD."traceId", OLD."spanId");
+            INSERT INTO public.scarlett_span_changes (trace_id, span_id, removed)
+            VALUES (OLD."traceId", OLD."spanId", true);
         END IF;
         RETURN OLD;
     END IF;
@@ -55,8 +59,8 @@ BEGIN
            AND (NEW."parentSpanId" IS NOT NULL
                 OR OLD."traceId" IS DISTINCT FROM NEW."traceId"
                 OR OLD."spanId" IS DISTINCT FROM NEW."spanId") THEN
-            INSERT INTO public.scarlett_span_changes (trace_id, span_id)
-            VALUES (OLD."traceId", OLD."spanId");
+            INSERT INTO public.scarlett_span_changes (trace_id, span_id, removed)
+            VALUES (OLD."traceId", OLD."spanId", true);
         END IF;
     END IF;
 
@@ -84,3 +88,6 @@ FROM public.mastra_ai_spans s
 WHERE s."parentSpanId" IS NULL
   AND EXISTS (SELECT 1 FROM seeded)
 ORDER BY s."startedAt", s."traceId", s."spanId";
+
+INSERT INTO public.scarlett_span_changes_schema (version) VALUES (2)
+ON CONFLICT (version) DO NOTHING;
