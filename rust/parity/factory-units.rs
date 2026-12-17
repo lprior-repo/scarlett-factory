@@ -259,6 +259,11 @@ mod observability_score_percentiles;
 #[cfg(test)]
 #[path = "factory-observability-score-percentiles-tests.rs"]
 mod observability_score_percentiles_tests;
+#[path = "factory-observability-score-timeseries.rs"]
+mod observability_score_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-score-timeseries-tests.rs"]
+mod observability_score_timeseries_tests;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]
