@@ -147,6 +147,36 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/metrics/percentiles" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_metric_percentiles::handle(
+                &storage.pool,
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    tracing::warn!(%error, "Metric percentiles failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Metric percentiles failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
+                        &headers,
+                    )
+                }
+            };
+        }
         if path == "/api/observability/scores/timeseries" {
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
