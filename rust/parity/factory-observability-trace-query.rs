@@ -16,6 +16,7 @@ use base64::{Engine as _, engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD}};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::Acquire;
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -35,10 +36,10 @@ const TOKEN_HOST: &str = "Token search requires a supporting host";
 const NON_ENV_WHERE: &str = "Only exact environment equality is supported by this server";
 const TIME_RANGE_ORDER: &str = "`from` must be earlier than `to`";
 const GROUP_ORDER: &str = "Grouped trace queries use fixed threadId ordering";
-const ENV_OPS: [&str; 6] = ["eq", "ne", "in", "notIn", "exists", "notExists"];
 const NUMERIC_SORT: [&str; 2] = ["timeToFirstChunkMs", "timeToFirstTokenMs"];
 const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
-const QUERY_TIMEOUT_MESSAGE: &str = "The trace query exceeded its execution deadline";
+const TO_CHAR_MS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
+const QUERY_TIMEOUT_MESSAGE: &str = "The query exceeded its execution timeout";
 
 #[derive(Debug)]
 struct Issue {
@@ -384,9 +385,10 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
         return Err(Rejection::Validation(vec![Issue { path: vec!["orderBy".into()], message: GROUP_ORDER.to_owned() }]));
     }
 
-    // plan where
+    // plan where with pinned indexed paths and depth bound
     let mut plan_issues: Vec<Issue> = Vec::new();
-    let planned = where_obj.as_ref().and_then(|w| plan_predicate(w, &mut plan_issues));
+    let mut pred_path = vec!["where".to_owned()];
+    let planned = where_obj.as_ref().and_then(|w| plan_predicate(w, &mut pred_path, &mut plan_issues, 0));
     if !plan_issues.is_empty() {
         return Err(Rejection::Validation(plan_issues));
     }
@@ -396,6 +398,8 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
     material.insert("orderBy".into(), json!({"direction": order_direction, "field": order_field}));
     material.insert("result".into(), json!("traces"));
     material.insert("timeRange".into(), json!({"from": from_iso, "to": to_iso}));
+    material.insert("rootSource".into(), json!(root_source.unwrap_or("traces")));
+    material.insert("scope".into(), json!("local"));
     if let Some(p) = &planned {
         material.insert("where".into(), p.to_value());
     }
@@ -479,7 +483,7 @@ fn strict_predicate_keys(op: &str, obj: &serde_json::Map<String, Value>, issues:
         "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => &["op", "left", "right"],
         "exists" | "notExists" | "includes" | "notIncludes" => &["op", "path"],
         "in" | "notIn" => &["op", "value", "array"],
-        "matches" | "notMatches" => &["op", "left"],
+        "matches" | "notMatches" => &["op", "left", "right"],
         "hasAllTokens" => &["op", "path"],
         "and" | "or" => &["op", "args"],
         "not" => &["op", "arg"],
@@ -530,136 +534,309 @@ fn normalize_path(raw: &str) -> String {
     }
 }
 
-const FIELD_REGISTRY: [&str; 12] = [
+const FIELD_REGISTRY: [&str; 25] = [
     "traceId",
-    "entityType",
+    "threadId",
+    "resourceId",
+    "runId",
+    "sessionId",
+    "userId",
+    "organizationId",
+    "requestId",
+    "serviceName",
+    "experimentId",
+    "startedAt",
+    "endedAt",
+    "durationMs",
+    "timeToFirstChunkMs",
+    "timeToFirstTokenMs",
     "entityId",
     "entityName",
+    "entityType",
     "name",
-    "serviceName",
-    "environment",
-    "threadId",
-    "runId",
-    "resourceId",
-    "sessionId",
     "spanType",
+    "environment",
+    "status",
+    "outcome",
+    "stopReason",
+    "tags",
 ];
 
-fn field_rule_allowed(field: &str) -> bool {
-    FIELD_REGISTRY.contains(&field) || field.starts_with("metadata.")
+const COMPARE_OPS: [&str; 6] = ["eq", "ne", "lt", "lte", "gt", "gte"];
+
+const TIMESTAMP_FIELDS: [&str; 2] = ["startedAt", "endedAt"];
+const NUMBER_FIELDS: [&str; 3] = ["durationMs", "timeToFirstChunkMs", "timeToFirstTokenMs"];
+const TEXT_FIELDS: [&str; 8] = [
+    "name", "entityName", "entityType", "spanType", "serviceName", "status", "outcome", "stopReason",
+];
+const STRING_FIELDS: [&str; 10] = [
+    "traceId", "threadId", "resourceId", "runId", "sessionId", "userId", "organizationId", "requestId",
+    "experimentId", "entityId",
+];
+
+fn field_operators(field: &str) -> &'static [&'static str] {
+    if field.starts_with("metadata.") {
+        return &["eq", "ne", "in", "notIn", "exists", "notExists"];
+    }
+    if TIMESTAMP_FIELDS.contains(&field) {
+        return &COMPARE_OPS;
+    }
+    if NUMBER_FIELDS.contains(&field) {
+        return &["eq", "ne", "lt", "lte", "gt", "gte", "in", "notIn"];
+    }
+    if field == "tags" {
+        return &["exists", "notExists", "includes", "notIncludes"];
+    }
+    if TEXT_FIELDS.contains(&field) {
+        return &["eq", "ne", "in", "notIn", "exists", "notExists", "matches", "notMatches", "includes", "notIncludes"];
+    }
+    if STRING_FIELDS.contains(&field) || field == "environment" {
+        return &["eq", "ne", "in", "notIn", "exists", "notExists"];
+    }
+    &[]
 }
 
-fn plan_predicate(where_obj: &Value, issues: &mut Vec<Issue>) -> Option<Planned> {
-    let obj = where_obj.as_object()?;
+/// Resolves a normalized field against the pinned trace registry. Unknown fields
+/// emit `field_not_allowed` at the indexed path; `metadata.*` additionally requires
+/// exactly one non-empty top-level key.
+fn get_rule(field: &str, path: &mut Vec<String>, issues: &mut Vec<Issue>) -> bool {
+    if let Some(rest) = field.strip_prefix("metadata.") {
+        if rest.is_empty() || rest.contains('.') {
+            issues.push(Issue {
+                path: path.clone(),
+                message: "Metadata predicates require one non-empty top-level key".to_owned(),
+            });
+            return false;
+        }
+        return true;
+    }
+    if !FIELD_REGISTRY.contains(&field) {
+        issues.push(Issue { path: path.clone(), message: FIELD_NOT_ALLOWED.to_owned() });
+        return false;
+    }
+    true
+}
+
+fn push_op_issue(op: &str, field: &str, path: &mut Vec<String>, issues: &mut Vec<Issue>) {
+    path.push("op".to_owned());
+    issues.push(Issue {
+        path: path.clone(),
+        message: format!("Operator {op} is not supported for field {field}"),
+    });
+    path.pop();
+}
+
+fn plan_predicate(pred: &Value, path: &mut Vec<String>, issues: &mut Vec<Issue>, depth: u32) -> Option<Planned> {
+    let obj = pred.as_object()?;
     let op = obj.get("op").and_then(Value::as_str)?;
+
+    if depth > 12 {
+        path.push("where".to_owned());
+        issues.push(Issue { path: path.clone(), message: "Predicate depth exceeded".to_owned() });
+        path.pop();
+        return None;
+    }
+
     match op {
-        "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => {
-            let left = obj.get("left")?;
-            let right = obj.get("right")?;
-            let left_obj = left.as_object()?;
-            let right_obj = right.as_object()?;
-            let field_raw = left_obj.get("path").and_then(Value::as_str);
-            let literal = right_obj.get("literal");
-            let (Some(field_raw), Some(literal)) = (field_raw, literal) else {
-                issues.push(Issue { path: vec!["where".into()], message: COMPARISON_OPERANDS.to_owned() });
-                return None;
+        "and" | "or" => {
+            let args = match obj.get("args").and_then(Value::as_array) {
+                Some(args) => args,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: GENERIC.to_owned() });
+                    return None;
+                }
             };
-            let field = normalize_path(field_raw);
-            if !field_rule_allowed(&field) {
-                issues.push(Issue { path: vec!["where".into(), "left".into(), "path".into()], message: FIELD_NOT_ALLOWED.to_owned() });
-                return None;
+            let mut planned_args = Vec::with_capacity(args.len());
+            for (index, arg) in args.iter().enumerate() {
+                path.push("args".to_owned());
+                path.push(index.to_string());
+                if let Some(p) = plan_predicate(arg, path, issues, depth + 1) {
+                    planned_args.push(p);
+                }
+                path.pop();
+                path.pop();
             }
-            if !ENV_OPS.contains(&op) {
-                issues.push(Issue { path: vec!["where".into(), "op".into()], message: format!("Operator {op} is not supported for field {field}") });
-                return None;
-            }
-            if !literal.is_string() {
-                issues.push(Issue { path: vec!["where".into(), "right".into(), "literal".into()], message: LITERAL_TYPE.to_owned() });
-                return None;
-            }
-            Some(Planned::Comparison { field, operator: op.to_owned(), value: literal.clone() })
+            Some(Planned::Boolean { operator: op.to_owned(), args: planned_args })
+        }
+        "not" => {
+            let arg = match obj.get("arg") {
+                Some(arg) => arg,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: GENERIC.to_owned() });
+                    return None;
+                }
+            };
+            path.push("arg".to_owned());
+            let inner = plan_predicate(arg, path, issues, depth + 1)?;
+            path.pop();
+            Some(Planned::Not(Box::new(inner)))
         }
         "exists" | "notExists" => {
-            let field_raw = obj.get("path").and_then(Value::as_str)?;
+            let field_raw = match obj.get("path").and_then(Value::as_str) {
+                Some(f) => f,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: GENERIC.to_owned() });
+                    return None;
+                }
+            };
             let field = normalize_path(field_raw);
-            if !field_rule_allowed(&field) {
-                issues.push(Issue { path: vec!["where".into(), "path".into()], message: FIELD_NOT_ALLOWED.to_owned() });
+            path.push("path".to_owned());
+            if !get_rule(&field, path, issues) {
+                path.pop();
                 return None;
             }
-            if !ENV_OPS.contains(&op) {
-                issues.push(Issue { path: vec!["where".into(), "op".into()], message: format!("Operator {op} is not supported for field {field}") });
+            path.pop();
+            if !field_operators(&field).contains(&op) {
+                push_op_issue(op, &field, path, issues);
                 return None;
             }
             Some(Planned::Presence { field, operator: op.to_owned() })
         }
-        "in" | "notIn" => {
-            let value = obj.get("value")?;
-            let value_obj = value.as_object()?;
-            let field_raw = value_obj.get("path").and_then(Value::as_str);
-            let Some(field_raw) = field_raw else {
-                issues.push(Issue { path: vec!["where".into(), "value".into()], message: MEMBERSHIP_PATH.to_owned() });
-                return None;
+        "includes" | "notIncludes" => {
+            let field_raw = match obj.get("path").and_then(Value::as_str) {
+                Some(f) => f,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: GENERIC.to_owned() });
+                    return None;
+                }
             };
             let field = normalize_path(field_raw);
-            if !field_rule_allowed(&field) {
-                issues.push(Issue { path: vec!["where".into(), "value".into(), "path".into()], message: FIELD_NOT_ALLOWED.to_owned() });
+            path.push("path".to_owned());
+            if !get_rule(&field, path, issues) {
+                path.pop();
                 return None;
             }
-            if !ENV_OPS.contains(&op) {
-                issues.push(Issue { path: vec!["where".into(), "op".into()], message: format!("Operator {op} is not supported for field {field}") });
-                return None;
-            }
-            let set = obj.get("array").and_then(Value::as_array);
-            let Some(set) = set else {
-                issues.push(Issue { path: vec!["where".into(), "set".into()], message: MEMBERSHIP_SET.to_owned() });
-                return None;
-            };
-            if set.is_empty() || !set.iter().all(Value::is_string) {
-                issues.push(Issue { path: vec!["where".into(), "set".into()], message: MEMBERSHIP_SET.to_owned() });
-                return None;
-            }
-            Some(Planned::Membership { field, operator: op.to_owned(), values: set.clone() })
-        }
-        "includes" | "notIncludes" | "matches" | "notMatches" => {
-            let field_raw = obj.get("path").and_then(Value::as_str).or_else(|| obj.get("left").and_then(Value::as_str));
-            let field = normalize_path(field_raw.unwrap_or(""));
-            if !field_rule_allowed(&field) {
-                issues.push(Issue { path: vec!["where".into(), "path".into()], message: FIELD_NOT_ALLOWED.to_owned() });
-                return None;
-            }
-            if !ENV_OPS.contains(&op) {
-                issues.push(Issue { path: vec!["where".into(), "op".into()], message: format!("Operator {op} is not supported for field {field}") });
+            path.pop();
+            if !field_operators(&field).contains(&op) {
+                push_op_issue(op, &field, path, issues);
                 return None;
             }
             let value = obj.get("value").cloned().unwrap_or(Value::Null);
             Some(Planned::Text { field, operator: op.to_owned(), value })
         }
-        "hasAllTokens" => {
-            issues.push(Issue { path: vec!["where".into(), "op".into()], message: TOKEN_HOST.to_owned() });
-            None
-        }
-        "and" | "or" => {
-            let args = obj.get("args").and_then(Value::as_array)?;
-            let mut planned_args = Vec::new();
-            for arg in args {
-                if let Some(p) = plan_predicate(arg, issues) {
-                    planned_args.push(p);
+        "matches" | "notMatches" => {
+            let left = obj.get("left").and_then(Value::as_object);
+            let field_raw = match left.and_then(|l| l.get("path").and_then(Value::as_str)) {
+                Some(f) => f,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: COMPARISON_OPERANDS.to_owned() });
+                    return None;
                 }
+            };
+            let literal = obj.get("right").and_then(|r| r.get("literal"));
+            let field = normalize_path(field_raw);
+            path.push("left".to_owned());
+            path.push("path".to_owned());
+            if !get_rule(&field, path, issues) {
+                path.pop();
+                path.pop();
+                return None;
             }
-            Some(Planned::Boolean { operator: op.to_owned(), args: planned_args })
+            path.pop();
+            path.pop();
+            if !field_operators(&field).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
+            let value = literal.cloned().unwrap_or(Value::Null);
+            Some(Planned::Text { field, operator: op.to_owned(), value })
         }
-        "not" => {
-            let arg = obj.get("arg")?;
-            let inner = plan_predicate(arg, issues)?;
-            Some(Planned::Not(Box::new(inner)))
+        "in" | "notIn" => {
+            let value_obj = obj.get("value").and_then(Value::as_object);
+            let field_raw = match value_obj.and_then(|v| v.get("path").and_then(Value::as_str)) {
+                Some(f) => f,
+                None => {
+                    path.push("value".to_owned());
+                    issues.push(Issue { path: path.clone(), message: MEMBERSHIP_PATH.to_owned() });
+                    path.pop();
+                    return None;
+                }
+            };
+            let field = normalize_path(field_raw);
+            path.push("value".to_owned());
+            path.push("path".to_owned());
+            if !get_rule(&field, path, issues) {
+                path.pop();
+                path.pop();
+                return None;
+            }
+            path.pop();
+            path.pop();
+            if !field_operators(&field).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
+            let set = match obj.get("array").and_then(Value::as_array) {
+                Some(set) if !set.is_empty() => set,
+                _ => {
+                    path.push("set".to_owned());
+                    issues.push(Issue { path: path.clone(), message: MEMBERSHIP_SET.to_owned() });
+                    path.pop();
+                    return None;
+                }
+            };
+            if !set.iter().all(Value::is_string) {
+                path.push("set".to_owned());
+                issues.push(Issue { path: path.clone(), message: MEMBERSHIP_SET.to_owned() });
+                path.pop();
+                return None;
+            }
+            Some(Planned::Membership { field, operator: op.to_owned(), values: set.clone() })
         }
         "spans" | "scores" | "feedback" => {
-            let collection = op.to_owned();
+            let predicate = match obj.get("predicate") {
+                Some(predicate) => predicate,
+                None => {
+                    issues.push(Issue { path: path.clone(), message: GENERIC.to_owned() });
+                    return None;
+                }
+            };
             let quantifier = obj.get("quantifier").and_then(Value::as_str).unwrap_or("any").to_owned();
-            let predicate = obj.get("predicate").and_then(|p| plan_predicate(p, issues))?;
-            Some(Planned::Relation { collection, quantifier, predicate: Box::new(predicate) })
+            path.push("predicate".to_owned());
+            let inner = plan_predicate(predicate, path, issues, depth + 1)?;
+            path.pop();
+            Some(Planned::Relation { collection: op.to_owned(), quantifier, predicate: Box::new(inner) })
         }
-        _ => None,
+        "hasAllTokens" => {
+            path.push("op".to_owned());
+            issues.push(Issue { path: path.clone(), message: TOKEN_HOST.to_owned() });
+            path.pop();
+            None
+        }
+        _ => {
+            // comparison ops: eq/ne/lt/lte/gt/gte
+            let left = obj.get("left").and_then(Value::as_object);
+            let right = obj.get("right").and_then(Value::as_object);
+            let field_raw = left.and_then(|l| l.get("path").and_then(Value::as_str));
+            let literal = right.and_then(|r| r.get("literal"));
+            let (Some(field_raw), Some(literal)) = (field_raw, literal) else {
+                issues.push(Issue { path: path.clone(), message: COMPARISON_OPERANDS.to_owned() });
+                return None;
+            };
+            let field = normalize_path(field_raw);
+            path.push("left".to_owned());
+            path.push("path".to_owned());
+            if !get_rule(&field, path, issues) {
+                path.pop();
+                path.pop();
+                return None;
+            }
+            path.pop();
+            path.pop();
+            if !field_operators(&field).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
+            if !literal.is_string() {
+                path.push("right".to_owned());
+                path.push("literal".to_owned());
+                issues.push(Issue { path: path.clone(), message: LITERAL_TYPE.to_owned() });
+                path.pop();
+                path.pop();
+                return None;
+            }
+            Some(Planned::Comparison { field, operator: op.to_owned(), value: literal.clone() })
+        }
     }
 }
 
@@ -823,11 +1000,13 @@ fn build_sql(plan: &Plan) -> String {
         WHERE event.trace_id = s."traceId" AND event.span_id = s."spanId"
         ORDER BY event.cursor_id DESC LIMIT 1
     ) marker ON true
-    WHERE s."parentSpanId" IS NULL AND {SCOPE}
+    WHERE s."parentSpanId" IS NULL
     ORDER BY s."traceId", marker.cursor_id DESC NULLS LAST, s."spanId"
 ), filtered AS (
-    SELECT c.* FROM canon c
-    WHERE c."endedAt" IS NOT NULL
+    SELECT c.*, to_char((c."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}) AS "_sortAt"
+    FROM canon c
+    WHERE {SCOPE}
+      AND c."endedAt" IS NOT NULL
       AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz
       AND (c."startedAt" AT TIME ZONE 'UTC') < $2::timestamptz
 {env_conj}
@@ -843,15 +1022,15 @@ SELECT jsonb_build_object(
     'name', p."name",
     'entityId', p."entityId",
     'parentSpanId', p."parentSpanId",
-    'createdAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}),
+    'createdAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_MS}),
     'metadata', p."metadata",
     'inputPreview', p."inputPreview",
     'outputPreview', p."outputPreview",
     'errorPreview', p."errorPreview",
     'threadId', p."threadId",
     'resourceId', p."resourceId",
-    'startedAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}),
-    'endedAt', CASE WHEN p."endedAt" IS NULL THEN NULL ELSE to_char((p."endedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}) END,
+    'startedAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_MS}),
+    'endedAt', CASE WHEN p."endedAt" IS NULL THEN NULL ELSE to_char((p."endedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_MS}) END,
     'entityName', p."entityName",
     'entityType', p."entityType",
     'environment', p."environment",
@@ -860,7 +1039,8 @@ SELECT jsonb_build_object(
     'timeToFirstTokenMs', p."timeToFirstTokenMs",
     'outcome', p."outcome",
     'stopReason', p."stopReason",
-    'stopReasonContext', p."stopReasonContext"
+    'stopReasonContext', p."stopReasonContext",
+    '_sortAt', p."_sortAt"
 ) AS trace
 FROM page p
 ORDER BY p."startedAt" DESC, p."traceId" ASC"#
@@ -872,12 +1052,22 @@ fn timeout_payload() -> Value {
 }
 
 fn is_statement_timeout(error: &sqlx::Error) -> bool {
-    let text = error.to_string();
-    text.contains("57014") || text.contains("canceling statement due to statement timeout")
+    match error {
+        sqlx::Error::Database(db) => {
+            let code_is_57014 = db.code().is_some_and(|code| format!("{code}") == "57014");
+            let message_is_timeout = db.message().to_lowercase().contains("statement timeout");
+            code_is_57014 && message_is_timeout
+        }
+        _ => false,
+    }
 }
 
 async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Value), String> {
-    let mut transaction = pool.begin().await.map_err(db)?;
+    // Acquire and mark close-on-drop before BEGIN so a connection cancelled
+    // mid-BEGIN is discarded rather than returned to the pool dirty.
+    let mut connection = pool.acquire().await.map_err(db)?;
+    connection.close_on_drop();
+    let mut transaction = connection.begin().await.map_err(db)?;
     let outcome = async {
         sqlx::query(SIGNAL_STATEMENT_TIMEOUT)
             .execute(&mut *transaction)
@@ -885,7 +1075,11 @@ async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Valu
         fetch_query(&mut *transaction, plan).await
     }
     .await;
-    let finalized = transaction.rollback().await;
+    let finalized = if outcome.is_ok() {
+        transaction.commit().await
+    } else {
+        transaction.rollback().await
+    };
     match outcome {
         Ok(response) => {
             finalized.map_err(db)?;
@@ -901,6 +1095,7 @@ async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Valu
             Err(error.to_string())
         }
     }
+    // transaction then connection drop here; close_on_drop governs the connection.
 }
 
 async fn fetch_query(
@@ -924,7 +1119,9 @@ async fn fetch_query(
     let mut next = None;
     if rows.len() > limit {
         let last = &rows[limit - 1];
-        let sort_value = last.get("startedAt").cloned().unwrap_or(Value::Null);
+        // Opaque continuation carries the full-precision micros sort key, not the
+        // millisecond wire timestamp.
+        let sort_value = last.get("_sortAt").cloned().unwrap_or(Value::Null);
         let trace_id = last.get("traceId").and_then(Value::as_str).unwrap_or("").to_owned();
         if !trace_id.is_empty() {
             next = Some(encode_cursor(&plan.binding, sort_value, &trace_id));
@@ -933,7 +1130,17 @@ async fn fetch_query(
     let traces: Vec<Value> = rows
         .into_iter()
         .take(limit)
-        .filter(|trace| trace.is_object())
+        .filter_map(|trace| {
+            let mut trace = trace;
+            if let Value::Object(map) = &mut trace {
+                map.remove("_sortAt");
+            }
+            if trace.is_object() {
+                Some(trace)
+            } else {
+                None
+            }
+        })
         .collect();
     Ok((StatusCode::OK, json!({"traces": traces, "page": {"next": next}})))
 }
@@ -1114,16 +1321,21 @@ mod tests {
         let plan = parse(&body).expect("cursor plan");
         let sql = build_sql(&plan);
 
-        assert!(sql.contains(r#"WHERE s."parentSpanId" IS NULL AND ("organizationId" IS NULL OR "organizationId"='local') AND ("userId" IS NULL OR "userId"='local')"#));
+        // canon selects the current root tenant-agnostically; scope fences the filtered set.
+        assert!(sql.contains(r#"WHERE s."parentSpanId" IS NULL
+    ORDER BY s."traceId""#));
+        assert!(sql.contains(r#"FROM canon c
+    WHERE ("organizationId" IS NULL OR "organizationId"='local') AND ("userId" IS NULL OR "userId"='local')
+      AND c."endedAt" IS NOT NULL
+      AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz"#));
         assert!(sql.contains("FROM page p\nORDER BY p.\"startedAt\" DESC, p.\"traceId\" ASC"));
-        assert!(sql.contains("AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"));
+        // wire timestamps are millisecond precision...
+        assert!(sql.contains("'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'"));
+        // ...while the opaque continuation carries full microsecond precision.
         assert!(sql.contains("'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'"));
+        assert!(sql.contains("AS \"_sortAt\""));
         assert!(sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') < $4::timestamptz"#));
         assert!(sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') = $4::timestamptz AND c."traceId" > $5"#));
-        assert!(sql.contains(r#"WHERE c."endedAt" IS NOT NULL
-      AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz"#));
-        assert!(!sql.contains(r#"WHERE c."endedAt" IS NOT NULL
-      AND ("organizationId""#));
     }
 
     #[test]
