@@ -119,7 +119,7 @@ fn failure(cause: FsError, path: &str, headers: &HeaderMap) -> axum::response::R
         FsError::Limit => (StatusCode::PAYLOAD_TOO_LARGE, cause.to_string()),
         FsError::System(Errno::NOENT) => (StatusCode::NOT_FOUND, format!("Path \"{path}\" not found")),
         FsError::Changed | FsError::System(Errno::EXIST | Errno::NOTEMPTY | Errno::NOTDIR | Errno::ISDIR | Errno::AGAIN) => (StatusCode::CONFLICT, "Workspace path conflicts with existing contents".to_owned()),
-        FsError::System(Errno::ACCES | Errno::PERM | Errno::ROFS) => (StatusCode::FORBIDDEN, "Workspace path is not accessible".to_owned()),
+        FsError::System(Errno::ACCESS | Errno::PERM | Errno::ROFS) => (StatusCode::FORBIDDEN, "Workspace path is not accessible".to_owned()),
         other => {
             tracing::warn!(error = %other, "workspace filesystem operation failed");
             (StatusCode::INTERNAL_SERVER_ERROR, "Workspace filesystem operation failed".to_owned())
