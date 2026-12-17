@@ -1,6 +1,11 @@
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use axum::{Router, body::to_bytes, routing::post};
+use axum::{Json, Router, body::to_bytes, routing::post};
 use factory_turn::{
     provider::WireRequest,
     rig_http::{RigHttp, StreamReply},
@@ -287,4 +292,253 @@ async fn check_invalid(provider: AgentProvider, prefix: &'static str) -> TestRes
         json!({"error":"Invalid streaming response from model provider"})
     );
     Ok(())
+}
+
+const RESERVED_WAIT: Duration = Duration::from_secs(20);
+const RESERVED_CHILD: &str = "SCARLETT_QUEUE_RESERVATION_CHILD";
+const RESERVED_PROVIDER: &str = "SCARLETT_QUEUE_RESERVATION_PROVIDER";
+const RESERVED_THREAD_ERROR: &str = "Thread is reserved for queued turns";
+const RESERVED_EXPECTED_PROVIDER_HITS: usize = 4;
+const RESERVED_UNARY_BODY: &str = r#"{"id":"msg_reserved","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"Unary answer."}],"usage":{"input_tokens":2,"output_tokens":5},"stop_reason":"end_turn"}"#;
+const RESERVED_SSE_BODY: &str = concat!(
+    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_reserved\",\"content\":[],\"usage\":{\"input_tokens\":2}}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Stream answer.\"}}\n\n",
+    "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n",
+);
+
+#[tokio::test]
+async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
+    if std::env::var_os(RESERVED_CHILD).is_some() {
+        let provider_base =
+            std::env::var(RESERVED_PROVIDER).expect("provider base required in child");
+        return reserved_child(&provider_base).await;
+    }
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let provider_requests = Arc::clone(&captured);
+    let provider = Router::new().route(
+        "/v1/messages",
+        post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let captured = Arc::clone(&provider_requests);
+            async move {
+                assert_eq!(
+                    headers
+                        .get("x-api-key")
+                        .and_then(|value| value.to_str().ok()),
+                    Some("parity-synthetic")
+                );
+                captured.lock().unwrap().push(body.clone());
+                if body.get("stream").and_then(Value::as_bool) == Some(true) {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        RESERVED_SSE_BODY,
+                    )
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        RESERVED_UNARY_BODY,
+                    )
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await });
+    let executable = std::env::current_exe()?;
+    let test_name = format!(
+        "{}::reserved_queue_threads_refuse_on_all_generate_mounts",
+        module_path!().split_once("::").unwrap().1
+    );
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(executable)
+            .arg("--exact")
+            .arg(test_name)
+            .arg("--nocapture")
+            .env_clear()
+            .env(RESERVED_CHILD, "yes")
+            .env(RESERVED_PROVIDER, format!("http://{addr}"))
+            .env("ANTHROPIC_BASE_URL", format!("http://{addr}/v1"))
+            .env("ANTHROPIC_API_KEY", "parity-synthetic")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let deadline = Instant::now() + RESERVED_WAIT;
+        loop {
+            if child.try_wait()?.is_some() {
+                return child.wait_with_output();
+            }
+            if Instant::now() >= deadline {
+                child.kill()?;
+                let _ = child.wait();
+                return Err(std::io::Error::other("reserved-queue child timed out"));
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    })
+    .await??;
+    server.abort();
+    let _ = server.await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
+    let hits = captured.lock().unwrap();
+    assert_eq!(
+        hits.len(),
+        RESERVED_EXPECTED_PROVIDER_HITS,
+        "{stdout}{stderr}"
+    );
+    for hit in hits.iter() {
+        assert_eq!(hit["model"], json!("claude-sonnet-4-5"));
+    }
+    Ok(())
+}
+
+async fn reserved_child(provider_base: &str) -> TestResult {
+    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        "postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity",
+    );
+    let (_stop, shutdown_rx) = tokio::sync::watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown_rx);
+    let app = crate::units::router(
+        storage,
+        Arc::new(crate::units::Feed::default()),
+        Arc::new(Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = rig_reqwest::reqwest::Client::builder().no_proxy().build()?;
+    let base = format!("http://{addr}");
+    let refused = json!({"error": RESERVED_THREAD_ERROR});
+    let model = json!("anthropic/claude-sonnet-4-5");
+    let memory_body = |thread: &str| {
+        json!({
+            "messages": [{"role": "user", "content": "Reserve probe."}],
+            "model": model,
+            "activeTools": [],
+            "memory": {"resource": "parity-res", "thread": thread},
+        })
+    };
+    for (path, body) in [
+        (
+            "/api/agents/workflow-builder/generate",
+            memory_body("scarlett-queue:parity-thread-1"),
+        ),
+        (
+            "/api/agents/workflow-builder/generate/vnext",
+            memory_body("scarlett-queue:not-a-canonical-uuid"),
+        ),
+        (
+            "/api/agents/workflow-builder/stream",
+            memory_body("scarlett-queue:"),
+        ),
+        (
+            "/api/agents/workflow-builder/stream/vnext",
+            memory_body("scarlett-queue:hp"),
+        ),
+        (
+            "/api/agents/code-agent/generate",
+            memory_body("scarlett-queue:code-agent-reserved"),
+        ),
+    ] {
+        let (status, text) = reserved_post(&client, &base, path, &body.to_string()).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}");
+        assert_eq!(serde_json::from_str::<Value>(&text)?, refused, "{path}");
+    }
+    for escaped in [
+        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,
+        r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett-queue\u003aesc-colon"}}"#,
+    ] {
+        let (status, text) =
+            reserved_post(&client, &base, "/api/agents/workflow-builder/generate", escaped).await?;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(serde_json::from_str::<Value>(&text)?, refused);
+    }
+    let (status, text) = reserved_post(
+        &client,
+        &base,
+        "/api/agents/workflow-builder/generate",
+        &memory_body("parity-plain-unary").to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("Unary answer."), "{text}");
+    let (status, text) = reserved_post(
+        &client,
+        &base,
+        "/api/agents/workflow-builder/generate",
+        &memory_body("scarlett-queueX-near-miss").to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("Unary answer."), "{text}");
+    let (status, content_type, text) = reserved_post_full(
+        &client,
+        &base,
+        "/api/agents/workflow-builder/stream",
+        &memory_body("parity-plain-stream").to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(content_type.as_deref(), Some("text/event-stream"));
+    assert!(text.contains("text-delta"), "{text}");
+    assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+    let unthreaded = json!({
+        "messages": [{"role": "user", "content": "Reserve probe."}],
+        "model": model,
+        "activeTools": [],
+    });
+    let (status, text) = reserved_post(
+        &client,
+        &base,
+        "/api/agents/workflow-builder/generate",
+        &unthreaded.to_string(),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("Unary answer."), "{text}");
+    server.abort();
+    let _ = server.await;
+    Ok(())
+}
+
+async fn reserved_post(
+    client: &rig_reqwest::reqwest::Client,
+    base: &str,
+    path: &str,
+    body: &str,
+) -> Result<(StatusCode, String), Box<dyn std::error::Error>> {
+    let (status, _, text) = reserved_post_full(client, base, path, body).await?;
+    Ok((status, text))
+}
+
+async fn reserved_post_full(
+    client: &rig_reqwest::reqwest::Client,
+    base: &str,
+    path: &str,
+    body: &str,
+) -> Result<(StatusCode, Option<String>, String), Box<dyn std::error::Error>> {
+    let response = timeout(
+        RESERVED_WAIT,
+        client
+            .post(format!("{base}{path}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.to_owned())
+            .send(),
+    )
+    .await??;
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let text = timeout(RESERVED_WAIT, response.text()).await?;
+    Ok((status, content_type, text))
 }

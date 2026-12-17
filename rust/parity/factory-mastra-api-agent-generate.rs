@@ -92,6 +92,9 @@ impl AgentProvider {
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
+const RESERVED_QUEUE_THREAD_PREFIX: &str = "scarlett-queue:";
+const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
+
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
@@ -165,6 +168,24 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
+    // Reserved queue-only incarnations refuse every direct start here, before turn parsing,
+    // model resolution, observer context, run registration, memory preparation, or provider
+    // calls. The prefix is consumed byte-exactly, so the bare prefix and malformed suffixes
+    // refuse alike; the same parsed target feeds memory::prepare below without reinterpretation.
+    let thread_target = input
+        .get("memory")
+        .and_then(Value::as_object)
+        .and_then(|memory| memory.get("thread"));
+    if thread_target
+        .and_then(Value::as_str)
+        .is_some_and(|thread| thread.starts_with(RESERVED_QUEUE_THREAD_PREFIX))
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
+            &headers,
+        );
+    }
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
         Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
@@ -322,7 +343,17 @@ pub(super) async fn handle(
             instructions: &instructions,
             stream: is_stream,
         };
-        match memory::prepare(&storage.pool, &auth, &input, &call, &turns, &headers).await {
+        match memory::prepare(
+            &storage.pool,
+            &auth,
+            &input,
+            thread_target,
+            &call,
+            &turns,
+            &headers,
+        )
+        .await
+        {
             Ok(Some(memory)) => Some((memory, call)),
             Ok(None) => return unavailable(&headers),
             Err(response) => return response,
