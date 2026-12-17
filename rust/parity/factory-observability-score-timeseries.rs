@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
 use factory_decisions::js_date::to_iso_string;
 use futures_util::TryStreamExt;
+use mastra_om::observe::observer_datetime::{ObserverDateError, format_js_date_string_in_zone, js_date_zone};
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
 use sqlx::{Connection, Row, postgres::PgPool};
@@ -37,6 +37,11 @@ const DIMENSION_BUDGET: &str = "Score time series dimension exceeds the maximum 
 const TRANSFER_BUDGET: &str = "Score time series result exceeds the database transfer budget";
 const POINT_BUDGET: &str = "Score time series result exceeds the point limit";
 const DATE_DOMAIN: &str = "Score time series date is outside the supported range";
+const DATE_LABEL_UNAVAILABLE: &str = "Score time series date label is not available in the process time zone";
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct ScoreTimeSeriesZone(pub &'static str);
 const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_TOTAL_POINTS: usize = 20_000;
@@ -114,6 +119,7 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
+    process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, String), AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(json_type(body.as_ref()));
@@ -150,7 +156,7 @@ pub(super) async fn handle(
         ));
     };
     let (status, payload) =
-        tokio::time::timeout(QUERY_DEADLINE, timeseries(pool, &validated, &resolved))
+        tokio::time::timeout(QUERY_DEADLINE, timeseries(pool, &validated, &resolved, process_time_zone))
             .await
             .map_err(|_| AggregateError::Deadline("timeseries"))??;
     let encoded = encode(&payload);
@@ -338,6 +344,7 @@ async fn timeseries(
     pool: &PgPool,
     validated: &Validated,
     resolved: &[ResolvedDim],
+    process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(classify)?;
     connection.close_on_drop();
@@ -350,7 +357,7 @@ async fn timeseries(
             .execute(&mut *transaction)
             .await
             .map_err(classify)?;
-        fetch(&mut transaction, validated, resolved).await
+        fetch(&mut transaction, validated, resolved, process_time_zone).await
     }
     .await;
     let finalized = transaction.rollback().await.map_err(classify);
@@ -368,6 +375,7 @@ async fn fetch(
     transaction: &mut sqlx::PgConnection,
     validated: &Validated,
     resolved: &[ResolvedDim],
+    process_time_zone: Option<&str>,
 ) -> Result<(StatusCode, Value), AggregateError> {
     let seconds = match validated.interval_key {
         "1m" => 60,
@@ -428,6 +436,8 @@ async fn fetch(
             Bind::PercentileArray(values) => query.bind(values.clone()),
         };
     }
+    let timestamp_zone = resolved.iter().any(|dim| dim.key == "timestamp")
+        .then(|| js_date_zone(process_time_zone));
     let mut stream = query.fetch(&mut *transaction);
     let mut points: Vec<Value> = Vec::new();
     let mut series: Vec<Value> = Vec::new();
@@ -473,14 +483,19 @@ async fn fetch(
             match dim.key.as_str() {
                 "timestamp" => {
                     let millis: i64 = row.try_get(alias.as_str()).map_err(classify)?;
-                    let Some(moment) = DateTime::<Utc>::from_timestamp_millis(millis) else {
-                        return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DATE_DOMAIN})));
+                    let Some(zone) = timestamp_zone else {
+                        return Err(AggregateError::PinnedStorage("Missing score time series date zone".to_owned()));
                     };
-                    name_parts.push(
-                        moment
-                            .format("%a %b %-d %Y %H:%M:%S GMT+0000 (UTC)")
-                            .to_string(),
-                    );
+                    let label = match format_js_date_string_in_zone(millis, zone) {
+                        Ok(label) => label,
+                        Err(ObserverDateError::Domain(_)) => {
+                            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DATE_DOMAIN})));
+                        }
+                        Err(ObserverDateError::Zone(_)) => {
+                            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DATE_LABEL_UNAVAILABLE})));
+                        }
+                    };
+                    name_parts.push(label);
                     raw_tuple.push(json!(millis));
                 }
                 "score" => {

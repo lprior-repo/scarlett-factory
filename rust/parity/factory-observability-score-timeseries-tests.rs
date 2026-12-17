@@ -539,16 +539,20 @@ async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<
     );
     let mut ts_payload = score(4.0);
     ts_payload["scorerId"] = json!("ts-col");
-    f.event("ts", "2026-02-10T10:07:30Z", ts_payload).await?;
-    let result = timeseries(
-        &router,
-        json!({"scorerId":"ts-col","interval":"1m","aggregation":"sum","groupBy":["timestamp"]}),
-    )
-    .await?;
-    assert_eq!(
-        result["series"][0]["name"],
-        json!("Tue Feb 10 2026 10:07:30 GMT+0000 (UTC)")
-    );
+    f.event("ts", "2026-02-01T00:07:30.000001Z", ts_payload.clone()).await?;
+    f.event("ts2", "2026-02-01T00:07:30.000002Z", ts_payload).await?;
+    use crate::units::observability_score_timeseries::ScoreTimeSeriesZone;
+    let body = json!({"scorerId":"ts-col","interval":"1m","aggregation":"sum","groupBy":["timestamp"]});
+    for (zone, name) in [
+        ("UTC", "Sun Feb 01 2026 00:07:30 GMT+0000 (Coordinated Universal Time)"),
+        ("America/Chicago", "Sat Jan 31 2026 18:07:30 GMT-0600 (Central Standard Time)"),
+    ] {
+        let zoned = router.clone().layer(Extension(ScoreTimeSeriesZone(zone)));
+        assert_eq!(timeseries(&zoned, body.clone()).await?, json!({"series":[{"name":name,"points":[
+            {"timestamp":"2026-02-01T00:07:00.000Z","value":4},
+            {"timestamp":"2026-02-01T00:07:00.000Z","value":4}
+        ]}]}));
+    }
     let mut null_name = score(5.0);
     null_name["scorerId"] = json!("names-col");
     f.event("null-name", "2026-02-10T10:03:00Z", null_name)
