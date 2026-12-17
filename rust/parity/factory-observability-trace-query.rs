@@ -84,7 +84,7 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
         if issues.is_empty()
             && let Some(plan) = plan
         {
-            return Ok(if plan.has_relation() {
+            return Ok(if plan.has_relation() && !spans_relation_executable(&plan) {
                 AggregateWhere::Related
             } else {
                 AggregateWhere::Root(plan)
@@ -106,6 +106,8 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
 
 pub(super) use predicate::normalize_path;
 pub(super) use predicate::valid_leaf as valid_predicate_leaf;
+pub(crate) use sql::RELATED_SCOPE;
+pub(crate) use sql::compile_root;
 
 #[derive(Debug)]
 enum Rejection {
@@ -178,6 +180,19 @@ fn predicate_executable(planned: &Planned) -> bool {
         Planned::Boolean { args, .. } => args.iter().all(predicate_executable),
         Planned::Not(inner) => predicate_executable(inner),
         Planned::Membership { .. } | Planned::Presence { .. } | Planned::Text { .. } => false,
+    }
+}
+
+fn spans_relation_executable(planned: &Planned) -> bool {
+    match planned {
+        Planned::Relation {
+            collection,
+            predicate,
+            ..
+        } => collection == "spans" && span_child_executable(predicate),
+        Planned::Boolean { args, .. } => args.iter().all(spans_relation_executable),
+        Planned::Not(inner) => spans_relation_executable(inner),
+        _ => true,
     }
 }
 

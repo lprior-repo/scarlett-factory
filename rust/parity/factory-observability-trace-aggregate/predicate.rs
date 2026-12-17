@@ -1,4 +1,4 @@
-use super::super::observability_trace_query::Planned;
+use super::super::observability_trace_query::{Planned, RELATED_SCOPE, compile_root};
 use serde_json::{Value, json};
 
 const WS: &str = " \t\n\r\x0b\x0c\u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
@@ -133,6 +133,22 @@ pub(super) fn compile_where(plan: &Planned, binds: &mut Vec<Value>) -> Option<St
                 _ => return None,
             }
         }
-        Planned::Relation { .. } | Planned::Text { .. } => return None,
+        Planned::Relation {
+            quantifier,
+            predicate,
+            ..
+        } => {
+            let mut idx = binds.len() + 1;
+            let child = compile_root(predicate, "s", &mut idx, binds);
+            let exists = format!(
+                "EXISTS (SELECT 1 FROM public.mastra_ai_spans s WHERE s.\"traceId\" = c.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
+            );
+            if quantifier == "none" {
+                format!("NOT ({exists})")
+            } else {
+                exists
+            }
+        }
+        Planned::Text { .. } => return None,
     })
 }
