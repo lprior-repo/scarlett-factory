@@ -781,9 +781,7 @@ async fn decisions_route(
         );
     };
     let query = hono_query_pairs(&request);
-    match factory_decision_list::read(&storage.pool, &storage.split_window, "local", &id, &query)
-        .await
-    {
+    match factory_decision_list::read(&storage.pool, "local", &id, &query).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Read::ProjectNotFound) => native_json(
             StatusCode::NOT_FOUND,
