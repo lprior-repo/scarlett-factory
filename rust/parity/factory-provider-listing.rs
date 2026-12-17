@@ -77,28 +77,89 @@ fn project_rows(
                 has_api_key: model.has_api_key,
             })
             .collect(),
-        tenant_credentials: Some(
-            credentials
-                .status
-                .iter()
-                .map(|status| CredentialDescriptor {
-                    provider: status.provider.clone(),
-                    scope: status.scope,
-                    credential_type: match status.kind {
-                        Some(CredentialKind::Oauth) => "oauth",
-                        _ => "api_key",
-                    }
-                    .to_owned(),
-                    refresh_failed: status.refresh_failed,
-                })
-                .collect(),
-        ),
+        tenant_credentials: Some(tenant_descriptors(credentials)),
         custom_providers: custom_provider_descriptors(custom_providers),
         server_gateway_key: projects.catalog_state == CatalogState::GatewayKey,
         ..Default::default()
     };
     factory_provider_config::project(&input)
         .map_err(|_| factory_model_catalog::unavailable(headers))
+}
+
+fn tenant_descriptors(credentials: &CredentialCatalog) -> Vec<CredentialDescriptor> {
+    credentials
+        .status
+        .iter()
+        .filter_map(|status| {
+            let credential_type = match status.kind {
+                Some(CredentialKind::Oauth) => "oauth",
+                Some(CredentialKind::ApiKey) if status.api_key_nonblank == Some(true) => "api_key",
+                _ => return None,
+            };
+            Some(CredentialDescriptor {
+                provider: status.provider.clone(),
+                scope: status.scope,
+                credential_type: credential_type.to_owned(),
+                refresh_failed: status.refresh_failed,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::factory_model_projection::CredentialScope;
+
+    #[test]
+    fn provider_settings_report_usable_credentials_only() {
+        let credentials = CredentialCatalog {
+            grants: Vec::new(),
+            status: vec![
+                status("openai-codex", CredentialScope::User, Some(CredentialKind::ApiKey), Some(true)),
+                status("anthropic", CredentialScope::User, Some(CredentialKind::ApiKey), Some(false)),
+                status("xai", CredentialScope::User, None, None),
+                status("github-copilot", CredentialScope::Org, Some(CredentialKind::Oauth), None),
+            ],
+        };
+        let input = ProviderProjectionInput {
+            models: ["openai", "anthropic", "xai", "github-copilot"]
+                .into_iter()
+                .map(|provider| CatalogCandidate {
+                    provider: provider.to_owned(),
+                    api_key_env_var: None,
+                    has_api_key: false,
+                    environment_key_present: false,
+                })
+                .collect(),
+            tenant_credentials: Some(tenant_descriptors(&credentials)),
+            ..Default::default()
+        };
+        let result = factory_provider_config::project(&input).expect("synthetic projection");
+        let provider = |name: &str| result.iter().find(|provider| provider.provider == name).unwrap();
+        assert_eq!(provider("openai").source, "stored-user");
+        assert_eq!(provider("openai").user_credential.as_deref(), Some("api_key"));
+        assert_eq!(provider("github-copilot").source, "oauth-org");
+        for name in ["anthropic", "xai"] {
+            assert_eq!(provider(name).source, "none");
+            assert_eq!(provider(name).user_credential, None);
+        }
+    }
+
+    fn status(
+        provider: &str,
+        scope: CredentialScope,
+        kind: Option<CredentialKind>,
+        api_key_nonblank: Option<bool>,
+    ) -> super::super::factory_model_credential_reads::CredentialStatus {
+        super::super::factory_model_credential_reads::CredentialStatus {
+            provider: provider.to_owned(),
+            scope,
+            kind,
+            api_key_nonblank,
+            refresh_failed: false,
+        }
+    }
 }
 
 fn env_key_present(name: Option<&str>) -> bool {

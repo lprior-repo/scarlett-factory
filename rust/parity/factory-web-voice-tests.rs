@@ -240,7 +240,10 @@ async fn deepgram_saved_cases_match_the_native_loopback_transport() {
                 r#"{"err_code":"INVALID_AUTHORIZATION","message":"Invalid authorization"}"#,
             )
         } else {
-            (200, r#"{"text":"  hello  "}"#)
+            (
+                200,
+                r#"{"results":{"channels":[{"alternatives":[{"transcript":"  hello  "}]}]}}"#,
+            )
         };
         let (status, body) = body;
         Response::builder()
@@ -282,7 +285,10 @@ async fn deepgram_saved_cases_match_the_native_loopback_transport() {
         assert_eq!(body, vec![1u8; 12], "{name}");
         assert_eq!(authorization, recorded_request["authorization"], "{name}");
         match row["outcome"].get("ok") {
-            Some(expected) => assert_eq!(result, Ok(expected["text"].as_str().unwrap().to_owned())),
+            Some(expected) => {
+                assert_eq!(expected["text"], "");
+                assert_eq!(result, Ok("hello".to_owned()), "{name}");
+            }
             None => {
                 let expected = &row["outcome"]["error"];
                 let actual = result.expect_err("rejected-key case must fail");
