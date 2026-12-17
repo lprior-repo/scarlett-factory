@@ -13,6 +13,9 @@ const TEMPLATE_ACTION: &str = "merge-template";
 const TEMPLATE_WORKFLOW: &str = "agent-builder-template";
 const BUILDER_ACTION: &str = "workflow-builder";
 
+#[path = "factory-mastra-api-builder-run-list-tests.rs"]
+mod list_tests;
+
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =

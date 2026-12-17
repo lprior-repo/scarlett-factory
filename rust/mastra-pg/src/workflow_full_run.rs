@@ -15,7 +15,8 @@ use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 
 use crate::workflow_state_reads::{
-    WorkflowStateReadError, begin_read_snapshot, load_referenced_state,
+    JournalReadBudget, WorkflowStateReadError, begin_read_snapshot, load_referenced_state,
+    load_referenced_state_bounded,
 };
 
 #[derive(Debug, Error)]
@@ -50,7 +51,26 @@ pub(crate) async fn load_materialized_snapshot(
     run_id: &str,
     header: Option<Map<String, Value>>,
 ) -> Result<Option<Value>, WorkflowFullRunError> {
-    let Some(run) = read_run(tx, workflow_name, run_id, SuccessfulSteps::Full).await? else {
+    materialize_in_snapshot(tx, workflow_name, run_id, header, None).await
+}
+
+pub(super) async fn load_list_snapshot(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    budget: &mut JournalReadBudget,
+) -> Result<Option<Value>, WorkflowFullRunError> {
+    materialize_in_snapshot(tx, workflow_name, run_id, None, Some(budget)).await
+}
+
+async fn materialize_in_snapshot(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    header: Option<Map<String, Value>>,
+    budget: Option<&mut JournalReadBudget>,
+) -> Result<Option<Value>, WorkflowFullRunError> {
+    let Some(run) = read_run(tx, workflow_name, run_id, SuccessfulSteps::Full, budget).await? else {
         return Ok(None);
     };
     Ok(Some(materialize_workflow_snapshot(
@@ -66,7 +86,7 @@ async fn load_in_snapshot(
     run_id: &str,
     successful_steps: SuccessfulSteps,
 ) -> Result<Option<Value>, WorkflowFullRunError> {
-    let Some(run) = read_run(tx, workflow_name, run_id, successful_steps).await? else {
+    let Some(run) = read_run(tx, workflow_name, run_id, successful_steps, None).await? else {
         return Ok(None);
     };
     Ok(project_run(
@@ -90,7 +110,11 @@ async fn read_run(
     workflow_name: &str,
     run_id: &str,
     successful_steps: SuccessfulSteps,
+    mut budget: Option<&mut JournalReadBudget>,
 ) -> Result<Option<StoredRun>, WorkflowFullRunError> {
+    if let Some(budget) = &mut budget {
+        budget.admit(tx, workflow_name, run_id, None).await?;
+    }
     let fields = (successful_steps == SuccessfulSteps::Summary)
         .then_some(STEP_RESULT_SUMMARY_FIELDS.as_slice());
     let row = sqlx::query(FULL_RUN_SQL)
@@ -103,9 +127,13 @@ async fn read_run(
     let Json(header): Json<StoredWorkflowRunHeader> = row.try_get("header")?;
     let Json(rows): Json<Vec<StoredEntry>> = row.try_get("entries")?;
     let entries = decode_entries(rows)?;
-    let state_base = match state_base_of(&entries, None)? {
-        Some(reference) => load_referenced_state(tx, reference).await?,
-        None => None,
+    if budget.is_some() {
+        JournalReadBudget::check_paths(&entries)?;
+    }
+    let state_base = match (state_base_of(&entries, None)?, budget) {
+        (Some(reference), Some(budget)) => load_referenced_state_bounded(tx, reference, budget).await?,
+        (Some(reference), None) => load_referenced_state(tx, reference).await?,
+        (None, _) => None,
     };
     Ok(Some(StoredRun {
         header,
