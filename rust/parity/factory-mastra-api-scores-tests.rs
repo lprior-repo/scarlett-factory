@@ -18,6 +18,9 @@ const SCORE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 #[path = "factory-stored-judge-mounted-tests.rs"]
 mod stored_judge;
 
+#[path = "factory-stored-version-parent-tests.rs"]
+mod stored_version_parent;
+
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());

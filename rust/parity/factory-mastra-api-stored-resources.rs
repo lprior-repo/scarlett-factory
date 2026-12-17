@@ -202,13 +202,20 @@ async fn latest_version(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Va
         .map(|row| row.map(|row| response_config(kind, &row.get("version"))))
 }
 
-async fn get_version(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn get_version(
+    pool: &PgPool,
+    kind: Kind,
+    parent_id: &str,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     let sql = format!(
-        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.id=$1",
-        kind.versions()
+        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.id=$1 AND v.\"{}\"=$2",
+        kind.versions(),
+        kind.parent_column()
     );
     sqlx::query(&sql)
         .bind(id)
+        .bind(parent_id)
         .fetch_optional(pool)
         .await
         .map(|row| row.map(|row| response_config(kind, &row.get("version"))))
@@ -221,9 +228,10 @@ async fn get_resolved(
     status: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     let sql = format!(
-        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version FROM {} p LEFT JOIN {} v ON v.id=CASE WHEN $2='draft' THEN (SELECT id FROM {} WHERE \"{}\"=p.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE p.\"activeVersionId\" END WHERE p.id=$1",
+        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version FROM {} p LEFT JOIN {} v ON v.\"{}\"=p.id AND v.id=CASE WHEN $2='draft' THEN (SELECT id FROM {} WHERE \"{}\"=p.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE p.\"activeVersionId\" END WHERE p.id=$1",
         kind.table(),
         kind.versions(),
+        kind.parent_column(),
         kind.versions(),
         kind.parent_column()
     );
