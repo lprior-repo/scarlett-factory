@@ -8,7 +8,7 @@ use factory_run_start::pending_start::PendingStart;
 use futures_util::future::FutureExt;
 use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_policy::SlotsInUse;
-use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, LEASE_MS, POLL_MS};
+use mastra_contracts::factory_dispatch_policy::{LEASE_MS, POLL_MS};
 use mastra_pg::factory_dispatch_cycle::CycleClaims;
 use mastra_pg::factory_dispatch_leases::PendingStartRow;
 use mastra_pg::factory_dispatch_settle::{
@@ -19,6 +19,8 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
 const SHUTDOWN_DRAIN_BUDGET: Duration = Duration::from_secs(3);
+mod backpressure;
+mod retry;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ServeReport {
@@ -373,7 +375,7 @@ where
             _ = shutdown.changed() => break,
             result = dispatcher.run_cycle(now_ms) => result,
         };
-        let cycle_busy = match cycle {
+        let (cycle_busy, cycle_failed) = match cycle {
             Ok(claims) => {
                 let cycle_busy = claims.busy;
                 spawn_settlements(
@@ -385,11 +387,11 @@ where
                     decision_effects,
                     pending_handler,
                 );
-                cycle_busy
+                (cycle_busy, false)
             }
             Err(error) => {
                 eprintln!("{CYCLE_WARNING} {error}");
-                false
+                (false, true)
             }
         };
         let external_wake = (wakes
@@ -400,35 +402,33 @@ where
         if external_wake {
             dispatcher.wake();
         }
-        if dispatcher.finish_cycle() {
+        let wake_again = backpressure::finish_cycle(&mut in_flight, &mut report, dispatcher);
+        if wake_again && !cycle_failed {
             continue;
         }
-        while let Some(joined) = in_flight.try_join_next() {
-            match joined {
-                Ok(true) => report.settled += 1,
-                Ok(false) => {}
-                Err(error) => {
-                    eprintln!("{SETTLE_WARNING}: {error}");
-                    report.unresolved += 1;
-                }
+        if wake_again {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(POLL_MS as u64)) => continue,
+                _ = shutdown.changed() => break,
             }
         }
         if *shutdown.borrow() {
             break;
         }
         let busy = cycle_busy || in_flight_busy(ledger.snapshot());
-        let delay_ms = if busy || dispatcher.supported_claims_enabled() {
-            POLL_MS
+        let idle_delay = if cycle_failed || busy || dispatcher.supported_claims_enabled() {
+            None
         } else {
-            let delay = tokio::select! {
+            Some(tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
                 result = dispatcher.next_delay_ms(now_ms, false, None) => result,
-            };
-            delay
-                .unwrap_or(IDLE_RECHECK_MS)
-                .clamp(POLL_MS, IDLE_RECHECK_MS)
+            })
         };
+        let (delay_ms, delay_error) = retry::schedule_delay_ms(idle_delay);
+        if let Some(error) = delay_error {
+            eprintln!("{CYCLE_WARNING}: next dispatcher retry delay failed: {error}");
+        }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(delay_ms as u64)) => {
                 dispatcher.wake();
