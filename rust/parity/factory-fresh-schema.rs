@@ -5,6 +5,17 @@ use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
 const EXPECTED_TABLES: &str = include_str!("original-tables.txt");
+const MESSAGE_METADATA_DECODER: &str = r#"
+    CREATE OR REPLACE FUNCTION public.scarlett_message_metadata(message_content text)
+    RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT
+    SET search_path = pg_catalog
+    AS $fn$
+    BEGIN
+        RETURN message_content::jsonb -> 'metadata';
+    EXCEPTION WHEN data_exception THEN
+        RETURN NULL;
+    END;
+    $fn$"#;
 const NATIVE_AGENT_OUTSTANDING_INDEX: &str = "
     CREATE INDEX IF NOT EXISTS idx_mastra_schedule_triggers_native_agent_outstanding
     ON public.mastra_schedule_triggers (actual_fire_at, id)
@@ -67,6 +78,14 @@ pub async fn ensure_public_schema(
         }
     };
     ensure_native_agent_index(&mut transaction).await?;
+    let has_decoder: bool = sqlx::query_scalar(
+        "SELECT to_regprocedure('public.scarlett_message_metadata(text)') IS NOT NULL",
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    if !has_decoder {
+        sqlx::query(MESSAGE_METADATA_DECODER).execute(&mut *transaction).await?;
+    }
     transaction.commit().await?;
     Ok(outcome)
 }
