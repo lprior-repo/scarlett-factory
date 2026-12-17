@@ -887,15 +887,15 @@ pub(super) async fn update_experiment_result(
     experiment_id: &str,
     result_id: &str,
 ) -> Response {
-    match sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
+    let target_type = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT \"targetType\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
     )
     .bind(experiment_id)
     .bind(dataset_id)
     .fetch_optional(pool)
     .await
     {
-        Ok(Some(_)) => {}
+        Ok(Some(target_type)) => target_type,
         Ok(None) => {
             return native_json(
                 StatusCode::NOT_FOUND,
@@ -910,7 +910,7 @@ pub(super) async fn update_experiment_result(
                 request.headers(),
             );
         }
-    }
+    };
     let (headers, patch) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -934,9 +934,15 @@ pub(super) async fn update_experiment_result(
             &headers,
         );
     }
-    let result =
-        result_review::persist_result_review(pool, dataset_id, experiment_id, result_id, &patch)
-            .await;
+    let result = result_review::persist_result_review(
+        pool,
+        dataset_id,
+        experiment_id,
+        result_id,
+        &patch,
+        target_type,
+    )
+    .await;
     match result {
         Ok(Some(result)) => native_json(StatusCode::OK, result, &headers),
         Ok(None) => native_json(

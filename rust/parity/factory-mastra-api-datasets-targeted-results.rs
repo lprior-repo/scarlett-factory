@@ -41,7 +41,7 @@ pub(super) struct Revision {
     pub input: Value,
     ground_truth: Option<Value>,
     metadata: Option<Value>,
-    pub context: Option<Value>,
+    context: Option<Value>,
     pub scorer_ids: Option<Value>,
 }
 

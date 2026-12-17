@@ -9,36 +9,9 @@ use serde_json::{Map, Value, json};
 
 pub(super) const TARGET_ID: &str = "code-agent-output-processor";
 
-pub(super) fn supports_input(input: &Value) -> bool {
-    let has_messages = input
-        .get("messages")
-        .and_then(Value::as_array)
-        .is_some_and(|messages| !messages.is_empty());
-    let empty_system = input.get("systemMessages").is_none_or(|messages| {
-        messages.is_null() || messages.as_array().is_some_and(Vec::is_empty)
-    });
-    input.get("phase").and_then(Value::as_str) == Some("outputStep") && !has_messages && empty_system
-}
-
-pub(super) fn execute(
-    input: &Value,
-    processor_data: &Map<String, Value>,
-) -> Result<Value, ProcessorError> {
-    let context = RequestContext::for_processor_data(processor_data);
+pub(super) fn execute(input: &Value) -> Result<Value, ProcessorError> {
     let step = OutputStep::decode(input)?.check_refusal()?;
-    Ok(step.stamp_replies(&context)?.project())
-}
-
-#[cfg(test)]
-pub(in super::super) struct ReplyContextObservation {
-    pub data: Option<Map<String, Value>>,
-    pub has_user: bool,
-    pub has_controller: bool,
-}
-
-#[cfg(test)]
-tokio::task_local! {
-    pub(in super::super) static REPLY_CONTEXT: std::cell::RefCell<Option<ReplyContextObservation>>;
+    Ok(step.stamp_replies()?.project())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,10 +24,8 @@ pub(super) enum ProcessorError {
     Credential(#[from] FactoryError),
 }
 
-const PROJECTED_FIELDS: [&str; 10] = [
+const PROJECTED_FIELDS: [&str; 8] = [
     "stepNumber",
-    "runId",
-    "messageId",
     "finishReason",
     "providerMetadata",
     "text",
@@ -73,13 +44,27 @@ struct OutputStep<'a> {
 
 impl<'a> OutputStep<'a> {
     fn decode(input: &'a Value) -> Result<Self, ProcessorError> {
+        if input.get("phase").and_then(Value::as_str) != Some("outputStep") {
+            return Err(ProcessorError::Input(
+                "Native output processor requires the outputStep phase",
+            ));
+        }
         if input.get("messageList").is_some_and(|value| !value.is_null()) {
             return Err(ProcessorError::Input(
                 "checkedMessageList.makeMessageSourceChecker is not a function",
             ));
         }
-        if !input.get("messages").is_some_and(Value::is_array) {
+        let Some(messages) = input.get("messages").and_then(Value::as_array) else {
             return Err(ProcessorError::Input("Processor cyber-refusal-handler requires messageList or messages for processOutputStep phase"));
+        };
+        if !messages.is_empty()
+            || input.get("systemMessages").is_some_and(|value| {
+                !value.is_null() && !value.as_array().is_some_and(Vec::is_empty)
+            })
+        {
+            return Err(ProcessorError::Input(
+                "Native output processor requires empty messages and systemMessages",
+            ));
         }
         let state = input.get("state").filter(|value| !value.is_null());
         if state.is_some_and(|value| !value.is_object()) {
@@ -116,16 +101,9 @@ impl<'a> OutputStep<'a> {
         }
     }
 
-    fn stamp_replies(mut self, context: &RequestContext<'_>) -> Result<Self, ProcessorError> {
-        #[cfg(test)]
-        let _ = REPLY_CONTEXT.try_with(|observation| {
-            *observation.borrow_mut() = Some(ReplyContextObservation {
-                data: context.processor_data().cloned(),
-                has_user: context.user.is_some(),
-                has_controller: context.controller.is_some(),
-            });
-        });
-        stamp_reply_credentials(&OfflineCredentials, context, &mut self.message_list.messages)?;
+    fn stamp_replies(mut self) -> Result<Self, ProcessorError> {
+        let context = RequestContext::new(None, None);
+        stamp_reply_credentials(&OfflineCredentials, &context, &mut self.message_list.messages)?;
         Ok(self)
     }
 
