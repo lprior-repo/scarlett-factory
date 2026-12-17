@@ -306,27 +306,6 @@ async fn deepgram_saved_cases_match_the_native_loopback_transport() {
 }
 
 #[test]
-fn transcript_normalisation_matches_the_original() {
-    for row in provider_rows() {
-        let name = row["name"].as_str().expect("name").to_owned();
-        let outcome = &row["outcome"];
-        let Some(body) = outcome.get("ok") else {
-            continue;
-        };
-        let reply = match name.as_str() {
-            "openai_ok" => json!({"text": "  hello  "}),
-            "openai_object_text" => json!({"text": {"a": 1}}),
-            _ => continue,
-        };
-        assert_eq!(
-            provider::transcript(&reply),
-            Ok(body["text"].as_str().unwrap().to_owned()),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn provider_error_reasons_match_the_original() {
     for row in provider_rows() {
         let name = row["name"].as_str().expect("name").to_owned();
@@ -448,19 +427,6 @@ fn mint_request_matches_the_original() {
     assert_eq!(
         provider::realtime_url("voxtral-mini-transcribe-realtime-3"),
         row["outcome"]["ok"]["url"].as_str().expect("url")
-    );
-}
-
-#[test]
-fn multipart_request_matches_the_original() {
-    let row = provider_rows()
-        .into_iter()
-        .find(|row| row["name"] == "openai_ok")
-        .expect("openai_ok");
-    let parts = row["requests"][0]["parts"].as_array().expect("parts");
-    assert_eq!(
-        provider::multipart::parts("whisper-1", &[1u8; 12], "webm"),
-        Value::Array(parts.clone())
     );
 }
 

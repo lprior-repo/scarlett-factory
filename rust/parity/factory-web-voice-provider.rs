@@ -7,7 +7,10 @@ use mastra_contracts::provider_error::{ProviderFailureKind, classify_provider_er
 use serde_json::{Value, json};
 
 #[path = "factory-web-voice-provider-multipart.rs"]
-pub(super) mod multipart;
+mod multipart;
+#[cfg(test)]
+#[path = "factory-web-voice-provider-loopback.rs"]
+mod multipart_loopback;
 
 const STT_TIMEOUT: Duration = Duration::from_secs(60);
 const STT_MAX_RETRIES: u8 = 1;
@@ -103,12 +106,23 @@ pub(super) fn status_error(status: u16, body: &str, retry_header: Option<&str>) 
     Some(Failure(object))
 }
 
-pub(in crate::units) fn transcript(result: &Value) -> Result<String, Failure> {
+fn transcript(result: &Value) -> Result<String, Failure> {
     match result.get("text") {
         Some(Value::String(text)) => Ok(text.trim().to_owned()),
         Some(_) => Ok(String::new()),
         None => Err(Failure::unknown()),
     }
+}
+
+fn openai_json_response(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| {
+            let media_type = media_type.trim();
+            media_type.contains("application/json") || media_type.ends_with("+json")
+        })
 }
 
 fn retry_delay(headers: &reqwest::header::HeaderMap) -> Duration {
@@ -186,13 +200,12 @@ async fn transcribe_openai(
             tokio::time::sleep(retry_delay(&headers)).await;
             continue;
         }
-        return match body {
-            Ok(body) => serde_json::from_str::<Value>(&body)
-                .ok()
-                .ok_or_else(Failure::unknown)
-                .and_then(|result| transcript(&result)),
-            Err(error) => Err(connection(&error)),
-        };
+        let body = body.map_err(|error| connection(&error))?;
+        if !openai_json_response(&headers) {
+            return Err(Failure::unknown());
+        }
+        let result = serde_json::from_str(&body).map_err(|_| Failure::unknown())?;
+        return transcript(&result);
     }
 }
 
