@@ -2,7 +2,7 @@ use super::Feed;
 use super::ProjectReads;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
-use super::factory_mastra_api_agent_controller::{Registry, TurnMeter, TurnRuntime};
+use super::factory_mastra_api_agent_controller::{Registry, TurnDisposition, TurnMeter, TurnRuntime};
 use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 use super::factory_webhooks::authoring;
 use factory_board_engine::attach_linked::pull_request_review_phase;
@@ -22,8 +22,8 @@ use factory_dispatcher::{Dispatcher, LEASE_MS};
 use factory_feed::memory_broker::MemoryBroker;
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_run_start::StartError;
-use factory_run_start::kickoff::kickoff_run_id;
-use factory_run_start::pending_start::{PendingStart, PendingStartStore};
+use factory_run_start::pending_start::{ActiveBinding, PendingStart, PendingStartStore};
+use factory_run_start::session::RunBinding;
 use mastra_contracts::factory_dispatch_errors::FailureCode;
 use mastra_contracts::factory_dispatch_settle::AttemptError;
 use mastra_pg::factory_dispatch_admission::{
@@ -43,6 +43,13 @@ use sqlx::Row;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
+
+#[path = "factory-dispatch-kickoff-settlement.rs"]
+mod kickoff_settlement;
+use kickoff_settlement::{Attempt, Recovery};
+
+#[path = "factory-dispatch-telemetry-settlement.rs"]
+mod telemetry_settlement;
 
 type DispatchError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Clone)]
@@ -148,9 +155,29 @@ impl Effects {
         self.feed.touch(&row.factory_project_id);
         Ok(PumpOutcome::Settled)
     }
+
+    async fn registered_child(&self, row: &DeferredDecisionRow) -> Result<Option<String>, AttemptError> {
+        sqlx::query_scalar(
+            "SELECT status FROM factory_pending_starts
+             WHERE org_id=$1 AND factory_project_id=$2 AND kickoff_key=$3",
+        )
+        .bind(&row.org_id)
+        .bind(&row.factory_project_id)
+        .bind(super::factory_decision_kickoff::kickoff_key(row))
+        .fetch_optional(&self.storage.pool)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, decision_id = %row.id, "Could not read registered Factory kickoff");
+            AttemptError::Postponed { available_at_ms: None }
+        })
+    }
 }
 
 impl DecisionEffects for Effects {
+    async fn has_registered_child(&self, row: &DeferredDecisionRow) -> Result<bool, AttemptError> {
+        Ok(self.registered_child(row).await?.is_some())
+    }
+
     async fn admit(&self, row: &DeferredDecisionRow) -> Result<Admission, AttemptError> {
         admit(
             &self.storage.pool,
@@ -177,16 +204,7 @@ impl DecisionEffects for Effects {
         if authoring::is_follow_up(row) {
             return authoring::retry(&self.storage, row).await;
         }
-        let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM factory_pending_starts
-             WHERE org_id=$1 AND factory_project_id=$2 AND kickoff_key=$3",
-        )
-        .bind(&row.org_id)
-        .bind(&row.factory_project_id)
-        .bind(super::factory_decision_kickoff::kickoff_key(row))
-        .fetch_optional(&self.storage.pool)
-        .await
-        .map_err(|e| AttemptError::plain(e.to_string()))?;
+        let status = self.registered_child(row).await?;
         match status.as_deref() {
             Some("sent") => return Ok(()),
             Some("failed") => {
@@ -213,36 +231,6 @@ fn storage_error(error: impl std::fmt::Display) -> StartError {
     StartError::unknown(error.to_string())
 }
 
-fn event_run(run: &FactoryOpenRun, attempt: i64) -> scarlett_events_rs::Run<'_> {
-    scarlett_events_rs::Run {
-        run_id: &run.kickoff_id,
-        org_id: &run.org_id,
-        factory_project_id: &run.factory_project_id,
-        work_item_id: &run.work_item_id,
-        role: &run.role,
-        attempt,
-    }
-}
-
-fn noted(result: Result<bool, scarlett_events_rs::EventError>) {
-    if let Err(error) = result {
-        tracing::warn!(%error, "Could not record Scarlett outcome event");
-    }
-}
-
-async fn record_end(pool: &PgPool, run: &FactoryOpenRun, attempt: i64, at: i64, end: RunEnd<'_>) {
-    noted(scarlett_events_rs::record_run_end(pool, &event_run(run, attempt), at, &end).await);
-}
-
-fn interrupted() -> RunEnd<'static> {
-    RunEnd {
-        outcome: RunOutcome::Interrupted,
-        failure: None,
-        model: None,
-        usage: None,
-    }
-}
-
 fn metered_end(meter: &TurnMeter, failed: bool) -> RunEnd<'_> {
     let outcome = match (failed, meter.interrupted) {
         (false, _) => RunOutcome::Complete,
@@ -261,39 +249,75 @@ fn metered_end(meter: &TurnMeter, failed: bool) -> RunEnd<'_> {
     }
 }
 
-impl PendingHandler for Effects {
-    fn changed(&self, project: &str) {
-        self.feed.touch(project);
+fn defer_kickoff() -> PendingStartDisposition {
+    PendingStartDisposition::Defer {
+        available_at_ms: SystemClock::now_ms().saturating_add(5_000),
     }
+}
 
-    async fn run(&self, record: PendingStart) -> Result<PendingStartDisposition, StartError> {
-        let pool = &self.storage.pool;
-        let message = record
-            .message
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| {
-                StartError::failed(
-                    FailureCode::NotificationDeliveryFailed,
-                    "Empty kickoff message",
-                )
-            })?;
+fn trusted_binding(binding: &ActiveBinding) -> bool {
+    binding.org_id == "local" && binding.started_by.as_deref() == Some("local")
+}
+
+impl Effects {
+    async fn finish_kickoff(&self, record: &PendingStart, id: &str) -> PendingStartDisposition {
+        use super::factory_run_outcome::{self as phase, FinishError, Finished};
+
         let mut store = PgPendingStartStore {
-            pool: pool.clone(),
+            pool: self.storage.pool.clone(),
             owner_id: self.owner.clone(),
         };
-        let active = store.active_binding(&record).await?.ok_or_else(|| {
-            StartError::failed(
-                FailureCode::SessionUnavailable,
-                "Binding unavailable or revoked",
-            )
-        })?;
-        if active.org_id != "local" || active.started_by.as_deref() != Some("local") {
-            return Err(StartError::failed(
-                FailureCode::RunUserUnauthenticated,
-                "Invalid session owner",
-            ));
+        let ingress = format!("phase-outcome:{}:{id}", record.binding_id);
+        let result = match phase::phase_outcome_recorded(
+            &self.storage, &record.factory_project_id, &ingress,
+        ).await {
+            Ok(Some(previous)) => Ok(previous),
+            Ok(None) => match store.active_binding(record).await {
+                Ok(Some(active)) if trusted_binding(&active) => {
+                    phase::finish(&self.storage, &self.feed, &active.run, id).await
+                }
+                Ok(_) => Ok(Finished::Superseded),
+                Err(error) => Err(FinishError::Store(format!("{error:?}"))),
+            },
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(Finished::Accepted | Finished::NoReport | Finished::Superseded) => PendingStartDisposition::Complete,
+            Err(FinishError::Store(error)) => {
+                tracing::warn!(%error, kickoff = id, "Could not finish audited kickoff");
+                defer_kickoff()
+            }
+            Err(FinishError::Contended) => defer_kickoff(),
         }
+    }
+
+    async fn resume_kickoff(
+        &self,
+        attempt: &Attempt<'_>,
+    ) -> Result<Recovery, kickoff_settlement::Error> {
+        let (mut tx, settlement) = attempt
+            .resume(&self.storage.pool, SystemClock::now_ms())
+            .await?;
+        if let Some(state) = &settlement
+            && let Some(receipt) = &state.completion
+        {
+            telemetry_settlement::settle(&mut tx, &state.run, state.attempt, receipt).await?;
+        }
+        if !settlement.as_ref().is_some_and(kickoff_settlement::PendingSettlement::acknowledged) {
+            attempt.verify_claim(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(settlement.map_or(Recovery::Start, |state| state.next()))
+    }
+
+    async fn launch_kickoff(
+        &self,
+        attempt: &Attempt<'_>,
+        active: ActiveBinding,
+        message: &str,
+    ) -> Result<PendingStartDisposition, StartError> {
+        let pool = &self.storage.pool;
+        let record = attempt.record;
         let binding = &active.run;
         match self
             .runtime
@@ -304,9 +328,7 @@ impl PendingHandler for Effects {
             Ok(()) => {}
             Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ModelUnavailable)
             | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
-                return Ok(PendingStartDisposition::Defer {
-                    available_at_ms: SystemClock::now_ms().saturating_add(5_000),
-                });
+                return Ok(defer_kickoff());
             }
             Err(super::factory_mastra_api_agent_controller::TurnReadinessError::SessionUnavailable) => {
                 return Err(StartError::failed(
@@ -330,7 +352,7 @@ impl PendingHandler for Effects {
             .fetch_one(pool).await.map_err(storage_error)?;
         let now = SystemClock::now_ms();
         let run = FactoryOpenRun {
-            kickoff_id: kickoff_run_id(&record.id, record.attempts),
+            kickoff_id: attempt.run_id(),
             binding_id: binding.id.clone(),
             role: active.role,
             started_by: "local".into(),
@@ -341,50 +363,25 @@ impl PendingHandler for Effects {
             session_id: binding.session_id.clone(),
             thread_id: binding.thread_id.clone(),
             branch,
-            owner_id: Some(self.owner.clone()),
+            owner_id: Some(attempt.owner.to_owned()),
             heartbeat_at: Some(now),
             started_at: Some(now),
         };
-        for attempt in (1..record.attempts).rev() {
-            let prior = kickoff_run_id(&record.id, attempt);
-            let Some(view) = runs::get(pool, &prior).await.map_err(storage_error)? else {
-                continue;
-            };
-            if view.end.is_none() {
-                runs::end(pool, &prior, "interrupted", now)
-                    .await
-                    .map_err(storage_error)?;
-                record_end(pool, &view.run, attempt, now, interrupted()).await;
-            }
-            runs::close(pool, &view.run, now)
-                .await
-                .map_err(storage_error)?;
-            if view.end.is_some_and(|end| end.reason == "complete") {
-                return super::factory_run_outcome::finish(
-                    &self.storage,
-                    &self.feed,
-                    binding,
-                    &prior,
-                )
-                .await
-                .map_err(storage_error)
-                .map(|()| PendingStartDisposition::Complete);
-            }
-            break;
+        if let Err(error) = attempt.open(pool, &run, now).await {
+            return settlement_failure(error);
         }
-        if !runs::open(pool, &run, now).await.map_err(storage_error)? {
-            return Err(StartError::unknown("Duplicate kickoff attempt"));
-        }
-        noted(
-            scarlett_events_rs::record_run_start(
-                pool,
-                &event_run(&run, record.attempts),
-                now,
-                None,
-            )
-            .await,
-        );
         self.changed(&record.factory_project_id);
+        self.run_provider(attempt, binding, &run, message).await
+    }
+
+    async fn run_provider(
+        &self,
+        attempt: &Attempt<'_>,
+        binding: &RunBinding,
+        run: &FactoryOpenRun,
+        message: &str,
+    ) -> Result<PendingStartDisposition, StartError> {
+        let pool = &self.storage.pool;
         let turn = self.runtime.turns.dispatch(
             &self.runtime.registry,
             &self.storage,
@@ -398,41 +395,142 @@ impl PendingHandler for Effects {
             tokio::select! {
                 result = &mut turn => break result,
                 _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                    if !runs::heartbeat(pool, &run.kickoff_id, &self.owner, SystemClock::now_ms()).await.map_err(storage_error)? {
-                        return Err(StartError::unknown("Kickoff run ownership lost"));
+                    match attempt.heartbeat(pool, &run.kickoff_id, SystemClock::now_ms()).await {
+                        Ok(()) => {}
+                        Err(kickoff_settlement::Error::OwnershipLost) => return Err(StartError::Stopped),
+                        Err(error) => tracing::warn!(%error, "Kickoff heartbeat failed"),
                     }
                 }
             }
         };
-        let ended = SystemClock::now_ms();
-        let reason = if result.is_ok() {
-            "complete"
-        } else {
-            tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed");
-            "error"
+        let at = SystemClock::now_ms();
+        let end = match result {
+            TurnDisposition::Complete => metered_end(&meter, false),
+            TurnDisposition::Failed(_) => {
+                tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed");
+                metered_end(&meter, true)
+            }
+            TurnDisposition::Unknown(_) => {
+                tracing::warn!(kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
+                return match self.resume_kickoff(attempt).await {
+                    Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
+                    Ok(_) => Err(StartError::unknown("Unexpected kickoff reconciliation")),
+                    Err(error) => settlement_failure(error),
+                };
+            }
         };
-        if !runs::end(pool, &run.kickoff_id, reason, ended)
-            .await
-            .map_err(storage_error)?
-        {
-            return Err(StartError::unknown("Kickoff run ownership lost"));
+        if let Err(error) = persist_kickoff_completion(attempt, pool, run, at, &end, &meter).await {
+            return settlement_failure(error);
         }
-        runs::close(pool, &run, ended)
+        match self.resume_kickoff(attempt).await {
+            Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt.record, &id).await),
+            Ok(Recovery::LegacyComplete) => Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
+            Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
+            Err(error) => settlement_failure(error),
+        }
+    }
+}
+
+async fn persist_kickoff_completion(
+    attempt: &Attempt<'_>,
+    pool: &PgPool,
+    run: &FactoryOpenRun,
+    at: i64,
+    end: &RunEnd<'_>,
+    meter: &TurnMeter,
+) -> Result<(), kickoff_settlement::Error> {
+    let telemetry = telemetry_settlement::capture(meter);
+    let persist = async || {
+        let mut tx = attempt.stage_completion(pool, &run.kickoff_id, at, end).await?;
+        if let Some(telemetry) = &telemetry {
+            telemetry.stage(&mut tx, run, attempt.record.attempts, at).await?;
+        }
+        attempt.verify_claim(&mut tx).await?;
+        tx.commit()
             .await
-            .map_err(storage_error)?;
-        record_end(
-            pool,
-            &run,
-            record.attempts,
-            ended,
-            metered_end(&meter, result.is_err()),
-        )
-        .await;
-        result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))?;
-        super::factory_run_outcome::finish(&self.storage, &self.feed, binding, &run.kickoff_id)
-            .await
-            .map_err(storage_error)?;
-        Ok(PendingStartDisposition::Complete)
+            .map_err(kickoff_settlement::Error::ReceiptCommit)?;
+        Ok(())
+    };
+    match persist().await {
+        Err(uncertain @ kickoff_settlement::Error::ReceiptCommit(_)) => match persist().await {
+            result @ (Ok(()) | Err(kickoff_settlement::Error::OwnershipLost)) => result,
+            _ => Err(uncertain),
+        },
+        Err(error) if retryable_receipt_write(&error) => persist().await,
+        result => result,
+    }
+}
+
+fn retryable_receipt_write(error: &kickoff_settlement::Error) -> bool {
+    use kickoff_settlement::Error;
+    let database = match error {
+        Error::Database(db)
+        | Error::Runs(runs::FactoryOpenRunsError::Database(db))
+        | Error::Audit(scarlett_events_rs::EventError::Store(db)) => db,
+        _ => return false,
+    };
+    match database {
+        sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(db) => matches!(db.code().as_deref(), Some("40001" | "40P01")),
+        _ => false,
+    }
+}
+
+fn settlement_failure(
+    error: kickoff_settlement::Error,
+) -> Result<PendingStartDisposition, StartError> {
+    match error {
+        kickoff_settlement::Error::OwnershipLost => Err(StartError::Stopped),
+        kickoff_settlement::Error::Database(_)
+        | kickoff_settlement::Error::ReceiptCommit(_)
+        | kickoff_settlement::Error::Runs(_)
+        | kickoff_settlement::Error::Audit(scarlett_events_rs::EventError::Store(_)) => {
+            tracing::warn!(%error, "Could not settle audited kickoff");
+            Ok(defer_kickoff())
+        }
+        error => Err(storage_error(error)),
+    }
+}
+
+impl PendingHandler for Effects {
+    fn changed(&self, project: &str) {
+        self.feed.touch(project);
+    }
+
+    async fn run(&self, record: PendingStart, owner: &str) -> Result<PendingStartDisposition, StartError> {
+        let attempt = Attempt { record: &record, owner };
+        match self.resume_kickoff(&attempt).await {
+            Ok(Recovery::Complete(id)) => return Ok(self.finish_kickoff(&record, &id).await),
+            Ok(Recovery::LegacyComplete) => return Ok(PendingStartDisposition::Complete),
+            Ok(Recovery::Settled) => return Ok(PendingStartDisposition::Settled),
+            Ok(Recovery::Start) => {}
+            Err(error) => return settlement_failure(error),
+        }
+        let message = record
+            .message
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| {
+                StartError::failed(FailureCode::NotificationDeliveryFailed, "Empty kickoff message")
+            })?;
+        let mut store = PgPendingStartStore {
+            pool: self.storage.pool.clone(),
+            owner_id: self.owner.clone(),
+        };
+        let active = store.active_binding(&record).await?.ok_or_else(|| {
+            StartError::failed(
+                FailureCode::SessionUnavailable,
+                "Binding unavailable or revoked",
+            )
+        })?;
+        if !trusted_binding(&active) {
+            return Err(StartError::failed(
+                FailureCode::RunUserUnauthenticated,
+                "Invalid session owner",
+            ));
+        }
+        self.launch_kickoff(&attempt, active, message).await
     }
 }
 
@@ -461,6 +559,10 @@ const CANDIDATES: &str = "SELECT id::text, xmin::text AS version, org_id, factor
                   THEN jsonb_array_length(p.model_packs)>0 ELSE false END)
         ))
       AND approved_at IS NULL AND ($1::uuid IS NULL OR id > $1::uuid)
+      AND NOT EXISTS (SELECT 1 FROM factory_pending_starts s
+            WHERE s.org_id = factory_deferred_decisions.org_id
+              AND s.factory_project_id = factory_deferred_decisions.factory_project_id
+              AND s.kickoff_key = 'decision:' || factory_deferred_decisions.id::text || ':' || factory_deferred_decisions.delivery_generation::text)
       AND ((status IN ('pending', 'retry') AND available_at <= now())
         OR (status = 'leased' AND lease_expires_at <= now()))
       AND (decision->>'type' = 'invokeSkill'
@@ -473,7 +575,10 @@ const CLAIM_APPROVAL: &str = "UPDATE factory_deferred_decisions
         lease_expires_at = now() + $6::bigint * interval '1 millisecond',
         last_error = NULL, failure_code = NULL, updated_at = date_trunc('milliseconds', now())
     WHERE id = $1::uuid AND xmin::text = $2 AND approved_at IS NULL
-      AND org_id = $3 AND factory_project_id = $4";
+      AND org_id = $3 AND factory_project_id = $4
+      AND NOT EXISTS (SELECT 1 FROM factory_pending_starts s
+            WHERE s.org_id = $3 AND s.factory_project_id = $4
+              AND s.kickoff_key = 'decision:' || factory_deferred_decisions.id::text || ':' || factory_deferred_decisions.delivery_generation::text)";
 
 async fn run_approvals(
     pool: PgPool,
@@ -832,7 +937,7 @@ mod tests {
             SELECT gen_random_uuid(), 'local', 'project', 'evaluation', name, '[]',
                 jsonb_build_object('type', 'sendMessage', 'untrustedPullRequestEvent', name <> 'ordinary'),
                 'pending', 0, now(), CASE WHEN name = 'approved' THEN now() END, now(), now()
-            FROM (VALUES ('ordinary'), ('untrusted'), ('approved'), ('held')) cases(name)"#)
+            FROM (VALUES ('ordinary'), ('untrusted'), ('approved'), ('held'), ('registered')) cases(name)"#)
             .execute(&pool).await?;
         sqlx::raw_sql(
             "CREATE FUNCTION hold_claim() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -843,7 +948,14 @@ mod tests {
         )
         .execute(&pool)
         .await?;
-        let feed = Feed::default();
+        sqlx::query("INSERT INTO factory_pending_starts
+            (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+             attempts, available_at, created_at, updated_at)
+            SELECT gen_random_uuid(), org_id, factory_project_id, 'b1',
+                   'decision:' || id::text || ':0', 'already delivered', 'sent', 1, now(), now(), now()
+            FROM factory_deferred_decisions WHERE idempotency_key='registered'")
+            .execute(&pool).await?;
+        let feed = Arc::new(Feed::default());
         assert_eq!(poll(&pool, &feed, &mut None, false).await?, 1);
         assert_eq!(poll(&pool, &feed, &mut None, false).await?, 0);
         let rows: Vec<(String, String, i32)> = sqlx::query_as(
@@ -855,9 +967,37 @@ mod tests {
                 ("approved".into(), "pending".into(), 0),
                 ("held".into(), "pending".into(), 0),
                 ("ordinary".into(), "pending".into(), 0),
+                ("registered".into(), "pending".into(), 0),
                 ("untrusted".into(), "proposed".into(), 0),
             ]
         );
+        sqlx::query("UPDATE factory_deferred_decisions SET work_item_id='card'
+                    WHERE idempotency_key='registered'")
+            .execute(&pool).await?;
+        let (_, shutdown) = watch::channel(false);
+        let effects = Effects {
+            runtime: Runtime::new(pool.clone(), shutdown),
+            storage: super::super::factory_mastra_api_agent_controller::test_support::storage_at(&database.url()),
+            feed,
+            owner: "test".to_owned(),
+        };
+        let now = SystemClock::now_ms();
+        let claim = mastra_pg::factory_dispatch_leases::DecisionClaim {
+            lease: LeaseClaim {
+                owner_id: "test", now_ms: now, lease_expires_at_ms: now + LEASE_MS, limit: 1,
+            },
+            lane: None,
+        };
+        let row = mastra_pg::factory_dispatch_leases::claim_supported_decisions(&pool, claim, "local")
+            .await?.pop().ok_or("registered decision not claimed")?;
+        assert_eq!(row.idempotency_key, "registered");
+        let outcome = dispatch_decision(&PgDecisionStore { pool: &pool }, &effects, &row, DispatchAttempt {
+            owner_id: "test", cycle_now_ms: now, clock: &SystemClock, lease_ms: LEASE_MS,
+        }).await.map_err(|error| format!("{error:?}"))?;
+        assert!(matches!(outcome, mastra_pg::factory_dispatch_settle::Outcome::Completed));
+        let state: (String, i32) = sqlx::query_as("SELECT status, delivery_generation FROM factory_deferred_decisions WHERE id=$1::uuid")
+            .bind(row.id).fetch_one(&pool).await?;
+        assert_eq!(state, ("succeeded".to_owned(), 0));
         Ok(())
     }
 }

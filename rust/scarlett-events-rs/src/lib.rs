@@ -3,5 +3,8 @@ pub mod run;
 pub mod schema;
 
 pub use failure::FailureClass;
-pub use run::{EventError, Run, RunEnd, RunOutcome, Usage, record_run_end, record_run_start};
+pub use run::{
+    EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome, Usage, audit_run_end,
+    audit_run_start, record_run_end, record_run_start, save_run_completion, take_run_completion,
+};
 pub use schema::{Installed, backfill_stage_moves, ensure_schema};

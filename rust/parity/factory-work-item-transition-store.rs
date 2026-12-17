@@ -1,8 +1,10 @@
 use chrono::{DateTime, SecondsFormat, Utc};
+use mastra_pg::factory_dispatch_leases::begin_claim_transaction;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
 use super::factory_board_reads::split_requires_original;
+use super::factory_feed_events::bump_board_version;
 use super::factory_work_item_parent;
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
@@ -148,12 +150,18 @@ async fn commit_once(
     binding_id: Option<&str>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    if split_requires_original()
+    let phase_outcome = request.cause == "phase_outcome";
+    if !phase_outcome
+        && split_requires_original()
         && let Some(outcome) = commit_legacy(pool, request, binding_id, allows).await?
     {
         return Ok(outcome);
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = if phase_outcome {
+        begin_claim_transaction(pool).await?
+    } else {
+        pool.begin().await?
+    };
     let Move {
         org,
         project,
@@ -610,6 +618,9 @@ async fn settle(
         .bind(now)
         .execute(&mut *tx)
         .await?;
+    }
+    if changed && request.cause == "phase_outcome" {
+        bump_board_version(&mut *tx, request.org, request.project).await?;
     }
     tx.commit().await?;
     Ok(Outcome::Evaluated {
