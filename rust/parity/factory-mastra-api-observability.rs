@@ -95,6 +95,32 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/scores/breakdown" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_score_breakdown::handle(
+                &storage.pool,
+                parts.uri.query(),
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => native_json(status, payload, &headers),
+                Err(error) => {
+                    // Pinned handleError preserves the resolveGroupBy message
+                    // verbatim in the 500 body, unlike the aggregate's fixed text.
+                    tracing::warn!(%error, "Score breakdown failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":error}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }

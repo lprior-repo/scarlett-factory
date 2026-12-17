@@ -1,0 +1,329 @@
+{
+  "zodCapture": {
+    "valid-minimal": {
+      "success": true,
+      "data": {
+        "scorerId": "judge",
+        "groupBy": [
+          "environment"
+        ],
+        "aggregation": "sum"
+      }
+    },
+    "missing-scorerId": {
+      "success": false,
+      "issues": [
+        {
+          "field": "scorerId",
+          "message": "Invalid input: expected string, received undefined"
+        }
+      ]
+    },
+    "scorerId-null": {
+      "success": false,
+      "issues": [
+        {
+          "field": "scorerId",
+          "message": "Invalid input: expected string, received null"
+        }
+      ]
+    },
+    "scorerId-number": {
+      "success": false,
+      "issues": [
+        {
+          "field": "scorerId",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "scoreSource-number": {
+      "success": false,
+      "issues": [
+        {
+          "field": "scoreSource",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "missing-groupBy": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy",
+          "message": "Invalid input: expected array, received undefined"
+        }
+      ]
+    },
+    "groupBy-string": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy",
+          "message": "Invalid input: expected array, received string"
+        }
+      ]
+    },
+    "groupBy-empty": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy",
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    "groupBy-number-item": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy.1",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "groupBy-object-item": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy.0",
+          "message": "Invalid input: expected string, received object"
+        }
+      ]
+    },
+    "groupBy-null-item": {
+      "success": false,
+      "issues": [
+        {
+          "field": "groupBy.0",
+          "message": "Invalid input: expected string, received null"
+        }
+      ]
+    },
+    "missing-aggregation": {
+      "success": false,
+      "issues": [
+        {
+          "field": "aggregation",
+          "message": "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\""
+        }
+      ]
+    },
+    "aggregation-invalid": {
+      "success": false,
+      "issues": [
+        {
+          "field": "aggregation",
+          "message": "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\""
+        }
+      ]
+    },
+    "filters-not-object": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters",
+          "message": "Invalid input: expected object, received string"
+        }
+      ]
+    },
+    "filters-timestamp-not-object": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.timestamp",
+          "message": "Invalid input: expected object, received number"
+        }
+      ]
+    },
+    "filters-timestamp-start-bad": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.timestamp.start",
+          "message": "Invalid input: expected date, received Date"
+        }
+      ]
+    },
+    "filters-entityType-invalid": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.entityType",
+          "message": "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\""
+        }
+      ]
+    },
+    "filters-traceId-number": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.traceId",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "filters-tags-nonstring": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.tags.1",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "filters-scorerId-number": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.scorerId",
+          "message": "Invalid input"
+        }
+      ]
+    },
+    "filters-scoreSource-number": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.scoreSource",
+          "message": "Invalid input: expected string, received number"
+        }
+      ]
+    },
+    "filters-metadata-array": {
+      "success": false,
+      "issues": [
+        {
+          "field": "filters.metadata",
+          "message": "Invalid input: expected record, received array"
+        }
+      ]
+    },
+    "all-issues": {
+      "success": false,
+      "issues": [
+        {
+          "field": "scorerId",
+          "message": "Invalid input: expected string, received undefined"
+        },
+        {
+          "field": "groupBy",
+          "message": "Too small: expected array to have >=1 items"
+        },
+        {
+          "field": "aggregation",
+          "message": "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\""
+        }
+      ]
+    }
+  },
+  "pgCapture": {
+    "minimal": {
+      "sql": "SELECT \"environment\" AS group_by_0, SUM(\"score\") AS \"value\" FROM \"public\".\"mastra_score_events\" s WHERE \"scorerId\" = $1 AND NOT EXISTS ( SELECT 1 FROM \"public\".\"mastra_score_events\" newer WHERE newer.\"scoreId\" = s.\"scoreId\" AND newer.\"cursorId\" > s.\"cursorId\" ) GROUP BY group_by_0 ORDER BY \"value\" DESC NULLS LAST",
+      "params": [
+        "judge"
+      ],
+      "response": {
+        "groups": [
+          {
+            "dimensions": {
+              "environment": "prod"
+            },
+            "value": 10
+          },
+          {
+            "dimensions": {
+              "environment": null
+            },
+            "value": 4
+          },
+          {
+            "dimensions": {
+              "environment": "staging"
+            },
+            "value": 0
+          }
+        ]
+      }
+    },
+    "with-source-and-filters": {
+      "error": "filters.timestamp.start.toISOString is not a function"
+    },
+    "count-last": {
+      "sql": "SELECT \"scoreSource\" AS group_by_0, (array_agg(\"score\" ORDER BY \"timestamp\" DESC))[1] AS \"value\" FROM \"public\".\"mastra_score_events\" s WHERE \"scorerId\" = $1 AND NOT EXISTS ( SELECT 1 FROM \"public\".\"mastra_score_events\" newer WHERE newer.\"scoreId\" = s.\"scoreId\" AND newer.\"cursorId\" > s.\"cursorId\" ) GROUP BY group_by_0 ORDER BY \"value\" DESC NULLS LAST",
+      "params": [
+        "judge"
+      ],
+      "response": {
+        "groups": [
+          {
+            "dimensions": {
+              "scoreSource": "prod"
+            },
+            "value": 10
+          },
+          {
+            "dimensions": {
+              "scoreSource": null
+            },
+            "value": 4
+          },
+          {
+            "dimensions": {
+              "scoreSource": "staging"
+            },
+            "value": 0
+          }
+        ]
+      }
+    },
+    "count-distinct": {
+      "sql": "SELECT \"environment\" AS group_by_0, SUM(\"score\") AS \"value\" FROM \"public\".\"mastra_score_events\" s WHERE \"scorerId\" = $1 AND NOT EXISTS ( SELECT 1 FROM \"public\".\"mastra_score_events\" newer WHERE newer.\"scoreId\" = s.\"scoreId\" AND newer.\"cursorId\" > s.\"cursorId\" ) GROUP BY group_by_0 ORDER BY \"value\" DESC NULLS LAST",
+      "params": [
+        "judge"
+      ],
+      "response": {
+        "groups": [
+          {
+            "dimensions": {
+              "environment": "prod"
+            },
+            "value": 10
+          },
+          {
+            "dimensions": {
+              "environment": null
+            },
+            "value": 4
+          },
+          {
+            "dimensions": {
+              "environment": "staging"
+            },
+            "value": 0
+          }
+        ]
+      }
+    },
+    "excluded-key-tags": {
+      "error": "Invalid groupBy column(s): tags"
+    },
+    "unknown-key": {
+      "error": "Invalid groupBy column(s): nope"
+    },
+    "dotted-key": {
+      "error": "Invalid groupBy column(s): metadata.detail"
+    }
+  },
+  "respCheck": {
+    "ok": false,
+    "issues": [
+      {
+        "expected": "object",
+        "code": "invalid_type",
+        "path": [],
+        "message": "Invalid input: expected object, received undefined"
+      }
+    ]
+  }
+}
