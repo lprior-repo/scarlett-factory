@@ -243,6 +243,12 @@ async fn filtered_scope_returns_only_matching_rows() -> TestResult<()> {
 async fn zod_issue_order_matches_schema_key_order() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
+    let (status, missing) = send(&router, Body::from(r#"{"feedbackType":"judge"}"#), None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    assert_eq!(missing, json!({"error":"Invalid request body","issues":[
+        {"field":"interval","message":"Invalid option: expected one of \"1m\"|\"5m\"|\"15m\"|\"1h\"|\"1d\""},
+        {"field":"aggregation","message":"Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\""}
+    ]}));
     let body = json!({
         "feedbackType": 3,
         "feedbackSource": 5,

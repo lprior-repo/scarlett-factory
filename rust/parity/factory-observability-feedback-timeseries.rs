@@ -28,7 +28,6 @@ use super::observability_score_filters::{
 const AGGREGATION_ISSUE: &str = "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\"";
 const INTERVAL_ISSUE: &str = "Invalid option: expected one of \"1m\"|\"5m\"|\"15m\"|\"1h\"|\"1d\"";
 const REVIEW_STATUS_ISSUE: &str = "Invalid option: expected one of \"needs-review\"|\"reviewed\"";
-const REQUIRED_ISSUE: &str = "Required";
 const GROUP_BY_THROW: &str = "groupBy.map is not a function";
 const GROUP_BY_COLUMN_THROW: &str = "Invalid groupBy column(s): ";
 const GROUP_BY_TOO_SMALL: &str = "Too small: expected array to have >=1 items";
@@ -253,7 +252,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
             "1h"
         }
         None => {
-            issues.push(("interval".to_owned(), REQUIRED_ISSUE.to_owned()));
+            issues.push(("interval".to_owned(), INTERVAL_ISSUE.to_owned()));
             "1h"
         }
     };
@@ -274,7 +273,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
             "avg"
         }
         None => {
-            issues.push(("aggregation".to_owned(), REQUIRED_ISSUE.to_owned()));
+            issues.push(("aggregation".to_owned(), AGGREGATION_ISSUE.to_owned()));
             "avg"
         }
     };
