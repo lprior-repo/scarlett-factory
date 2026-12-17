@@ -166,6 +166,7 @@ dependencies = [
  "mastra-agent",
  "mastra-sessions",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
 ]
