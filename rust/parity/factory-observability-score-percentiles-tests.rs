@@ -9,7 +9,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Notify, watch},
+    sync::{Mutex, MutexGuard, Notify, watch},
     time::timeout,
 };
 use tower::ServiceExt as _;
@@ -17,19 +17,29 @@ use tower::ServiceExt as _;
 const PATH: &str = "/api/observability/scores/percentiles";
 const LIMIT: Duration = Duration::from_secs(8);
 type TestResult<T> = Result<T, Box<dyn Error>>;
+// The endpoint has two process-wide admission permits; independently seeded
+// fixtures must not consume another test's permit while it holds database
+// locks, and the intentional contention test must never overlap ordinary runs.
+static PERCENTILE_FIXTURE: Mutex<()> = Mutex::const_new(());
 
 struct Fixture {
     db: ReplayDb,
     pool: PgPool,
+    _isolated_admission: MutexGuard<'static, ()>,
 }
 
 impl Fixture {
     async fn start() -> TestResult<Self> {
+        let _isolated_admission = PERCENTILE_FIXTURE.lock().await;
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         crate::units::observability_store::install(&pool).await?;
-        Ok(Self { db, pool })
+        Ok(Self {
+            db,
+            pool,
+            _isolated_admission,
+        })
     }
 
     fn router(&self, enable: bool) -> Router {
@@ -454,13 +464,12 @@ async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midni
         .await?;
     f.event("score", "matching", "2026-02-10T00:00:00Z", score(2.0))
         .await?;
-    // Array join feeds the shared coerce grammar. The landed legacy comma form
-    // lands the bound past the rows (shared grammar divergence from pinned V8
-    // comma parsing; escalated to Main), so the window empties out.
-    let legacy = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":[2026,2,10]}}});
+    // Explicit GMT bounds coerce through the shared grammar and include the
+    // midnight row inclusively.
+    let explicit = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"2026-02-10T00:00:00.000Z"}}});
     assert_eq!(
-        percentiles(&router, legacy).await?,
-        json!({"series":[{"percentile":1,"points":[]}]})
+        percentiles(&router, explicit).await?,
+        json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]})
     );
     // A parseable string element joins through the same array coercion.
     let legacy = json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":["2026-02-10T00:00:00Z"]}}});
@@ -814,38 +823,40 @@ async fn raw_timestamp_bounds_use_pinned_operators_at_sub_millisecond_precision(
 }
 
 #[tokio::test]
-async fn year_domain_bounds_bind_like_the_pinned_timestamptz_store() -> TestResult<()> {
+async fn year_domain_bounds_surface_the_shared_public_message() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     f.event("score", "row", "2026-02-10T10:00:00Z", score(2.0))
         .await?;
-    // Years inside PostgreSQL's timestamptz domain bind directly as exact bounds.
-    let result = percentiles(&router, json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"+010000-01-01T00:00:00.000Z"}}})).await?;
-    assert_eq!(
-        result,
-        json!({"series":[{"percentile":1,"points":[]}]}),
-        "year 10000 start excludes 2026"
-    );
-    let result = percentiles(&router, json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"-000015-01-01T00:00:00.000Z"}}})).await?;
-    assert_eq!(
-        result,
-        json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]}),
-        "year -15 start includes 2026"
-    );
-    let result = percentiles(&router, json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"end":"+275760-09-13T00:00:00.000Z"}}})).await?;
-    assert_eq!(
-        result,
-        json!({"series":[{"percentile":1,"points":[{"timestamp":"2026-02-10T00:00:00.000Z","value":2}]}]}),
-        "year 275760 end includes 2026"
-    );
-    // Past chrono's representable timestamptz floor the exact epoch bigint
-    // comparison keeps membership exact instead of truncating or dropping.
-    let result = percentiles(&router, json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"end":"-010000-01-01T00:00:00.000Z","endExclusive":true}}})).await?;
-    assert_eq!(
-        result,
-        json!({"series":[{"percentile":1,"points":[]}]}),
-        "year -10000 exclusive end excludes 2026"
-    );
+    // Years outside the pinned ISO domain surface the shared original_timestamp
+    // public message through the 500 wrapper (SolScoreTimestampOracle parity).
+    let cases = [
+        (
+            json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"+010000-01-01T00:00:00.000Z"}}}),
+            json!({"error":"time zone displacement out of range: \"+010000-01-01T00:00:00.000Z\""}),
+        ),
+        (
+            json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"start":"-000015-01-01T00:00:00.000Z"}}}),
+            json!({"error":"invalid input syntax for type timestamp with time zone: \"-000015-01-01T00:00:00.000Z\""}),
+        ),
+        (
+            json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"end":"+275760-09-13T00:00:00.000Z"}}}),
+            json!({"error":"time zone displacement out of range: \"+275760-09-13T00:00:00.000Z\""}),
+        ),
+        (
+            json!({"scorerId":"judge","percentiles":[1],"interval":"1d","filters":{"timestamp":{"end":"-010000-01-01T00:00:00.000Z","endExclusive":true}}}),
+            json!({"error":"time zone displacement out of range: \"-010000-01-01T00:00:00.000Z\""}),
+        ),
+    ];
+    for (body, expected) in cases {
+        let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{body} -> {result}"
+        );
+        assert_eq!(result, expected, "{body}");
+    }
     Ok(())
 }
 

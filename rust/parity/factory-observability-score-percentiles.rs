@@ -48,11 +48,12 @@
 //! which bypasses the mark.
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
 
 use super::observability_date_input::coerce;
+use super::observability_numeric_aggregate::{AggregateError, original_timestamp};
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
@@ -164,19 +165,20 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, String), AggregateError> {
     let Some(Value::Object(root)) = body else {
-        return Ok(root_issue(super::factory_js_text::json_type(body.as_ref())));
+        let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
+        return Ok((status, encode(&payload)));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err(response) => return Ok(response),
+        Err((status, payload)) => return Ok((status, encode(&payload))),
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
         return Ok((
             StatusCode::NOT_IMPLEMENTED,
-            json!({"error": DOMAIN_UNAVAILABLE}),
+            encode(&json!({"error": DOMAIN_UNAVAILABLE})),
         ));
     }
     // Resource guard after valid schema: pinned zod imposes no percentile-count
@@ -185,18 +187,24 @@ pub(super) async fn handle(
     if request.percentiles.len() > MAX_PERCENTILES {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"Score percentiles resource limit exceeded: too many percentiles"}),
+            encode(
+                &json!({"error":"Score percentiles resource limit exceeded: too many percentiles"}),
+            ),
         ));
     }
     let Ok(_permit) = ADMISSION.try_acquire() else {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"Score percentiles is busy"}),
+            encode(&json!({"error":"Score percentiles is busy"})),
         ));
     };
-    tokio::time::timeout(QUERY_DEADLINE, percentiles(pool, &request))
+    // Encode after the transaction closes and before the admission permit is
+    // released: the point cap bounds the raw body, and js_json applies the same
+    // JavaScript number semantics as the landed scalar route.
+    let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, percentiles(pool, &request))
         .await
-        .map_err(|_| "score percentiles deadline elapsed".to_owned())?
+        .map_err(|_| AggregateError::Deadline("percentiles"))??;
+    Ok((status, encode(&payload)))
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` with pickParams projection:
@@ -613,7 +621,6 @@ enum Bind {
     Text(String),
     TextArray(Vec<String>),
     Timestamp(DateTime<Utc>),
-    EpochMillis(i64),
     Json(Value),
     PercentileArray(Vec<f64>),
 }
@@ -636,7 +643,10 @@ fn bucket_expression(seconds: i64) -> String {
     format!("to_timestamp(floor(extract(epoch FROM timestamp) / {seconds}) * {seconds})")
 }
 
-async fn percentiles(pool: &PgPool, request: &Validated) -> Result<(StatusCode, Value), String> {
+async fn percentiles(
+    pool: &PgPool,
+    request: &Validated,
+) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
     // Mark before BEGIN: when the request deadline drops the begin future after
     // PostgreSQL accepted BEGIN but before SQLx observed ReadyForQuery, the
@@ -679,7 +689,7 @@ async fn percentiles(pool: &PgPool, request: &Validated) -> Result<(StatusCode, 
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
     request: &Validated,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Value), AggregateError> {
     let mut binds = Vec::new();
     let sql = percentile_select(request, &mut binds)?;
     let mut query = sqlx::query(&sql);
@@ -688,7 +698,6 @@ async fn fetch(
             Bind::Text(value) => query.bind(value),
             Bind::TextArray(value) => query.bind(value),
             Bind::Timestamp(value) => query.bind(value),
-            Bind::EpochMillis(value) => query.bind(value),
             Bind::Json(value) => query.bind(value),
             Bind::PercentileArray(value) => query.bind(value),
         };
@@ -734,7 +743,7 @@ async fn fetch(
 /// one percentile_cont ordered by the score measure per requested percentile,
 /// grouped and ordered by bucket. The pinned latest-version predicate is omitted
 /// because native writers store only the current row per score id.
-fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<String, String> {
+fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<String, AggregateError> {
     let filters = request.filters.as_ref();
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
@@ -752,10 +761,10 @@ fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<Strin
     }
     if let Some(filters) = filters {
         if let Some(start_ms) = filters.start_ms {
-            conditions.push(time_bound(binds, start_ms, filters.start_exclusive, true));
+            conditions.push(time_bound(binds, start_ms, filters.start_exclusive, true)?);
         }
         if let Some(end_ms) = filters.end_ms {
-            conditions.push(time_bound(binds, end_ms, filters.end_exclusive, false));
+            conditions.push(time_bound(binds, end_ms, filters.end_exclusive, false)?);
         }
         apply_filters(&mut conditions, binds, filters);
     }
@@ -829,46 +838,48 @@ fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &
 
 /// Pinned applyCommonFilters compares the raw timestamp column against the exact
 /// coerced bound with direct operators (`>=`/`>` start, `<=`/`<` end), so score
-/// routes share one membership semantics at sub-millisecond precision. The
-/// shared date coercion already clips to the JavaScript TimeClip range, so the
-/// bound is always representable; years past PostgreSQL's timestamptz floor fall
-/// back to exact epoch bigint comparison instead of truncating (landed score
-/// aggregate parity).
-fn time_bound(binds: &mut Vec<Bind>, epoch_ms: i64, exclusive: bool, is_start: bool) -> String {
+/// routes share one membership semantics at sub-millisecond precision. Years
+/// outside the pinned ISO domain surface the shared original_timestamp public
+/// message instead of binding a truncated instant (landed scalar parity).
+fn time_bound(
+    binds: &mut Vec<Bind>,
+    epoch_ms: i64,
+    exclusive: bool,
+    is_start: bool,
+) -> Result<String, AggregateError> {
     let operator = match (is_start, exclusive) {
         (true, false) => ">=",
         (true, true) => ">",
         (false, false) => "<=",
         (false, true) => "<",
     };
-    if let Some(moment) =
-        DateTime::from_timestamp_millis(epoch_ms).filter(|time| time.year() > -4712)
-    {
-        binds.push(Bind::Timestamp(moment));
-        format!("timestamp {operator} ${}::timestamptz", binds.len())
-    } else {
-        binds.push(Bind::EpochMillis(epoch_ms));
-        format!(
-            "extract(epoch FROM timestamp) * 1000 {operator} ${}::bigint",
-            binds.len()
-        )
-    }
+    // Convert only the request's JavaScript Date to milliseconds. The pinned
+    // score predicate compares against the unmodified PostgreSQL instant.
+    binds.push(Bind::Timestamp(original_timestamp(epoch_ms)?));
+    Ok(format!(
+        "timestamp {operator} ${}::timestamptz",
+        binds.len()
+    ))
 }
 
-/// Matches JS `JSON.stringify(Number(x))`: integral doubles serialize without a
-/// trailing `.0`, non-integral doubles keep their shortest round-trip form.
+/// Non-finite scores drop to null; js_json applies the JavaScript number
+/// semantics at encode time (integral doubles without a trailing `.0`).
 fn finite_or_null(value: Option<f64>) -> Value {
-    let Some(number) = value.filter(|number| number.is_finite()) else {
-        return Value::Null;
-    };
-    if number.fract() == 0.0 {
-        if number >= i64::MIN as f64 && number < -(i64::MIN as f64) {
-            return json!(number as i64);
-        }
-    }
-    serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+    value
+        .and_then(serde_json::Number::from_f64)
+        .map_or(Value::Null, Value::Number)
 }
 
-fn db_error(error: sqlx::Error) -> String {
-    format!("score percentiles failed: {error}")
+/// Encodes with the same JavaScript number encoder as the landed scalar route.
+fn encode(payload: &Value) -> String {
+    let mut body = String::new();
+    mastra_contracts::js_json::write_js_value(payload, &mut body);
+    body
+}
+
+fn db_error(source: sqlx::Error) -> AggregateError {
+    AggregateError::Database {
+        signal: "percentiles",
+        source,
+    }
 }

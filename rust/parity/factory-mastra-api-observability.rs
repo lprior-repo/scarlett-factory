@@ -122,12 +122,19 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => native_json(status, payload, &headers),
+                Ok((status, body)) => super::native_raw_json(status, body, &headers),
                 Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
                     tracing::warn!(%error, "Score percentiles failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Score percentiles failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Score percentiles failed"}),
+                        json!({"error": message}),
                         &headers,
                     )
                 }
