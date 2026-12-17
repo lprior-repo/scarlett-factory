@@ -220,6 +220,15 @@ pub(super) struct Board {
     pub description: Option<String>,
     pub phases: Vec<Phase>,
     pub problems: Vec<String>,
+    pub source: BoardSource,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum BoardSource {
+    Builtin,
+    App,
+    Stored,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
