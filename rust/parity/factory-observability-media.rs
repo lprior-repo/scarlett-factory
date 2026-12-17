@@ -23,10 +23,97 @@ pub(super) async fn parse(headers: &HeaderMap, body: Bytes) -> Result<Option<Val
     if text.trim_matches(factory_js_text::is_whitespace).is_empty() {
         return Ok(None);
     }
-    serde_json::from_str(text).map(Some).map_err(|_| {
-        mastra_contracts::v8_json_diagnostic::json_parse_error(text)
-            .unwrap_or_else(|| "Invalid JSON in request body".to_owned())
-    })
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.to_string().starts_with("number out of range") => {
+            let normalized = normalize_overflow_floats(text);
+            serde_json::from_str(&normalized).map(Some).map_err(|_| parse_failure(text))
+        }
+        Err(_) => Err(parse_failure(text)),
+    }
+}
+
+fn parse_failure(text: &str) -> String {
+    mastra_contracts::v8_json_diagnostic::json_parse_error(text)
+        .unwrap_or_else(|| "Invalid JSON in request body".to_owned())
+}
+
+fn normalize_overflow_floats(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut output: Vec<u8> = Vec::with_capacity(text.len());
+    let mut index = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let c = bytes[index];
+        if in_string {
+            output.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        match c {
+            b'"' => {
+                in_string = true;
+                output.push(c);
+                index += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = index;
+                index = scan_number(bytes, index);
+                let token = &text[start..index];
+                if token.parse::<f64>().is_ok_and(|f| f.is_infinite()) {
+                    let sentinel: &[u8] = if token.starts_with('-') {
+                        b"-1e308"
+                    } else {
+                        b"1e308"
+                    };
+                    output.extend_from_slice(sentinel);
+                } else {
+                    output.extend_from_slice(&bytes[start..index]);
+                }
+            }
+            _ => {
+                output.push(c);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(output).unwrap_or_else(|_| text.to_owned())
+}
+
+fn scan_number(bytes: &[u8], mut index: usize) -> usize {
+    if bytes.get(index) == Some(&b'-') {
+        index += 1;
+    }
+    while matches!(bytes.get(index), Some(b'0'..=b'9')) {
+        index += 1;
+    }
+    if bytes.get(index) == Some(&b'.') && matches!(bytes.get(index + 1), Some(b'0'..=b'9')) {
+        index += 1;
+        while matches!(bytes.get(index), Some(b'0'..=b'9')) {
+            index += 1;
+        }
+    }
+    if matches!(bytes.get(index), Some(b'e') | Some(b'E')) {
+        let mut next = index + 1;
+        if matches!(bytes.get(next), Some(b'+') | Some(b'-')) {
+            next += 1;
+        }
+        if matches!(bytes.get(next), Some(b'0'..=b'9')) {
+            index = next;
+            while matches!(bytes.get(index), Some(b'0'..=b'9')) {
+                index += 1;
+            }
+        }
+    }
+    index
 }
 
 fn strip_bom(text: &str) -> &str {
@@ -72,4 +159,24 @@ pub(super) fn bad_request(headers: &HeaderMap, message: String) -> Response {
         json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),
         headers,
     )
+}
+#[cfg(test)]
+mod overflow_tests {
+    use super::normalize_overflow_floats;
+    use serde_json::Value;
+
+    #[test]
+    fn overflowing_float_literals_become_finite_sentinels() {
+        let normalized = normalize_overflow_floats(r#"{"page":1e400,"perPage":-1e400}"#);
+        assert_eq!(normalized, r#"{"page":1e308,"perPage":-1e308}"#);
+        let parsed: Value = serde_json::from_str(&normalized).unwrap();
+        assert_eq!(parsed["page"].as_f64(), Some(1e308));
+        assert_eq!(parsed["perPage"].as_f64(), Some(-1e308));
+    }
+
+    #[test]
+    fn in_range_and_string_tokens_are_untouched() {
+        let source = r#"{"n":1.5e10,"lit":"1e400","m":9007199254740993}"#;
+        assert_eq!(normalize_overflow_floats(source), source);
+    }
 }

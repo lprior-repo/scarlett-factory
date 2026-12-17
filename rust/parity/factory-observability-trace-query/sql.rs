@@ -4,6 +4,7 @@
 //! trace's current root, including across owners and outside the range. Limit
 //! narrow keys before projecting any payload.
 use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::offset::{OffsetPlan, SortDirection, SortField};
 use super::{MAX_TRACE_BYTES, Plan, Planned};
 use serde_json::{Value, json};
 
@@ -172,6 +173,7 @@ pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
         );
     }
     let limit_idx = idx;
+    let projection = wire_projection();
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
@@ -185,7 +187,20 @@ pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
     SELECT *, row_number() OVER (ORDER BY "startedAt" DESC, "traceId" ASC) AS position
     FROM keys
 ), wire AS MATERIALIZED (
-SELECT k.position, CASE WHEN k.position = ${limit_idx}::bigint THEN NULL ELSE jsonb_build_object(
+SELECT k.position, CASE WHEN k.position = ${limit_idx}::bigint THEN NULL ELSE {projection} END AS trace
+FROM page k
+LEFT JOIN public.mastra_ai_spans p ON k.position < ${limit_idx}::bigint
+    AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+)
+SELECT position = ${limit_idx}::bigint AS lookahead,
+       CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
+FROM wire ORDER BY position"#
+    );
+    (sql, binds)
+}
+
+fn wire_projection() -> String {
+    format!(r#"jsonb_build_object(
     'traceId', p."traceId",
     'rootSpanId', p."spanId",
     'name', p."name",
@@ -213,16 +228,57 @@ SELECT k.position, CASE WHEN k.position = ${limit_idx}::bigint THEN NULL ELSE js
     'stopReason', p."stopReason",
     'stopReasonContext', p."stopReasonContext",
     '_sortAt', to_char(p."startedAt", {TO_CHAR_ISO})
-)::text END AS trace
-FROM page k
-LEFT JOIN public.mastra_ai_spans p ON k.position < ${limit_idx}::bigint
-    AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+)::text"#)
+}
+
+pub(super) fn build_offset_sql(plan: &Plan, offset: &OffsetPlan) -> (String, String, Vec<Value>, usize, usize) {
+    let mut binds: Vec<Value> = Vec::new();
+    let mut idx = 3usize;
+    let mut where_conj = String::new();
+    if let Some(planned) = &plan.planned {
+        let compiled = compile_root(planned, "c", &mut idx, &mut binds);
+        if !compiled.is_empty() {
+            where_conj = format!("      AND ({compiled})");
+        }
+    }
+    let per_page_idx = idx;
+    let offset_idx = idx + 1;
+    let sort_col = match offset.sort_field {
+        SortField::StartedAt => "k.\"startedAt\"",
+        SortField::EndedAt => "k.\"endedAt\"",
+    };
+    let direction = match offset.sort_direction {
+        SortDirection::Asc => "ASC",
+        SortDirection::Desc => "DESC",
+    };
+    let keys_cte = format!(
+        r#"keys AS MATERIALIZED (
+    SELECT c."traceId", c."spanId", c."startedAt", c."endedAt"
+    FROM public.mastra_ai_spans c
+    WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
+{where_conj}
+)"#
+    );
+    let projection = wire_projection();
+    let count_sql = format!("WITH {keys_cte}\nSELECT COUNT(*)::bigint AS total FROM keys");
+    let data_sql = format!(
+        r#"WITH {keys_cte},
+page AS (
+    SELECT k."traceId", k."spanId", k."startedAt", k."endedAt",
+           row_number() OVER (ORDER BY {sort_col} {direction} NULLS LAST, k."traceId" ASC) AS position
+    FROM keys k
+),
+wire AS MATERIALIZED (
+    SELECT k.position, {projection} AS trace
+    FROM page k
+    JOIN public.mastra_ai_spans p ON p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+    WHERE k.position > ${offset_idx}::bigint
+      AND k.position <= ${offset_idx}::bigint + ${per_page_idx}::bigint
 )
-SELECT position = ${limit_idx}::bigint AS lookahead,
-       CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
+SELECT CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
 FROM wire ORDER BY position"#
     );
-    (sql, binds)
+    (count_sql, data_sql, binds, per_page_idx, offset_idx)
 }
 
 pub(super) fn timeout_payload() -> Value {

@@ -108,6 +108,38 @@ async fn completed_trace_query_pages_each_visible_root_once() -> TestResult<()> 
 }
 
 #[tokio::test]
+async fn completed_trace_query_offset_pages_totals_and_window_match_keyset_order() -> TestResult<()> {
+    let fx = fixture().await?;
+    seed(&fx, "off-12", "r", "2026-02-10T12:00:00", true).await?;
+    seed(&fx, "off-11", "r", "2026-02-10T11:00:00", true).await?;
+    seed(&fx, "off-10", "r", "2026-02-10T10:00:00", true).await?;
+    seed(&fx, "off-09", "r", "2026-02-10T09:00:00", true).await?;
+    let router = router_for(&fx).await?;
+    let mut request = selection();
+
+    request["pagination"] = json!({"page": 0, "perPage": 2});
+    let first = submit(&router, request.to_string(), StatusCode::OK).await?;
+    assert_eq!(first["pagination"]["total"], json!(4));
+    assert_eq!(first["pagination"]["page"], json!(0));
+    assert_eq!(first["pagination"]["perPage"], json!(2));
+    assert_eq!(first["pagination"]["hasMore"], json!(true));
+    assert_eq!(trace_ids(&first), [Some("off-12"), Some("off-11")]);
+
+    request["pagination"] = json!({"page": 1, "perPage": 2});
+    let second = submit(&router, request.to_string(), StatusCode::OK).await?;
+    assert_eq!(second["pagination"]["total"], json!(4));
+    assert_eq!(second["pagination"]["hasMore"], json!(false));
+    assert_eq!(trace_ids(&second), [Some("off-10"), Some("off-09")]);
+
+    request["pagination"] = json!({"page": 5, "perPage": 2});
+    let beyond = submit(&router, request.to_string(), StatusCode::OK).await?;
+    assert_eq!(beyond["pagination"]["total"], json!(4));
+    assert_eq!(beyond["pagination"]["hasMore"], json!(false));
+    assert_eq!(beyond["traces"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn completed_trace_query_cannot_resume_a_different_normalized_selection() -> TestResult<()> {
     let fx = fixture().await?;
     let timestamp = "2026-02-10T11:00:00";
