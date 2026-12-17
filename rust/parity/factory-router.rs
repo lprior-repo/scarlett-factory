@@ -9,7 +9,7 @@ use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
 use axum::{
     Router,
-    routing::{any, get, put},
+    routing::{any, get, post, put},
 };
 use factory_dispatcher::slots::RunSlots;
 use serde_json::json;
@@ -1882,26 +1882,26 @@ pub fn router(
             any(thresholds_or_original),
         )
         .route("/web/factory/projects/{id}/metrics", any(metrics_route))
-        .route("/api/vectors", any(factory_mastra_api_vector::vectors))
+        .route("/api/vectors", get(factory_mastra_api_vector::vectors))
         .route(
             "/api/vector/{vector_name}/create-index",
-            any(factory_mastra_api_vector::no_vector_post),
+            post(factory_mastra_api_vector::vector_post),
         )
         .route(
             "/api/vector/{vector_name}/upsert",
-            any(factory_mastra_api_vector::no_vector_post),
+            post(factory_mastra_api_vector::vector_post),
         )
         .route(
             "/api/vector/{vector_name}/query",
-            any(factory_mastra_api_vector::no_vector_post),
+            post(factory_mastra_api_vector::vector_post),
         )
         .route(
             "/api/vector/{vector_name}/indexes",
-            any(factory_mastra_api_vector::indexes),
+            get(factory_mastra_api_vector::indexes),
         )
         .route(
             "/api/vector/{vector_name}/indexes/{index_name}",
-            any(factory_mastra_api_vector::describe),
+            get(factory_mastra_api_vector::describe).delete(factory_mastra_api_vector::reject_delete),
         )
         .route(
             "/api/agent-builder",

@@ -247,6 +247,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dotenv_supplies_named_vector_store_and_limits() {
+        use crate::units::factory_mastra_api_vector_pg::VectorPgConfig;
+
+        let mut values = HashMap::new();
+        parse_into(
+            &mut values,
+            concat!(
+                "SCARLETT_VECTOR_STORE_NAME=factory-vectors\n",
+                "SCARLETT_VECTOR_SCHEMA=owned_vectors\n",
+                "SCARLETT_VECTOR_NAMESPACE=local\n",
+                "SCARLETT_VECTOR_MAX_ROWS=17\n",
+            ),
+        );
+        let config = VectorPgConfig::from_env(|key| values.get(key).cloned())
+            .expect("valid launch settings")
+            .expect("dotenv enables the named store");
+        assert_eq!(config.store_name, "factory-vectors");
+        assert_eq!(config.schema, "owned_vectors");
+        assert_eq!(config.namespace, "local");
+        assert_eq!(config.max_rows, 17);
+    }
+
+    #[test]
     fn dotenv_recognizes_ecmascript_whitespace_outside_quotes() {
         let mut values = HashMap::new();
         parse_into(

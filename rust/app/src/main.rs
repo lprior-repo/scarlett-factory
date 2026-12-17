@@ -463,6 +463,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     units::preload_boards(&pool).await;
     drop(connection);
+    let vector_store = match units::factory_mastra_api_vector_pg::VectorPgConfig::from_env(
+        launch_environment::var,
+    )
+    .map_err(|error| -> Box<dyn Error> { error.message.into() })?
+    {
+        Some(config) => Some(Arc::new(
+            units::factory_mastra_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+                .await
+                .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
+        )),
+        None => None,
+    };
     let split_window = units::SplitWindow::default();
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
         units::begin_split_window(&pool, &split_window).await?;
@@ -643,6 +655,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .build()?,
         run_slots: dispatch_ledger,
         dispatch_limits,
+        vector_store,
     };
     let notifications = (dispatch_enabled && projects.gitlab.is_some())
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
