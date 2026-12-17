@@ -174,10 +174,20 @@ async fn targeted_scoring_response_and_retry_read_one_committed_score() -> TestR
     assert_eq!(first["result"]["id"], second["result"]["id"]);
     assert_eq!(first["result"]["attempt"], 3);
     assert_eq!(first["result"]["output"], output[0]);
-    let rows: Vec<(String,String,String,String,String,f64)> = sqlx::query_as(
-        r#"SELECT "scorerId","runId","entityId","organizationId",source,score FROM mastra_scorers"#,
+    let rows: Vec<Value> = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object(
+               'scorerId',"scorerId",'runId',"runId",'entityId',"entityId",
+               'organizationId',"organizationId",'source',source,'score',score,
+               'input',input,'output',output,'entity',entity,'datasetId',"datasetId",
+               'datasetItemId',"datasetItemId") FROM mastra_scorers"#,
     ).fetch_all(&pool).await?;
-    assert_eq!(rows, [(JUDGE.into(), "targeted".into(), item, "local".into(), "EVAL".into(), 0.73)]);
+    assert_eq!(rows, [json!({
+        "scorerId":JUDGE,"runId":"targeted","entityId":item,"organizationId":"local",
+        "source":"EVAL","score":0.73,
+        "input":{"phase":"outputStep","messages":[],"text":"fixture answer"},
+        "output":output[0],"entity":{"id":TARGET,"attempt":3},
+        "datasetId":"ds","datasetItemId":item
+    })]);
     first_worker.stop().await?;
     second_worker.stop().await?;
     assert!(gateway.calls.try_recv().is_err());
