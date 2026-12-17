@@ -1,3 +1,4 @@
+use axum::Extension;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
@@ -17,6 +18,18 @@ const LOCAL_ORG: &str = "local";
 const SCORE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
+    let config = crate::units::factory_stored_judge_runtime::StoredJudgeConfig {
+        enabled: false,
+        gateway_base: None,
+        gateway_api_key: None,
+    };
+    fixture_with_config(db, config).await
+}
+
+async fn fixture_with_config(
+    db: &ReplayDb,
+    judge_config: crate::units::factory_stored_judge_runtime::StoredJudgeConfig,
+) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
@@ -28,7 +41,8 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
         Arc::new(Notify::new()),
         crate::units::Original::Disabled,
         runtime,
-    );
+    )
+    .layer(Extension(judge_config));
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     Ok((router, pool))
 }
@@ -52,7 +66,7 @@ async fn send(
     };
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     Ok((status, value))
 }
@@ -71,7 +85,7 @@ async fn send_raw(
         .body(Body::from(raw_body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     Ok((status, value))
 }
@@ -280,7 +294,7 @@ async fn seed_judge_definitions(pool: &PgPool) -> Result<(), sqlx::Error> {
         "No Credential",
         None,
         "llm-judge",
-        Some(json!({"provider": "anthropic", "name": "claude-sonnet-4-5"})),
+        Some(json!({"provider": "unknown-judge-provider", "name": "claude-sonnet-4-5"})),
         Some("Judge without credential."),
         None,
     )
@@ -290,28 +304,91 @@ async fn seed_judge_definitions(pool: &PgPool) -> Result<(), sqlx::Error> {
 }
 
 #[tokio::test]
+async fn generate_scorers_evaluate_stored_judge_and_persist() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let jsonl = r#"{"match":{"model":"mastra/loopback-judge"},"matchContains":{"messages":"You are a strict answer judge"},"times":1,"response":{"kind":"completion","completion":{"id":"chat-judge-1","choices":[{"message":{"content":"{\"score\":0.73,\"reason\":\"Loopback judge: concise greeting.\"}"},"finish_reason":"stop"}],"model":"mastra/loopback-judge"}}}
+{"matchContains":{"messages":"Say hello in one word."},"times":1,"response":{"kind":"completion","completion":{"id":"chat-gen-1","choices":[{"message":{"content":"Hello."},"finish_reason":"stop"}],"model":"deepseek-chat"}}}"#;
+    let fixtures = Fixtures::from_jsonl(jsonl)?;
+    let (addr, _loopback) = loopback_model_rs::spawn(fixtures).await?;
+    let judge_config = crate::units::factory_stored_judge_runtime::StoredJudgeConfig {
+        enabled: true,
+        gateway_base: Some(format!("http://{addr}")),
+        gateway_api_key: Some("loopback-judge-key".to_string()),
+    };
+    let (router, pool) = fixture_with_config(&db, judge_config).await?;
+    seed_judge_definitions(&pool).await?;
+    let saved_base = std::env::var("DEEPSEEK_BASE_URL").ok();
+    let saved_key = std::env::var("DEEPSEEK_API_KEY").ok();
+    crate::test_set_env("DEEPSEEK_BASE_URL", format!("http://{addr}/v1"));
+    crate::test_set_env("DEEPSEEK_API_KEY", "test-deepseek-key".to_string());
+
+    let post_body = json!({
+        "messages":[{"role":"user","content":"Say hello in one word."}],
+        "model":"deepseek/deepseek-chat",
+        "runId":"run-gen-1",
+        "activeTools":[],
+        "scorers":{"judge-live":{"scorer":"Loopback Judge"}},
+        "returnScorerData":true
+    });
+    let (status, body) = send(&router, Method::POST, "/api/agents/workflow-builder/generate", Some(post_body)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let scorer_data = body["scorerData"].as_array().ok_or("scorerData missing")?;
+    assert_eq!(scorer_data.len(), 1, "{body}");
+    assert_eq!(scorer_data[0]["scorerId"], json!("judge-live"), "{body}");
+    assert_eq!(scorer_data[0]["score"], json!(0.73), "{body}");
+    assert_eq!(scorer_data[0]["reason"], json!("Loopback judge: concise greeting."), "{body}");
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorer/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let scores = body["scores"].as_array().ok_or("scores array missing")?;
+    assert_eq!(scores.len(), 1, "{body}");
+    assert_eq!(scores[0]["score"], json!(0.73), "{body}");
+    assert_eq!(scores[0]["reason"], json!("Loopback judge: concise greeting."), "{body}");
+    assert_eq!(scores[0]["entityId"], json!("workflow-builder"), "{body}");
+    assert_eq!(scores[0]["runId"], json!("run-gen-1"), "{body}");
+    assert_eq!(scores[0]["source"], json!("LIVE"), "{body}");
+
+    match saved_base {
+        Some(value) => crate::test_set_env("DEEPSEEK_BASE_URL", value),
+        None => crate::test_remove_env("DEEPSEEK_BASE_URL"),
+    }
+    match saved_key {
+        Some(value) => crate::test_set_env("DEEPSEEK_API_KEY", value),
+        None => crate::test_remove_env("DEEPSEEK_API_KEY"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn stored_judge_runtime_hydration_and_evaluation() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let (router, pool) = fixture(&db).await?;
+    let off_config = crate::units::factory_stored_judge_runtime::StoredJudgeConfig {
+        enabled: false,
+        gateway_base: None,
+        gateway_api_key: None,
+    };
+    let (off_router, pool) = fixture_with_config(&db, off_config).await?;
+
+    let jsonl = r#"{"match":{"model":"mastra/loopback-judge"},"matchContains":{"messages":"You are a strict answer judge"},"times":1,"response":{"kind":"completion","completion":{"choices":[{"message":{"content":"{\"score\":0.87,\"reason\":\"Loopback judge: answer is complete and faithful.\"}"}}]}}}"#;
+    let fixtures = Fixtures::from_jsonl(jsonl)?;
+    let (addr, _loopback) = loopback_model_rs::spawn(fixtures).await?;
+    let on_config = crate::units::factory_stored_judge_runtime::StoredJudgeConfig {
+        enabled: true,
+        gateway_base: Some(format!("http://{addr}")),
+        gateway_api_key: Some("loopback-judge-key".to_string()),
+    };
+    let (on_router, _on_pool) = fixture_with_config(&db, on_config.clone()).await?;
+
     seed_judge_definitions(&pool).await?;
 
-    crate::remove_process_env("MASTRA_STORED_JUDGE_RUNTIME");
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    let (status, body) = send(&off_router, Method::GET, "/api/scores/scorers", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({}), "opt-in off must keep the pinned default");
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
+    let (status, body) = send(&off_router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, Value::Null, "opt-in off must keep the pinned default");
 
-    let jsonl = r#"{"match":{"model":"loopback-judge"},"matchContains":{"messages":"You are a strict answer judge"},"times":1,"response":{"kind":"completion","completion":{"choices":[{"message":{"content":"{\"score\":0.87,\"reason\":\"Loopback judge: answer is complete and faithful.\"}"}}]}}}"#;
-    let fixtures = Fixtures::from_jsonl(jsonl)?;
-    let (addr, _loopback) = loopback_model_rs::spawn(fixtures).await?;
-    crate::set_process_env("MASTRA_STORED_JUDGE_RUNTIME", "on");
-    crate::set_process_env("MASTRA_GATEWAY_URL", &format!("http://{addr}"));
-    crate::set_process_env("MASTRA_GATEWAY_API_KEY", "loopback-judge-key");
-    crate::remove_process_env("ANTHROPIC_API_KEY");
-
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    let (status, body) = send(&on_router, Method::GET, "/api/scores/scorers", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let live = &body["judge-live"];
     assert_eq!(live["isRegistered"], json!(true), "{body}");
@@ -322,6 +399,21 @@ async fn stored_judge_runtime_hydration_and_evaluation() -> Result<(), Box<dyn E
     assert_eq!(
         live["scorer"]["config"]["description"],
         json!("Custom LLM judge scorer: Loopback Judge"),
+        "{body}"
+    );
+    assert_eq!(
+        live["scorer"]["config"]["judge"]["instructions"],
+        json!(JUDGE_INSTRUCTIONS),
+        "{body}"
+    );
+    assert_eq!(
+        live["scorer"]["config"]["judge"]["model"],
+        json!({"provider": "mastra", "name": "loopback-judge"}),
+        "{body}"
+    );
+    assert_eq!(
+        live["scorer"]["config"]["judge"]["scoreRange"],
+        json!({"min": 0.0, "max": 1.0}),
         "{body}"
     );
     assert_eq!(
@@ -340,10 +432,10 @@ async fn stored_judge_runtime_hydration_and_evaluation() -> Result<(), Box<dyn E
         assert_eq!(body[absent], Value::Null, "{absent} must stay off the list: {body}");
     }
 
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
+    let (status, body) = send(&on_router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, live.clone(), "by-id must match the list entry");
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-unknown", None).await?;
+    let (status, body) = send(&on_router, Method::GET, "/api/scores/scorers/judge-unknown", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, Value::Null);
 
@@ -354,43 +446,47 @@ async fn stored_judge_runtime_hydration_and_evaluation() -> Result<(), Box<dyn E
         "entityType": "EXTERNAL",
         "runId": "run-judge",
         "score": 0.1,
+        "reason": "Caller reason.",
         "source": "LIVE",
         "input": {"q": "hello"},
         "output": {"ok": true},
         "scorer": {"name": "Loopback Judge"},
         "entity": {"kind": "external"}
     }});
-    let (status, body) = send(&router, Method::POST, "/api/scores", Some(post_body)).await?;
+    let (status, body) = send(&on_router, Method::POST, "/api/scores", Some(post_body)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["score"]["score"], json!(0.87), "{body}");
-    assert_eq!(
-        body["score"]["reason"],
-        json!("Loopback judge: answer is complete and faithful."),
-        "{body}"
-    );
+    assert_eq!(body["score"]["score"], json!(0.1), "{body}");
+    assert_eq!(body["score"]["reason"], json!("Caller reason."), "{body}");
     assert_eq!(body["score"]["scorerId"], json!("judge-live"), "{body}");
-    assert_eq!(body["score"]["scorer"]["config"]["type"], json!("agent"), "{body}");
     assert_eq!(
-        body["score"]["generateScorePrompt"],
-        json!(JUDGE_INSTRUCTIONS),
+        body["score"]["scorer"]["name"],
+        json!("Loopback Judge"),
         "{body}"
     );
 
-    let (status, body) = send(&router, Method::GET, "/api/scores/scorer/judge-live", None).await?;
+    let (status, body) = send(&on_router, Method::GET, "/api/scores/scorer/judge-live", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let scores = body["scores"].as_array().ok_or("scores array missing")?;
     assert_eq!(scores.len(), 1, "{body}");
-    assert_eq!(scores[0]["score"], json!(0.87), "{body}");
-    assert_eq!(
-        scores[0]["reason"],
-        json!("Loopback judge: answer is complete and faithful."),
-        "{body}"
-    );
-    assert_eq!(scores[0]["scorer"]["config"]["id"], json!("judge-live"), "{body}");
+    assert_eq!(scores[0]["score"], json!(0.1), "{body}");
+    assert_eq!(scores[0]["reason"], json!("Caller reason."), "{body}");
 
-    crate::remove_process_env("MASTRA_STORED_JUDGE_RUNTIME");
-    crate::remove_process_env("MASTRA_GATEWAY_URL");
-    crate::remove_process_env("MASTRA_GATEWAY_API_KEY");
+    let runtime =
+        crate::units::factory_stored_judge_runtime::hydrate(&pool, &on_config).await?;
+    let handle = runtime.lookup("judge-live").ok_or("judge-live missing")?;
+    let (score, reason) = crate::units::factory_stored_judge_runtime::evaluate(
+        handle,
+        &on_config,
+        Some(r#"{"q": "hello"}"#),
+        Some(r#"{"ok": true}"#),
+        None,
+    )
+    .await
+    .map_err(|(_, message): (axum::http::StatusCode, String)| -> Box<dyn Error> {
+        message.into()
+    })?;
+    assert_eq!(score, 0.87);
+    assert_eq!(reason, "Loopback judge: answer is complete and faithful.");
     Ok(())
 }
 
@@ -730,7 +826,12 @@ async fn missing_scorers_table_is_isomorphic_500() -> Result<(), Box<dyn Error>>
         Arc::new(Notify::new()),
         crate::units::Original::Disabled,
         runtime,
-    );
+    )
+    .layer(Extension(crate::units::factory_stored_judge_runtime::StoredJudgeConfig {
+        enabled: false,
+        gateway_base: None,
+        gateway_api_key: None,
+    }));
     let (status, body) = send(&router, Method::GET, "/api/scores/run/run-1", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_eq!(body["error"], json!("Internal server error"));

@@ -75,6 +75,7 @@ pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
 pub(super) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(judge): Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -82,10 +83,16 @@ pub(super) async fn handle(
     let method = request.method().clone();
     let headers = request.headers().clone();
     if path == "/api/scores/scorers" {
-        return registry(&headers, None, &storage.pool).await;
+        return registry(&headers, None, &storage.pool, &judge).await;
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        return registry(&headers, Some(&hono_decode_component(id)), &storage.pool).await;
+        return registry(
+            &headers,
+            Some(&hono_decode_component(id)),
+            &storage.pool,
+            &judge,
+        )
+        .await;
     }
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
@@ -93,7 +100,7 @@ pub(super) async fn handle(
     };
     if path == "/api/scores" {
         if method == Method::POST {
-            return score_save::save(&storage.pool, &auth, request).await;
+            return score_save::save(&storage.pool, &judge, &auth, request).await;
         }
         return not_found();
     }
@@ -168,7 +175,12 @@ fn not_found() -> Response {
     response
 }
 
-async fn registry(headers: &HeaderMap, scorer_id: Option<&str>, pool: &PgPool) -> Response {
+async fn registry(
+    headers: &HeaderMap,
+    scorer_id: Option<&str>,
+    pool: &PgPool,
+    config: &super::factory_stored_judge_runtime::StoredJudgeConfig,
+) -> Response {
     let mut registry: Value = match serde_json::from_str(SCORERS) {
         Ok(value) => value,
         Err(error) => {
@@ -180,8 +192,8 @@ async fn registry(headers: &HeaderMap, scorer_id: Option<&str>, pool: &PgPool) -
             );
         }
     };
-    if super::factory_stored_judge_runtime::enabled() {
-        match super::factory_stored_judge_runtime::hydrate(pool).await {
+    if config.enabled {
+        match super::factory_stored_judge_runtime::hydrate(pool, config).await {
             Ok(runtime) => {
                 super::factory_stored_judge_runtime::report_exclusions(&runtime);
                 if let Some(map) = registry.as_object_mut() {

@@ -1,4 +1,5 @@
 use super::super::factory_mastra_api_scores_json::{JsObject, JsValue, Malformed, parse};
+use super::super::factory_stored_judge_runtime::StoredJudgeConfig;
 use super::{
     ENTITY_TYPES, PROJ_COLS, RequestAuth, ScoreRow, internal_error, native_json, project_row,
 };
@@ -15,7 +16,12 @@ use sqlx::PgPool;
 
 const BODY_LIMIT: usize = 4_718_592;
 
-pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) -> Response {
+pub(super) async fn save(
+    pool: &PgPool,
+    judge: &StoredJudgeConfig,
+    auth: &RequestAuth,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match to_bytes(body, BODY_LIMIT).await {
@@ -105,7 +111,7 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
     let scorer_id = required_string(&mut score, "scorerId", &mut issues);
     let entity_id = required_string(&mut score, "entityId", &mut issues);
     let run_id = required_string(&mut score, "runId", &mut issues);
-    let mut score_value = match score.take("score") {
+    let score_value = match score.take("score") {
         Some(JsValue::Number(value)) if value.is_finite() => Some(value),
         Some(JsValue::Number(value)) => {
             let rendered = if value.is_nan() {
@@ -207,7 +213,7 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
                 }
             }
         };
-    let mut scorer_json = required_record(&mut score, "scorer", &mut issues);
+    let scorer_json = required_record(&mut score, "scorer", &mut issues);
     let entity_json = required_record(&mut score, "entity", &mut issues);
     let optional_record =
         |score: &mut JsObject, key: &'static str, issues: &mut Vec<ScoreIssue>| -> Option<String> {
@@ -283,10 +289,10 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
         };
     let extract_prompt = optional_string(&mut score, "extractPrompt", &mut issues);
     let analyze_prompt = optional_string(&mut score, "analyzePrompt", &mut issues);
-    let mut reason = optional_string(&mut score, "reason", &mut issues);
+    let reason = optional_string(&mut score, "reason", &mut issues);
     let reason_prompt = optional_string(&mut score, "reasonPrompt", &mut issues);
     let preprocess_prompt = optional_string(&mut score, "preprocessPrompt", &mut issues);
-    let mut generate_score_prompt = optional_string(&mut score, "generateScorePrompt", &mut issues);
+    let generate_score_prompt = optional_string(&mut score, "generateScorePrompt", &mut issues);
     let generate_reason_prompt = optional_string(&mut score, "generateReasonPrompt", &mut issues);
     let resource_id = optional_string(&mut score, "resourceId", &mut issues);
     let thread_id = optional_string(&mut score, "threadId", &mut issues);
@@ -439,39 +445,6 @@ pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) ->
             headers,
         );
     }
-    if super::super::factory_stored_judge_runtime::enabled() {
-        match super::super::factory_stored_judge_runtime::hydrate(pool).await {
-            Ok(runtime) => {
-                super::super::factory_stored_judge_runtime::report_exclusions(&runtime);
-                if let Some(handle) = scorer_id
-                    .as_deref()
-                    .and_then(|id| runtime.lookup(id))
-                {
-                    match super::super::factory_stored_judge_runtime::evaluate(
-                        handle,
-                        input_json.as_deref(),
-                        output_json.as_deref(),
-                        additional_context.as_deref(),
-                    )
-                    .await
-                    {
-                        Ok((score, judge_reason)) => {
-                            score_value = Some(score);
-                            reason = Some(judge_reason);
-                            scorer_json = Some(json!({"config": handle.public_config()}).to_string());
-                            if generate_score_prompt.is_none() {
-                                generate_score_prompt = Some(handle.instructions.clone());
-                            }
-                        }
-                        Err((status, message)) => {
-                            return native_json(status, json!({"error": message}), headers);
-                        }
-                    }
-                }
-            }
-            Err(error) => eprintln!("Stored judge hydration failed: {error}"),
-        }
-    }
     let now = Utc::now();
     let now_naive = now.naive_utc();
     let sql_base = r#"INSERT INTO public.mastra_scorers ("id","userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",scorer,"preprocessStepResult","extractStepResult","analyzeStepResult",score,reason,metadata,"preprocessPrompt","extractPrompt","generateScorePrompt","generateReasonPrompt","analyzePrompt","reasonPrompt",input,output,"additionalContext","requestContext",entity,source,"resourceId","threadId","projectId","batchId","datasetId","datasetItemId","createdAt","updatedAt","createdAtZ","updatedAtZ")
@@ -526,6 +499,12 @@ RETURNING 0::bigint AS total"#;
             let mut response = project_row(&row, &auth.org_id);
             if let Some(value) = structured_output {
                 response.insert("structuredOutput".into(), json!(value));
+            }
+            if let Some(scorer_id) = scorer_id.as_deref() {
+                super::super::factory_stored_judge_runtime::report_unsupported(
+                    pool, judge, scorer_id,
+                )
+                .await;
             }
             native_json(StatusCode::OK, json!({"score":response}), headers)
         }

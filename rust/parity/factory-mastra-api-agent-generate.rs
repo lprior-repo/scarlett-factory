@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use axum::body::{HttpBody, to_bytes};
+use axum::body::{Body, HttpBody, to_bytes};
 
 use axum::extract::{Extension, Request};
 
@@ -132,6 +132,7 @@ fn received_type(value: &Value) -> &'static str {
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
+    Extension(judge): Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -519,6 +520,24 @@ pub(super) async fn handle(
             return response;
         }
     };
+    let judge_scores = super::factory_stored_judge_runtime::score_generate_output(
+        &storage.pool,
+        &judge,
+        agent_id,
+        &run_id,
+        &input,
+        &provider_response,
+        &auth.user_id,
+        &auth.org_id,
+    )
+    .await;
+    let judge_score_values: Vec<Value> = judge_scores
+        .iter()
+        .map(|score| {
+            json!({"scorerId": score.scorer_id, "score": score.score, "reason": score.reason})
+        })
+        .collect();
+    let scorer_data_requested = input.get("returnScorerData").and_then(Value::as_bool) == Some(true);
     if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
@@ -548,7 +567,7 @@ pub(super) async fn handle(
                 "failed"
             });
         }
-        return response;
+        return attach_scorer_data(response, &judge_score_values, scorer_data_requested, &headers).await;
     }
     if let Some(run) = stored {
         let response = memory::complete(
@@ -569,7 +588,7 @@ pub(super) async fn handle(
                 "failed"
             });
         }
-        return response;
+        return attach_scorer_data(response, &judge_score_values, scorer_data_requested, &headers).await;
     }
     let response = match provider {
         AgentProvider::Native(WireKind::OpenAi) => generate_result(
@@ -616,7 +635,38 @@ pub(super) async fn handle(
             "failed"
         });
     }
-    response
+    attach_scorer_data(response, &judge_score_values, scorer_data_requested, &headers).await
+}
+
+async fn attach_scorer_data(
+    response: Response,
+    scores: &[Value],
+    attach: bool,
+    headers: &HeaderMap,
+) -> Response {
+    if !attach || scores.is_empty() || !response.status().is_success() {
+        return response;
+    }
+    let status = response.status();
+    let (parts, body) = response.into_parts();
+    let bytes = match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return native_json(
+                status,
+                json!({"error":"Response body unreadable"}),
+                headers,
+            );
+        }
+    };
+    let mut value: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => return Response::from_parts(parts, Body::from(bytes)),
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.insert("scorerData".into(), json!(scores));
+    }
+    native_json(status, value, headers)
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

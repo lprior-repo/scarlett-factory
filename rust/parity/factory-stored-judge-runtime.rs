@@ -3,18 +3,35 @@ use std::sync::{LazyLock, Mutex};
 
 use axum::http::StatusCode;
 use factory_turn::{models_dev, provider_endpoint};
+use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const ENABLE_ENV: &str = "MASTRA_STORED_JUDGE_RUNTIME";
+const GATEWAY_KEY_ENV: &str = "MASTRA_GATEWAY_API_KEY";
 const JUDGE_TYPE: &str = "llm-judge";
 const HYDRATION_LIMIT: i64 = 100;
 
-pub fn enabled() -> bool {
-    matches!(
-        std::env::var(ENABLE_ENV).ok().as_deref(),
-        Some("on") | Some("1")
-    )
+#[derive(Clone)]
+pub struct StoredJudgeConfig {
+    pub enabled: bool,
+    pub gateway_base: Option<String>,
+    pub gateway_api_key: Option<String>,
+}
+
+impl StoredJudgeConfig {
+    pub fn from_process_env() -> Self {
+        Self {
+            enabled: matches!(
+                std::env::var(ENABLE_ENV).ok().as_deref(),
+                Some("on") | Some("1")
+            ),
+            gateway_base: provider_endpoint::mastra_gateway_base().ok(),
+            gateway_api_key: std::env::var(GATEWAY_KEY_ENV)
+                .ok()
+                .filter(|key| !key.is_empty()),
+        }
+    }
 }
 
 pub struct StoredJudgeHandle {
@@ -35,6 +52,11 @@ impl StoredJudgeHandle {
             "name": self.name,
             "description": self.description,
             "type": "agent",
+            "judge": {
+                "instructions": self.instructions,
+                "model": {"provider": self.provider, "name": self.model_name},
+                "scoreRange": {"min": self.score_min, "max": self.score_max},
+            },
         })
     }
 
@@ -121,7 +143,10 @@ struct Candidate {
     handle: StoredJudgeHandle,
 }
 
-pub async fn hydrate(pool: &PgPool) -> Result<StoredJudgeRuntime, sqlx::Error> {
+pub async fn hydrate(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+) -> Result<StoredJudgeRuntime, sqlx::Error> {
     let definitions = sqlx::query_as::<_, DefinitionRow>(
         r#"SELECT d.id,
                   v.name AS version_name, v.description AS version_description,
@@ -142,7 +167,7 @@ pub async fn hydrate(pool: &PgPool) -> Result<StoredJudgeRuntime, sqlx::Error> {
     for row in definitions {
         match resolve_snapshot(pool, &row).await? {
             Some(snapshot) => match build_candidate(&row.id, &snapshot) {
-                Ok(candidate) => match preflight(&candidate.handle.provider) {
+                Ok(candidate) => match preflight(&candidate.handle.provider, config) {
                     Ok(()) => {
                         runtime.handles.insert(row.id.clone(), candidate.handle);
                     }
@@ -263,17 +288,19 @@ fn build_candidate(definition_id: &str, snapshot: &Snapshot) -> Result<Candidate
     })
 }
 
-fn preflight(provider: &str) -> Result<(), String> {
+fn preflight(provider: &str, config: &StoredJudgeConfig) -> Result<(), String> {
     match provider {
         "openai" => non_empty_env("OPENAI_API_KEY")
             .map(|_| ())
             .ok_or_else(|| "missing process env OPENAI_API_KEY".to_string()),
         "mastra" => {
-            non_empty_env("MASTRA_GATEWAY_API_KEY")
-                .ok_or_else(|| "missing process env MASTRA_GATEWAY_API_KEY".to_string())?;
-            provider_endpoint::mastra_gateway_base()
-                .map(|_| ())
-                .map_err(|_| "invalid MASTRA_GATEWAY_URL".to_string())
+            if config.gateway_api_key.is_none() {
+                return Err("stored judge config missing gateway api key".to_string());
+            }
+            if config.gateway_base.is_none() {
+                return Err("stored judge config missing gateway base".to_string());
+            }
+            Ok(())
         }
         other => models_dev_preflight(other),
     }
@@ -340,6 +367,7 @@ pub fn report_exclusions(runtime: &StoredJudgeRuntime) {
 
 pub async fn evaluate(
     handle: &StoredJudgeHandle,
+    config: &StoredJudgeConfig,
     input_json: Option<&str>,
     output_json: Option<&str>,
     additional_context: Option<&str>,
@@ -353,13 +381,39 @@ pub async fn evaluate(
     if let Some(context) = additional_context {
         user.push_str(&format!("\nAdditional context: {context}"));
     }
-    let text = super::factory_mastra_model_dispatch::structured_output_text(
-        &model_id,
-        &handle.instructions,
-        &user,
-        &handle.judge_schema(),
-    )
-    .await?;
+    let text = if handle.provider == "mastra" {
+        let base = config
+            .gateway_base
+            .as_deref()
+            .ok_or((
+                StatusCode::BAD_GATEWAY,
+                "Stored judge gateway base missing".to_string(),
+            ))?;
+        let key = config
+            .gateway_api_key
+            .as_deref()
+            .ok_or((
+                StatusCode::BAD_GATEWAY,
+                "Stored judge gateway api key missing".to_string(),
+            ))?;
+        mastra_gateway_completion(
+            base,
+            key,
+            &model_id,
+            &handle.instructions,
+            &user,
+            &handle.judge_schema(),
+        )
+        .await?
+    } else {
+        super::factory_mastra_model_dispatch::structured_output_text(
+            &model_id,
+            &handle.instructions,
+            &user,
+            &handle.judge_schema(),
+        )
+        .await?
+    };
     let raw = text.ok_or((
         StatusCode::BAD_GATEWAY,
         "Invalid response from model provider".to_string(),
@@ -384,4 +438,262 @@ pub async fn evaluate(
         ));
     }
     Ok((handle.clamp(parsed.score), reason.to_owned()))
+}
+async fn mastra_gateway_completion(
+    base: &str,
+    key: &str,
+    model_id: &str,
+    instructions: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<Option<String>, (StatusCode, String)> {
+    let url = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
+    let body = json!({
+        "model": model_id,
+        "messages": [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": user},
+        ],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "response", "strict": true, "schema": schema},
+        },
+    });
+    let response = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "Model provider request failed".to_string(),
+            )
+        })?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("Model provider returned HTTP {status}"),
+        ));
+    }
+    let value: Value = response.json().await.map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid response from model provider".to_string(),
+        )
+    })?;
+    Ok(value["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::to_owned))
+}
+
+static UNSUPPORTED_LOGGED: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub async fn report_unsupported(pool: &PgPool, config: &StoredJudgeConfig, scorer_id: &str) {
+    if !config.enabled {
+        return;
+    }
+    match hydrate(pool, config).await {
+        Ok(runtime) => {
+            if runtime.lookup(scorer_id).is_some() {
+                let mut logged = match UNSUPPORTED_LOGGED.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                if logged.insert(scorer_id.to_owned()) {
+                    eprintln!(
+                        "stored judge '{scorer_id}' evaluation via generic score persistence is unsupported; score persisted verbatim"
+                    );
+                }
+            }
+        }
+        Err(error) => eprintln!("Stored judge hydration failed: {error}"),
+    }
+}
+
+pub struct JudgeScore {
+    pub scorer_id: String,
+    pub score: f64,
+    pub reason: String,
+}
+
+pub async fn score_generate_output(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    agent_id: &str,
+    run_id: &str,
+    input: &Value,
+    provider_response: &Value,
+    user_id: &str,
+    org_id: &str,
+) -> Vec<JudgeScore> {
+    if !config.enabled {
+        return Vec::new();
+    }
+    let Some(scorers) = input.get("scorers").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    if scorers.is_empty() {
+        return Vec::new();
+    }
+    let runtime = match hydrate(pool, config).await {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Stored judge hydration failed: {error}");
+            return Vec::new();
+        }
+    };
+    report_exclusions(&runtime);
+    let Some(output_text) = extract_output_text(provider_response) else {
+        return Vec::new();
+    };
+    let input_text = extract_last_user_text(input);
+    let mut results = Vec::new();
+    for key in scorers.keys() {
+        let Some(handle) = runtime.lookup(key) else {
+            continue;
+        };
+        match evaluate(
+            handle,
+            config,
+            input_text.as_deref(),
+            Some(output_text.as_str()),
+            None,
+        )
+        .await
+        {
+            Ok((score, reason)) => {
+                persist_judge_score(
+                    pool,
+                    handle,
+                    key,
+                    agent_id,
+                    run_id,
+                    input,
+                    &output_text,
+                    user_id,
+                    org_id,
+                    score,
+                    &reason,
+                )
+                .await;
+                results.push(JudgeScore {
+                    scorer_id: key.clone(),
+                    score,
+                    reason,
+                });
+            }
+            Err((_, message)) => {
+                eprintln!("stored judge '{key}' evaluation failed: {message}");
+            }
+        }
+    }
+    results
+}
+
+async fn persist_judge_score(
+    pool: &PgPool,
+    handle: &StoredJudgeHandle,
+    scorer_id: &str,
+    agent_id: &str,
+    run_id: &str,
+    input: &Value,
+    output_text: &str,
+    user_id: &str,
+    org_id: &str,
+    score: f64,
+    reason: &str,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now();
+    let now_naive = now.naive_utc();
+    let scorer_config = json!({"config": handle.public_config()});
+    let input_json = input.get("messages").cloned().unwrap_or(Value::Null);
+    let output_json = json!({"text": output_text});
+    let result = sqlx::query(
+        r#"INSERT INTO mastra_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb,$12::jsonb,$13::jsonb,$14,$15,$16,$17,$18)"#,
+    )
+    .bind(&id)
+    .bind(user_id)
+    .bind(org_id)
+    .bind(scorer_id)
+    .bind(agent_id)
+    .bind("AGENT")
+    .bind(run_id)
+    .bind(scorer_config.to_string())
+    .bind(score)
+    .bind(reason)
+    .bind(input_json.to_string())
+    .bind(output_json.to_string())
+    .bind(json!({"kind": "agent"}).to_string())
+    .bind("LIVE")
+    .bind(now_naive)
+    .bind(now_naive)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await;
+    if let Err(error) = result {
+        eprintln!("stored judge score persistence failed: {error}");
+    }
+}
+
+fn extract_output_text(response: &Value) -> Option<String> {
+    if let Some(content) = response["choices"][0]["message"]["content"].as_str() {
+        return Some(content.to_owned());
+    }
+    let mut parts = Vec::new();
+    collect_text_parts(&response["output"], &mut parts);
+    collect_text_parts(&response["content"], &mut parts);
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+fn extract_last_user_text(input: &Value) -> Option<String> {
+    let messages = input.get("messages")?.as_array()?;
+    for message in messages.iter().rev() {
+        if message.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let content = message.get("content")?;
+        if let Some(text) = content.as_str() {
+            return Some(text.to_owned());
+        }
+        let mut parts = Vec::new();
+        collect_text_parts(content, &mut parts);
+        if !parts.is_empty() {
+            return Some(parts.join("\n"));
+        }
+    }
+    None
+}
+
+fn collect_text_parts(value: &Value, parts: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_text_parts(item, parts);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(text) = map
+                .get("text")
+                .and_then(Value::as_str)
+                .or_else(|| map.get("content").and_then(Value::as_str))
+            {
+                parts.push(text.to_owned());
+            }
+            if let Some(nested) = map.get("content").filter(|content| !content.is_string()) {
+                collect_text_parts(nested, parts);
+            }
+        }
+        _ => {}
+    }
 }

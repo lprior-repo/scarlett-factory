@@ -12,15 +12,6 @@ mod host_gate;
 mod units;
 pub(crate) use units::original;
 
-#[cfg(test)]
-pub(crate) fn set_process_env(key: &str, value: &str) {
-    unsafe { std::env::set_var(key, value) };
-}
-
-#[cfg(test)]
-pub(crate) fn remove_process_env(key: &str) {
-    unsafe { std::env::remove_var(key) };
-}
 use units::original as delegation;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
@@ -669,7 +660,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
-        .layer(axum::Extension(Arc::clone(&custom_providers)));
+        .layer(axum::Extension(Arc::clone(&custom_providers)))
+        .layer(axum::Extension(
+            units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env(),
+        ));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
@@ -778,4 +772,16 @@ fn sandbox_factory() -> Result<LocalFactorySandbox, Box<dyn Error>> {
                 .1
         })),
     ))
+}
+
+pub fn test_set_env(key: &str, value: String) {
+    unsafe {
+        std::env::set_var(key, value);
+    }
+}
+
+pub fn test_remove_env(key: &str) {
+    unsafe {
+        std::env::remove_var(key);
+    }
 }
