@@ -79,9 +79,9 @@ pub(super) async fn handle(
         if local {
             info["observabilityStorageType"] = json!("pg");
             let flags = &mut info["capabilities"];
-            for flag in ["logs", "metrics", "feedback"] {
-                flags[flag] = json!(true);
-            }
+            // Metric and feedback flags advertise the full analytics families,
+            // not merely the presence of stored records and list endpoints.
+            flags["logs"] = json!(true);
             if let Some(discovery) = flags["discovery"].as_object_mut() {
                 for value in discovery.values_mut() {
                     *value = json!(true);

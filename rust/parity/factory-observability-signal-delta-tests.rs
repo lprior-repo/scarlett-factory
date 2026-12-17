@@ -961,5 +961,43 @@ async fn signal_delta_is_get_head_only_and_capabilities_flag_stays_false()
     Ok(())
 }
 
+#[tokio::test]
+async fn local_observability_lists_records_without_advertising_unsupported_analytics()
+-> Result<(), Box<dyn Error>> {
+    // Given a local PostgreSQL store with records in both signal families.
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let metric = json!({"name":"duration","value":12});
+    let feedback = json!({"feedbackType":"rating","value":4});
+    for (kind, payload) in [("metric", &metric), ("feedback", &feedback)] {
+        insert_signal(
+            &fx.pool,
+            kind,
+            "analytics-fixture",
+            payload,
+            "2026-01-01T15:00:00Z",
+        )
+        .await?;
+    }
+
+    // When clients discover capabilities and read each signal collection.
+    let (status, caps) = get_json(&router, "/api/observability/capabilities").await?;
+    let (metric_status, metrics) = get_json(&router, "/api/observability/metrics").await?;
+    let (feedback_status, reviews) = get_json(&router, "/api/observability/feedback").await?;
+
+    // Then PG and logs are advertised, but incomplete analytics are not, and
+    // clients that use the existing collections can still read real rows.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(caps["observabilityStorageType"], "pg");
+    assert_eq!(caps["capabilities"]["logs"], true);
+    assert_eq!(caps["capabilities"]["metrics"], false);
+    assert_eq!(caps["capabilities"]["feedback"], false);
+    assert_eq!(metric_status, StatusCode::OK);
+    assert_eq!(metrics["metrics"], json!([metric]));
+    assert_eq!(feedback_status, StatusCode::OK);
+    assert_eq!(reviews["feedback"], json!([feedback]));
+    Ok(())
+}
+
 #[path = "factory-observability-signal-delta-tests-handoff.rs"]
 mod handoff;
