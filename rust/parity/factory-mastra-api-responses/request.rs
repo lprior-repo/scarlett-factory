@@ -1,10 +1,23 @@
 use axum::http::HeaderMap;
 use axum::response::Response;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{body_issue, unsupported, TextFormat};
+use super::{TextFormat, body_issue, unsupported};
 
 const MAX_INPUT_MESSAGES: usize = 128;
+pub(super) const MAX_HISTORY_ROWS: usize = MAX_INPUT_MESSAGES + 1;
+pub(super) const MAX_HISTORY_BYTES: usize = super::record::MAX_ANCHOR_BYTES as usize;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum HistoryError {
+    #[error("Responses history exceeds the row limit")]
+    TooManyRows,
+    #[error("Responses history exceeds the byte limit")]
+    TooManyBytes,
+    #[error("Invalid native Responses history row at index {index}")]
+    MalformedRow { index: usize },
+}
 
 pub(super) struct Create<'a> {
     pub agent_id: &'a str,
@@ -103,11 +116,40 @@ impl<'a> Create<'a> {
     }
 
     pub(super) fn execution(&self) -> Value {
-        let mut input = json!({"messages": self.messages});
-        if let Some(instructions) = self.instructions {
-            input["instructions"] = json!(instructions);
+        self.execution_input(self.messages.clone())
+    }
+
+    pub(super) fn execution_with_history(
+        &self,
+        history: Vec<(String, String)>,
+    ) -> Result<Value, HistoryError> {
+        if history.len() > MAX_HISTORY_ROWS {
+            return Err(HistoryError::TooManyRows);
         }
-        input
+        history
+            .iter()
+            .try_fold(MAX_HISTORY_BYTES, |remaining, (role, content)| {
+                remaining.checked_sub(role.len())?.checked_sub(content.len())
+            })
+            .ok_or(HistoryError::TooManyBytes)?;
+
+        let mut messages = Vec::with_capacity(history.len() + self.messages.len());
+        for (index, (role, content)) in history.into_iter().enumerate() {
+            let message = history_message(&role, &content)
+                .ok_or(HistoryError::MalformedRow { index })?;
+            messages.push(message);
+        }
+        messages.extend_from_slice(&self.messages);
+        Ok(self.execution_input(messages))
+    }
+
+    fn execution_input(&self, messages: Vec<Value>) -> Value {
+        let mut input = Map::new();
+        input.insert("messages".to_owned(), Value::Array(messages));
+        if let Some(instructions) = self.instructions {
+            input.insert("instructions".to_owned(), Value::String(instructions.to_owned()));
+        }
+        Value::Object(input)
     }
 }
 
@@ -133,7 +175,7 @@ fn flag(body: &Map<String, Value>, field: &str, headers: &HeaderMap) -> Result<b
 
 fn messages(input: Option<&Value>) -> Option<Vec<Value>> {
     match input? {
-        Value::String(text) if !text.is_empty() => Some(vec![json!({"role":"user", "content":text})]),
+        Value::String(text) if !text.is_empty() => Some(vec![text_message("user", text.clone())]),
         Value::Array(items) if (1..=MAX_INPUT_MESSAGES).contains(&items.len()) => {
             items.iter().map(message).collect()
         }
@@ -148,18 +190,54 @@ fn message(input: &Value) -> Option<Value> {
     }
     let role = match fields.get("role")?.as_str()? {
         "system" | "developer" => "system",
-        role @ ("user" | "assistant") => role,
-        _ => return None,
+        role => dialogue_role(role)?,
     };
     let content = match fields.get("content")? {
-        Value::String(content) if !content.is_empty() => return Some(json!({"role":role, "content":content})),
-        Value::Array(parts) => parts.iter().try_fold(String::new(), |mut content, part| {
-            content.push_str(text_part(part)?);
-            Some(content)
-        })?,
+        Value::String(content) if !content.is_empty() => content.clone(),
+        Value::Array(parts) => joined_text(parts)?,
         _ => return None,
     };
-    (!content.is_empty()).then(|| json!({"role":role, "content":content}))
+    Some(text_message(role, content))
+}
+
+fn dialogue_role(role: &str) -> Option<&str> {
+    match role {
+        "user" | "assistant" => Some(role),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct HistoryContent {
+    format: u8,
+    parts: Vec<Value>,
+}
+
+fn history_message(role: &str, content: &str) -> Option<Value> {
+    let role = dialogue_role(role)?;
+    if !content.trim_ascii_start().starts_with('{') {
+        return None;
+    }
+    let content: HistoryContent = serde_json::from_str(content).ok()?;
+    if content.format != 2 {
+        return None;
+    }
+    Some(text_message(role, joined_text(&content.parts)?))
+}
+
+fn text_message(role: &str, content: String) -> Value {
+    Value::Object(Map::from_iter([
+        ("role".to_owned(), Value::String(role.to_owned())),
+        ("content".to_owned(), Value::String(content)),
+    ]))
+}
+
+fn joined_text(parts: &[Value]) -> Option<String> {
+    let content = parts.iter().try_fold(String::new(), |mut content, part| {
+        content.push_str(text_part(part)?);
+        Some(content)
+    })?;
+    (!content.is_empty()).then_some(content)
 }
 
 fn text_part(part: &Value) -> Option<&str> {
@@ -168,4 +246,126 @@ fn text_part(part: &Value) -> Option<&str> {
         return None;
     }
     fields.get("text")?.as_str()
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{Create, HistoryError, MAX_HISTORY_BYTES, MAX_HISTORY_ROWS};
+    use axum::http::HeaderMap;
+    use serde_json::{Value, json};
+
+    fn create(body: &Value) -> Create<'_> {
+        Create::parse(body.as_object().expect("object body"), &HeaderMap::new())
+            .expect("valid request")
+    }
+
+    fn row(role: &str, content: &str) -> (String, String) {
+        (role.to_owned(), content.to_owned())
+    }
+
+    const USER_TEXT: &str = r#"{"format":2,"parts":[{"type":"text","text":"earlier question"}]}"#;
+
+    #[test]
+    fn preserves_caller_chronology_then_appends_normalized_input() {
+        let body = json!({
+            "agent_id":"agent", "instructions":"Keep it brief.",
+            "input":[{"role":"user","content":[{"type":"input_text","text":"new "},{"type":"text","text":"question"}]}]
+        });
+        let assistant = r#"{"format":2,"parts":[{"type":"text","text":"earlier "},{"type":"text","text":"answer"}],"metadata":{"mastra":{"response":{"previous_response_id":"msg_local"}}}}"#;
+        let follow_up = r#"{"format":2,"parts":[{"type":"text","text":"clarification"}]}"#;
+        let actual = create(&body)
+            .execution_with_history(vec![
+                row("user", USER_TEXT),
+                row("assistant", assistant),
+                row("user", follow_up),
+                row("user", follow_up),
+            ])
+            .expect("valid history");
+        assert_eq!(
+            actual,
+            json!({"instructions":"Keep it brief.","messages":[
+                {"role":"user","content":"earlier question"},
+                {"role":"assistant","content":"earlier answer"},
+                {"role":"user","content":"clarification"},
+                {"role":"user","content":"clarification"},
+                {"role":"user","content":"new question"}
+            ]}),
+        );
+    }
+
+    #[test]
+    fn empty_history_uses_the_existing_execution_envelope() {
+        let body = json!({"agent_id":"agent", "input":"continue"});
+        let request = create(&body);
+        assert_eq!(
+            request.execution_with_history(Vec::new()),
+            Ok(request.execution()),
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_history_without_dropping_rows() {
+        let body = json!({"agent_id":"agent", "input":"continue"});
+        let request = create(&body);
+        for (role, content) in [
+            ("developer", USER_TEXT),
+            ("tool", USER_TEXT),
+            ("user", "not JSON"),
+            ("user", r#""legacy text""#),
+            ("user", r#"[2,[{"type":"text","text":"not a v2 object"}]]"#),
+            ("user", r#"{"format":1,"parts":[{"type":"text","text":"wrong format"}]}"#),
+            ("user", r#"{"format":2,"parts":"not an array"}"#),
+            ("user", r#"{"format":2,"parts":[]}"#),
+            ("user", r#"{"format":1,"format":2,"parts":[{"type":"text","text":"duplicate format"}]}"#),
+            ("user", r#"{"format":2,"parts":[{"type":"text","text":""}]}"#),
+            ("user", r#"{"format":2,"parts":[{"type":"text","text":42}]}"#),
+            ("assistant", r#"{"format":2,"parts":[{"type":"text","text":"valid prefix"},{"type":"tool-invocation"}]}"#),
+        ] {
+            assert_eq!(
+                request.execution_with_history(vec![row("user", USER_TEXT), row(role, content)]),
+                Err(HistoryError::MalformedRow { index: 1 }),
+                "role={role}, content={content}",
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_history_row_limit_separately_from_new_input() {
+        let body = json!({"agent_id":"agent", "input":"continue"});
+        let request = create(&body);
+        let mut history = vec![row("user", USER_TEXT); MAX_HISTORY_ROWS];
+        let accepted = request
+            .execution_with_history(history.clone())
+            .expect("at row limit");
+        assert_eq!(
+            accepted["messages"][MAX_HISTORY_ROWS],
+            json!({"role":"user","content":"continue"}),
+        );
+        history.push(row("user", USER_TEXT));
+        assert_eq!(
+            request.execution_with_history(history),
+            Err(HistoryError::TooManyRows),
+        );
+    }
+
+    #[test]
+    fn rejects_over_budget_history_before_decoding() {
+        let body = json!({"agent_id":"agent", "input":"continue"});
+        let request = create(&body);
+        let mut first = row("user", USER_TEXT);
+        let second = row("user", USER_TEXT);
+        let padding =
+            MAX_HISTORY_BYTES - first.0.len() - first.1.len() - second.0.len() - second.1.len();
+        first.1.extend(std::iter::repeat_n(' ', padding));
+        assert!(
+            request
+                .execution_with_history(vec![first.clone(), second.clone()])
+                .is_ok()
+        );
+        first.1.push('!');
+        assert_eq!(
+            request.execution_with_history(vec![first, second]),
+            Err(HistoryError::TooManyBytes),
+        );
+    }
 }
