@@ -290,11 +290,11 @@ pub(super) async fn delete_connection(
         Err(e) => return internal("project source-control connection delete", &e, headers),
     };
     for link in &links {
-        if let Err(e) = retire_link_sessions(&storage.pool, &link.id).await {
+        if let Err(e) = retire_link_sessions(storage, &link.id).await {
             return internal("project source-control connection delete", &e, headers);
         }
     }
-    match remove_connection(&storage.pool, &found.connection.id).await {
+    match remove_connection(storage, &found.connection.id).await {
         Ok(()) => no_content(headers),
         Err(e) => internal("project source-control connection delete", &e, headers),
     }
@@ -306,39 +306,49 @@ const RETIRABLE_SESSIONS: &str = "\
     WHERE s.project_repository_id = $1 AND s.org_id = $2
     ORDER BY s.created_at, s.id";
 
-async fn retire_link_sessions(pool: &PgPool, link_id: &str) -> Result<(), sqlx::Error> {
+async fn retire_link_sessions(storage: &ProjectReads, link_id: &str) -> Result<(), sqlx::Error> {
     let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
         .bind(link_id)
         .bind(LOCAL)
-        .fetch_all(pool)
+        .fetch_all(&storage.pool)
         .await?;
     for (id, session_id) in &sessions {
-        retire_session(pool, LOCAL, id, session_id).await?;
+        retire_session(storage, LOCAL, id, session_id).await?;
     }
     Ok(())
 }
 
-async fn unlink(pool: &PgPool, link_id: &str) -> Result<(), sqlx::Error> {
+async fn unlink(storage: &ProjectReads, link_id: &str) -> Result<(), sqlx::Error> {
+    let mut tx = storage.pool.begin().await?;
     sqlx::query(
         "DELETE FROM source_control_session_repositories sr USING source_control_sessions s \
          WHERE s.project_repository_id = $1 AND sr.session_id = s.session_id",
     )
     .bind(link_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM source_control_session_repositories WHERE project_repository_id = $1")
         .bind(link_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM source_control_sessions WHERE project_repository_id = $1")
-        .bind(link_id)
-        .execute(pool)
-        .await?;
+    let retired = sqlx::query_as::<_, (String, String, String)>(
+        "DELETE FROM source_control_sessions WHERE project_repository_id = $1 \
+         RETURNING id::text, org_id, session_id",
+    )
+    .bind(link_id)
+    .fetch_all(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM factory_project_repositories WHERE id = $1::uuid")
         .bind(link_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    #[cfg(target_os = "linux")]
+    return super::super::factory_session_mutations::commit_and_retire(storage, tx, retired).await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        drop(retired);
+        tx.commit().await
+    }
 }
 
 pub(super) async fn link_repository(
@@ -587,6 +597,12 @@ async fn insert_link(
     repository: &RepositoryRow,
     input: &RepositoryLinkInput,
 ) -> Result<LinkRow, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query_scalar::<_, bool>("SELECT true FROM factory_projects WHERE id::text = $1 AND org_id = $2 FOR UPDATE")
+        .bind(&connection.factory_project_id)
+        .bind(LOCAL)
+        .fetch_one(&mut *tx)
+        .await?;
     let siblings = sqlx::query_as::<_, (Option<i32>, bool, Option<String>)>(
         "SELECT pr.position, COALESCE(pr.in_environment, true), r.slug \
          FROM factory_project_repositories pr \
@@ -595,7 +611,7 @@ async fn insert_link(
          WHERE c.factory_project_id = $1",
     )
     .bind(&connection.factory_project_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let position = 1 + siblings
         .iter()
@@ -605,7 +621,7 @@ async fn insert_link(
     let in_environment = !siblings.iter().any(|(_, sibling_in_environment, slug)| {
         *sibling_in_environment && slug.as_deref() == Some(repository.slug.as_str())
     });
-    sqlx::query_as::<_, LinkRow>(&format!(
+    let link = sqlx::query_as::<_, LinkRow>(&format!(
         "INSERT INTO factory_project_repositories AS pr \
          (id, connection_id, repository_id, branch, setup_command, teardown_command, position, \
           in_environment, last_build_status, last_build_error, created_at, updated_at) \
@@ -621,8 +637,10 @@ async fn insert_link(
     .bind(input.teardown_command.as_deref())
     .bind(position)
     .bind(in_environment)
-    .fetch_one(pool)
-    .await
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(link)
 }
 
 async fn repository_payload(
@@ -733,10 +751,10 @@ pub(super) async fn delete_repository(
         Ok(None) => return error(StatusCode::NOT_FOUND, REPOSITORY_NOT_FOUND, headers),
         Err(e) => return internal("project repository delete", &e, headers),
     }
-    if let Err(e) = retire_link_sessions(&storage.pool, link_id).await {
+    if let Err(e) = retire_link_sessions(storage, link_id).await {
         return internal("project repository delete", &e, headers);
     }
-    match unlink(&storage.pool, link_id).await {
+    match unlink(storage, link_id).await {
         Ok(()) => no_content(headers),
         Err(e) => internal("project repository delete", &e, headers),
     }

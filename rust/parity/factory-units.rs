@@ -428,6 +428,9 @@ mod factory_session_model_context;
 mod factory_session_model_policy;
 #[path = "factory-session-mutations.rs"]
 mod factory_session_mutations;
+#[cfg(target_os = "linux")]
+#[path = "factory-session-workspace.rs"]
+pub(crate) mod factory_session_workspace;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-reads-project.rs"]
@@ -653,6 +656,8 @@ pub struct ProjectReads {
     pub integrations: &'static [&'static str],
     pub session_repository_registered: bool,
     pub version_control_configured: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) session_workspace_map: Option<Arc<factory_session_workspace::Mappings>>,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub github_configured: bool,

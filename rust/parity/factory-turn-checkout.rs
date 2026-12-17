@@ -284,6 +284,32 @@ fn load_mapping(
     Ok(mapping)
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn materialize_local_snapshot(target: &Path, mirror: &Path, revision: &str, lock: &fs::File) -> Result<(), String> {
+    let format = if revision.len() == 64 { "sha256" } else { "sha1" };
+    let mirror = mirror.canonicalize().map_err(|err| format!("Local mirror unavailable: {err}"))?;
+    let mirror = mirror.to_str().ok_or("Local mirror path must be UTF-8")?;
+    let target = target.canonicalize().map_err(|err| format!("Session checkout unavailable: {err}"))?;
+    let git = Git::new(Path::new("/dev/null"), &target)?;
+    let run = |args: &[&str]| git.snapshot(args, lock);
+    if run(&["--git-dir", mirror, "rev-parse", "--is-bare-repository"])? != "true" {
+        return Err("Session workspace requires a bare local mirror".into());
+    }
+    run(&["init", "--quiet", "--template=", &format!("--object-format={format}")])?;
+    run(&[
+        "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+        "--no-write-fetch-head", "--", mirror, revision,
+    ])?;
+    if run(&["cat-file", "-t", revision])? != "commit" {
+        return Err("Session workspace pin must identify a commit object".into());
+    }
+    run(&["checkout", "--quiet", "--detach", "--no-recurse-submodules", revision])?;
+    if run(&["rev-parse", "HEAD"])? != revision {
+        return Err("Session workspace checkout did not match its pin".into());
+    }
+    Ok(())
+}
+
 fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout, String> {
     validate_revision(&mapping.revision)?;
     validate_mapping_source(&mapping)?;
@@ -475,7 +501,7 @@ fn validate_staged_edits(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_revision(revision: &str) -> Result<(), String> {
+pub(super) fn validate_revision(revision: &str) -> Result<(), String> {
     if matches!(revision.len(), 40 | 64)
         && revision
             .bytes()
@@ -516,6 +542,24 @@ impl<'a> Git<'a> {
     fn local(&self, args: &[&str]) -> Result<String, String> {
         self.run(args, None)
     }
+    #[cfg(target_os = "linux")]
+    fn snapshot(&self, args: &[&str], lock: &fs::File) -> Result<String, String> {
+        let lock = lock.try_clone().map_err(|err| format!("Cannot retain the session lock for Git: {err}"))?;
+        let mut command = self.command(None)?;
+        command
+            .env("GIT_CEILING_DIRECTORIES", self.cwd.parent().ok_or("Missing staging parent")?)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["-c", "core.fsmonitor=false", "-c", "fetch.fsckObjects=true"])
+            .stdin(Stdio::from(lock))
+            .stderr(Stdio::null());
+        let output = command.args(args).output().map_err(|err| format!("Local Git failed to start: {err}"))?;
+        if !output.status.success() {
+            return Err(format!("Pinned local Git operation failed ({})", output.status));
+        }
+        String::from_utf8(output.stdout).map(|value| value.trim_end_matches('\n').to_owned())
+            .map_err(|_| "Unexpected local Git output".into())
+    }
+
     fn command(&self, remote: Option<(&Mapping, &str)>) -> Result<Command, String> {
         let mut command = Command::new("/usr/bin/timeout");
         command

@@ -581,6 +581,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         session_repository_registered: version_control_configured
             || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some(),
         version_control_configured,
+        #[cfg(target_os = "linux")]
+        session_workspace_map: std::env::var_os("SCARLETT_SESSION_WORKSPACE_MAP")
+            .map(|path| units::factory_session_workspace::Mappings::load(std::path::Path::new(&path)))
+            .transpose()?
+            .map(Arc::new),
         native_features,
         mcp_configuration: mcp_configuration.clone(),
         github_configured: source_control_config.github.is_some()

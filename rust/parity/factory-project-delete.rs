@@ -49,7 +49,7 @@ pub(super) async fn handle(
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
         Ok(Preflight::Ready(connections)) => {
-            if let Err(error) = delete_connections(&storage.pool, &connections).await {
+            if let Err(error) = delete_connections(&storage, &connections).await {
                 return internal(&error, headers);
             }
             if let Err(error) = delete_project(&storage.pool, &project_id).await {
@@ -89,23 +89,23 @@ async fn preflight(
     Ok(Preflight::Ready(connections))
 }
 
-async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(), sqlx::Error> {
+async fn delete_connections(storage: &ProjectReads, connections: &[String]) -> Result<(), sqlx::Error> {
     for connection in connections {
         let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
             .bind(connection)
             .bind(LOCAL)
-            .fetch_all(pool)
+            .fetch_all(&storage.pool)
             .await?;
         for (id, session_id) in &sessions {
-            retire_session(pool, LOCAL, id, session_id).await?;
+            retire_session(storage, LOCAL, id, session_id).await?;
         }
-        remove_connection(pool, connection).await?;
+        remove_connection(storage, connection).await?;
     }
     Ok(())
 }
 
-pub(super) async fn remove_connection(pool: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
-    let mut conn = pool.acquire().await?;
+pub(super) async fn remove_connection(storage: &ProjectReads, connection: &str) -> Result<(), sqlx::Error> {
+    let mut conn = storage.pool.begin().await?;
     sqlx::query(
         "DELETE FROM source_control_session_repositories sr USING source_control_sessions s, factory_project_repositories pr \
          WHERE pr.connection_id = $1 AND s.project_repository_id = pr.id::text AND sr.session_id = s.session_id",
@@ -120,12 +120,13 @@ pub(super) async fn remove_connection(pool: &PgPool, connection: &str) -> Result
     .bind(connection)
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
+    let retired = sqlx::query_as::<_, (String, String, String)>(
         "DELETE FROM source_control_sessions s USING factory_project_repositories pr \
-         WHERE pr.connection_id = $1 AND s.project_repository_id = pr.id::text",
+         WHERE pr.connection_id = $1 AND s.project_repository_id = pr.id::text \
+         RETURNING s.id::text, s.org_id, s.session_id",
     )
     .bind(connection)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
     sqlx::query("DELETE FROM factory_project_repositories WHERE connection_id = $1")
         .bind(connection)
@@ -135,7 +136,13 @@ pub(super) async fn remove_connection(pool: &PgPool, connection: &str) -> Result
         .bind(connection)
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    #[cfg(target_os = "linux")]
+    return super::factory_session_mutations::commit_and_retire(storage, conn, retired).await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        drop(retired);
+        conn.commit().await
+    }
 }
 
 async fn delete_project(pool: &PgPool, project_id: &str) -> Result<(), sqlx::Error> {

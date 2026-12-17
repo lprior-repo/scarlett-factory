@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -22,6 +24,10 @@ pub struct LiveSession {
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
     workspace: Mutex<Option<LocalWorkspace>>,
+    #[cfg(target_os = "linux")]
+    checkout_retired: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub(super) checkout_gate: tokio::sync::Mutex<()>,
 }
 
 impl LiveSession {
@@ -43,6 +49,10 @@ impl LiveSession {
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            checkout_retired: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            checkout_gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -80,6 +90,33 @@ impl LiveSession {
         self.workspace
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn workspace_running(&self) -> bool {
+        self.workspace.try_lock().is_ok_and(|workspace| {
+            workspace.as_ref().is_some_and(LocalWorkspace::is_running)
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn checkout_retired(&self) -> bool {
+        self.checkout_retired.load(Ordering::Acquire)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn retire_checkout(&self) {
+        self.checkout_retired.store(true, Ordering::Release);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn stop_checkout(&self) -> Result<(), super::workspace_registration::PublishError> {
+        if let Some(workspace) = self.workspace_slot().as_mut() {
+            workspace.stop(&mut NoStartHooks).map_err(|error| {
+                super::workspace_registration::PublishError::Materialization(error.to_string())
+            })?;
+        }
+        Ok(())
     }
 
     pub(super) fn attach_workspace(&self, spec: &LocalSandboxSpec) {
@@ -216,6 +253,10 @@ impl StartLive for LiveSession {
 
     fn start_sandbox(&self) -> Result<(), HostError> {
         let mut slot = self.workspace_slot();
+        #[cfg(target_os = "linux")]
+        if self.checkout_retired() {
+            return Err(HostError("This session's workspace has been retired.".to_owned()));
+        }
         let attached = slot
             .as_mut()
             .ok_or_else(|| HostError("This session has no sandbox to start.".to_owned()))?;

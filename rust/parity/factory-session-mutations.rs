@@ -6,21 +6,18 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use dev::session_runtime::start_session_sandbox;
 use factory_live_sessions::live_runs::LiveRunRegistry;
-use factory_live_sessions::session_manage_permission::{
-    GatedSession, ManagePermission, OrgAdminCheck, Tenant, session_manage_permission,
-};
-use factory_live_sessions::session_sandbox_start::{HostError, StartSession};
 use factory_turn::FactoryError;
 use factory_turn::message_store::{Author, MessageStore, SignalThread, mark_owner_change};
-use mastra_sessions::memory_resource::memory_resource_of;
-use mastra_sessions::{SessionIdentity, Thread, Visibility};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::factory_session_thread_move as thread_move;
 use super::{ProjectReads, native_json};
+
+#[path = "factory-session-sandbox-start.rs"]
+mod sandbox;
+pub(super) use sandbox::sandbox_start;
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -290,12 +287,12 @@ async fn read_json(
 }
 
 pub(super) async fn retire_session(
-    pool: &PgPool,
+    storage: &ProjectReads,
     org_id: &str,
     id: &str,
     session_id: &str,
 ) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = storage.pool.begin().await?;
     sqlx::query(
         "UPDATE factory_board_items SET \
          sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
@@ -312,12 +309,40 @@ pub(super) async fn retire_session(
         .bind(session_id)
         .execute(&mut *transaction)
         .await?;
-    sqlx::query("DELETE FROM source_control_sessions WHERE id = $1::uuid AND org_id = $2")
-        .bind(id)
-        .bind(org_id)
-        .execute(&mut *transaction)
-        .await?;
+    let retired = sqlx::query_as::<_, (String, String)>(
+        "DELETE FROM source_control_sessions WHERE id = $1::uuid AND org_id = $2 \
+         RETURNING id::text, session_id",
+    )
+    .bind(id)
+    .bind(org_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    #[cfg(target_os = "linux")]
+    if let Some((row_id, public_id)) = retired {
+        return commit_and_retire(storage, transaction, vec![(row_id, org_id.to_owned(), public_id)]).await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = retired;
     transaction.commit().await
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn commit_and_retire(
+    storage: &ProjectReads,
+    transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    retired: Vec<(String, String, String)>,
+) -> Result<(), sqlx::Error> {
+    let sessions = storage.sessions.clone();
+    tokio::spawn(async move {
+        transaction.commit().await?;
+        let mut result = Ok(());
+        for (row, org, public_id) in retired {
+            if let Err(error) = sessions.retire_persisted_checkout(&row, &org, &public_id).await {
+                result = Err(sqlx::Error::Protocol(format!("Workspace retirement did not finish: {error}")));
+            }
+        }
+        result
+    }).await.map_err(|error| sqlx::Error::Protocol(format!("Session retirement did not finish: {error}")))?
 }
 
 async fn delete_preflight(
@@ -330,7 +355,7 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
-            match retire_session(&storage.pool, &session.org_id, &session.id, &session_id).await {
+            match retire_session(&storage, &session.org_id, &session.id, &session_id).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
                     internal_error(request.headers(), "Native session deletion failed", &error)
@@ -875,143 +900,5 @@ pub(super) async fn sandbox_recreate(
         request.headers(),
         RECREATE_UNAVAILABLE,
         StatusCode::SERVICE_UNAVAILABLE,
-    )
-}
-
-const START_FORBIDDEN: &str =
-    "Only the session's owner or an organization admin can start its sandbox.";
-
-struct LocalAdmin;
-
-impl OrgAdminCheck for LocalAdmin {
-    fn is_organization_admin(&self, org_id: &str) -> Result<bool, HostError> {
-        Ok(org_id == LOCAL)
-    }
-}
-
-async fn own_thread(pool: &PgPool, session_id: &str) -> Result<Option<Thread>, sqlx::Error> {
-    let row = sqlx::query_as::<_, (String, Option<String>, f64)>(
-        "SELECT id, \"resourceId\", (extract(epoch from COALESCE(\"updatedAtZ\", \"updatedAt\")) * 1000)::float8 \
-         FROM mastra_threads WHERE id = $1",
-    )
-    .bind(session_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|(id, resource_id, updated_at_ms)| Thread {
-        id,
-        resource_id,
-        updated_at_ms: updated_at_ms as i64,
-    }))
-}
-
-async fn start_memory_resource(
-    pool: &PgPool,
-    session: &Session,
-    session_id: &str,
-) -> Result<String, sqlx::Error> {
-    let own = own_thread(pool, session_id).await?;
-    let run_bound = run_bound(pool, session, session_id).await?;
-    let identity = SessionIdentity {
-        session_id: session_id.to_owned(),
-        user_id: session.user_id.clone(),
-        factory_project_id: session.factory_project_id.clone(),
-        branch: Some(session.branch.clone()),
-        origin_session_id: session.origin_session_id.clone(),
-        visibility: if session.visibility == "private" {
-            Visibility::Private
-        } else {
-            Visibility::Org
-        },
-    };
-    let resource = memory_resource_of(&identity, own.as_ref(), run_bound);
-    super::factory_mastra_api_agent_controller::open_sandbox_thread(
-        pool,
-        session_id,
-        &resource,
-        &session.user_id,
-    )
-    .await?;
-    Ok(resource)
-}
-
-pub(super) async fn sandbox_start(
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<String>, PathRejection>,
-    request: Request,
-) -> Response {
-    if request.method() != Method::POST {
-        return method_not_found();
-    }
-    let Ok(Path(session_id)) = path else {
-        return not_found(request.headers());
-    };
-    let session = match find_session(&storage.pool, storage.integrations, &session_id).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return not_found(request.headers()),
-        Err(error) => {
-            return internal_error(
-                request.headers(),
-                "Native sandbox start preflight failed",
-                &error,
-            );
-        }
-    };
-    let gated = GatedSession {
-        org_id: &session.org_id,
-        user_id: &session.user_id,
-        visibility: &session.visibility,
-    };
-    match session_manage_permission(
-        Tenant {
-            org_id: LOCAL,
-            user_id: LOCAL,
-        },
-        gated,
-        &LocalAdmin,
-    ) {
-        Ok(ManagePermission::Allowed) => {}
-        Ok(ManagePermission::NotFound) => return not_found(request.headers()),
-        Ok(ManagePermission::Forbidden) => {
-            return error_response(request.headers(), START_FORBIDDEN, StatusCode::FORBIDDEN);
-        }
-        Err(error) => {
-            return error_response(
-                request.headers(),
-                &error.0,
-                StatusCode::INTERNAL_SERVER_ERROR,
-            );
-        }
-    }
-    let memory = if storage.sessions.get_session(&session_id).is_some() {
-        None
-    } else {
-        Some(
-            start_memory_resource(&storage.pool, &session, &session_id)
-                .await
-                .map_err(|error| HostError(error.to_string())),
-        )
-    };
-    let start = StartSession {
-        session_id: session_id.clone(),
-        org_id: session.org_id.clone(),
-        user_id: session.user_id.clone(),
-        factory_project_id: session.factory_project_id.clone(),
-        project_repository_id: session.value["projectRepositoryId"]
-            .as_str()
-            .map(str::to_owned),
-        sandbox_available: storage.version_control_configured,
-    };
-    let (status, body) = start_session_sandbox(
-        storage.sessions.clone(),
-        storage.pool.clone(),
-        memory,
-        start,
-    )
-    .await
-    .response();
-    native_json(
-        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        body,
-        request.headers(),
     )
 }

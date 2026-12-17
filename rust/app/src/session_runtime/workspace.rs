@@ -52,8 +52,18 @@ impl LocalWorkspace {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn is_running(&self) -> bool {
+        self.lifecycle.status() == Status::Running
+    }
+
     pub fn start(&mut self, hooks: &mut impl Hooks) -> Result<Outcome, LifecycleError> {
         self.lifecycle.start(&mut self.provider, hooks)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn stop(&mut self, hooks: &mut impl Hooks) -> Result<(), LifecycleError> {
+        self.lifecycle.stop(&mut self.provider, hooks)
     }
 }
 

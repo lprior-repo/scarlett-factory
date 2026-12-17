@@ -1,5 +1,5 @@
 use axum::body::to_bytes;
-use axum::extract::Request;
+use axum::extract::{Extension, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
 use rig_reqwest::reqwest;
@@ -10,10 +10,20 @@ use std::time::Duration;
 use super::factory_js_text::{
     self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
 };
-use super::{native_json, native_raw_json};
+use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::{ProjectReads, native_json, native_raw_json};
 use indexmap::IndexMap;
 
 const BODY_LIMIT: usize = 4_718_592;
+
+#[path = "factory-mastra-api-workspace-fs.rs"]
+mod filesystem;
+#[cfg(target_os = "linux")]
+#[path = "factory-mastra-api-workspace-registrations.rs"]
+mod registrations;
+#[cfg(all(target_os = "linux", test))]
+#[path = "factory-mastra-api-workspace-tests.rs"]
+mod mounted_tests;
 
 fn query(request: &Request, name: &str) -> Option<String> {
     let pairs = super::query_pairs(request)?;
@@ -98,19 +108,30 @@ fn body_error(parts: &axum::http::request::Parts, status: StatusCode, message: &
     native_json(status, json!({"error": message}), &parts.headers)
 }
 
-pub(super) async fn handle(request: Request) -> Response {
+pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(RequestAuthError::AuthRequired) => return error(StatusCode::UNAUTHORIZED, "unauthorized", &request),
+        Err(RequestAuthError::OrgRequired) => return error(StatusCode::FORBIDDEN, "Organization required", &request),
+    };
     let Some(tail) = request.uri().path().strip_prefix("/api/workspaces") else {
         return error(StatusCode::NOT_FOUND, "Not found", &request);
     };
     if tail.is_empty() || tail == "/" {
-        return ok(json!({"workspaces": []}), &request);
+        return filesystem::discovery(&storage, &auth, request.headers()).await;
     }
-    let Some((workspace_id, rest)) = tail.strip_prefix('/').and_then(|tail| tail.split_once('/'))
-    else {
-        return ok(json!({"isWorkspaceConfigured": false}), &request);
+    let Some(tail) = tail.strip_prefix('/') else {
+        return error(StatusCode::NOT_FOUND, "Not found", &request);
+    };
+    let Some((workspace_id, rest)) = tail.split_once('/') else {
+        return filesystem::detail(&storage, &auth, tail, request.headers()).await;
     };
     if workspace_id.is_empty() || workspace_id == "." || workspace_id == ".." {
         return error(StatusCode::NOT_FOUND, "Workspace not found", &request);
+    }
+    if let Some(operation) = filesystem::Route::match_route(request.method(), rest) {
+        let workspace_id = workspace_id.to_owned();
+        return filesystem::handle(&storage, &auth, &workspace_id, operation, request).await;
     }
     let rest = rest.to_owned();
     route(request, &rest).await
@@ -118,11 +139,6 @@ pub(super) async fn handle(request: Request) -> Response {
 
 async fn route(request: Request, rest: &str) -> Response {
     match (request.method().as_str(), rest) {
-        ("GET", "fs/read") => filesystem_read(request),
-        ("GET", "fs/list") => filesystem_list(request),
-        ("GET", "fs/stat") | ("DELETE", "fs/delete") => filesystem_missing(request),
-        ("POST", "fs/write") => filesystem_write(request).await,
-        ("POST", "fs/mkdir") => filesystem_mkdir(request).await,
         ("GET", "search") => workspace_search(request),
         ("POST", "index") => workspace_index(request).await,
         ("GET", "skills") => ok(json!({"skills": [], "isSkillsConfigured": false}), &request),
@@ -152,85 +168,11 @@ fn required_path(request: &Request) -> Result<String, Response> {
     Ok(path)
 }
 
-fn filesystem_read(request: Request) -> Response {
-    match required_path(&request) {
-        Ok(_) => error(
-            StatusCode::NOT_FOUND,
-            "No workspace filesystem configured",
-            &request,
-        ),
-        Err(response) => response,
-    }
-}
-
-fn filesystem_list(request: Request) -> Response {
-    match required_path(&request) {
-        Ok(path) => ok(
-            json!({"path": path, "entries": [], "error": "No workspace filesystem configured"}),
-            &request,
-        ),
-        Err(response) => response,
-    }
-}
-
-fn filesystem_missing(request: Request) -> Response {
-    match required_path(&request) {
-        Ok(_) => error(
-            StatusCode::NOT_FOUND,
-            "No workspace filesystem configured",
-            &request,
-        ),
-        Err(response) => response,
-    }
-}
-
 fn string_fields_issues(value: &Value, fields: &[&str]) -> Vec<Value> {
     fields
         .iter()
         .filter_map(|field| string_field_issue(value, field))
         .collect()
-}
-
-async fn filesystem_write(request: Request) -> Response {
-    let (parts, value) = match body_json(request).await {
-        Ok(parsed) => parsed,
-        Err((parts, status)) => return body_error(&parts, status, "Invalid request body"),
-    };
-    let issues = string_fields_issues(&value, &["path", "content"]);
-    if !issues.is_empty() {
-        return invalid_body(&parts, issues);
-    }
-    if value.get("path").and_then(Value::as_str) == Some("") {
-        return body_error(
-            &parts,
-            StatusCode::BAD_REQUEST,
-            "Path and content are required",
-        );
-    }
-    body_error(
-        &parts,
-        StatusCode::NOT_FOUND,
-        "No workspace filesystem configured",
-    )
-}
-
-async fn filesystem_mkdir(request: Request) -> Response {
-    let (parts, value) = match body_json(request).await {
-        Ok(parsed) => parsed,
-        Err((parts, status)) => return body_error(&parts, status, "Invalid request body"),
-    };
-    let issues = string_fields_issues(&value, &["path"]);
-    if !issues.is_empty() {
-        return invalid_body(&parts, issues);
-    }
-    if value.get("path").and_then(Value::as_str) == Some("") {
-        return body_error(&parts, StatusCode::BAD_REQUEST, "Path is required");
-    }
-    body_error(
-        &parts,
-        StatusCode::NOT_FOUND,
-        "No workspace filesystem configured",
-    )
 }
 
 fn required_search_query(request: &Request) -> Result<String, Response> {

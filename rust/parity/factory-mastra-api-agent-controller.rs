@@ -1135,6 +1135,8 @@ pub(crate) mod test_support {
             integrations: &[],
             session_repository_registered: false,
             version_control_configured: false,
+            #[cfg(target_os = "linux")]
+            session_workspace_map: None,
             sessions: std::sync::Arc::new(dev::session_runtime::test_registry()),
             native_features: false,
             mcp_configuration: None,
