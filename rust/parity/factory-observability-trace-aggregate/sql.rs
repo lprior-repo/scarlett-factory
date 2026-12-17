@@ -1,7 +1,8 @@
 use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
 use super::predicate::{compile_where, metadata_string_sql};
 use super::validate::{
-    Dim, DistinctTarget, DurationStat, Measure, Order, Plan, TokenStat, normalize_measure_reference,
+    Dim, DistinctTarget, DurationStat, Measure, Order, Plan, TokenKind, TokenStat, UsageStat,
+    normalize_measure_reference,
 };
 use chrono::{DateTime, SecondsFormat};
 use futures_util::TryStreamExt;
@@ -13,6 +14,13 @@ pub(super) const BYTE_CAP: usize = 8 * 1024 * 1024;
 const MAX_MEASURES: usize = 128;
 const MAX_PARAMETERS: usize = 12_000;
 const MAX_STATEMENT_BYTES: usize = 1024 * 1024;
+const INPUT_METRIC: &str = "mastra_model_total_input_tokens";
+const OUTPUT_METRIC: &str = "mastra_model_total_output_tokens";
+const REASONING_METRIC: &str = "mastra_model_output_reasoning_tokens";
+const CACHED_METRIC: &str = "mastra_model_input_cache_read_tokens";
+const MIXED_UNITS: &str = "MIN(f.unit_min COLLATE \"C\") <> MAX(f.unit_max COLLATE \"C\")";
+const COST_COVERAGE: &str = "(COUNT(*) FILTER (WHERE f.covered))::float8 / NULLIF(COUNT(*) FILTER (WHERE f.usage_bearing), 0) AS cost_coverage";
+const COST_COLUMNS: [&str; 2] = ["cost_coverage", "cost_unit"];
 
 #[derive(Debug)]
 pub(super) enum DbFailure {
@@ -86,8 +94,99 @@ fn measure_expr(measure: &Measure, index: usize) -> String {
             format!("COUNT(DISTINCT f.d{dim})::float8")
         }
         Measure::CountDistinct(_) => format!("COUNT(DISTINCT f.cd{index})::float8"),
-        Measure::Usage => unreachable!("usage rejected before execution"),
+        Measure::Tokens(kind, stat) => {
+            let value = match kind {
+                TokenKind::Input => "f.tokens_input",
+                TokenKind::Output => "f.tokens_output",
+                TokenKind::Total => "f.tokens_input + f.tokens_output",
+                TokenKind::Reasoning => "f.tokens_reasoning",
+                TokenKind::Cached => "f.tokens_cached",
+            };
+            format!("{}({value})", usage_aggregation(*stat))
+        }
+        Measure::Cost(stat) => format!(
+            "CASE WHEN {MIXED_UNITS} THEN NULL ELSE {}(f.trace_cost) END",
+            usage_aggregation(*stat)
+        ),
     }
+}
+
+fn usage_aggregation(stat: UsageStat) -> &'static str {
+    match stat {
+        UsageStat::Sum => "SUM",
+        UsageStat::Avg => "AVG",
+    }
+}
+
+fn usage_facts(sql: &mut String, cost: bool) {
+    usage_samples(sql);
+    let source = if cost {
+        priced_samples(sql);
+        "priced_samples"
+    } else {
+        "usage_samples"
+    };
+    let _ = write!(sql, r#",
+        usage AS (SELECT trace_id,
+            COALESCE(SUM(sample) FILTER (WHERE name = '{INPUT_METRIC}'), 0) AS tokens_input,
+            COALESCE(SUM(sample) FILTER (WHERE name = '{OUTPUT_METRIC}'), 0) AS tokens_output,
+            COALESCE(SUM(sample) FILTER (WHERE name = '{REASONING_METRIC}'), 0) AS tokens_reasoning,
+            COALESCE(SUM(sample) FILTER (WHERE name = '{CACHED_METRIC}'), 0) AS tokens_cached"#);
+    if cost {
+        sql.push_str(r#",
+            SUM(amount) FILTER (WHERE priced) AS trace_cost,
+            BOOL_OR(priced) AND NOT BOOL_OR(failed) AS covered,
+            MIN(unit COLLATE "C") FILTER (WHERE priced) AS unit_min,
+            MAX(unit COLLATE "C") FILTER (WHERE priced) AS unit_max"#);
+    }
+    let _ = write!(sql, r#"
+            FROM (SELECT *, CASE WHEN jsonb_typeof(payload->'value') = 'number'
+                                THEN (payload->>'value')::float8 END AS sample FROM {source}) samples
+            GROUP BY trace_id),
+        facts AS (SELECT c.*, u.tokens_input, u.tokens_output, u.tokens_reasoning, u.tokens_cached"#);
+    if cost {
+        sql.push_str(", u.trace_id IS NOT NULL AS usage_bearing, u.covered, u.trace_cost, u.unit_min, u.unit_max");
+    }
+    sql.push_str(" FROM candidates c LEFT JOIN usage u USING (trace_id)");
+}
+
+fn usage_samples(sql: &mut String) {
+    let _ = write!(sql, r#"),
+        usage_samples AS (
+            SELECT DISTINCT ON ((m.payload->>'metricId') COLLATE "C")
+                m.payload->>'traceId' AS trace_id, m.payload->>'name' AS name, m.payload
+            FROM public.scarlett_observability_events m
+            WHERE m.kind = 'metric' AND m.timestamp >= $1::timestamptz
+              AND COALESCE(m.payload->>'organizationId', 'local') = 'local'
+              AND COALESCE(m.payload->>'userId', 'local') = 'local'
+              AND jsonb_typeof(m.payload->'traceId') = 'string'
+              AND jsonb_typeof(m.payload->'metricId') = 'string'
+              AND jsonb_typeof(m.payload->'value') = 'number'
+              AND m.payload->>'name' IN ('{INPUT_METRIC}', '{OUTPUT_METRIC}', '{REASONING_METRIC}', '{CACHED_METRIC}')
+              AND m.payload->>'traceId' IN (SELECT trace_id FROM candidates)
+            ORDER BY (m.payload->>'metricId') COLLATE "C", m.timestamp, m.id COLLATE "C"
+        )"#);
+}
+
+fn priced_samples(sql: &mut String) {
+    let _ = write!(sql, r#",
+        price_fields AS (
+            SELECT *, name IN ('{INPUT_METRIC}', '{OUTPUT_METRIC}') AS total,
+                CASE WHEN name IN ('{INPUT_METRIC}', '{OUTPUT_METRIC}')
+                       AND jsonb_typeof(payload->'estimatedCost') = 'number'
+                     THEN (payload->>'estimatedCost')::float8 END AS amount,
+                CASE WHEN jsonb_typeof(payload->'costUnit') = 'string'
+                     THEN payload->>'costUnit' END AS unit,
+                COALESCE(jsonb_typeof(payload->'costMetadata'->'error'), 'null') <> 'null' AS has_error,
+                COALESCE(payload->'costMetadata'->'error' = '"partial_cost"'::jsonb, false) AS partial_cost
+            FROM usage_samples
+        ),
+        priced_samples AS (
+            SELECT *,
+                total AND amount IS NOT NULL AND unit IS NOT NULL AND (NOT has_error OR partial_cost) AS priced,
+                total AND (has_error OR (amount IS NOT NULL AND unit IS NULL)) AS failed
+            FROM price_fields
+        )"#);
 }
 
 fn timing(col: &str, stat: TokenStat) -> String {
@@ -190,18 +289,16 @@ fn instant(millis: i64) -> Result<Value, DbFailure> {
 }
 
 fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
-    if plan
-        .measures
-        .iter()
-        .any(|measure| matches!(measure, Measure::Usage))
-    {
-        return Err(invalid_plan());
-    }
     if plan.measures.len() > MAX_MEASURES {
         return Err(DbFailure::Resource);
     }
+    let cost = plan.has_cost();
+    let usage = cost || plan.measures.iter().any(|m| matches!(m, Measure::Tokens(..)));
     let mut binds = vec![instant(plan.from_ms)?, instant(plan.to_ms)?];
     let mut facts = Vec::new();
+    if usage {
+        facts.push("c.\"traceId\" AS trace_id".into());
+    }
     let mut dims = Vec::with_capacity(plan.dims.len());
     for (index, dim) in plan.dims.iter().enumerate() {
         let alias = format!("d{index}");
@@ -249,13 +346,17 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
     if facts.is_empty() {
         facts.push("1 AS root".into());
     }
+    let population = if usage { "candidates" } else { "facts" };
     let mut sql = format!(
-        "WITH facts AS (SELECT {} FROM public.mastra_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
+        "WITH {population} AS (SELECT {} FROM public.mastra_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
         facts.join(", ")
     );
     if let Some(tree) = &plan.where_tree {
         let where_sql = compile_where(tree, &mut binds).ok_or_else(invalid_plan)?;
         let _ = write!(sql, " AND ({where_sql})");
+    }
+    if usage {
+        usage_facts(&mut sql, cost);
     }
     let measures: Vec<_> = plan
         .measures
@@ -263,11 +364,19 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
         .enumerate()
         .map(|(i, m)| measure_expr(m, i))
         .collect();
-    let measure_columns: Vec<_> = measures
+    let mut measure_columns: Vec<_> = measures
         .iter()
         .enumerate()
         .map(|(i, m)| format!("{m} AS m{i}"))
         .collect();
+    let mut output_columns: Vec<_> = (0..plan.measures.len()).map(|i| format!("m{i}")).collect();
+    if cost {
+        measure_columns.push(COST_COVERAGE.into());
+        measure_columns.push(format!(
+            "CASE WHEN {MIXED_UNITS} THEN 'mixed' ELSE MIN(f.unit_min COLLATE \"C\") END AS cost_unit"
+        ));
+        output_columns.extend(COST_COLUMNS.map(str::to_owned));
+    }
     let order_col = match plan.order {
         Order::Count => "group_count".into(),
         Order::Dim(i) => format!("d{i}"),
@@ -294,15 +403,22 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
     };
     let limit = parameter(&mut binds, json!(plan.limit));
     let columns = measure_columns.join(", ");
+    let ranking_columns = if !usage || plan.width_s.is_none() {
+        format!("{columns}, ")
+    } else if let Order::Measure(i) = plan.order {
+        let measure = measure_columns.get(i).ok_or_else(invalid_plan)?;
+        format!("{measure}, ")
+    } else {
+        String::new()
+    };
     let _ = write!(
         sql,
-        "),\ngroups AS (SELECT {dimension_cols}{columns}, COUNT(*)::float8 AS group_count
+        "),\ngroups AS (SELECT {dimension_cols}{ranking_columns}COUNT(*)::float8 AS group_count
         FROM facts f GROUP BY {group_by} HAVING COUNT(*) > 0{having_sql}
         ORDER BY {order} LIMIT (${limit}::bigint + 1)),
         ranked AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {order}) AS rnk FROM groups),
         retained AS MATERIALIZED ("
     );
-    let output_measures: Vec<_> = (0..plan.measures.len()).map(|i| format!("m{i}")).collect();
     if plan.width_s.is_some() {
         let mut select = String::new();
         let mut group = String::new();
@@ -325,17 +441,17 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
         let _ = write!(
             sql,
             "SELECT rnk, {dimension_cols}{} FROM ranked WHERE rnk <= ${limit}::bigint",
-            output_measures.join(", ")
+            output_columns.join(", ")
         );
     }
-    let row_bytes = if dims.is_empty() {
-        "0".to_owned()
-    } else {
-        dims.iter()
-            .map(|dim| format!("COALESCE(octet_length({dim})::bigint, 0)"))
-            .collect::<Vec<_>>()
-            .join(" + ")
-    };
+    let row_bytes = dims
+        .iter()
+        .map(String::as_str)
+        .chain(cost.then_some("cost_unit"))
+        .map(|col| format!("COALESCE(octet_length({col})::bigint, 0)"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let row_bytes = if row_bytes.is_empty() { "0" } else { &row_bytes };
     let _ = write!(
         sql,
         "),\nmeta AS (SELECT COALESCE(SUM({row_bytes}), 0) > {BYTE_CAP} AS overflow,
@@ -345,7 +461,7 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
     if plan.width_s.is_some() {
         sql.push_str(", r.bucket");
     }
-    for column in dims.iter().chain(&output_measures) {
+    for column in dims.iter().chain(&output_columns) {
         let _ = write!(sql, ", r.{column}");
     }
     sql.push_str(" FROM meta LEFT JOIN retained r ON NOT meta.overflow ORDER BY r.rnk");
