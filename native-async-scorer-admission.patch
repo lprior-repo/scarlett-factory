@@ -1,0 +1,365 @@
+diff --git a/rust/parity/factory-mastra-api-datasets-targeted-results.rs b/rust/parity/factory-mastra-api-datasets-targeted-results.rs
+index 4f709ce06..18a5c0a0c 100644
+--- a/rust/parity/factory-mastra-api-datasets-targeted-results.rs
++++ b/rust/parity/factory-mastra-api-datasets-targeted-results.rs
+@@ -180,7 +180,9 @@ pub(super) async fn settle(
+         return Ok(Err(Rejected::Changed));
+     }
+     drop(captured);
++    let scorer_job = scorer_job_spec(&current)?;
+     let result = write_result(&mut tx, key, attempt, current, execution).await?;
++    enqueue_scorer_job(&mut tx, key, attempt, &result, scorer_job).await?;
+     tx.commit().await?;
+     Ok(Ok(result))
+ }
+@@ -206,6 +208,72 @@ fn utc_result_date(column: &str) -> String {
+     )
+ }
+ 
++fn scorer_job_spec(capture: &Capture) -> sqlx::Result<Option<(Value, Option<Value>)>> {
++    if capture.purge_metadata.is_some() {
++        return Ok(None);
++    }
++    let scorer_ids = [
++        capture.binding.scorer_ids.as_ref(),
++        capture.revision.scorer_ids.as_ref(),
++        capture.dataset_scorer_ids.as_ref(),
++    ]
++    .into_iter()
++    .flatten()
++    .find(|ids| !ids.is_null());
++    let Some(scorer_ids) = scorer_ids else {
++        return Ok(None);
++    };
++    let Some(items) = scorer_ids.as_array() else {
++        return Err(sqlx::Error::Protocol(
++            "Targeted experiment scorerIds are not an array".to_owned(),
++        ));
++    };
++    if items.iter().any(|item| !item.is_string()) {
++        return Err(sqlx::Error::Protocol(
++            "Targeted experiment scorerIds contain a non-string value".to_owned(),
++        ));
++    }
++    if items.is_empty() {
++        return Ok(None);
++    }
++    Ok(Some((
++        scorer_ids.clone(),
++        capture.binding.scorer_versions.clone(),
++    )))
++}
++
++async fn enqueue_scorer_job(
++    tx: &mut Transaction<'_, Postgres>,
++    key: RunKey<'_>,
++    attempt: i32,
++    result: &Value,
++    scorer_job: Option<(Value, Option<Value>)>,
++) -> sqlx::Result<()> {
++    let Some((scorer_ids, scorer_versions)) = scorer_job else {
++        return Ok(());
++    };
++    let Some(result_id) = result.get("id").and_then(Value::as_str) else {
++        return Err(sqlx::Error::Protocol(
++            "Targeted result has no id for scorer admission".to_owned(),
++        ));
++    };
++    sqlx::query(
++        r#"INSERT INTO mastra_experiment_scorer_jobs
++           (id,"experimentId","itemId",attempt,"resultId","scorerIds","scorerVersions",status,"createdAt","updatedAt")
++           VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,'pending',now(),now())
++           ON CONFLICT ("experimentId","itemId",attempt) DO NOTHING"#,
++    )
++    .bind(key.experiment)
++    .bind(key.item)
++    .bind(attempt)
++    .bind(result_id)
++    .bind(Json(scorer_ids))
++    .bind(scorer_versions.map(Json))
++    .execute(&mut **tx)
++    .await?;
++    Ok(())
++}
++
+ async fn write_result(
+     tx: &mut Transaction<'_, Postgres>,
+     key: RunKey<'_>,
+diff --git a/rust/parity/factory-mastra-api-datasets-targeted-run-tests.rs b/rust/parity/factory-mastra-api-datasets-targeted-run-tests.rs
+index 67dc78979..aa41bb4ef 100644
+--- a/rust/parity/factory-mastra-api-datasets-targeted-run-tests.rs
++++ b/rust/parity/factory-mastra-api-datasets-targeted-run-tests.rs
+@@ -390,6 +390,123 @@ async fn race_after_execution(
+     settled
+ }
+ 
++#[tokio::test]
++async fn targeted_result_settlement_admits_one_durable_job_per_exact_attempt() -> TestResult {
++    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
++    let (router, pool) = mounted_fixture(&db, true).await?;
++    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[]}})).await?;
++    create(&router).await?;
++    sqlx::query(r#"UPDATE mastra_experiments SET "scorerIds"='["score-a","score-b"]',"scorerVersions"='{"score-a":"v1"}' WHERE id='targeted'"#)
++        .execute(&pool)
++        .await?;
++    sqlx::query("DROP TABLE mastra_experiment_scorer_jobs")
++        .execute(&pool)
++        .await?;
++    sqlx::query("DROP INDEX mastra_experiment_results_scorer_job_fk_idx")
++        .execute(&pool)
++        .await?;
++    let claim_index_exists: bool = sqlx::query_scalar(
++        "SELECT to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL",
++    )
++    .fetch_one(&pool)
++    .await?;
++    if claim_index_exists {
++        sqlx::query("DROP INDEX mastra_experiment_scorer_jobs_claim_idx")
++            .execute(&pool)
++            .await?;
++    }
++    assert_eq!(results(&router).await?["results"], json!([]));
++    let table_exists: bool = sqlx::query_scalar(
++        "SELECT to_regclass('mastra_experiment_scorer_jobs') IS NOT NULL",
++    )
++    .fetch_one(&pool)
++    .await?;
++    assert!(table_exists, "dataset readiness must migrate the durable scorer-job table");
++    let claim_index_exists: bool = sqlx::query_scalar(
++        "SELECT to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL",
++    )
++    .fetch_one(&pool)
++    .await?;
++    assert!(claim_index_exists, "dataset readiness must install the pending-job claim index");
++    let result_index_exists: bool = sqlx::query_scalar(
++        "SELECT to_regclass('mastra_experiment_results_scorer_job_fk_idx') IS NOT NULL",
++    )
++    .fetch_one(&pool)
++    .await?;
++    assert!(result_index_exists, "dataset readiness must install the scorer-job result identity index");
++
++    let key = RunKey { dataset: "ds", experiment: "targeted", item: &item };
++    let execution = || Execution {
++        started_at: chrono::Utc::now(),
++        completed_at: chrono::Utc::now(),
++        outcome: Some(Ok(json!({"value":"processor output"}))),
++    };
++    let mut result_ids = Vec::new();
++    for attempt in [0, 0, 1] {
++        let capture = targeted_results::capture(&pool, key).await?;
++        let capture = match capture {
++            Ok(capture) => capture,
++            Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
++        };
++        let result = targeted_results::settle(&pool, key, attempt, capture, execution()).await?;
++        let result = match result {
++            Ok(result) => result,
++            Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
++        };
++        result_ids.push(result["id"].as_str().ok_or("missing result id")?.to_owned());
++    }
++    assert_eq!(result_ids[0], result_ids[1], "same exact attempt reuses its result");
++    assert_ne!(result_ids[0], result_ids[2], "distinct attempts persist distinct results");
++
++    let jobs: Vec<(String, i32, String, Value, Option<Value>, String)> = sqlx::query_as(
++        r#"SELECT "resultId",attempt,"itemId","scorerIds","scorerVersions",status
++           FROM mastra_experiment_scorer_jobs WHERE "experimentId"='targeted'
++           ORDER BY attempt"#,
++    )
++    .fetch_all(&pool)
++    .await?;
++    assert_eq!(jobs.len(), 2);
++    for (index, (result_id, attempt, job_item, scorer_ids, scorer_versions, status)) in
++        jobs.into_iter().enumerate()
++    {
++        assert_eq!(attempt, index as i32);
++        assert_eq!(job_item, item);
++        assert_eq!(result_id, result_ids[index]);
++        assert_eq!(scorer_ids, json!(["score-a", "score-b"]));
++        assert_eq!(scorer_versions, Some(json!({"score-a":"v1"})));
++        assert_eq!(status, "pending");
++    }
++
++    sqlx::raw_sql(
++        r#"CREATE FUNCTION reject_scorer_job_insert() RETURNS trigger AS $$
++           BEGIN RAISE EXCEPTION 'scorer admission unavailable'; END;
++           $$ LANGUAGE plpgsql;
++           CREATE TRIGGER reject_scorer_job BEFORE INSERT ON mastra_experiment_scorer_jobs
++           FOR EACH ROW EXECUTE FUNCTION reject_scorer_job_insert();"#,
++    )
++    .execute(&pool)
++    .await?;
++    let capture = targeted_results::capture(&pool, key).await?;
++    let capture = match capture {
++        Ok(capture) => capture,
++        Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
++    };
++    assert!(
++        targeted_results::settle(&pool, key, 2, capture, execution())
++            .await
++            .is_err(),
++        "failed durable admission must fail result settlement"
++    );
++    let (result_count, job_count): (i64, i64) = sqlx::query_as(
++        r#"SELECT (SELECT count(*) FROM mastra_experiment_results WHERE "experimentId"='targeted'),
++                  (SELECT count(*) FROM mastra_experiment_scorer_jobs WHERE "experimentId"='targeted')"#,
++    )
++    .fetch_one(&pool)
++    .await?;
++    assert_eq!((result_count, job_count), (2, 2));
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> TestResult {
+     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+@@ -435,8 +552,14 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
+     sqlx::query(r#"UPDATE mastra_experiments SET "targetId"=$1 WHERE id='targeted'"#).bind(TARGET).execute(&pool).await?;
+     sqlx::query(r#"UPDATE mastra_datasets SET "scorerIds"='["configured-scorer"]' WHERE id='ds'"#).execute(&pool).await?;
+     assert_eq!(send(&router, Method::POST, &path, "{}", None).await?,
+-        (StatusCode::NOT_IMPLEMENTED, json!({"error":"Native targeted experiment scoring is not supported"})));
++        (StatusCode::NOT_IMPLEMENTED, json!({"error":"Native targeted experiment scoring is not supported; supervisor binding is unavailable"})));
+     assert_eq!(effects(&pool).await?, (0, 0, 0, 0));
++    let jobs_after_unavailable: i64 = sqlx::query_scalar(
++        "SELECT count(*) FROM mastra_experiment_scorer_jobs WHERE \"experimentId\"='targeted'",
++    )
++    .fetch_one(&pool)
++    .await?;
++    assert_eq!(jobs_after_unavailable, 0);
+     let explicit_empty = ok(&router, Method::POST, &item_run(&unscored), json!({})).await?;
+     assert!(explicit_empty["result"]["output"].is_object());
+     assert_eq!(explicit_empty["scores"], json!([]));
+diff --git a/rust/parity/factory-mastra-api-datasets-targeted-run.rs b/rust/parity/factory-mastra-api-datasets-targeted-run.rs
+index 1c126eaa6..8c8edb9f2 100644
+--- a/rust/parity/factory-mastra-api-datasets-targeted-run.rs
++++ b/rust/parity/factory-mastra-api-datasets-targeted-run.rs
+@@ -157,7 +157,7 @@ fn admit(capture: &Capture) -> Result<(), (StatusCode, String)> {
+     if scorer_ids.is_some_and(|ids| !ids.as_array().is_some_and(Vec::is_empty)) {
+         return Err((
+             StatusCode::NOT_IMPLEMENTED,
+-            "Native targeted experiment scoring is not supported".to_owned(),
++            "Native targeted experiment scoring is not supported; supervisor binding is unavailable".to_owned(),
+         ));
+     }
+     Ok(())
+diff --git a/rust/parity/factory-mastra-api-datasets.rs b/rust/parity/factory-mastra-api-datasets.rs
+index c2a263971..8da55c6d2 100644
+--- a/rust/parity/factory-mastra-api-datasets.rs
++++ b/rust/parity/factory-mastra-api-datasets.rs
+@@ -25,6 +25,8 @@ const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_datase
+ const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
+ const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
+ const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
++const EXPERIMENT_SCORER_JOBS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_scorer_jobs (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, attempt INTEGER NOT NULL CHECK (attempt >= 0), \"resultId\" TEXT NOT NULL, \"scorerIds\" JSONB NOT NULL, \"scorerVersions\" JSONB, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')), \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL, UNIQUE (\"experimentId\",\"itemId\",attempt), FOREIGN KEY (\"resultId\",\"experimentId\",\"itemId\",attempt) REFERENCES mastra_experiment_results(id,\"experimentId\",\"itemId\",attempt) ON DELETE CASCADE)";
++const EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_experiment_scorer_jobs_claim_idx ON mastra_experiment_scorer_jobs(status,\"createdAt\",id)";
+ 
+ async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
+     let present = sqlx::query_scalar::<_, bool>(
+@@ -37,7 +39,7 @@ async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
+     .fetch_one(pool)
+     .await?;
+     if present {
+-        return Ok(());
++        return migrate_scorer_jobs(pool).await;
+     }
+     initialize_storage(pool).await
+ }
+@@ -52,12 +54,40 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
+         VERSIONS_DDL,
+         EXPERIMENTS_DDL,
+         EXPERIMENT_RESULTS_DDL,
++        EXPERIMENT_SCORER_JOB_RESULT_INDEX_DDL,
++        EXPERIMENT_SCORER_JOBS_DDL,
++        EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL,
+     ] {
+         sqlx::query(ddl).execute(&mut *transaction).await?;
+     }
+     transaction.commit().await
+ }
+ 
++async fn migrate_scorer_jobs(pool: &PgPool) -> Result<(), sqlx::Error> {
++    let present = sqlx::query_scalar::<_, bool>(
++        "SELECT to_regclass('mastra_experiment_scorer_jobs') IS NOT NULL
++           AND to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL
++           AND to_regclass('mastra_experiment_results_scorer_job_fk_idx') IS NOT NULL",
++    )
++    .fetch_one(pool)
++    .await?;
++    if present {
++        return Ok(());
++    }
++    let mut transaction = pool.begin().await?;
++    crate::fresh_schema::lock_schema_initialization(&mut transaction).await?;
++    sqlx::query(EXPERIMENT_SCORER_JOB_RESULT_INDEX_DDL)
++        .execute(&mut *transaction)
++        .await?;
++    sqlx::query(EXPERIMENT_SCORER_JOBS_DDL)
++        .execute(&mut *transaction)
++        .await?;
++    sqlx::query(EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL)
++        .execute(&mut *transaction)
++        .await?;
++    transaction.commit().await
++}
++
+ fn json_field(value: &Value, name: &str) -> Option<String> {
+     value
+         .get(name)
+diff --git a/rust/parity/sql/whole-schema.sql b/rust/parity/sql/whole-schema.sql
+index 0aa9676d4..0ac971d7f 100644
+--- a/rust/parity/sql/whole-schema.sql
++++ b/rust/parity/sql/whole-schema.sql
+@@ -642,6 +642,24 @@ CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
+     "completedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
+     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
+ );
++CREATE UNIQUE INDEX IF NOT EXISTS "mastra_experiment_results_scorer_job_fk_idx"
++    ON "mastra_experiment_results" ("id","experimentId","itemId","attempt");
++CREATE TABLE IF NOT EXISTS "mastra_experiment_scorer_jobs" (
++    "id" TEXT NOT NULL PRIMARY KEY,
++    "experimentId" TEXT NOT NULL,
++    "itemId" TEXT NOT NULL,
++    attempt INTEGER NOT NULL CHECK (attempt >= 0),
++    "resultId" TEXT NOT NULL REFERENCES "mastra_experiment_results"("id") ON DELETE CASCADE,
++    "scorerIds" JSONB NOT NULL,
++    "scorerVersions" JSONB,
++    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')),
++    "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL,
++    "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL,
++    UNIQUE ("experimentId","itemId",attempt),
++    FOREIGN KEY ("resultId","experimentId","itemId",attempt) REFERENCES "mastra_experiment_results"("id","experimentId","itemId","attempt") ON DELETE CASCADE
++);
++CREATE INDEX IF NOT EXISTS "mastra_experiment_scorer_jobs_claim_idx"
++    ON "mastra_experiment_scorer_jobs" (status,"createdAt",id);
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "mastra_dataset_items" ("datasetId", "validTo");
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "mastra_dataset_items" ("datasetId", "datasetVersion");
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "mastra_dataset_items" ("datasetId", "externalId", "datasetVersion");
+diff --git a/rust/parity/whole-schema-mastra.sql b/rust/parity/whole-schema-mastra.sql
+index 31f2ecc23..76b9cf0b5 100644
+--- a/rust/parity/whole-schema-mastra.sql
++++ b/rust/parity/whole-schema-mastra.sql
+@@ -641,6 +641,24 @@ CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
+     "completedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
+     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
+ );
++CREATE UNIQUE INDEX IF NOT EXISTS "mastra_experiment_results_scorer_job_fk_idx"
++    ON "mastra_experiment_results" ("id","experimentId","itemId","attempt");
++CREATE TABLE IF NOT EXISTS "mastra_experiment_scorer_jobs" (
++    "id" TEXT NOT NULL PRIMARY KEY,
++    "experimentId" TEXT NOT NULL,
++    "itemId" TEXT NOT NULL,
++    attempt INTEGER NOT NULL CHECK (attempt >= 0),
++    "resultId" TEXT NOT NULL REFERENCES "mastra_experiment_results"("id") ON DELETE CASCADE,
++    "scorerIds" JSONB NOT NULL,
++    "scorerVersions" JSONB,
++    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')),
++    "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL,
++    "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL,
++    UNIQUE ("experimentId","itemId",attempt),
++    FOREIGN KEY ("resultId","experimentId","itemId",attempt) REFERENCES "mastra_experiment_results"("id","experimentId","itemId","attempt") ON DELETE CASCADE
++);
++CREATE INDEX IF NOT EXISTS "mastra_experiment_scorer_jobs_claim_idx"
++    ON "mastra_experiment_scorer_jobs" (status,"createdAt",id);
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "mastra_dataset_items" ("datasetId", "validTo");
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "mastra_dataset_items" ("datasetId", "datasetVersion");
+ CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "mastra_dataset_items" ("datasetId", "externalId", "datasetVersion");
