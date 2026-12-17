@@ -404,14 +404,14 @@ async fn trace_and_experiment_ids_filter_rows_by_identity() -> TestResult<()> {
 }
 
 #[tokio::test]
-async fn null_domain_bucket_yields_zero_and_non_numbers_are_ignored() -> TestResult<()> {
+async fn percentile_uses_postgres_metric_value_type_and_defaults_null_only_bucket() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     for (id, timestamp, value) in [
         ("n1", "2026-02-10T10:00:00Z", json!(null)),
         ("n2", "2026-02-10T10:10:00Z", json!("5")),
         ("n3", "2026-02-10T10:20:00Z", json!(4.0)),
-        ("n4", "2026-02-10T10:30:00Z", json!(true)),
+        ("n4", "2026-02-10T10:30:00Z", json!(1.0)),
         ("n5", "2026-02-10T11:00:00Z", json!(null)),
     ] {
         f.event("metric", id, timestamp, metric(value)).await?;
@@ -421,7 +421,7 @@ async fn null_domain_bucket_yields_zero_and_non_numbers_are_ignored() -> TestRes
         result,
         json!({"series":[
             {"percentile":0,"points":[
-                {"timestamp":"2026-02-10T10:00:00.000Z","value":4},
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":1},
                 {"timestamp":"2026-02-10T11:00:00.000Z","value":0}
             ]},
             {"percentile":0.5,"points":[
@@ -429,7 +429,7 @@ async fn null_domain_bucket_yields_zero_and_non_numbers_are_ignored() -> TestRes
                 {"timestamp":"2026-02-10T11:00:00.000Z","value":0}
             ]},
             {"percentile":1,"points":[
-                {"timestamp":"2026-02-10T10:00:00.000Z","value":4},
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":5},
                 {"timestamp":"2026-02-10T11:00:00.000Z","value":0}
             ]}
         ]})
