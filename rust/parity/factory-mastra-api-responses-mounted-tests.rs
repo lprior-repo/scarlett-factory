@@ -19,6 +19,10 @@ use super::factory_mastra_api_conversations::ConversationScope;
 const CHILD: &str = "SCARLETT_RESPONSES_NATIVE_CHILD";
 const RESPONSES: &str = "/api/v1/responses";
 const AGENTS: &str = "/api/stored/agents";
+const BLOCKS: &str = "/api/stored/prompt-blocks";
+const PROMPT_AGENT: &str = "mounted-composed-agent";
+const COMPOSED_INSTRUCTIONS: &str = "Literal {{city}}\n\nLegacy prose\n\nPublished in Montréal; unknown=.\n\nInline for Ada.\n\nLast";
+const FILTERED_INSTRUCTIONS: &str = "Literal {{city}}\n\nLegacy prose\n\nInline for Ada.\n\nLast";
 const AGENT: &str = "mounted-response-agent";
 const OWNER: &str = "mounted-owner";
 const MODEL: &str = "gpt-4o-mini";
@@ -290,6 +294,291 @@ async fn check_json_object(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+async fn publish_prompt_fixture(fixture: &Fixture) -> TestResult {
+    let (status, created) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+        "id":"published-block","name":"Published block","content":"Published in {{city}}; unknown={{unknown}}.",
+        "metadata":{"tag":"kept"},
+        "rules":{"operator":"AND","conditions":[
+            {"field":"city","operator":"equals","value":"  MONTRÉAL  "},
+            {"operator":"OR","conditions":[{"field":"count","operator":"greater_than","value":4},
+                {"field":"count","operator":"less_than","value":0}]}
+        ]}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["metadata"], json!({"tag":"kept","mastra.resourceId":"local"}));
+    let v1 = created["resolvedVersionId"].as_str().ok_or("no prompt version")?;
+    let activate = format!("{BLOCKS}/published-block/versions/{v1}/activate");
+    let (status, result) = fixture.send(Method::POST, &activate, None, Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["activeVersionId"], v1);
+    let (status, patched) = fixture.send(Method::PATCH, &format!("{BLOCKS}/published-block"), None, Some(json!({
+        "content":"DRAFT must not reach the provider", "rules":{"operator":"OR","conditions":[]},
+        "metadata":{"edited":true}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["activeVersionId"], v1);
+    assert_ne!(patched["resolvedVersionId"], v1);
+    assert_eq!(patched["hasDraft"], true);
+    assert_eq!(patched["metadata"], json!({"tag":"kept","edited":true,"mastra.resourceId":"local"}));
+    for id in ["draft-one", "draft-two"] {
+        let (status, draft) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+            "id":id,"name":"Unpublished block","content":"Draft"
+        }))).await?;
+        assert_eq!(status, StatusCode::OK, "{draft}");
+        assert_eq!(draft["status"], "draft");
+    }
+    Ok(())
+}
+
+async fn run_composed(fixture: &Fixture, id: &str, context: &Value) -> TestResult<[(StatusCode, Value); 2]> {
+    let responses = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":id,"input":"Compose via Responses.","requestContext":context
+    }))).await?;
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"city":"Montréal"}"#).finish();
+    let generate = fixture.send(Method::POST, &format!("/api/agents/{id}/generate?{query}"), None, Some(json!({
+        "messages":"Compose via generate.","requestContext":context
+    }))).await?;
+    Ok([responses, generate])
+}
+
+async fn check_prompt_scope_reads(fixture: &Fixture) -> TestResult {
+    let mut versions = Vec::new();
+    for (scope, id, metadata_scope) in [
+        ("scope-a", "scope-a-block", "spoofed-scope"),
+        ("scope-b", "scope-b-block", "scope-b"),
+    ] {
+        let (status, created) = fixture.send(Method::POST, BLOCKS, Some(scope), Some(json!({
+            "id":id,"name":"Scoped block","content":format!("Owned by {scope}"),
+            "metadata":{"mastra.resourceId":metadata_scope,"tag":scope}
+        }))).await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        assert_eq!(created["metadata"]["mastra.resourceId"], scope);
+        let version = created["resolvedVersionId"].as_str().ok_or("missing scoped version")?;
+        let activate = format!("{BLOCKS}/{id}/versions/{version}/activate");
+        let (status, result) = fixture.send(Method::POST, &activate, Some(scope), Some(json!({}))).await?;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        versions.push((scope, id, version.to_owned()));
+    }
+
+    let (status, list_a) = fixture.send(Method::GET, BLOCKS, Some("scope-a"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{list_a}");
+    assert_eq!(list_a["total"], 1);
+    assert_eq!(list_a["promptBlocks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(list_a["promptBlocks"][0]["id"], "scope-a-block");
+    let (status, list_b) = fixture.send(Method::GET, BLOCKS, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{list_b}");
+    assert_eq!(list_b["total"], 1);
+    assert_eq!(list_b["promptBlocks"][0]["id"], "scope-b-block");
+    let (status, pages) = fixture.send(Method::GET, &format!("{BLOCKS}?page=1&perPage=1"), Some("scope-a"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{pages}");
+    assert_eq!(pages["total"], 1);
+    assert_eq!(pages["promptBlocks"], json!([]));
+    assert_eq!(pages["hasMore"], false);
+
+    let (_, id_b, version_b) = versions.get(1).ok_or("missing scope-b fixture")?;
+    let item_b = format!("{BLOCKS}/{id_b}");
+    assert_eq!(
+        fixture
+            .send(Method::GET, &item_b, Some("scope-a"), None)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, foreign_edit) = fixture
+        .send(
+            Method::PATCH,
+            &item_b,
+            Some("scope-a"),
+            Some(json!({"content":"forged"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_edit}");
+    let foreign_restore = format!("{BLOCKS}/{id_b}/versions/{version_b}/restore");
+    let (status, foreign_restore_response) = fixture
+        .send(Method::POST, &foreign_restore, Some("scope-a"), Some(json!({})))
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_restore_response}");
+    let (status, owned_item) = fixture.send(Method::GET, &item_b, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{owned_item}");
+    assert_eq!(owned_item["content"], "Owned by scope-b");
+    let version_list_b = format!("{item_b}/versions");
+    assert_eq!(fixture.send(Method::GET, &version_list_b, Some("scope-a"), None).await?.0, StatusCode::NOT_FOUND);
+    let (status, owned_versions) = fixture.send(Method::GET, &version_list_b, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{owned_versions}");
+    assert_eq!(owned_versions["total"], 1);
+    assert_eq!(owned_versions["versions"][0]["id"], version_b.as_str());
+    let version_b_path = format!("{version_list_b}/{version_b}");
+    assert_eq!(fixture.send(Method::GET, &version_b_path, Some("scope-a"), None).await?.0, StatusCode::NOT_FOUND);
+    let (status, owned_version) = fixture.send(Method::GET, &version_b_path, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{owned_version}");
+    assert_eq!(owned_version["content"], "Owned by scope-b");
+    let compare_b_path = format!("{version_list_b}/compare?from={version_b}&to={version_b}");
+    assert_eq!(fixture.send(Method::GET, &compare_b_path, Some("scope-a"), None).await?.0, StatusCode::NOT_FOUND);
+    let (status, compared) = fixture.send(Method::GET, &format!("{version_list_b}/compare?from={version_b}&to={version_b}"), Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{compared}");
+    assert_eq!(compared["diffs"], json!([]));
+
+    let (status, draft) = fixture.send(Method::PATCH, &item_b, Some("scope-b"), Some(json!({
+        "content":"Edited within scope-b"
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(draft["metadata"]["mastra.resourceId"], "scope-b");
+    assert_eq!(draft["content"], "Edited within scope-b");
+    let (status, published) = fixture.send(Method::GET, &item_b, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["content"], "Owned by scope-b");
+    let restore = format!("{version_b_path}/restore");
+    let (status, restored) = fixture.send(Method::POST, &restore, Some("scope-b"), Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["content"], "Owned by scope-b");
+    let restored_id = restored["id"].as_str().ok_or("missing restored version")?;
+    let activate_restored = format!("{version_list_b}/{restored_id}/activate");
+    let (status, activation) = fixture.send(Method::POST, &activate_restored, Some("scope-b"), Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{activation}");
+    let (status, republished) = fixture.send(Method::GET, &item_b, Some("scope-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{republished}");
+    assert_eq!(republished["content"], "Owned by scope-b");
+    assert_eq!(republished["metadata"]["mastra.resourceId"], "scope-b");
+
+    let mut agent = config("scoped-prompt-agent");
+    agent["instructions"] = json!([{"type":"prompt_block_ref","id":*id_b}]);
+    fixture.seed(agent).await?;
+    let (status, composed) = fixture.send(Method::POST, RESPONSES, Some("scope-b"), Some(json!({
+        "agent_id":"scoped-prompt-agent","input":"Scoped prompt.","requestContext":{"mastra__resourceId":"scope-a"}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{composed}");
+    assert_eq!(composed["output"][0]["content"][0]["text"], TEST_REPLY);
+    let generate_query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"mastra__resourceId":"scope-a"}"#).finish();
+    let (status, generated) = fixture.send(Method::POST, &format!("/api/agents/scoped-prompt-agent/generate?{generate_query}"), Some("scope-b"), Some(json!({
+        "messages":"Compose via generate.","requestContext":{"mastra__resourceId":"scope-a"}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{generated}");
+    assert_eq!(generated["text"], TEST_REPLY);
+    let (status, denied) = fixture.send(Method::POST, RESPONSES, Some("scope-a"), Some(json!({
+        "agent_id":"scoped-prompt-agent","input":"Foreign scope prompt.","requestContext":{"mastra__resourceId":"scope-b"}
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
+    assert_eq!(denied["error"], "Unable to verify referenced prompt blocks: scope-b-block. Resolve these references and try again.");
+    let (status, forged) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":"scoped-prompt-agent","input":"Body scope prompt.","requestContext":{"mastra__resourceId":"scope-b"}
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{forged}");
+    assert_eq!(forged["error"], "Unable to verify referenced prompt blocks: scope-b-block. Resolve these references and try again.");
+    let forged_query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"mastra__resourceId":"scope-b"}"#).finish();
+    let (status, forged_generate) = fixture.send(Method::POST, &format!("/api/agents/scoped-prompt-agent/generate?{forged_query}"), None, Some(json!({
+        "messages":"Forged query scope.","requestContext":{"mastra__resourceId":"scope-b"}
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{forged_generate}");
+    assert_eq!(forged_generate["error"], "Unable to verify referenced prompt blocks: scope-b-block. Resolve these references and try again.");
+    let (status, forged_body_generate) = fixture.send(Method::POST, "/api/agents/scoped-prompt-agent/generate", None, Some(json!({
+        "messages":"Forged body scope.","requestContext":{"mastra__resourceId":"scope-b"}
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{forged_body_generate}");
+    assert_eq!(forged_body_generate["error"], "Unable to verify referenced prompt blocks: scope-b-block. Resolve these references and try again.");
+    Ok(())
+}
+
+async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
+    publish_prompt_fixture(fixture).await?;
+    check_prompt_scope_reads(fixture).await?;
+    let mut agent = config(PROMPT_AGENT);
+    agent["instructions"] = json!([
+        {"type":"text","content":"Literal {{city}}"},
+        "Legacy prose",
+        {"type":"prompt_block_ref","id":" published-block ","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"not_exists"}]}},
+        {"type":"prompt_block_ref","id":"published-block","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"exists"}]}},
+        {"type":"prompt_block_ref","id":"  "},
+        {"type":"prompt_block","content":"Inline for {{person.name}}.","rules":{"operator":"AND","conditions":[{"field":"enabled","operator":"equals","value":false}]}},
+        {"type":"prompt_block","content":"Spoofed identity.","rules":{"operator":"AND","conditions":[{"field":"mastra__resourceId","operator":"exists"}]}},
+        {"type":"text","content":"Last"}
+    ]);
+    fixture.seed(agent).await?;
+    let mut context = json!({"city":"Montréal","count":5,"person":{"name":"Ada"},"enabled":false,
+        "tags":[],"mastra__resourceId":"not-a-trusted-scope"});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":PROMPT_AGENT,"input":"Compose via Responses.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["output"][0]["content"][0]["text"], TEST_REPLY);
+    context["city"] = json!("wrong body value");
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"city":"Montréal"}"#).finish();
+    let (status, result) = fixture.send(Method::POST, &format!("/api/agents/{PROMPT_AGENT}/generate?{query}"), None, Some(json!({
+        "messages":"Compose via generate.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["text"], TEST_REPLY);
+    context["city"] = json!("Montréal");
+    context["count"] = json!(0);
+    let (status, filtered) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":PROMPT_AGENT,"input":"Filter via active rule.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(filtered["output"][0]["content"][0]["text"], TEST_REPLY);
+    check_prompt_rejections(fixture).await
+}
+
+async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
+    let (status, legacy) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+        "id":"legacy-unscoped","name":"Legacy block","content":"No trustworthy ownership"
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    let version = legacy["resolvedVersionId"].as_str().ok_or("no legacy prompt version")?;
+    let activate = format!("{BLOCKS}/legacy-unscoped/versions/{version}/activate");
+    assert_eq!(fixture.send(Method::POST, &activate, None, Some(json!({}))).await?.0, StatusCode::OK);
+    sqlx::query("UPDATE mastra_prompt_blocks SET metadata=NULL WHERE id='legacy-unscoped'")
+        .execute(&fixture.pool).await?;
+    assert_eq!(fixture.send(Method::GET, BLOCKS, None, None).await?.1["promptBlocks"].as_array()
+        .is_some_and(|items| items.iter().all(|item| item["id"] != "legacy-unscoped")), true);
+    assert_eq!(fixture.send(Method::GET, &format!("{BLOCKS}/legacy-unscoped"), None, None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(fixture.send(Method::GET, &format!("{BLOCKS}/legacy-unscoped/versions"), None, None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(fixture.send(Method::GET, &format!("{BLOCKS}/legacy-unscoped/versions/{version}"), None, None).await?.0, StatusCode::NOT_FOUND);
+    let (status, unowned_list) = fixture.send(Method::GET, BLOCKS, None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{unowned_list}");
+    let listed = unowned_list["promptBlocks"].as_array().ok_or("prompt list missing")?;
+    assert_eq!(unowned_list["total"].as_u64(), Some(listed.len() as u64));
+    assert!(listed.iter().all(|item| item["id"] != "legacy-unscoped"));
+    let (status, denied) = fixture.send(Method::PATCH, &format!("{BLOCKS}/legacy-unscoped"), None,
+        Some(json!({"metadata":{"tag":"cannot claim"}}))).await?;
+    assert_eq!((status, denied), (StatusCode::NOT_FOUND, json!({"error":"Stored resource not found"})));
+    for (id, ids, error) in [
+        ("prompt-unresolved", vec!["draft-one", "missing-b", " legacy-unscoped ", "missing-b"],
+            "Unable to verify referenced prompt blocks: missing-b, legacy-unscoped. Resolve these references and try again."),
+        ("prompt-unpublished", vec!["draft-two", "draft-one", "draft-two"],
+            "Unable to use unpublished referenced prompt blocks: draft-two, draft-one. Publish these prompt blocks and try again."),
+    ] {
+        let mut agent = config(id);
+        agent["instructions"] = json!(ids.iter().map(|id| json!({"type":"prompt_block_ref","id":id})).collect::<Vec<_>>());
+        fixture.seed(agent).await?;
+        for result in run_composed(fixture, id, &json!({})).await? {
+            assert_eq!(result, (StatusCode::BAD_REQUEST, json!({"error":error})));
+        }
+    }
+    let mut deep = json!({"operator":"AND","conditions":[{"field":"enabled","operator":"exists"}]});
+    for _ in 0..3 {
+        deep = json!({"operator":"AND","conditions":[deep]});
+    }
+    let mut agent = config("prompt-over-budget");
+    agent["instructions"] = json!([{"type":"prompt_block","content":"Never sent","rules":deep}]);
+    fixture.seed(agent).await?;
+    let mut agent = config("prompt-over-output");
+    agent["instructions"] = json!([{"type":"prompt_block","content":"{{word}}".repeat(12)}]);
+    fixture.seed(agent).await?;
+    for (id, context) in [
+        ("prompt-over-budget", json!({})),
+        (PROMPT_AGENT, json!({"city":"x".repeat(16_385)})),
+        ("prompt-over-output", json!({"word":"x".repeat(12_000)})),
+    ] {
+        for result in run_composed(fixture, id, &context).await? {
+            assert_eq!(result, (StatusCode::BAD_REQUEST, json!({"error":"Prompt block composition exceeds the native execution budget"})));
+        }
+    }
+    Ok(())
+}
+
 async fn check_access_race(fixture: &Fixture) -> TestResult {
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
@@ -305,6 +594,7 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
+    check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await
 }
@@ -329,6 +619,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
                 Some("Stripped JSON.") => json!([{"type":"output_text","text":"{\"stripped\":true}"}]),
                 Some("Inline JSON.") => json!([{"type":"output_text","text":"{\"inline\":1}"}]),
+                Some("Compose via generate.") => json!([{"type":"output_text","text":TEST_REPLY}]),
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
             captured.lock().expect("capture lock").push((headers, body));
@@ -355,13 +646,18 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 10, "invalid or unsupported requests must not call the provider");
+    assert_eq!(requests.len(), 15, "invalid or unsupported requests must not call the provider");
     for ((headers, body), (model, instructions, prompt, json_object)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false),
+        (MODEL, "Owned by scope-b", "Scoped prompt.", false),
+        (MODEL, "Owned by scope-b", "Compose via generate.", false),
+        (MODEL, COMPOSED_INSTRUCTIONS, "Compose via Responses.", false),
+        (MODEL, COMPOSED_INSTRUCTIONS, "Compose via generate.", false),
+        (MODEL, FILTERED_INSTRUCTIONS, "Filter via active rule.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true),
@@ -371,7 +667,9 @@ fn assert_provider_calls(captured: &Captured) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
         assert!(body.get("tools").is_none());
-        assert_eq!(body["store"], false);
+        if prompt != "Compose via generate." {
+            assert_eq!(body["store"], false);
+        }
         assert_ne!(body["stream"], true);
         assert!(body.get("text").is_none(), "injection mode must not put text.format on the wire");
         let turns = body["input"].as_array().expect("provider input messages");

@@ -162,7 +162,7 @@ pub(super) async fn handle(
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
-    let body = request.into_body();
+    let (parts, body) = request.into_parts();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -199,7 +199,7 @@ pub(super) async fn handle(
             &storage.pool,
             agent_id,
             &auth.user_id,
-            input.get("model").and_then(Value::as_str),
+            stored::Options::new(&input, &parts, action),
         )
         .await
         {

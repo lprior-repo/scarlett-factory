@@ -9,12 +9,13 @@ pub(super) use super::factory_mastra_api_agent_generate::TextFormat;
 use super::factory_mastra_api_auth::{
     BODY_LIMIT, parse_json_body, payload_too_large, received_type, root_object_error,
 };
-use super::factory_mastra_api_conversations::ConversationScope;
 use super::factory_mastra_api_stored_agents::hono_param;
 use super::{ProjectReads, native_json};
 
 #[path = "factory-mastra-api-responses/agent.rs"]
 mod agent;
+#[path = "factory-mastra-api-responses/compose.rs"]
+pub(super) mod compose;
 #[path = "factory-mastra-api-responses/record.rs"]
 mod record;
 #[path = "factory-mastra-api-responses/request.rs"]
@@ -35,13 +36,12 @@ struct Caller {
 impl Caller {
     fn from_request(request: &Request) -> Self {
         Self {
-            resource: request.extensions().get::<ConversationScope>()
-                .map(|scope| scope.0.as_str()).filter(|id| !id.is_empty()).map(str::to_owned),
+            resource: compose::resource(request.extensions()).map(str::to_owned),
         }
     }
 
     fn author(&self) -> &str {
-        self.resource.as_deref().unwrap_or("local")
+        self.resource.as_deref().unwrap_or(compose::LOCAL_SCOPE)
     }
 }
 
@@ -96,15 +96,15 @@ async fn create(request: Request) -> Response {
     let Some(pool) = pool else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, headers, "Internal Server Error");
     };
-    let result = execute(&pool, input, caller, headers).await;
+    let result = execute(&pool, input, caller, headers, parts.uri.query()).await;
     match result {
         Ok(record) => native_json(StatusCode::OK, record.public(), headers),
         Err(response) => response,
     }
 }
 
-async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers: &HeaderMap) -> Result<Record, Response> {
-    let agent = agent::resolve(pool, input.agent_id, caller.author(), input.model, input.store, headers).await?;
+async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers: &HeaderMap, query: Option<&str>) -> Result<Record, Response> {
+    let agent = agent::resolve(pool, &input, caller.author(), headers, query).await?;
     storage::check_agent(pool, input.agent_id, &agent.version, caller.author())
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
