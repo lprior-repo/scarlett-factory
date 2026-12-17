@@ -294,6 +294,11 @@ mod factory_mastra_api_stored_resources;
 mod factory_mastra_api_tool_approval;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-vector-pg.rs"]
+pub mod factory_mastra_api_vector_pg;
+#[cfg(test)]
+#[path = "factory-mastra-api-vector-pg-tests.rs"]
+mod factory_mastra_api_vector_pg_tests;
 #[path = "factory-mastra-api-workflow-resume.rs"]
 mod factory_mastra_api_workflow_resume;
 #[path = "factory-mastra-api-workflow-stream.rs"]
@@ -669,6 +674,7 @@ pub struct ProjectReads {
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,
     pub dispatch_limits: DispatchLimits,
+    pub vector_store: Option<Arc<factory_mastra_api_vector_pg::VectorPgStore>>,
 }
 
 #[derive(serde::Deserialize)]

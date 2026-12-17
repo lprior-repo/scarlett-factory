@@ -574,6 +574,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             async move { units::run_route_again(&pool, &feed, &wake, worker_shutdown).await },
         )
     });
+    let vector_store = units::factory_mastra_api_vector_pg::VectorPgConfig::from_env()
+        .map_err(|error| -> Box<dyn Error> { error.message.into() })?
+        .map(|config| {
+            Arc::new(units::factory_mastra_api_vector_pg::VectorPgStore::new(
+                pool.clone(),
+                config,
+            ))
+        });
     let projects = units::ProjectReads {
         pool,
         split_window,
@@ -638,6 +646,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .build()?,
         run_slots: dispatch_ledger,
         dispatch_limits,
+        vector_store,
     };
     let notifications = (dispatch_enabled && projects.gitlab.is_some())
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
