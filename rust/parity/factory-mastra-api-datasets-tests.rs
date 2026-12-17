@@ -46,26 +46,8 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
 }
 
 async fn mounted_fixture(db: &ReplayDb, full_schema: bool) -> Result<(Router, PgPool), Box<dyn Error>> {
-    mounted_fixture_with_zone(db, full_schema, None).await
-}
-
-async fn mounted_fixture_with_zone(
-    db: &ReplayDb,
-    full_schema: bool,
-    timezone: Option<&'static str>,
-) -> Result<(Router, PgPool), Box<dyn Error>> {
-    let mut storage =
+    let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
-    if let Some(timezone) = timezone {
-        let options = db.url().parse::<sqlx::postgres::PgConnectOptions>()?;
-        storage.pool = sqlx::postgres::PgPoolOptions::new()
-            .after_connect(move |connection, _| Box::pin(async move {
-                sqlx::query("SELECT set_config('TimeZone', $1, false)")
-                    .bind(timezone).execute(connection).await?;
-                Ok(())
-            }))
-            .connect_lazy_with(options);
-    }
     let pool = storage.pool.clone();
     if full_schema {
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
