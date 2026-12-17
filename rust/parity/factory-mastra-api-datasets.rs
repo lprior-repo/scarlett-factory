@@ -12,6 +12,9 @@ mod experiments;
 mod structured;
 use analysis::*;
 use experiments::*;
+#[path = "factory-mastra-api-datasets-targeted-experiment.rs"]
+mod targeted_experiment;
+use targeted_experiment::*;
 
 const BODY_LIMIT: usize = 4_718_592;
 const DATASET_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, metadata JSONB, \"inputSchema\" JSONB, \"groundTruthSchema\" JSONB, \"requestContextSchema\" JSONB, tags JSONB, \"targetType\" TEXT, \"targetIds\" JSONB, \"scorerIds\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"candidateKey\" TEXT, \"candidateId\" TEXT, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL)";
@@ -48,6 +51,13 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
     ] {
         sqlx::query(ddl).execute(&mut *transaction).await?;
     }
+    // Original pg upsert identity: one row per experiment item per attempt,
+    // with legacy NULL attempts folding into attempt 0.
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS mastra_experiment_results_attempt_uq ON mastra_experiment_results (\"experimentId\", \"itemId\", COALESCE(attempt,0))",
+    )
+    .execute(&mut *transaction)
+    .await?;
     transaction.commit().await
 }
 
@@ -647,6 +657,12 @@ async fn purge_item(
             headers,
         );
     }
+    // Original resolvePurgeMetadata locks the dataset parent row; targeted
+    // experiment settlement takes the same lock so the two cannot interleave.
+    let _ = sqlx::query("SELECT id FROM mastra_datasets WHERE id=$1 FOR UPDATE")
+        .bind(dataset_id)
+        .fetch_optional(&mut *transaction)
+        .await;
     if sqlx::query("UPDATE mastra_dataset_items SET input='null'::jsonb,\"groundTruth\"=NULL,\"expectedTrajectory\"=NULL,\"toolMocks\"=NULL,\"unmockedToolPolicy\"=NULL,\"scorerIds\"=NULL,\"requestContext\"=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')),source=NULL WHERE id=$1 AND \"datasetId\"=$2")
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
         || sqlx::query("UPDATE mastra_experiment_results SET input='null'::jsonb,output=NULL,\"groundTruth\"=NULL,error=NULL,\"toolMockReport\"=NULL,tags=NULL,comment=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) WHERE \"itemId\"=$1 AND \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$2)")

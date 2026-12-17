@@ -873,7 +873,7 @@ pub(super) fn processor_output(
     }))
 }
 
-fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
+pub(super) fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
     let step_ids: &[&str] = match workflow_id {
         "code-agent-input-processor" => &INPUT_PROCESSOR_STEP_IDS,
         "code-agent-output-processor" => &OUTPUT_PROCESSOR_STEP_IDS,

@@ -373,22 +373,30 @@ pub(super) async fn list_experiment_results(
     dataset_id: &str,
     experiment_id: &str,
 ) -> Response {
-    if !matches!(
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2)"
-        )
-        .bind(experiment_id)
-        .bind(dataset_id)
-        .fetch_one(pool)
-        .await,
-        Ok(true)
-    ) {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Experiment not found: {experiment_id}")}),
-            headers,
-        );
-    }
+    let target_type = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT \"targetType\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
+    )
+    .bind(experiment_id)
+    .bind(dataset_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(target_type)) => target_type,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {experiment_id}")}),
+                headers,
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error listing experiment results"}),
+                headers,
+            );
+        }
+    };
     let page = query_value(query, "page")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(0, |value| value);
@@ -417,11 +425,12 @@ pub(super) async fn list_experiment_results(
         Ok(json!([]))
     } else {
         sqlx::query_scalar::<_, Value>(
-            "SELECT COALESCE(jsonb_agg(((to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',NULL)) ORDER BY r.\"startedAt\" ASC,r.id ASC),'[]'::jsonb) FROM (SELECT * FROM mastra_experiment_results WHERE \"experimentId\"=$1 ORDER BY \"startedAt\" ASC,id ASC LIMIT $2 OFFSET $3) r",
+            "SELECT COALESCE(jsonb_agg(((to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$4::text)) ORDER BY r.\"startedAt\" ASC,r.id ASC),'[]'::jsonb) FROM (SELECT * FROM mastra_experiment_results WHERE \"experimentId\"=$1 ORDER BY \"startedAt\" ASC,id ASC LIMIT $2 OFFSET $3) r",
         )
         .bind(experiment_id)
         .bind(per_page)
         .bind(offset)
+        .bind(target_type)
         .fetch_one(pool)
         .await
         .map_err(|_| ())

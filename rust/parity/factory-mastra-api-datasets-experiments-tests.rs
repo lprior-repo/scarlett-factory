@@ -955,3 +955,5 @@ async fn dataset_experiment_cross_dataset_isolation() -> Result<(), Box<dyn Erro
 
 #[path = "factory-mastra-api-datasets-experiments-results-tests.rs"]
 mod results_tests;
+#[path = "factory-mastra-api-datasets-targeted-experiment-tests.rs"]
+mod targeted_experiment_tests;
