@@ -12,6 +12,9 @@ use super::{
     native_raw_json,
 };
 
+#[path = "factory-mastra-api-builder-run-list.rs"]
+pub(super) mod run_list;
+
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
@@ -354,6 +357,22 @@ pub(crate) async fn handle(
         )
     {
         return super::factory_mastra_api_agents::root_not_expected("undefined", request.headers());
+    }
+    if method == "GET" && let [_, "api", "agent-builder", action, "runs"] = segments.as_slice() {
+        let headers = request.headers();
+        let params = match run_list::parse(query, headers) {
+            Ok(params) => params,
+            Err(response) => return response,
+        };
+        let action = decode_segment(action);
+        if !ACTIONS.contains(&action.as_str()) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":format!("Invalid agent-builder action: {action}")}),
+                headers,
+            );
+        }
+        return run_list::list(&storage.pool, action_workflow(&action), params, headers).await;
     }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
