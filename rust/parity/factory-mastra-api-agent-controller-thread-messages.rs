@@ -271,7 +271,6 @@ fn parse_filter(pairs: &QueryPairs<'_>, issues: &mut Vec<Value>) -> Option<Messa
                 return None;
             }
         }
-        // The pinned storage adapter parses roles but never applies them; validated only.
     }
     if let Some(metadata) = map.get("metadata") {
         let Value::Object(entries) = metadata else {
@@ -342,21 +341,6 @@ fn valid_metadata_key(key: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn metadata_matches(content: &str, pairs: &[(String, Value)]) -> bool {
-    let Ok(parsed) = serde_json::from_str::<Value>(content) else {
-        return false;
-    };
-    let Value::Object(object) = &parsed else {
-        return false;
-    };
-    let Some(Value::Object(metadata)) = object.get("metadata") else {
-        return false;
-    };
-    pairs
-        .iter()
-        .all(|(key, expected)| metadata.get(key.as_str()).is_some_and(|actual| actual == expected))
-}
-
 async fn list(
     pool: &PgPool,
     thread_id: &str,
@@ -404,13 +388,64 @@ async fn list(
         r#"ORDER BY date_trunc('milliseconds', COALESCE("createdAtZ", "createdAt" AT TIME ZONE current_setting('TimeZone'))) {direction} NULLS LAST,
                 id COLLATE "C" {direction}"#
     );
+    let metadata_pairs: &[(String, Value)] = query
+        .filter
+        .as_ref()
+        .map(|filter| filter.metadata.as_slice())
+        .unwrap_or_default();
+    let mut meta_where = String::new();
+    let mut meta_binds: Vec<String> = Vec::new();
+    let mut scoped_sql = String::new();
+    if !metadata_pairs.is_empty() {
+        let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
+            .fetch_one(pool)
+            .await?;
+        let parse_expr = if version >= 160_000 {
+            "pg_input_is_valid(content, 'jsonb')"
+        } else {
+            r"content ~ '^\s*\{'"
+        };
+        scoped_sql = format!(
+            r#"WITH scoped AS (
+                SELECT id, content, role, type, "createdAtZ", "createdAt", thread_id, "resourceId",
+                    CASE WHEN {parse_expr} THEN content::jsonb -> 'metadata' END AS meta
+                FROM mastra_messages WHERE {where_sql}
+            )"#
+        );
+        meta_where.push_str(r#"jsonb_typeof(meta) = 'object'"#);
+        for (key, expected) in metadata_pairs {
+            let kind = match expected {
+                Value::String(_) => "string",
+                Value::Bool(_) => "boolean",
+                Value::Null => "null",
+                _ => "number",
+            };
+            meta_where.push_str(&format!(
+                r#" AND jsonb_typeof(meta -> '{key}') = '{kind}' AND meta -> '{key}' = ${next_param}::jsonb"#
+            ));
+            let text = match serde_json::to_string(expected) {
+                Ok(text) => text,
+                Err(error) => return Err(sqlx::Error::Decode(error.into())),
+            };
+            meta_binds.push(text);
+            next_param += 1;
+        }
+    }
     let offset = match query.per_page {
         PerPage::All => 0u64,
         PerPage::Count(per_page) => match query.page.checked_mul(per_page) {
             Some(offset) if offset <= MAX_SAFE_INTEGER && per_page <= i64::MAX as u64 => offset,
             _ => {
-                let total =
-                    count_filtered(pool, thread_id, resource, &where_sql, &date_binds).await?;
+                let total = count_filtered(
+                    pool,
+                    thread_id,
+                    resource,
+                    &where_sql,
+                    &date_binds,
+                    &meta_where,
+                    &meta_binds,
+                )
+                .await?;
                 return Ok(page_json(
                     Vec::new(),
                     total,
@@ -423,43 +458,60 @@ async fn list(
             }
         },
     };
-    let metadata_pairs: &[(String, Value)] = query
-        .filter
-        .as_ref()
-        .map(|filter| filter.metadata.as_slice())
-        .unwrap_or_default();
     if !metadata_pairs.is_empty() {
-        let sql = format!(
-            r#"SELECT id, content::text AS content, role, type AS kind, "createdAtZ" AS created_at_z,
-                "createdAt" AS created_at, thread_id, "resourceId" AS resource_id, 0::bigint AS total
-                FROM mastra_messages WHERE {where_sql}
+        let page_sql = match query.per_page {
+            PerPage::All => format!(
+                r#"{scoped_sql}
+                SELECT id, content::text AS content, role, type AS kind, "createdAtZ" AS created_at_z,
+                    "createdAt" AS created_at, thread_id, "resourceId" AS resource_id, count(*) OVER () AS total
+                FROM scoped WHERE {meta_where}
                 {order_sql}"#
-        );
-        let mut rows_query = sqlx::query_as::<_, MessageRow>(&sql)
+            ),
+            PerPage::Count(_) => format!(
+                r#"{scoped_sql}
+                SELECT id, content::text AS content, role, type AS kind, "createdAtZ" AS created_at_z,
+                    "createdAt" AS created_at, thread_id, "resourceId" AS resource_id, count(*) OVER () AS total
+                FROM scoped WHERE {meta_where}
+                {order_sql} LIMIT ${next_param} OFFSET ${}"#,
+                next_param + 1
+            ),
+        };
+        let mut rows_query = sqlx::query_as::<_, MessageRow>(&page_sql)
             .bind(thread_id)
             .bind(resource);
         for bind in &date_binds {
             rows_query = rows_query.bind(bind);
         }
+        for bind in &meta_binds {
+            rows_query = rows_query.bind(bind);
+        }
+        if let PerPage::Count(per_page) = query.per_page {
+            rows_query = rows_query.bind(per_page as i64).bind(offset as i64);
+        }
         let rows = rows_query.fetch_all(pool).await?;
-        let matched: Vec<MessageRow> = rows
-            .into_iter()
-            .filter(|row| metadata_matches(&row.content, metadata_pairs))
-            .collect();
-        let total = matched.len() as u64;
-        let page_rows: Vec<MessageRow> = match query.per_page {
-            PerPage::All => matched,
-            PerPage::Count(per_page) => matched
-                .into_iter()
-                .skip(offset as usize)
-                .take(per_page as usize)
-                .collect(),
+        let total = match rows.first() {
+            Some(row) => row.total as u64,
+            None if offset == 0 => 0,
+            None => {
+                let count_sql =
+                    format!("{scoped_sql} SELECT COUNT(*) FROM scoped WHERE {meta_where}");
+                let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql)
+                    .bind(thread_id)
+                    .bind(resource);
+                for bind in &date_binds {
+                    count_query = count_query.bind(bind);
+                }
+                for bind in &meta_binds {
+                    count_query = count_query.bind(bind);
+                }
+                count_query.fetch_one(pool).await? as u64
+            }
         };
         let has_more = match query.per_page {
             PerPage::All => false,
-            PerPage::Count(_) => offset + (page_rows.len() as u64) < total,
+            PerPage::Count(_) => offset + (rows.len() as u64) < total,
         };
-        let mut messages = build_messages(page_rows)?;
+        let mut messages = build_messages(rows)?;
         if query.reverse {
             messages.reverse();
         }
@@ -507,7 +559,7 @@ async fn list(
     let total = match rows.first() {
         Some(row) => row.total as u64,
         None if offset == 0 => 0,
-        None => count_filtered(pool, thread_id, resource, &where_sql, &date_binds).await?,
+        None => count_filtered(pool, thread_id, resource, &where_sql, &date_binds, &meta_where, &meta_binds).await?,
     };
     let mut messages = build_messages(rows)?;
     if query.reverse {
@@ -534,12 +586,21 @@ async fn count_filtered(
     resource: &str,
     where_sql: &str,
     date_binds: &[DateTime<Utc>],
+    meta_where: &str,
+    meta_binds: &[String],
 ) -> Result<u64, sqlx::Error> {
-    let sql = format!("SELECT COUNT(*) FROM mastra_messages WHERE {where_sql}");
+    let sql = if meta_where.is_empty() {
+        format!("SELECT COUNT(*) FROM mastra_messages WHERE {where_sql}")
+    } else {
+        format!("SELECT COUNT(*) FROM mastra_messages WHERE {where_sql} AND {meta_where}")
+    };
     let mut query = sqlx::query_scalar::<_, i64>(&sql)
         .bind(thread_id)
         .bind(resource);
     for bind in date_binds {
+        query = query.bind(bind);
+    }
+    for bind in meta_binds {
         query = query.bind(bind);
     }
     Ok(query.fetch_one(pool).await? as u64)
@@ -737,9 +798,6 @@ mod tests {
         .execute(&pool)
         .await?;
 
-        // m1/m2/m3 share one timestamp to exercise the roles no-op plus the id tie-break;
-        // m4 is strictly later. Roles are mixed so a nonmatching roles filter must still
-        // return every row (the pinned storage adapter never applies roles).
         let rows = [
             ("m1", "user", r#"{"metadata":{"channel":"email"}}"#, "2026-03-01T00:00:01.000Z"),
             ("m2", "assistant", r#"{"metadata":{"channel":"email"}}"#, "2026-03-01T00:00:01.000Z"),
@@ -800,21 +858,17 @@ mod tests {
                 .collect()
         };
 
-        // roles=["assistant"] is a no-op in pinned storage: all four rows return, ordered by
-        // timestamp desc then id COLLATE "C" desc (m4 first, then m3, m2, m1).
         let (status, body) = get("filter=%7B%22roles%22%3A%5B%22assistant%22%5D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 4);
         assert_eq!(ids(&body), vec!["m4", "m3", "m2", "m1"]);
 
-        // A later page offsets past the first two rows of the same ordering.
         let (status, body) = get("perPage=2&page=1").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 4);
         assert_eq!(ids(&body), vec!["m2", "m1"]);
         assert_eq!(body["hasMore"], false);
 
-        // dateRange start bound drops the shared 00:00:01 rows and keeps only m4.
         let (status, body) = get(
             "filter=%7B%22dateRange%22%3A%7B%22start%22%3A%222026-03-01T00%3A00%3A01.500Z%22%7D%7D",
         )
@@ -823,8 +877,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(ids(&body), vec!["m4"]);
 
-        // metadata filter runs post-fetch in Rust (pinned adapter behavior): only the
-        // channel=email rows (m1, m2) survive, ordered desc with the id tie-break.
         let (status, body) = get(
             "filter=%7B%22metadata%22%3A%7B%22channel%22%3A%22email%22%7D%7D",
         )
@@ -832,6 +884,95 @@ mod tests {
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(ids(&body), vec!["m2", "m1"]);
+        assert_eq!(body["hasMore"], false);
+
+        sqlx::query(
+            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+               VALUES ($1, $2, 'meta fixture', '{}'::jsonb, NOW(), NOW(), NOW(), NOW())"#,
+        )
+        .bind("mtf-meta-thread")
+        .bind(resource)
+        .execute(&pool)
+        .await?;
+        let meta_rows = [
+            ("n1", "user", r#"{"metadata":{"n":1}}"#, "2026-03-01T00:00:03.000Z"),
+            ("n2", "assistant", r#"{"metadata":{"n":1.0}}"#, "2026-03-01T00:00:04.000Z"),
+            ("n3", "user", r#"{"metadata":{"n":"1"}}"#, "2026-03-01T00:00:05.000Z"),
+            ("n4", "user", r#"{"metadata":{"other":1}}"#, "2026-03-01T00:00:06.000Z"),
+            ("n5", "system", r#"{"metadata":{"n":1}}"#, "2026-03-01T00:00:07.000Z"),
+            ("n6", "user", r#"{"metadata":null}"#, "2026-03-01T00:00:08.000Z"),
+            ("n7", "user", "plain legacy text", "2026-03-01T00:00:09.000Z"),
+        ];
+        for (id, role, content, created) in meta_rows {
+            sqlx::query(
+                r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+                   VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6)"#,
+            )
+            .bind(id)
+            .bind("mtf-meta-thread")
+            .bind(content)
+            .bind(role)
+            .bind(created)
+            .bind(resource)
+            .execute(&pool)
+            .await?;
+        }
+        let meta_base =
+            format!("/api/agent-controller/code/sessions/{session_id}/threads/mtf-meta-thread/messages");
+        let get_meta = |query: &str| {
+            let router = router.clone();
+            let uri = format!("{meta_base}?{query}");
+            async move {
+                let request = axum::http::Request::builder()
+                    .method(axum::http::Method::GET)
+                    .uri(uri)
+                    .header("host", "localhost")
+                    .header("origin", "http://localhost")
+                    .body(axum::body::Body::empty())?;
+                let response = router.oneshot(request).await?;
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 65_536).await?;
+                let value: Value = serde_json::from_slice(&bytes)?;
+                Ok::<(axum::http::StatusCode, Value), Box<dyn std::error::Error + Send + Sync>>(
+                    (status, value),
+                )
+            }
+        };
+        let meta_ids = |body: &Value| -> Vec<String> {
+            body["messages"]
+                .as_array()
+                .expect("messages array")
+                .iter()
+                .map(|message| message["id"].as_str().expect("id").to_owned())
+                .collect()
+        };
+        let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 3);
+        assert_eq!(meta_ids(&body), vec!["n2", "n1"]);
+        assert_eq!(body["hasMore"], false);
+        let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3A1.0%7D%7D").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 3);
+        let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3A%221%22%7D%7D").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 1);
+        assert_eq!(meta_ids(&body), vec!["n3"]);
+        let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3Anull%7D%7D").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 0);
+        assert_eq!(meta_ids(&body), Vec::<String>::new());
+        let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22zzz%22%3A1%7D%7D").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 0);
+        let (status, body) = get_meta("perPage=1&page=2").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 3);
+        assert_eq!(meta_ids(&body), vec!["n1"]);
+        let (status, body) = get_meta("perPage=1&page=3").await?;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["total"], 3);
+        assert_eq!(meta_ids(&body), Vec::<String>::new());
         assert_eq!(body["hasMore"], false);
 
         Ok(())
