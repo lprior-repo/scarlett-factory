@@ -1,0 +1,350 @@
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::{Json, Router};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{Notify, watch};
+use tower::ServiceExt as _;
+
+use super::factory_mastra_api_conversations::ConversationScope;
+
+const CHILD: &str = "SCARLETT_RESPONSES_NATIVE_CHILD";
+const RESPONSES: &str = "/api/v1/responses";
+const AGENTS: &str = "/api/stored/agents";
+const AGENT: &str = "mounted-response-agent";
+const OWNER: &str = "mounted-owner";
+const MODEL: &str = "gpt-4o-mini";
+const CONFIGURED_INSTRUCTIONS: &str = "Use the configured tone.";
+const TEST_REPLY: &str = "Result from the owned loopback provider.";
+const UPSTREAM_ID: &str = "resp_fixture_upstream";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+type Captured = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
+
+struct Fixture {
+    router: Router,
+    pool: sqlx::PgPool,
+}
+
+impl Fixture {
+    async fn start(url: &str) -> TestResult<Self> {
+        let storage = super::factory_mastra_api_agent_controller::test_support::storage_at(url);
+        let pool = storage.pool.clone();
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        let (_shutdown, shutdown_rx) = watch::channel(false);
+        let router = super::router(storage, Arc::default(), Arc::new(Notify::new()), super::Original::Disabled,
+            super::DispatchRuntime::new(pool.clone(), shutdown_rx));
+        Ok(Self { router, pool })
+    }
+
+    async fn send(&self, method: Method, path: &str, scope: Option<&str>, body: Option<Value>) -> TestResult<(StatusCode, Value)> {
+        let mut builder = Request::builder().method(method).uri(path).header(header::HOST, "localhost");
+        if let Some(scope) = scope {
+            builder = builder.extension(ConversationScope(scope.to_owned()));
+        }
+        let request = match body {
+            Some(body) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string()))?,
+            None => builder.body(Body::empty())?,
+        };
+        let result = tokio::time::timeout(REQUEST_TIMEOUT, self.router.clone().oneshot(request)).await??;
+        let status = result.status();
+        let bytes = tokio::time::timeout(REQUEST_TIMEOUT, to_bytes(result.into_body(), 64 * 1024)).await??;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn seed(&self, config: Value) -> TestResult {
+        let (status, body) = self.send(Method::POST, AGENTS, None, Some(config)).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["resolvedVersionId"].is_string(), "{body}");
+        Ok(())
+    }
+
+    async fn counts(&self) -> TestResult<(i64, i64)> {
+        Ok(sqlx::query_as("SELECT (SELECT count(*) FROM public.mastra_threads), (SELECT count(*) FROM public.mastra_messages)")
+            .fetch_one(&self.pool).await?)
+    }
+}
+
+fn config(id: &str) -> Value {
+    json!({"id":id,"name":"Text agent","instructions":CONFIGURED_INSTRUCTIONS,
+        "model":{"provider":"openai","name":MODEL},"visibility":"public","tools":{},
+        "memory":{"type":"inline","config":{"options":{"lastMessages":10,"generateTitle":false}}}})
+}
+
+async fn check_rejections(fixture: &Fixture) -> TestResult {
+    let mut processor = config("processor-agent");
+    processor["inputProcessors"] = json!([{"id":"configured-processor"}]);
+    fixture.seed(processor).await?;
+    let mut tools = config("tool-agent");
+    tools["tools"] = json!({"registered-tool":{}});
+    fixture.seed(tools).await?;
+    let mut draft = config("draft-agent");
+    draft["autoPublish"] = json!(false);
+    fixture.seed(draft).await?;
+    let mut private = config("private-agent");
+    private["visibility"] = json!("private");
+    fixture.seed(private).await?;
+    let mut no_memory = config("memoryless-agent");
+    no_memory.as_object_mut().ok_or("config not an object")?.remove("memory");
+    fixture.seed(no_memory).await?;
+    for (status, body) in [
+        (StatusCode::BAD_REQUEST, json!({"input":9,"agent_id":AGENT})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi"})),
+        (StatusCode::NOT_FOUND, json!({"input":"hi","agent_id":"unknown-agent"})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"store":"true"})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"stream":null})),
+        (StatusCode::BAD_REQUEST, json!({"input":[{"role":"user","content":[{"type":"input_image","image_url":"http://localhost/image"}]}],"agent_id":AGENT})),
+        (StatusCode::NOT_FOUND, json!({"input":"hi","agent_id":"draft-agent"})),
+        (StatusCode::NOT_FOUND, json!({"input":"hi","agent_id":"private-agent"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"processor-agent"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"tool-agent"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"workflow-builder"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"memoryless-agent","store":true})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"stream":true})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"providerOptions":{"openai":{"previousResponseId":"resp_remote"}}})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"json_object"}}})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"temperature":0})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","previous_response_id":"msg_old"})),
+    ] {
+        let (actual, result) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone())).await?;
+        assert_eq!(actual, status, "request {body}: {result}");
+    }
+    assert_eq!(fixture.counts().await?, (0, 0));
+    Ok(())
+}
+
+async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &str) -> TestResult {
+    let output = json!([{"id":id,"type":"message","role":"assistant","status":"completed","content":[{
+        "type":"output_text","text":TEST_REPLY,"annotations":[],"logprobs":[]}]}]);
+    assert_eq!(response["output"], output);
+    assert_eq!(response["providerOptions"], json!({"openai":{"responseId":UPSTREAM_ID}}));
+    assert_eq!(response["usage"], json!({"input_tokens":41,"output_tokens":8,"total_tokens":49,
+        "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}));
+    let (role, owner, thread_owner, content): (String, String, String, Value) = sqlx::query_as(
+        r#"SELECT m.role, m."resourceId", t."resourceId", m.content::jsonb FROM public.mastra_messages m
+           JOIN public.mastra_threads t ON m.thread_id=t.id WHERE m.id=$1 AND t.id=$2"#,
+    ).bind(id).bind(thread).fetch_one(&fixture.pool).await?;
+    assert_eq!((role.as_str(), owner.as_str(), thread_owner.as_str()), ("assistant", OWNER, OWNER));
+    assert_eq!(content["parts"], json!([{"type":"text","text":TEST_REPLY}]));
+    let metadata = &content["metadata"]["mastra"]["response"];
+    assert_eq!(metadata["agentId"], AGENT);
+    assert_eq!(metadata["messageIds"], json!([id]));
+    assert_eq!(metadata["outputItems"], output);
+    assert_eq!(metadata["store"], true);
+    let user: (String, String) = sqlx::query_as(r#"SELECT id, content::jsonb #>> '{parts,0,text}'
+        FROM public.mastra_messages WHERE thread_id=$1 AND role='user'"#)
+        .bind(thread).fetch_one(&fixture.pool).await?;
+    assert_ne!(user.0, id);
+    assert_eq!(user.1, "First prompt.");
+    Ok(())
+}
+
+async fn check_lifecycle(fixture: &Fixture) -> TestResult {
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":[{"role":"developer","content":"Context."},
+            {"role":"user","content":[{"type":"input_text","text":"First "},{"type":"text","text":"prompt."}]}],
+        "stream":false,"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let id = response["id"].as_str().ok_or("no response id")?;
+    let thread = response["conversation_id"].as_str().ok_or("no conversation id")?;
+    assert!(id.strip_prefix("msg_").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()));
+    assert!(uuid::Uuid::parse_str(thread).is_ok());
+    assert_eq!(response["object"], "response");
+    assert_eq!(response["model"], format!("openai/{MODEL}"));
+    assert_eq!(response["status"], "completed");
+    assert_eq!(response["store"], true);
+    assert_eq!(fixture.counts().await?, (1, 2));
+    check_anchor(fixture, &response, id, thread).await?;
+    let conversation = format!("/api/v1/conversations/{thread}/items");
+    let (status, items) = fixture.send(Method::GET, &conversation, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    assert_eq!(items["data"][0]["content"][0]["text"], "First prompt.");
+    assert_eq!(items["data"][1]["id"], id);
+    assert_eq!(items["data"][1]["content"][0]["text"], TEST_REPLY);
+    let path = format!("{RESPONSES}/{id}");
+    assert_eq!(fixture.send(Method::GET, &path, Some(OWNER), None).await?, (StatusCode::OK, response));
+    for method in [Method::GET, Method::DELETE] {
+        assert_eq!(fixture.send(method, &path, Some("other-resource"), None).await?.0, StatusCode::FORBIDDEN);
+    }
+    for body in [
+        json!({"input":"Continue.","agent_id":AGENT,"conversation_id":thread,"store":true}),
+        json!({"input":"Continue.","previous_response_id":id,"store":true}),
+    ] {
+        assert_eq!(fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body)).await?.0,
+            StatusCode::NOT_IMPLEMENTED);
+    }
+    assert_eq!(fixture.counts().await?, (1, 2));
+    assert_eq!(fixture.send(Method::DELETE, &path, Some(OWNER), None).await?,
+        (StatusCode::OK, json!({"id":id,"object":"response","deleted":true})));
+    for method in [Method::GET, Method::DELETE] {
+        assert_eq!(fixture.send(method, &path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(fixture.counts().await?, (1, 1));
+    let remaining: (String, String) = sqlx::query_as("SELECT id, thread_id FROM public.mastra_messages").fetch_one(&fixture.pool).await?;
+    assert_ne!(remaining.0, id);
+    assert_eq!(remaining.1, thread);
+    let (status, items) = fixture.send(Method::GET, &conversation, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    assert_eq!(items["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(items["data"][0]["id"], remaining.0);
+    Ok(())
+}
+
+async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"model":"openai/gpt-4.1-mini","instructions":"Override tone.","input":"Second prompt."
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["model"], "openai/gpt-4.1-mini");
+    assert_eq!(response["instructions"], "Override tone.");
+    assert_eq!(response["output"][0]["content"][0]["text"], TEST_REPLY);
+    assert_eq!(response["store"], false);
+    assert_eq!(response["status"], "incomplete");
+    assert_eq!(response["output"][0]["status"], "incomplete");
+    assert!(response["conversation_id"].is_null());
+    let path = format!("{RESPONSES}/{}", response["id"].as_str().ok_or("no response id")?);
+    assert_eq!(fixture.send(Method::GET, &path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
+    sqlx::query("ALTER TABLE public.mastra_messages ADD CONSTRAINT reject_assistant CHECK (role <> 'assistant')")
+        .execute(&fixture.pool).await?;
+    let (status, _) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Rollback prompt.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(fixture.counts().await?, (1, 1));
+    let (status, error) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Provider failure.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(error, json!({"error":"Model provider returned HTTP 503"}));
+    let (status, error) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Unexpected tool.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(error, json!({"error":"Invalid or unsupported text response from model provider"}));
+    assert_eq!(fixture.counts().await?, (1, 1));
+    Ok(())
+}
+
+async fn check_access_race(fixture: &Fixture) -> TestResult {
+    let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Publication race.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(fixture.counts().await?, (1, 1));
+    Ok(())
+}
+
+async fn child(url: &str) -> TestResult {
+    let fixture = Fixture::start(url).await?;
+    fixture.seed(config(AGENT)).await?;
+    check_rejections(&fixture).await?;
+    check_lifecycle(&fixture).await?;
+    check_no_store_and_failure(&fixture).await?;
+    check_access_race(&fixture).await
+}
+
+fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
+    Router::new().route("/v1/responses", post(move |headers: HeaderMap, Json(body): Json<Value>| {
+        let captured = Arc::clone(&captured);
+        let pool = pool.clone();
+        async move {
+            let prompt = body["input"].as_array().and_then(|input| input.last())
+                .and_then(|message| message.pointer("/content/0/text")).and_then(Value::as_str);
+            let status = if prompt == Some("Second prompt.") { "incomplete" } else { "completed" };
+            let fail = prompt == Some("Provider failure.");
+            let tool = prompt == Some("Unexpected tool.");
+            let revoke_access = prompt == Some("Publication race.");
+            captured.lock().expect("capture lock").push((headers, body));
+            if fail {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            if tool {
+                return Json(json!({"id":UPSTREAM_ID,"status":"completed","output":[{
+                    "id":"fc_fixture","type":"function_call","name":"unexpected","call_id":"call_fixture","arguments":"{}"
+                }]})).into_response();
+            }
+            if revoke_access {
+                sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT reject_assistant")
+                    .execute(&pool).await.expect("remove test-only constraint");
+                sqlx::query("UPDATE public.mastra_agents SET visibility='private' WHERE id=$1")
+                    .bind(AGENT).execute(&pool).await.expect("make agent private mid-run");
+            }
+            Json(json!({"id":UPSTREAM_ID,"status":status,"usage":{
+                "input_tokens":41,"output_tokens":8,"total_tokens":49},"output":[{
+                "id":"msg_upstream_other_id","type":"message","role":"assistant","content":[
+                    {"type":"output_text","text":"Result from "},
+                    {"type":"output_text","text":"the owned loopback provider."}]}]})).into_response()
+        }
+    }))
+}
+
+fn assert_provider_calls(captured: &Captured) {
+    let requests = captured.lock().expect("capture lock");
+    assert_eq!(requests.len(), 6, "invalid or unsupported requests must not call the provider");
+    for ((headers, body), (model, instructions, prompt)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt."),
+        ("gpt-4.1-mini", "Override tone.", "Second prompt."),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt."),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure."),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool."),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race."),
+    ]) {
+        assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
+        assert_eq!(body["model"], model);
+        assert!(body.get("tools").is_none());
+        assert_eq!(body["store"], false);
+        assert_ne!(body["stream"], true);
+        let turns = body["input"].as_array().expect("provider input messages");
+        assert_eq!(turns[0], json!({"role":"system","content":instructions}));
+        assert_eq!(turns.last(), Some(&json!({"role":"user","content":[{"type":"input_text","text":prompt}]})));
+        if prompt == "First prompt." {
+            assert_eq!(turns[1], json!({"role":"system","content":"Context."}));
+        }
+    }
+}
+
+#[tokio::test]
+async fn mounted_responses_executes_and_persists_native_turn() -> TestResult {
+    if let Ok(url) = std::env::var(CHILD) {
+        return child(&url).await;
+    }
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let db_url = db.url();
+    let pool = sqlx::PgPool::connect(&db_url).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let captured = Captured::default();
+    let router = provider(Arc::clone(&captured), pool);
+    let executable = std::env::current_exe()?;
+    let name = module_path!().split_once("::").ok_or("no test module")?.1;
+    let mut child = Command::new(executable);
+    child
+        .args(["--exact", &format!("{name}::mounted_responses_executes_and_persists_native_turn"), "--nocapture"])
+        .env_clear()
+        .env(CHILD, &db_url)
+        .env("OPENAI_API_KEY", "responses-test-key")
+        .env("OPENAI_BASE_URL", format!("http://{addr}/v1"))
+        .kill_on_drop(true);
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let output = tokio::time::timeout(Duration::from_secs(60), child.output()).await;
+    server.abort();
+    let _ = server.await;
+    let output = output??;
+    assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    assert_provider_calls(&captured);
+    Ok(())
+}

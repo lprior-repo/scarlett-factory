@@ -68,6 +68,10 @@ use provider::provider_http;
 use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
 
+#[path = "factory-mastra-api-agent-generate/response_text.rs"]
+mod response_text;
+pub(super) use response_text::execute as execute_response_text;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentProvider {
     Native(WireKind),
@@ -407,15 +411,8 @@ pub(super) async fn handle(
             );
         }
     };
-    if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
-        && request::uses_developer_instructions(model_id)
-        && let Some(input) = wire.body["input"].as_array_mut()
-    {
-        for item in input {
-            if item["role"] == "system" {
-                item["role"] = json!("developer");
-            }
-        }
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
+        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
     }
     let endpoint = match provider {
         AgentProvider::Native(kind) => provider_http(kind, &mut wire),
@@ -513,36 +510,15 @@ pub(super) async fn handle(
                 &run_id,
             )
         });
-    let response = match http.send_raw(&wire).await {
-        Ok(response) if (200..300).contains(&response.status) => response,
-        Ok(response) => {
+    let (provider_headers, provider_response) = match response_text::send(&http, &wire, &headers).await {
+        Ok(response) => response,
+        Err(response) => {
             if let Some(guard) = thread_guard {
                 guard.finish("failed");
             }
-            return provider_status_error(response.status, &headers);
-        }
-        Err(error) => {
-            if let Some(guard) = thread_guard {
-                guard.finish("failed");
-            }
-            return provider_transport_error(&error, &headers);
+            return response;
         }
     };
-    let provider_headers = response.headers;
-    let invalid_response = || {
-        native_json(
-            StatusCode::BAD_GATEWAY,
-            json!({"error":"Invalid response from model provider"}),
-            &headers,
-        )
-    };
-    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
-        if let Some(guard) = thread_guard {
-            guard.finish("failed");
-        }
-        return invalid_response();
-    };
-    js_numbers(&mut provider_response);
     if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
@@ -623,7 +599,7 @@ pub(super) async fn handle(
                     native_json(StatusCode::OK, body, &headers)
                 }
                 Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
-                    invalid_response()
+                    response_text::invalid_response(&headers)
                 }
                 Err(error) => native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,

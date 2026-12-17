@@ -529,62 +529,8 @@ pub(super) async fn v1_routes(request: Request) -> Response {
         );
     }
     let path = request.uri().path().to_owned();
-    let method = request.method().clone();
-    if path == "/api/v1/responses" && method == axum::http::Method::POST {
-        let headers = request.headers().clone();
-        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
-            Ok(bytes) => bytes,
-            Err(_) => return payload_too_large(&headers),
-        };
-        let value = match parse_json_body(&headers, &bytes) {
-            Ok(value) => value,
-            Err(response) => return response,
-        };
-        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
-            return root_object_error(&headers, received_type(value.as_ref()));
-        };
-        if !matches!(
-            object.get("input"),
-            Some(serde_json::Value::String(_) | serde_json::Value::Array(_))
-        ) {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body", "issues": [{"field": "input", "message": "Invalid input"}]}),
-                &headers,
-            );
-        }
-        if let Some(agent_id) = object.get("agent_id").and_then(serde_json::Value::as_str) {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Agent with id {agent_id} not found")}),
-                &headers,
-            );
-        }
-        if let Some(response_id) = object
-            .get("previous_response_id")
-            .and_then(serde_json::Value::as_str)
-        {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("Stored response {response_id} was not found")}),
-                &headers,
-            );
-        }
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{"field": "root", "message": "agent_id is required unless previous_response_id is provided"}]
-            }),
-            &headers,
-        );
-    }
-    if let Some(id) = path.strip_prefix("/api/v1/responses/") {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": format!("Stored response {id} was not found")}),
-            request.headers(),
-        );
+    if path == "/api/v1/responses" || path.starts_with("/api/v1/responses/") {
+        return super::factory_mastra_api_responses::dispatch(request, &path).await;
     }
     if path == "/api/v1/conversations" || path.starts_with("/api/v1/conversations/") {
         return super::factory_mastra_api_conversations::dispatch(request, &path).await;
