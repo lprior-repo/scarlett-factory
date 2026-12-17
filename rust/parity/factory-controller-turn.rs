@@ -89,6 +89,10 @@ fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnM
 const MAX_STEPS: usize = 12;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
+use crate::units::factory_mastra_api_agent_generate::{
+    RESERVED_QUEUE_THREAD_ERROR, queue_reserved,
+};
+
 #[derive(Default)]
 struct TurnTerminal(Mutex<bool>);
 
@@ -247,7 +251,12 @@ impl TurnRuntime {
         let binding = {
             let mut sessions = registry.shard(session_id).lock().await;
             match resume_session(&mut sessions, storage, session_id).await {
-                Ok(Some(session)) => (session.resource.clone(), session.thread.clone()),
+                Ok(Some(session)) => {
+                    if queue_reserved(&session.thread) {
+                        return Err(TurnReadinessError::ThreadReserved);
+                    }
+                    (session.resource.clone(), session.thread.clone())
+                }
                 Ok(None) | Err(CreateError::Denied) => return Ok(false),
                 Err(CreateError::Policy(_)) => {
                     return Err(TurnReadinessError::ModelUnavailable);
@@ -277,6 +286,9 @@ impl TurnRuntime {
         binding: &factory_run_start::session::RunBinding,
     ) -> Result<(), TurnReadinessError> {
         let session_id = hono_decode_component(&binding.session_id);
+        if queue_reserved(&binding.thread_id) {
+            return Err(TurnReadinessError::ThreadReserved);
+        }
         let mut sessions = registry.shard(session_id.as_ref()).lock().await;
         let session = match resume_session(&mut sessions, storage, session_id.as_ref()).await {
             Ok(Some(session)) => session,
@@ -286,6 +298,9 @@ impl TurnRuntime {
             Err(CreateError::Policy(_)) => return Err(TurnReadinessError::ModelUnavailable),
             Err(_) => return Err(TurnReadinessError::Internal),
         };
+        if queue_reserved(&session.thread) {
+            return Err(TurnReadinessError::ThreadReserved);
+        }
         if session.thread != binding.thread_id || session.resource != binding.resource_id {
             return Err(TurnReadinessError::SessionUnavailable);
         }
@@ -469,12 +484,18 @@ impl TurnRuntime {
         text: &str,
     ) -> Result<impl Future<Output = Result<(), String>> + Send + 'static + use<>, TurnStartError>
     {
+        if expected_thread.is_some_and(queue_reserved) {
+            return Err(TurnStartError::ThreadReserved);
+        }
         let (thread, resource, events, hub, reservation, route) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
                 .ok_or(TurnStartError::MissingSession)?;
+            if queue_reserved(&session.thread) {
+                return Err(TurnStartError::ThreadReserved);
+            }
             if expected_thread.is_some_and(|thread| thread != session.thread) {
                 return Err(TurnStartError::ThreadChanged);
             }
@@ -831,6 +852,11 @@ pub(super) async fn handle_message(
             json!({"error": "This thread is no longer active for this session."}),
             headers,
         ),
+        Err(TurnStartError::ThreadReserved) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
+            headers,
+        ),
         Err(TurnStartError::Conflict(blocking_run_id)) => native_json(
             StatusCode::CONFLICT,
             json!({"error": format!("thread already has blocking run {blocking_run_id}")}),
@@ -857,6 +883,8 @@ enum TurnStartError {
     MissingSession,
     #[error("controller session binding changed before dispatch")]
     ThreadChanged,
+    #[error("thread is reserved for queued turns")]
+    ThreadReserved,
     #[error("selected session model is unavailable")]
     ModelUnavailable,
     #[error("{0}")]
@@ -883,6 +911,7 @@ pub(in crate::units) enum TurnReadinessError {
     SessionUnavailable,
     ModelUnavailable,
     CredentialUnavailable,
+    ThreadReserved,
     Internal,
 }
 
@@ -890,6 +919,7 @@ fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
         TurnStartError::CredentialUnavailable(_) => TurnReadinessError::CredentialUnavailable,
+        TurnStartError::ThreadReserved => TurnReadinessError::ThreadReserved,
         _ => TurnReadinessError::Internal,
     }
 }

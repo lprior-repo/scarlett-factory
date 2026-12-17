@@ -92,8 +92,11 @@ impl AgentProvider {
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
-const RESERVED_QUEUE_THREAD_PREFIX: &str = "scarlett-queue:";
-const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
+pub(super) const RESERVED_QUEUE_THREAD_ERROR: &str = "Thread is reserved for queued turns";
+
+pub(super) fn queue_reserved(thread: &str) -> bool {
+    thread.starts_with("scarlett-queue:")
+}
 
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
@@ -186,7 +189,7 @@ pub(super) async fn handle(
         .and_then(|memory| memory.get("thread"));
     if thread_target
         .and_then(Value::as_str)
-        .is_some_and(|thread| thread.starts_with(RESERVED_QUEUE_THREAD_PREFIX))
+        .is_some_and(queue_reserved)
     {
         return native_json(
             StatusCode::CONFLICT,

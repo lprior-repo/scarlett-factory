@@ -67,6 +67,7 @@ mod approval;
 #[path = "factory-controller-turn.rs"]
 mod turn;
 
+use super::factory_mastra_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
 pub(super) use turn::{TurnMeter, TurnRuntime};
 
@@ -853,6 +854,13 @@ pub(super) async fn handle(
                 .await;
             }
             Ok(false) | Err(turn::TurnReadinessError::SessionUnavailable) => {}
+            Err(turn::TurnReadinessError::ThreadReserved) => {
+                return native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":RESERVED_QUEUE_THREAD_ERROR}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,

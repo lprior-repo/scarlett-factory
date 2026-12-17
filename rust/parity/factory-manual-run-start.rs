@@ -7,6 +7,7 @@ use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::ProjectReads;
 use super::factory_feed_events::{Feed, bump_board_version};
+use super::factory_mastra_api_agent_generate::queue_reserved;
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
@@ -233,6 +234,12 @@ pub(super) async fn start(
     source: &SourceSession,
     accepted: &Accepted,
 ) -> Result<Started, StartError> {
+    if queue_reserved(request.session) {
+        return Ok(Started::Refused(format!(
+            "Thread {} is reserved for queued turns.",
+            request.session
+        )));
+    }
     let pool = &storage.pool;
     let (scope, session_model) = session_model(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
