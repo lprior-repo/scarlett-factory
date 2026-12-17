@@ -4,6 +4,8 @@ mod approvals;
 mod composer;
 mod model_picker;
 mod title;
+#[cfg(test)]
+mod transcript_tests;
 
 use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
@@ -128,6 +130,7 @@ struct Invocation {
     state: Option<String>,
     args: Option<Value>,
     result: Option<Value>,
+    error_text: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -144,6 +147,7 @@ enum PartView<'a> {
         state: &'a str,
         args: Option<String>,
         result: Option<String>,
+        error: Option<&'a str>,
     },
 }
 
@@ -460,11 +464,21 @@ fn pretty_json(value: &Value) -> Option<String> {
 }
 
 fn tool_view(invocation: &Invocation) -> PartView<'_> {
+    let error = invocation.error_text.as_deref().and_then(non_blank);
+    let (state, result) = if error.is_some() {
+        ("output-error", None)
+    } else {
+        (
+            or_label(invocation.state.as_deref(), "unknown"),
+            invocation.result.as_ref().and_then(pretty_json),
+        )
+    };
     PartView::Tool {
         name: or_label(invocation.tool_name.as_deref(), "tool"),
-        state: or_label(invocation.state.as_deref(), "unknown"),
+        state,
         args: invocation.args.as_ref().and_then(pretty_json),
-        result: invocation.result.as_ref().and_then(pretty_json),
+        result,
+        error,
     }
 }
 
@@ -508,9 +522,13 @@ fn part_element(part: PartView<'_>) -> Element {
             state,
             args,
             result,
+            error,
         } => rsx! {
-            details { class: "message-tool",
+            details { class: "message-tool", open: error.is_some(),
                 summary { "Tool {name} · {state}" }
+                if let Some(error) = error {
+                    p { class: "error", "{error}" }
+                }
                 if let Some(args) = &args {
                     pre { class: "tool-args", "{args}" }
                 }
@@ -904,93 +922,3 @@ pub(super) fn SessionPage(
     }
 }
 
-#[cfg(test)]
-mod transcript_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn page(ids: &[&str], has_more: bool) -> MessagesResponse {
-        MessagesResponse {
-            messages: ids
-                .iter()
-                .map(|id| Message {
-                    id: (*id).into(),
-                    role: "assistant".into(),
-                    content: Content::default(),
-                })
-                .collect(),
-            has_more: Some(has_more),
-        }
-    }
-
-    #[test]
-    fn reconnect_preserves_requested_depth_and_replaces_offsets_from_one_snapshot() {
-        let mut before = Feed::snapshot(page(&["newer", "new", "older", "old"], true), 2);
-        assert_eq!(before.begin_refresh(false), Some(2));
-        let after = Feed::snapshot(page(&["fresh", "newer", "new", "older", "old"], true), 2);
-        assert_eq!(
-            after
-                .messages
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            ["old", "older", "new", "newer", "fresh"]
-        );
-        assert_eq!(after.next_page, Some(2));
-    }
-
-    #[test]
-    fn a_full_refresh_window_cannot_displace_the_oldest_loaded_message() {
-        let before = Feed::snapshot(page(&["newer", "new", "older", "old"], true), 2);
-        assert!(!covers_loaded_history(
-            &page(&["fresh", "newer", "new", "older"], true),
-            &before.messages
-        ));
-        assert!(!covers_loaded_history(
-            &page(&["newer", "new", "old"], true),
-            &before.messages
-        ));
-        assert!(covers_loaded_history(
-            &page(&["fresh", "newer", "new", "older", "old"], true),
-            &before.messages
-        ));
-        assert!(covers_loaded_history(
-            &page(&["newer"], false),
-            &before.messages
-        ));
-    }
-
-    #[test]
-    fn multiple_refreshes_keep_an_in_flight_older_page_in_the_requested_snapshot() {
-        let mut before = Feed::snapshot(page(&["first"], true), 1);
-        assert_eq!(before.begin_refresh(true), Some(2));
-        assert_eq!(before.begin_refresh(true), None);
-        assert_eq!(before.begin_refresh(false), Some(2));
-        assert_eq!(before.begin_refresh(false), Some(2));
-    }
-
-    #[test]
-    fn banner_stays_until_the_exact_persisted_assistant_error_is_visible()
-    -> Result<(), serde_json::Error> {
-        let old_failure =
-            json!({"id":"old-error","role":"assistant","content":{"parts":[{"type":"error"}]}});
-        let new_failure =
-            json!({"id":"new-error","role":"assistant","content":{"parts":[{"type":"error"}]}});
-        let held = approvals::TurnFailure::Saved("new-error".to_owned());
-        let before = Feed::snapshot(
-            serde_json::from_value(json!({"messages":[old_failure.clone()]}))?,
-            1,
-        );
-        assert!(show_turn_failure(Some(&held), Some(&before)));
-        let after = Feed::snapshot(
-            serde_json::from_value(json!({"messages":[new_failure, old_failure]}))?,
-            1,
-        );
-        assert!(!show_turn_failure(Some(&held), Some(&after)));
-        assert!(show_turn_failure(
-            Some(&approvals::TurnFailure::Unsaved),
-            Some(&after)
-        ));
-        Ok(())
-    }
-}
