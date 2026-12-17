@@ -135,13 +135,6 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
-    if start_requested {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            &headers,
-        );
-    }
     let id = value.get("id").and_then(Value::as_str);
     if let Some(id) = id {
         let existing = sqlx::query_as::<
@@ -304,6 +297,13 @@ pub(super) async fn create_experiment(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":format!("Experiment scorers not found: {}", missing.join(", "))}),
+            &headers,
+        );
+    }
+    if start_requested {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
             &headers,
         );
     }
