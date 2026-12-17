@@ -21,6 +21,10 @@ mod changes_concurrency_tests;
 mod changes_restore_tests;
 
 #[cfg(test)]
+#[path = "factory-observability-changes-readiness-tests.rs"]
+mod changes_readiness_tests;
+
+#[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct LocalObservabilityForTest;
 
