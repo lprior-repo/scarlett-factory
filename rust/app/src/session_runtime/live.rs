@@ -1,4 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::live_sessions::PendingSuspension;
@@ -22,6 +24,8 @@ pub struct LiveSession {
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
     workspace: Mutex<Option<LocalWorkspace>>,
+    #[cfg(target_os = "linux")]
+    checkout_retired: AtomicBool,
 }
 
 impl LiveSession {
@@ -43,6 +47,8 @@ impl LiveSession {
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            checkout_retired: AtomicBool::new(false),
         }
     }
 
@@ -80,6 +86,21 @@ impl LiveSession {
         self.workspace
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn workspace_running(&self) -> bool {
+        self.workspace_slot().as_ref().is_some_and(LocalWorkspace::is_running)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn checkout_retired(&self) -> bool {
+        self.checkout_retired.load(Ordering::Acquire)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn retire_checkout(&self) {
+        self.checkout_retired.store(true, Ordering::Release);
     }
 
     pub(super) fn attach_workspace(&self, spec: &LocalSandboxSpec) {
