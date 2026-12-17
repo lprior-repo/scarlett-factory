@@ -264,8 +264,8 @@ async fn get_resolved(
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else { return Ok(None) };
-    let mut parent: Value = row.get("parent");
-    let version: Value = row.get("version");
+    let mut parent: Value = row.try_get("parent")?;
+    let version: Option<Value> = row.try_get("version")?;
     let latest = latest_version(pool, kind, id, prompt_scope).await?;
     let active_id = parent.get("activeVersionId").and_then(Value::as_str);
     let has_draft = latest
@@ -273,7 +273,7 @@ async fn get_resolved(
         .and_then(|value| value.get("id"))
         .and_then(Value::as_str)
         .is_some_and(|latest_id| Some(latest_id) != active_id);
-    if !version.is_null() {
+    if let Some(version) = version {
         merge_resolved(kind, &mut parent, &version, has_draft);
     } else {
         if let Some(record) = parent.as_object_mut() {
@@ -455,8 +455,9 @@ async fn collection(
         )
     } else {
         format!(
-            "LEFT JOIN {} v ON v.id=p.\"activeVersionId\"",
-            kind.versions()
+            "LEFT JOIN {} v ON v.id=p.\"activeVersionId\" AND v.\"{}\"=p.id",
+            kind.versions(),
+            kind.parent_column()
         )
     };
     let sql = format!(
@@ -490,14 +491,14 @@ async fn collection(
     let items = rows
         .into_iter()
         .map(|row| {
-            let mut parent: Value = row.get("parent");
-            let version: Value = row.get("version");
-            let latest_id: Option<String> = row.get("latest_id");
+            let mut parent: Value = row.try_get("parent")?;
+            let version: Option<Value> = row.try_get("version")?;
+            let latest_id: Option<String> = row.try_get("latest_id")?;
             let active_id = parent.get("activeVersionId").and_then(Value::as_str);
             let has_draft = latest_id
                 .as_deref()
                 .is_some_and(|latest| Some(latest) != active_id);
-            if !version.is_null() {
+            if let Some(version) = version {
                 merge_resolved(kind, &mut parent, &version, has_draft);
             } else if let Some(record) = parent.as_object_mut() {
                 record.remove("createdAtZ");
@@ -506,9 +507,16 @@ async fn collection(
                     record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
                 }
             }
-            parent
+            Ok(parent)
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, sqlx::Error>>();
+    let items = match items {
+        Ok(items) => items,
+        Err(cause) => {
+            tracing::error!(%cause, "Could not decode stored resource list");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+        }
+    };
     let has_more = offset.saturating_add(items.len()) < total;
     let mut payload = json!({"total":total,"page":page,"perPage":per_page,"hasMore":has_more});
     payload[kind.collection_key()] = json!(items);
