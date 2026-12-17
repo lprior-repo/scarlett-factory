@@ -5,14 +5,15 @@ use serde_json::{Value, json};
 use sqlx::Row;
 
 use super::ProjectReads;
+use super::factory_js_text::{JsValue, json_stringify, json_value};
+use super::factory_mastra_api_agent_generate::{RESERVED_QUEUE_THREAD_ERROR, queue_reserved};
 use super::factory_mastra_api_agents::{agent_is_registered, registry};
 use super::factory_mastra_api_auth::{
-    parse_json_body, payload_too_large, received_type, root_object_error,
+    BODY_LIMIT, payload_too_large, received_type, root_object_error,
 };
+use super::factory_mastra_api_observability::media;
 use super::factory_mastra_api_stored_agents::hono_param;
-use super::factory_router::BODY_LIMIT;
 use super::native_json;
-use super::factory_js_text::{JsValue, json_stringify, json_value};
 use mastra_pg::locale_order::id_collator;
 use mastra_pg::memory_threads::{
     MemoryThread, MemoryThreadError, NewMemoryThread, delete_thread_locked, get_thread_by_id,
@@ -22,6 +23,10 @@ use mastra_pg::memory_threads::{
 const PREFIX: &str = "/api/v1/conversations";
 const ITEMS_SUFFIX: &str = "/items";
 const ITEMS_LIMIT: i64 = 1000;
+const ITEMS_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(super) struct ConversationScope(pub(super) String);
 
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     let method = request.method().clone();
@@ -53,6 +58,7 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
 
 async fn create(request: Request) -> Response {
     let headers = request.headers().clone();
+    let caller = context_resource(&request).map(str::to_owned);
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -64,9 +70,9 @@ async fn create(request: Request) -> Response {
         Ok(bytes) => bytes,
         Err(_) => return payload_too_large(&headers),
     };
-    let value = match parse_json_body(&headers, &bytes) {
+    let value = match media::parse(&headers, bytes).await {
         Ok(value) => value,
-        Err(response) => return response,
+        Err(error) => return media::bad_request(&headers, error),
     };
     let Some(object) = value.as_ref().and_then(Value::as_object) else {
         return root_object_error(&headers, received_type(value.as_ref()));
@@ -79,10 +85,7 @@ async fn create(request: Request) -> Response {
             &headers,
         );
     }
-    let agent_id = object
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let agent_id = object.get("agent_id").and_then(Value::as_str).unwrap_or("");
     if agent_id.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -108,23 +111,24 @@ async fn create(request: Request) -> Response {
         .get("conversation_id")
         .and_then(Value::as_str)
         .filter(|conversation_id| !conversation_id.is_empty());
-    if let Some(conversation_id) = conversation_id {
+    if conversation_id.is_some_and(queue_reserved) {
+        return reserved_thread(&headers);
+    }
+    if let (Some(conversation_id), Some(context_resource)) = (conversation_id, caller.as_deref()) {
         let existing = match get_thread_by_id(&pool, conversation_id, None).await {
             Ok(existing) => existing,
             Err(error) => return internal_error_message(&headers, &error.to_string()),
         };
-        if let Some(existing) = existing {
-            if let Some(context_resource) = context_resource(&headers).as_deref() {
-                if !existing.resource_id.is_empty() && existing.resource_id != context_resource {
-                    return ownership_denied(&headers);
-                }
-            }
+        if existing.is_some_and(|thread| {
+            !thread.resource_id.is_empty() && thread.resource_id != context_resource
+        }) {
+            return ownership_denied(&headers);
         }
     }
     let thread_id = conversation_id
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let resource_id = context_resource(&headers).or_else(|| {
+    let resource_id = caller.or_else(|| {
         object
             .get("resource_id")
             .and_then(Value::as_str)
@@ -168,7 +172,11 @@ async fn create(request: Request) -> Response {
 
 async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
-    let Some(pool) = request.extensions().get::<ProjectReads>().map(|reads| &reads.pool) else {
+    let Some(pool) = request
+        .extensions()
+        .get::<ProjectReads>()
+        .map(|reads| &reads.pool)
+    else {
         return internal_error(&headers);
     };
     let thread = match get_thread_by_id(pool, conversation_id, None).await {
@@ -182,7 +190,7 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
         }
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
-    if let Some(context_resource) = context_resource(&headers).as_deref() {
+    if let Some(context_resource) = context_resource(&request) {
         if !thread.resource_id.is_empty() && thread.resource_id != context_resource {
             return ownership_denied(&headers);
         }
@@ -197,21 +205,35 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
 
 async fn list_items(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
-    let Some(pool) = request.extensions().get::<ProjectReads>().map(|reads| &reads.pool) else {
+    let Some(pool) = request
+        .extensions()
+        .get::<ProjectReads>()
+        .map(|reads| &reads.pool)
+    else {
         return internal_error(&headers);
     };
+    let caller = context_resource(&request);
     let rows = match sqlx::query(
-        r#"SELECT t."resourceId" AS resource_id,
-                  m.id, m.content, m.role,
-                  to_char(COALESCE(m."createdAtZ" AT TIME ZONE 'UTC', m."createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
-          FROM public.mastra_threads t
-           LEFT JOIN public.mastra_messages m ON m.thread_id = t.id
-          WHERE t.id = $1
-          ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
-          LIMIT $2"#,
+        r#"WITH page AS MATERIALIZED (
+            SELECT t."resourceId" AS resource_id, m.id, m.content, m.role,
+                   m."createdAt" AS ordered_at,
+                   to_char(COALESCE(m."createdAtZ" AT TIME ZONE 'UTC', m."createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
+            FROM public.mastra_threads t
+            LEFT JOIN public.mastra_messages m
+                ON m.thread_id = t.id AND ($3::text IS NULL OR NULLIF(t."resourceId", '') IS NULL OR t."resourceId" = $3)
+            WHERE t.id = $1
+            ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
+            LIMIT $2
+        ), sized AS (
+            SELECT *, sum(coalesce(octet_length(content), 0)::bigint + coalesce(octet_length(id), 0)) OVER () AS total_bytes FROM page
+        )
+        SELECT resource_id, id, CASE WHEN total_bytes <= $4 THEN content END AS content, role, created_at, (total_bytes > $4) AS too_large
+        FROM sized ORDER BY ordered_at ASC NULLS LAST, id ASC NULLS LAST"#,
     )
     .bind(conversation_id)
     .bind(ITEMS_LIMIT)
+    .bind(caller)
+    .bind(ITEMS_BYTES as i64)
     .fetch_all(pool)
     .await
     {
@@ -232,6 +254,11 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         let Some(id) = id else {
             continue;
         };
+        match row.try_get::<bool, _>("too_large") {
+            Ok(true) => return items_too_large(&headers),
+            Ok(false) => {}
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        }
         let content = match row.try_get::<String, _>("content") {
             Ok(content) => content,
             Err(error) => return internal_error_message(&headers, &error.to_string()),
@@ -244,7 +271,12 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
             Ok(created_at) => created_at,
             Err(error) => return internal_error_message(&headers, &error.to_string()),
         };
-        messages.push(StoredMessage { id, content, role, created_at });
+        messages.push(StoredMessage {
+            id,
+            content,
+            role,
+            created_at,
+        });
     }
     let Some(resource_id) = resource_id else {
         return native_json(
@@ -253,7 +285,7 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
             &headers,
         );
     };
-    if let Some(context_resource) = context_resource(&headers).as_deref() {
+    if let Some(context_resource) = caller {
         if !resource_id.is_empty() && resource_id != context_resource {
             return ownership_denied(&headers);
         }
@@ -277,21 +309,23 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         .last()
         .and_then(|item| item.get("id").cloned())
         .unwrap_or(Value::Null);
-    native_json(
-        StatusCode::OK,
-        json!({
-            "object": "list",
-            "data": items,
-            "first_id": first_id,
-            "last_id": last_id,
-            "has_more": false,
-        }),
-        &headers,
-    )
+    let body = json!({
+        "object": "list",
+        "data": items,
+        "first_id": first_id,
+        "last_id": last_id,
+        "has_more": false,
+    })
+    .to_string();
+    if body.len() > ITEMS_BYTES {
+        return items_too_large(&headers);
+    }
+    super::native_raw_json(StatusCode::OK, body, &headers)
 }
 
 async fn remove_thread(request: Request, conversation_id: &str) -> Response {
     let headers = request.headers().clone();
+    let caller = context_resource(&request).map(str::to_owned);
     let Some(pool) = request
         .extensions()
         .get::<ProjectReads>()
@@ -303,21 +337,13 @@ async fn remove_thread(request: Request, conversation_id: &str) -> Response {
         Ok(bytes) => bytes,
         Err(_) => return payload_too_large(&headers),
     };
-    if let Err(response) = parse_json_body(&headers, &bytes) {
-        return response;
+    if let Err(error) = media::parse(&headers, bytes).await {
+        return media::bad_request(&headers, error);
     }
-    let existing = match get_thread_by_id(&pool, conversation_id, None).await {
-        Ok(existing) => existing,
-        Err(error) => return internal_error_message(&headers, &error.to_string()),
-    };
-    if let Some(existing) = existing {
-        if let Some(context_resource) = context_resource(&headers).as_deref() {
-            if !existing.resource_id.is_empty() && existing.resource_id != context_resource {
-                return ownership_denied(&headers);
-            }
-        }
+    if queue_reserved(conversation_id) {
+        return reserved_thread(&headers);
     }
-    match delete_thread_locked(&pool, conversation_id).await {
+    match delete_thread_locked(&pool, conversation_id, caller.as_deref()).await {
         Ok(true) => native_json(
             StatusCode::OK,
             json!({"id": conversation_id, "object": "conversation.deleted", "deleted": true}),
@@ -328,6 +354,7 @@ async fn remove_thread(request: Request, conversation_id: &str) -> Response {
             json!({"error": format!("Conversation {conversation_id} was not found")}),
             &headers,
         ),
+        Err(MemoryThreadError::ResourceDenied) => ownership_denied(&headers),
         Err(error) => internal_error_message(&headers, &error.to_string()),
     }
 }
@@ -367,10 +394,7 @@ fn push_string_issue(issues: &mut Vec<Value>, field: &str, value: &Value) {
 }
 
 fn agent_memory_resolution(agent_id: &str) -> Option<&'static str> {
-    registry()
-        .get("memoryResolution")?
-        .get(agent_id)?
-        .as_str()
+    registry().get("memoryResolution")?.get(agent_id)?.as_str()
 }
 
 fn thread_json(thread: &MemoryThread, always_metadata: bool) -> Value {
@@ -411,7 +435,7 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
         return Vec::new();
     }
     let mut tool_result_call_ids = std::collections::HashSet::new();
-    for message in messages {
+    for message in messages.iter().filter(|message| message.role != "system") {
         let parts = content_parts(&message.content);
         for (index, part) in parts.iter().enumerate() {
             let Some(invocation) = tool_invocation(part) else {
@@ -426,7 +450,7 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
     let mut items = Vec::new();
     let mut emitted_calls = std::collections::HashSet::new();
     let mut emitted_results = std::collections::HashSet::new();
-    for message in messages {
+    for message in messages.iter().filter(|message| message.role != "system") {
         let parts = content_parts(&message.content);
         for (index, part) in parts.iter().enumerate() {
             let Some(invocation) = tool_invocation(part) else {
@@ -479,7 +503,10 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
             }));
             continue;
         }
-        if role == "assistant" && text.is_empty() && parts.iter().all(|part| tool_invocation(part).is_some()) {
+        if role == "assistant"
+            && text.is_empty()
+            && parts.iter().all(|part| tool_invocation(part).is_some())
+        {
             continue;
         }
         if role == "tool" {
@@ -499,7 +526,13 @@ fn content_parts(content: &str) -> Vec<JsValue> {
                 return value
                     .get("parts")
                     .and_then(|field| match field {
-                        JsValue::Array(items) => Some(items.clone()),
+                        JsValue::Array(items) => Some(
+                            items
+                                .iter()
+                                .filter(|part| matches!(part, JsValue::Object(_)))
+                                .cloned()
+                                .collect(),
+                        ),
                         _ => None,
                     })
                     .unwrap_or_default();
@@ -518,6 +551,7 @@ fn tool_invocation(part: &JsValue) -> Option<&JsValue> {
         return None;
     }
     part.get("toolInvocation")
+        .filter(|value| matches!(value, JsValue::Object(_)))
 }
 
 fn invocation_call_id(message_id: &str, index: usize, invocation: &JsValue) -> String {
@@ -547,12 +581,14 @@ fn joined_text(parts: &[JsValue]) -> String {
 }
 
 fn stringify_tool_arguments(value: Option<&JsValue>) -> String {
-    if let Some(raw) = value.and_then(|value| value.get("__raw")).and_then(js_str_value) {
+    if let Some(raw) = value
+        .and_then(|value| value.get("__raw"))
+        .and_then(js_str_value)
+    {
         return raw;
     }
     match value {
-        None => "{}".to_owned(),
-        Some(JsValue::Null) => "null".to_owned(),
+        None | Some(JsValue::Null) => "{}".to_owned(),
         Some(other) => stringify_tool_payload(other),
     }
 }
@@ -565,13 +601,28 @@ fn stringify_tool_payload(value: &JsValue) -> String {
     }
 }
 
-fn context_resource(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-resource-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|resource_id| !resource_id.is_empty())
-        .map(str::to_owned)
+fn context_resource(request: &Request) -> Option<&str> {
+    request
+        .extensions()
+        .get::<ConversationScope>()
+        .map(|scope| scope.0.as_str())
+        .filter(|resource| !resource.is_empty())
+}
+
+fn reserved_thread(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
+        headers,
+    )
+}
+
+fn items_too_large(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "Conversation items exceed the response budget"}),
+        headers,
+    )
 }
 
 fn ownership_denied(headers: &HeaderMap) -> Response {
