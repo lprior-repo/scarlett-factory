@@ -35,7 +35,7 @@ use mastra_pg::factory_dispatch_leases::{
 };
 use mastra_pg::factory_dispatch_settle::Admission;
 use mastra_pg::factory_dispatch_settle::DecisionEffects;
-use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
+use mastra_pg::factory_open_runs::FactoryOpenRun;
 use scarlett_events_rs::{RunEnd, RunOutcome, Usage};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
