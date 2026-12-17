@@ -1,37 +1,8 @@
-//! Refuse partial restores rather than reseeding an already published cursor
-//! stream.
-//!
-//! Readiness is one read-only, reject-only classification per feed under a
-//! bounded advisory lock: catalog facts, ledger shape (version column type by
-//! `pg_attribute.atttypid` OID), relation kinds (`pg_class.relkind = 'r'`), and
-//! up to three ledger version rows read from the qualified actual `version`
-//! column (duplicates and NULLs retained for rejection). A healthy `Ready`
-//! feed takes no relation lock and needs only SELECT privilege on the feed
-//! relations; the base writer lock is taken only when a mutation may be needed.
-//!
-//! Mutation path: after the advisory lock and a first non-Ready classification,
-//! the installer takes base ACCESS EXCLUSIVE (fencing trigger-metadata writers
-//! that ACCESS SHARE does not), outbox ACCESS SHARE, and ledger ACCESS EXCLUSIVE
-//! in fixed order, reclassifies under those locks with a `pg_locks` OID identity
-//! fence (a same-name replacement that re-resolves to a different relation than
-//! the one locked is a refusal, not a migration), and only then mutates: first
-//! install seeds once through the version marker; a verified trace `[1]` runs an
-//! upgrade script that can never seed.
-//!
-//! External restore coordination contract: install refuses drifted, partial,
-//! malformed, busy, vanished, and inaccessible states with explicit retryable
-//! diagnostics. It does not promise safety against arbitrary uncoordinated
-//! same-name schema replacement beyond the OID identity fence and the locked
-//! relation kinds; a restore that swaps relations without holding a compatible
-//! fence is refused at reclassification, not silently migrated over.
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 const PROBE_LOCK_TIMEOUT: &str = "5s";
 const PROBE_STATEMENT_TIMEOUT: &str = "30s";
 const MIGRATION_STATEMENT_TIMEOUT: &str = "300s";
-// Fixed cap on lock retries after a 42P01 between resolve and lock.
-const LOCK_RETRIES: usize = 2;
-// Integer-family version column type OIDs: smallint=21, integer=23, bigint=26.
 const VERSION_TYPE_SMALLINT: i32 = 21;
 const VERSION_TYPE_INTEGER: i32 = 23;
 const VERSION_TYPE_BIGINT: i32 = 20;
@@ -53,12 +24,8 @@ struct Spec {
     trigger: &'static str,
     routine: &'static str,
     ledger: &'static str,
-    lock_sql: &'static str,
     advisory_key: i64,
-    // Full install that seeds current roots/signals once via the version-1
-    // marker. Only run for a verified pristine feed.
     migration: &'static str,
-    // Upgrade that never seeds; only run for a verified trace `[1]` legacy feed.
     upgrade: Option<&'static str>,
 }
 
@@ -72,7 +39,6 @@ impl Feed {
                 trigger: "scarlett_span_changes_root_audit",
                 routine: "public.scarlett_span_changes_audit()",
                 ledger: "public.scarlett_span_changes_schema",
-                lock_sql: "LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE",
                 advisory_key: 7_214_013_108,
                 migration: include_str!("factory-observability-trace-changes.sql"),
                 upgrade: Some(TRACE_UPGRADE),
@@ -84,7 +50,6 @@ impl Feed {
                 trigger: "scarlett_signal_changes_audit",
                 routine: "public.scarlett_signal_changes_audit()",
                 ledger: "public.scarlett_signal_changes_schema",
-                lock_sql: "LOCK TABLE public.scarlett_observability_events IN ACCESS EXCLUSIVE MODE",
                 advisory_key: 7_214_013_109,
                 migration: include_str!("factory-observability-signal-changes.sql"),
                 upgrade: None,
@@ -93,59 +58,12 @@ impl Feed {
     }
 }
 
-// Catalog-only classification for a feed whose ledger resolved absent. The
-// ledger literal cannot be planned when the table is absent, so shape and
-// versions come back NULL/empty and classification proceeds from catalog facts.
-// Match the actual trigger's function OID and executable source, not a formatted
-// DDL string, a trigger name, or whitespace-normalized PL/pgSQL.
-const CATALOG_CORE: &str = "
-WITH objects AS (
-    SELECT to_regclass($1) AS base, to_regclass($2) AS outbox,
-           to_regclass($3) AS ledger, to_regprocedure($4) AS routine
-)
-SELECT base IS NOT NULL AS base, outbox IS NOT NULL AS outbox,
-       ledger IS NOT NULL AS ledger, routine IS NOT NULL AS routine,
-       t.oid IS NOT NULL AS trigger,
-       COALESCE(t.tgtype = 29 AND t.tgenabled = 'O' AND t.tgattr::text = ''
-                AND t.tgqual IS NULL AND t.tgnargs = 0 AND NOT t.tgisinternal
-                AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
-                AND t.tgfoid = p.oid AND lang.lanname = 'plpgsql'
-                AND p.prorettype = 'pg_catalog.trigger'::regtype AND NOT p.prosecdef
-                AND p.proconfig = ARRAY['search_path=pg_catalog'], false) AS valid_trigger,
-       p.prosrc AS function_body,
-       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = objects.outbox
-               AND a.attname = 'removed' AND NOT a.attisdropped) AS removed,
-       EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
-                    ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-               WHERE a.attrelid = objects.outbox AND a.attname = 'removed' AND NOT a.attisdropped
-                 AND a.atttypid = 'pg_catalog.bool'::regtype AND a.attisdropped = false
-                 AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = 'false') AS valid_removed,
-       NULL::int AS version_type,
-       ARRAY[]::bigint[] AS versions,
-       objects.outbox::oid::int AS outbox_oid,
-       objects.ledger::oid::int AS ledger_oid,
-       EXISTS (SELECT 1 FROM pg_locks pl
-               JOIN pg_class lc ON lc.oid = pl.relation
-               WHERE pl.pid = pg_backend_pid() AND pl.locktype = 'relation' AND pl.granted
-                 AND lc.relnamespace <> (SELECT oid FROM pg_namespace WHERE nspname = 'pg_catalog')
-                 AND lc.relkind = 'r'
-                 AND pl.relation IS DISTINCT FROM objects.base
-                 AND pl.relation IS DISTINCT FROM objects.outbox
-                 AND pl.relation IS DISTINCT FROM objects.ledger) AS identity_drift,
-       EXISTS (SELECT 1 FROM pg_class c
-               WHERE c.oid IN (objects.base, objects.outbox, objects.ledger)
-                 AND c.relkind <> 'r') AS non_plain
-FROM objects
-LEFT JOIN pg_trigger t ON t.tgrelid = objects.base AND t.tgname = $5
-LEFT JOIN pg_proc p ON p.oid = objects.routine
-LEFT JOIN pg_language lang ON lang.oid = p.prolang";
+const DISCOVER: &str = "
+SELECT to_regclass($1)::oid::int AS base_oid,
+       to_regclass($2)::oid::int AS outbox_oid,
+       to_regclass($3)::oid::int AS ledger_oid";
 
-// Full classification when the ledger resolved present. Reads the qualified
-// actual `version` column (alias-qualified so an extra same-named whole-row
-// column cannot shadow it), bounded to three rows with duplicates and NULLs
-// retained, casts only for the integer type family validated by atttypid OID,
-// and fences relation identity against the locks actually held.
-const CATALOG_LEDGER: &str = "
+const CATALOG: &str = "
 WITH objects AS (
     SELECT to_regclass($1) AS base, to_regclass($2) AS outbox,
            to_regclass($3) AS ledger, to_regprocedure($4) AS routine
@@ -171,26 +89,12 @@ SELECT base IS NOT NULL AS base, outbox IS NOT NULL AS outbox,
        EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
                     ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                WHERE a.attrelid = objects.outbox AND a.attname = 'removed' AND NOT a.attisdropped
-                 AND a.atttypid = 'pg_catalog.bool'::regtype AND a.attisdropped = false
-                 AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = 'false') AS valid_removed,
+                 AND a.atttypid = 'pg_catalog.bool'::regtype AND a.attnotnull) AS valid_removed,
        shape.version_type AS version_type,
+       ARRAY[]::bigint[] AS versions,
+       objects.base::oid::int AS base_oid,
        objects.outbox::oid::int AS outbox_oid,
        objects.ledger::oid::int AS ledger_oid,
-       CASE WHEN shape.version_type IN (20, 21, 23) THEN
-        (SELECT COALESCE(array_agg(r.version ORDER BY r.version), ARRAY[]::bigint[])
-         FROM (SELECT ((row_to_json(l.*)->>'version'))::bigint AS version
-               FROM {ledger} l
-               ORDER BY ((row_to_json(l.*)->>'version'))::bigint
-               LIMIT 3) r)
-       ELSE ARRAY[]::bigint[] END AS versions,
-       EXISTS (SELECT 1 FROM pg_locks pl
-               JOIN pg_class lc ON lc.oid = pl.relation
-               WHERE pl.pid = pg_backend_pid() AND pl.locktype = 'relation' AND pl.granted
-                 AND lc.relnamespace <> (SELECT oid FROM pg_namespace WHERE nspname = 'pg_catalog')
-                 AND lc.relkind = 'r'
-                 AND pl.relation IS DISTINCT FROM objects.base
-                 AND pl.relation IS DISTINCT FROM objects.outbox
-                 AND pl.relation IS DISTINCT FROM objects.ledger) AS identity_drift,
        EXISTS (SELECT 1 FROM pg_class c
                WHERE c.oid IN (objects.base, objects.outbox, objects.ledger)
                  AND c.relkind <> 'r') AS non_plain
@@ -199,6 +103,13 @@ LEFT JOIN pg_trigger t ON t.tgrelid = objects.base AND t.tgname = $5
 LEFT JOIN pg_proc p ON p.oid = objects.routine
 LEFT JOIN pg_language lang ON lang.oid = p.prolang
 LEFT JOIN shape ON true";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, sqlx::FromRow)]
+struct Presence {
+    base_oid: Option<i32>,
+    outbox_oid: Option<i32>,
+    ledger_oid: Option<i32>,
+}
 
 #[derive(sqlx::FromRow)]
 struct Catalog {
@@ -213,10 +124,20 @@ struct Catalog {
     valid_removed: bool,
     version_type: Option<i32>,
     versions: Vec<Option<i64>>,
-    identity_drift: bool,
     non_plain: bool,
+    base_oid: Option<i32>,
     outbox_oid: Option<i32>,
     ledger_oid: Option<i32>,
+}
+
+impl Catalog {
+    fn presence(&self) -> Presence {
+        Presence {
+            base_oid: self.base_oid,
+            outbox_oid: self.outbox_oid,
+            ledger_oid: self.ledger_oid,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -235,16 +156,15 @@ fn protocol(message: String) -> sqlx::Error {
     sqlx::Error::Protocol(message)
 }
 
-// Refuse states that must be restored before any mutation, before reading the
-// ledger rows: absent base, surviving trigger/function with both change tables
-// missing, and split outbox/ledger presence.
+fn identity_error(spec: &Spec) -> sqlx::Error {
+    protocol(format!(
+        "{} feed relation identity changed under the held locks (a same-name replacement re-resolved to a different relation than the one locked); refuse startup",
+        spec.kind
+    ))
+}
+
 fn before_versions(catalog: &Catalog, spec: &Spec) -> Result<Option<State>, sqlx::Error> {
     let kind = spec.kind;
-    if catalog.identity_drift {
-        return Err(protocol(format!(
-            "{kind} feed relation identity changed under the held locks (a same-name replacement re-resolved to a different relation than the one locked); refuse startup"
-        )));
-    }
     if catalog.non_plain {
         return Err(protocol(format!(
             "{kind} feed relation is not a plain table (a view, materialized view, or foreign table is not an ordinary ledger); refuse startup"
@@ -271,9 +191,6 @@ fn before_versions(catalog: &Catalog, spec: &Spec) -> Result<Option<State>, sqlx
     }
 }
 
-// Validate the ledger version column shape by catalog OID before trusting the
-// rows, then classify the bounded version set. A NULL version row is retained
-// for rejection rather than silently dropped by a decode failure.
 fn installed_state(feed: Feed, spec: &Spec, catalog: &Catalog) -> Result<State, sqlx::Error> {
     let kind = spec.kind;
     let version_type = catalog.version_type.ok_or_else(|| {
@@ -330,11 +247,6 @@ fn sql_code(error: &sqlx::Error) -> Option<String> {
     }
 }
 
-// Map bounded-wait and access failures to explicit retryable startup
-// diagnostics while retaining the underlying database cause and failing stage.
-// 57014 is generic cancellation (statement_timeout or administrator terminate),
-// not proof of either, so the message preserves the code rather than asserting
-// a cause.
 fn probe_error(error: sqlx::Error, spec: &Spec, stage: &str) -> sqlx::Error {
     let code = sql_code(&error);
     let kind = spec.kind;
@@ -354,56 +266,118 @@ fn probe_error(error: sqlx::Error, spec: &Spec, stage: &str) -> sqlx::Error {
     protocol(message)
 }
 
-async fn classify(
-    connection: &mut sqlx::PgConnection,
-    spec: &Spec,
-) -> Result<Catalog, sqlx::Error> {
-    // Resolve presence first so an absent ledger skips its literal statement;
-    // a 42P01 between resolve and classify is retried within the fixed cap.
-    let mut catalog = run_core(connection, spec).await?;
-    for attempt in 0..=LOCK_RETRIES {
-        if catalog.ledger {
-            match run_ledger(connection, spec).await {
-                Ok(full) => {
-                    catalog = full;
-                    break;
-                }
-                Err(error)
-                    if sql_code(&error).as_deref() == Some("42P01") && attempt < LOCK_RETRIES =>
-                {
-                    catalog = run_core(connection, spec).await?;
-                    continue;
-                }
-                Err(error) => return Err(probe_error(error, spec, "ledger classification")),
-            }
-        } else {
-            break;
-        }
-    }
-    Ok(catalog)
-}
-
-async fn run_core(
-    connection: &mut sqlx::PgConnection,
-    spec: &Spec,
-) -> Result<Catalog, sqlx::Error> {
-    sqlx::query_as::<_, Catalog>(CATALOG_CORE)
+async fn discover(connection: &mut PgConnection, spec: &Spec) -> Result<Presence, sqlx::Error> {
+    sqlx::query_as::<_, Presence>(DISCOVER)
         .bind(spec.base)
         .bind(spec.outbox)
         .bind(spec.ledger)
-        .bind(spec.routine)
-        .bind(spec.trigger)
         .fetch_one(&mut *connection)
         .await
         .map_err(|error| probe_error(error, spec, "catalog check"))
 }
 
-async fn run_ledger(
-    connection: &mut sqlx::PgConnection,
+async fn qualified_name(
+    connection: &mut PgConnection,
+    oid: i32,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.oid::bigint = $1",
+    )
+    .bind(i64::from(oid))
+    .fetch_optional(&mut *connection)
+    .await
+}
+
+async fn lock_relation(
+    connection: &mut PgConnection,
     spec: &Spec,
-) -> Result<Catalog, sqlx::Error> {
-    let ledger_sql = CATALOG_LEDGER.replace("{ledger}", spec.ledger);
-    sqlx::query_as::<_, Catalog>(ledger_sql.as_str())
+    oid: i32,
+    mode: &str,
+    stage: &str,
+) -> Result<(), sqlx::Error> {
+    let qualified = qualified_name(&mut *connection, oid)
+        .await
+        .map_err(|error| probe_error(error, spec, stage))?
+        .ok_or_else(|| {
+            protocol(format!(
+                "{} feed readiness {stage} vanished during the check; retry startup",
+                spec.kind
+            ))
+        })?;
+    sqlx::query(&format!("LOCK TABLE {qualified} IN {mode} MODE"))
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| probe_error(error, spec, stage))?;
+    Ok(())
+}
+
+async fn verify_lock(
+    connection: &mut PgConnection,
+    spec: &Spec,
+    oid: i32,
+    pg_mode: &str,
+) -> Result<(), sqlx::Error> {
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE pid = pg_backend_pid() AND locktype = 'relation' AND granted
+              AND relation::bigint = $1 AND mode = $2
+         )",
+    )
+    .bind(i64::from(oid))
+    .bind(pg_mode)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|error| probe_error(error, spec, "relation lock verification"))?;
+    if !held {
+        return Err(protocol(format!(
+            "{} feed required relation lock is not held after acquisition; refuse startup",
+            spec.kind
+        )));
+    }
+    Ok(())
+}
+
+async fn verify_plan_locks(
+    connection: &mut PgConnection,
+    spec: &Spec,
+    plan: &Presence,
+    base_mode: &str,
+    outbox_mode: &str,
+    ledger_mode: &str,
+) -> Result<(), sqlx::Error> {
+    if let Some(oid) = plan.base_oid {
+        verify_lock(&mut *connection, spec, oid, base_mode).await?;
+    }
+    if let Some(oid) = plan.outbox_oid {
+        verify_lock(&mut *connection, spec, oid, outbox_mode).await?;
+    }
+    if let Some(oid) = plan.ledger_oid {
+        verify_lock(&mut *connection, spec, oid, ledger_mode).await?;
+    }
+    Ok(())
+}
+
+async fn ensure_identity(
+    connection: &mut PgConnection,
+    spec: &Spec,
+    plan: Presence,
+) -> Result<(), sqlx::Error> {
+    let current = discover(&mut *connection, spec).await?;
+    if current != plan {
+        return Err(identity_error(spec));
+    }
+    Ok(())
+}
+
+async fn classify_locked(
+    connection: &mut PgConnection,
+    feed: Feed,
+    spec: &Spec,
+) -> Result<(State, Catalog), sqlx::Error> {
+    let mut catalog = sqlx::query_as::<_, Catalog>(CATALOG)
         .bind(spec.base)
         .bind(spec.outbox)
         .bind(spec.ledger)
@@ -411,74 +385,214 @@ async fn run_ledger(
         .bind(spec.trigger)
         .fetch_one(&mut *connection)
         .await
-        .map_err(|error| probe_error(error, spec, "ledger lock"))
-}
-
-// Classify from one consistent snapshot and derive the state. before_versions
-// refuses malformed shapes before the ledger rows are trusted; installed_state
-// validates the version-column shape by catalog OID and classifies the bounded
-// version set.
-async fn classify_state(
-    connection: &mut sqlx::PgConnection,
-    feed: Feed,
-    spec: &Spec,
-) -> Result<(State, Catalog), sqlx::Error> {
-    // classify #1 uses run_core only (no ledger relation lock) so a restore
-    // holding the outbox ACCESS EXCLUSIVE can rename the ledger out without
-    // deadlocking against the installer's ledger ACCESS SHARE. classify #2
-    // (after mutation locks) uses full classify with the ledger lock.
-    let catalog = run_core(connection, spec).await?;
+        .map_err(|error| probe_error(error, spec, "catalog check"))?;
+    if catalog.removed && catalog.valid_removed {
+        if let Some(oid) = catalog.outbox_oid {
+            let default_is_false: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM pg_attrdef d
+                    JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+                    WHERE d.adrelid::bigint = $1 AND a.attname = 'removed' AND NOT a.attisdropped
+                      AND pg_get_expr(d.adbin, d.adrelid) = 'false'
+                 )",
+            )
+            .bind(i64::from(oid))
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(|error| probe_error(error, spec, "catalog check"))?;
+            catalog.valid_removed = default_is_false;
+        }
+    }
     let state = if let Some(state) = before_versions(&catalog, spec)? {
         state
-    } else if catalog.version_type.is_none() {
-        // run_core only: no version column info available; treat as Pristine
-        // so the mutation phase runs the idempotent install script.
-        State::Pristine
     } else {
+        if catalog.ledger
+            && matches!(
+                catalog.version_type,
+                Some(VERSION_TYPE_SMALLINT | VERSION_TYPE_INTEGER | VERSION_TYPE_BIGINT)
+            )
+        {
+            let versions_sql = format!(
+                "SELECT l.version::bigint FROM {} l ORDER BY l.version NULLS LAST LIMIT 3",
+                spec.ledger
+            );
+            catalog.versions = sqlx::query_scalar::<_, Option<i64>>(&versions_sql)
+                .fetch_all(&mut *connection)
+                .await
+                .map_err(|error| probe_error(error, spec, "ledger lock"))?;
+        }
         installed_state(feed, spec, &catalog)?
     };
     Ok((state, catalog))
 }
 
-// Resolve a relation OID to its current quoted identifier. Locking by the
-// identifier resolved from the pre-lock OID pins the relation that was
-// classified, even if a same-name swap renamed it in the meantime, so the
-// post-lock classification re-resolving the original name trips the identity
-// fence.
-async fn lock_by_oid(
-    connection: &mut sqlx::PgConnection,
-    oid: i32,
-    mode: &str,
-) -> Result<(), sqlx::Error> {
-    let relname: String =
-        sqlx::query_scalar("SELECT quote_ident(relname) FROM pg_class WHERE oid = $1")
-            .bind(oid)
-            .fetch_one(&mut *connection)
-            .await?;
-    sqlx::query(&format!("LOCK TABLE {relname} IN {mode} MODE"))
+async fn read_probe(
+    connection: &mut PgConnection,
+    feed: Feed,
+    spec: &Spec,
+) -> Result<(State, Catalog), sqlx::Error> {
+    let base_present: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(spec.base)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| probe_error(error, spec, "catalog check"))?;
+    if !base_present {
+        return Err(protocol(format!(
+            "{} absent; {} feed install fails closed",
+            spec.base, spec.kind
+        )));
+    }
+    sqlx::query("SAVEPOINT readiness_probe")
         .execute(&mut *connection)
         .await?;
-    Ok(())
+    let result = async {
+        sqlx::query(&format!("LOCK TABLE {} IN ACCESS SHARE MODE", spec.base))
+            .execute(&mut *connection)
+            .await
+            .map_err(|error| probe_error(error, spec, "base relation lock"))?;
+        let presence = discover(&mut *connection, spec).await?;
+        ensure_identity(&mut *connection, spec, presence).await?;
+        if let Some(oid) = presence.outbox_oid {
+            lock_relation(&mut *connection, spec, oid, "ACCESS SHARE", "outbox lock").await?;
+        }
+        if let Some(oid) = presence.ledger_oid {
+            lock_relation(&mut *connection, spec, oid, "ACCESS SHARE", "ledger lock").await?;
+        }
+        ensure_identity(&mut *connection, spec, presence).await?;
+        let (state, catalog) = classify_locked(&mut *connection, feed, spec).await?;
+        if catalog.presence() != presence {
+            return Err(identity_error(spec));
+        }
+        verify_plan_locks(
+            &mut *connection,
+            spec,
+            &presence,
+            "AccessShareLock",
+            "AccessShareLock",
+            "AccessShareLock",
+        )
+        .await?;
+        Ok((state, catalog))
+    }
+    .await;
+    let rolled_back = sqlx::query("ROLLBACK TO SAVEPOINT readiness_probe")
+        .execute(&mut *connection)
+        .await;
+    match (result, rolled_back) {
+        (Ok(value), Ok(_)) => {
+            sqlx::query("RELEASE SAVEPOINT readiness_probe")
+                .execute(&mut *connection)
+                .await?;
+            Ok(value)
+        }
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), _) => Err(error),
+    }
 }
 
-// Lock the change tables for mutation by the relation OIDs resolved before the
-// lock, not by name, so a same-name swap committed between classification and
-// the lock pins the old relation and the post-lock classification re-resolving
-// the name trips the identity fence. The base writer fence is already held.
-// Returns the failing stage alongside the raw error.
-async fn lock_change_tables(
-    connection: &mut sqlx::PgConnection,
-    catalog: &Catalog,
-) -> Result<(), (String, sqlx::Error)> {
-    if let Some(outbox_oid) = catalog.outbox_oid {
-        lock_by_oid(connection, outbox_oid, "ACCESS SHARE")
-            .await
-            .map_err(|error| ("outbox lock".to_owned(), error))?;
+async fn install_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    feed: Feed,
+    spec: &Spec,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{PROBE_LOCK_TIMEOUT}'"))
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(&format!(
+        "SET LOCAL statement_timeout = '{PROBE_STATEMENT_TIMEOUT}'"
+    ))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(spec.advisory_key)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| probe_error(error, spec, "feed advisory lock"))?;
+
+    let (initial_state, initial_catalog) = read_probe(&mut **tx, feed, spec).await?;
+    if initial_state == State::Ready {
+        return Ok(());
     }
-    if let Some(ledger_oid) = catalog.ledger_oid {
-        lock_by_oid(connection, ledger_oid, "ACCESS EXCLUSIVE")
-            .await
-            .map_err(|error| ("ledger lock".to_owned(), error))?;
+
+    let plan = initial_catalog.presence();
+    let base_oid = plan.base_oid.ok_or_else(|| {
+        protocol(format!(
+            "{} absent; {} feed install fails closed",
+            spec.base, spec.kind
+        ))
+    })?;
+    lock_relation(
+        &mut **tx,
+        spec,
+        base_oid,
+        "ACCESS EXCLUSIVE",
+        "base relation lock",
+    )
+    .await?;
+    let outbox_mode = if initial_state == State::Legacy {
+        "ACCESS EXCLUSIVE"
+    } else {
+        "ACCESS SHARE"
+    };
+    ensure_identity(&mut **tx, spec, plan).await?;
+    if let Some(oid) = plan.outbox_oid {
+        lock_relation(&mut **tx, spec, oid, outbox_mode, "outbox lock").await?;
+    }
+    if let Some(oid) = plan.ledger_oid {
+        lock_relation(&mut **tx, spec, oid, "ACCESS EXCLUSIVE", "ledger lock").await?;
+    }
+
+    ensure_identity(&mut **tx, spec, plan).await?;
+    let (state, catalog) = classify_locked(&mut **tx, feed, spec).await?;
+    if catalog.presence() != plan {
+        return Err(identity_error(spec));
+    }
+    let outbox_pg_mode = if initial_state == State::Legacy {
+        "AccessExclusiveLock"
+    } else {
+        "AccessShareLock"
+    };
+    verify_plan_locks(
+        &mut **tx,
+        spec,
+        &plan,
+        "AccessExclusiveLock",
+        outbox_pg_mode,
+        "AccessExclusiveLock",
+    )
+    .await?;
+
+    if state == State::Ready {
+        return Ok(());
+    }
+    sqlx::query(&format!(
+        "SET LOCAL statement_timeout = '{MIGRATION_STATEMENT_TIMEOUT}'"
+    ))
+    .execute(&mut **tx)
+    .await?;
+    match state {
+        State::Legacy => {
+            let upgrade = spec.upgrade.ok_or_else(|| {
+                protocol(format!(
+                    "{} legacy feed has no upgrade script; refuse startup",
+                    spec.kind
+                ))
+            })?;
+            sqlx::raw_sql(upgrade)
+                .execute(&mut **tx)
+                .await
+                .map_err(|error| probe_error(error, spec, "migration"))?;
+        }
+        State::Pristine => {
+            sqlx::raw_sql(spec.migration)
+                .execute(&mut **tx)
+                .await
+                .map_err(|error| probe_error(error, spec, "migration"))?;
+        }
+        State::Ready => {}
     }
     Ok(())
 }
@@ -486,147 +600,12 @@ async fn lock_change_tables(
 pub(super) async fn install(pool: &PgPool, feed: Feed) -> Result<(), sqlx::Error> {
     let spec = feed.spec();
     let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(&format!("SET LOCAL lock_timeout = '{PROBE_LOCK_TIMEOUT}'"))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(&format!(
-        "SET LOCAL statement_timeout = '{PROBE_STATEMENT_TIMEOUT}'"
-    ))
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(spec.advisory_key)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| probe_error(error, &spec, "feed advisory lock"))?;
-
-    // Base reader-compatible fence: ACCESS SHARE blocks behind any restore
-    // holding the base ACCESS EXCLUSIVE lock (so classification sees one
-    // consistent post-restore state) without conflicting with ordinary readers
-    // or row writers, preserving the landed healthy-startup privilege profile.
-    // Bounded 42P01 retry re-resolves presence between resolve and lock.
-    let base_share_sql = format!("LOCK TABLE {} IN ACCESS SHARE MODE", spec.base);
-    for attempt in 0..=LOCK_RETRIES {
-        sqlx::query("SAVEPOINT base_lock").execute(&mut *tx).await?;
-        match sqlx::query(&base_share_sql).execute(&mut *tx).await {
-            Ok(_) => {
-                sqlx::query("RELEASE SAVEPOINT base_lock")
-                    .execute(&mut *tx)
-                    .await?;
-                break;
-            }
+    let result = install_tx(&mut tx, feed, &spec).await;
+    match result {
+        Ok(()) => tx.commit().await,
+        Err(error) => {
+            let _ = tx.rollback().await;
             Err(error)
-                if sql_code(&error).as_deref() == Some("42P01") && attempt < LOCK_RETRIES =>
-            {
-                sqlx::query("ROLLBACK TO SAVEPOINT base_lock")
-                    .execute(&mut *tx)
-                    .await?;
-                continue;
-            }
-            Err(error) => return Err(probe_error(error, &spec, "base relation lock")),
         }
     }
-
-    let (state, mut catalog) = classify_state(&mut *tx, feed, &spec).await?;
-    if state == State::Ready {
-        // Healthy restart under the reader-compatible base fence: no change-table
-        // mutation and no exclusive base lock, commit and return.
-        return tx.commit().await;
-    }
-
-    // Mutation is needed. Escalate the base fence to ACCESS EXCLUSIVE and take
-    // the change-table fences, each with a bounded 42P01 retry.
-    for attempt in 0..=LOCK_RETRIES {
-        sqlx::query("SAVEPOINT mutation_locks")
-            .execute(&mut *tx)
-            .await?;
-        match sqlx::query(spec.lock_sql).execute(&mut *tx).await {
-            Ok(_) => {
-                sqlx::query("RELEASE SAVEPOINT mutation_locks")
-                    .execute(&mut *tx)
-                    .await?;
-                break;
-            }
-            Err(error)
-                if sql_code(&error).as_deref() == Some("42P01") && attempt < LOCK_RETRIES =>
-            {
-                sqlx::query("ROLLBACK TO SAVEPOINT mutation_locks")
-                    .execute(&mut *tx)
-                    .await?;
-                let (_, refreshed) = classify_state(&mut *tx, feed, &spec).await?;
-                catalog = refreshed;
-                continue;
-            }
-            Err(error) => return Err(probe_error(error, &spec, "base relation lock")),
-        }
-    }
-    for attempt in 0..=LOCK_RETRIES {
-        sqlx::query("SAVEPOINT readiness_locks")
-            .execute(&mut *tx)
-            .await?;
-        match lock_change_tables(&mut *tx, &catalog).await {
-            Ok(()) => {
-                sqlx::query("RELEASE SAVEPOINT readiness_locks")
-                    .execute(&mut *tx)
-                    .await?;
-                break;
-            }
-            Err((_stage, error))
-                if sql_code(&error).as_deref() == Some("42P01") && attempt < LOCK_RETRIES =>
-            {
-                sqlx::query("ROLLBACK TO SAVEPOINT readiness_locks")
-                    .execute(&mut *tx)
-                    .await?;
-                let (_, refreshed) = classify_state(&mut *tx, feed, &spec).await?;
-                catalog = refreshed;
-                continue;
-            }
-            Err((stage, error)) => return Err(probe_error(error, &spec, &stage)),
-        }
-    }
-
-    // Reclassify under the held locks with the OID identity fence; only a
-    // non-Ready classification may mutate state.
-    let catalog = classify(&mut *tx, &spec).await?;
-    let state = if let Some(state) = before_versions(&catalog, &spec)? {
-        state
-    } else {
-        installed_state(feed, &spec, &catalog)?
-    };
-    if state != State::Ready {
-        // Separate explicit budget for the migration work, distinct from the
-        // readiness bounds above.
-        sqlx::query(&format!(
-            "SET LOCAL statement_timeout = '{MIGRATION_STATEMENT_TIMEOUT}'"
-        ))
-        .execute(&mut *tx)
-        .await?;
-        match state {
-            State::Legacy => {
-                // Upgrade path can never seed: the version-1 marker already
-                // exists, and this script has no seed backfill.
-                let upgrade = spec.upgrade.ok_or_else(|| {
-                    protocol(format!(
-                        "{} legacy feed has no upgrade script; refuse startup",
-                        spec.kind
-                    ))
-                })?;
-                sqlx::raw_sql(upgrade)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| probe_error(error, &spec, "migration"))?;
-            }
-            State::Pristine => {
-                sqlx::raw_sql(spec.migration)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| probe_error(error, &spec, "migration"))?;
-            }
-            State::Ready => {}
-        }
-    }
-    tx.commit().await
 }
