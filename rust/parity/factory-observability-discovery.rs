@@ -3,6 +3,264 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+const INVALID_QUERY: &str = "Invalid query parameters";
+const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
+const DELTA_UNSUPPORTED: &str = "Delta polling is not supported by the local store";
+const LIMIT_ONLY_DELTA: &str = "`limit` is only allowed when `mode=delta`";
+const STRING_MISSING: &str = "Invalid input: expected string, received undefined";
+const STRING_ARRAY: &str = "Invalid input: expected string, received array";
+const NUMBER_NAN: &str = "Invalid input: expected number, received NaN";
+const NUMBER_INFINITY: &str = "Invalid input: expected number, received Infinity";
+const NUMBER_NEG_INFINITY: &str = "Invalid input: expected number, received -Infinity";
+const NUMBER_NOT_INT: &str = "Invalid input: expected int, received number";
+const NUMBER_TOO_BIG: &str = "Too big: expected int to be <=9007199254740991";
+const NUMBER_TOO_SMALL_INT: &str = "Too small: expected int to be >=-9007199254740991";
+const NUMBER_TOO_SMALL_ONE: &str = "Too small: expected number to be >=1";
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const DEFAULT_LIMIT: i64 = 1_000;
+const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT $2";
+const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT 1000";
+const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT $4";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MetricRoute {
+    Names,
+    LabelKeys,
+    LabelValues,
+}
+
+impl MetricRoute {
+    fn from_path(path: &str) -> Option<Self> {
+        match path {
+            "/api/observability/discovery/metric-names" => Some(Self::Names),
+            "/api/observability/discovery/metric-label-keys" => Some(Self::LabelKeys),
+            "/api/observability/discovery/metric-label-values" => Some(Self::LabelValues),
+            _ => None,
+        }
+    }
+
+    fn response_key(self) -> &'static str {
+        match self {
+            Self::Names => "names",
+            Self::LabelKeys => "keys",
+            Self::LabelValues => "values",
+        }
+    }
+
+    fn query_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Names => &["prefix", "limit"],
+            Self::LabelKeys => &["metricName"],
+            Self::LabelValues => &["metricName", "labelKey", "prefix", "limit"],
+        }
+    }
+}
+
+#[derive(Default, PartialEq, Debug)]
+struct MetricParams {
+    metric: Option<String>,
+    label_key: Option<String>,
+    prefix: Option<String>,
+    limit: Option<i64>,
+}
+
+pub(super) fn is_metric_discovery(path: &str) -> bool {
+    MetricRoute::from_path(path).is_some()
+}
+
+pub(super) async fn read_metric(
+    client: Option<&PgPool>,
+    path: &str,
+    query: Option<&str>,
+) -> Result<(StatusCode, Value), String> {
+    let Some(route) = MetricRoute::from_path(path) else {
+        return Ok((StatusCode::NOT_FOUND, json!({"error": "Not found"})));
+    };
+    let params = match validate_metric(route, query) {
+        Ok(params) => params,
+        Err(response) => return Ok(response),
+    };
+    if is_delta_query(query) {
+        let error = client.map_or(DOMAIN_UNAVAILABLE, |_| DELTA_UNSUPPORTED);
+        return Ok((StatusCode::NOT_IMPLEMENTED, json!({"error": error})));
+    }
+    let Some(client) = client else {
+        return Ok(unavailable_metric(&params));
+    };
+    let values = query_metric(client, route, &params).await?;
+    Ok((StatusCode::OK, json!({route.response_key(): values})))
+}
+
+fn validate_metric(route: MetricRoute, query: Option<&str>) -> Result<MetricParams, (StatusCode, Value)> {
+    let params = super::factory_hono_query::project(query, route.query_keys());
+    let mut issues: Vec<(&str, &'static str)> = Vec::new();
+    let metric = if matches!(route, MetricRoute::LabelKeys | MetricRoute::LabelValues) {
+        required_string(&params, "metricName", &mut issues)
+    } else {
+        None
+    };
+    let label_key = match route {
+        MetricRoute::LabelValues => required_string(&params, "labelKey", &mut issues),
+        MetricRoute::Names | MetricRoute::LabelKeys => None,
+    };
+    let prefix = optional_string(&params, "prefix", &mut issues);
+    let limit = match route {
+        MetricRoute::LabelKeys => None,
+        MetricRoute::Names | MetricRoute::LabelValues => optional_limit(&params, &mut issues),
+    };
+    if issues.is_empty() {
+        Ok(MetricParams {
+            metric,
+            label_key,
+            prefix,
+            limit,
+        })
+    } else {
+        Err((StatusCode::BAD_REQUEST, issues_body(&issues)))
+    }
+}
+
+fn required_string(
+    params: &IndexMapOf,
+    name: &'static str,
+    issues: &mut Vec<(&str, &'static str)>,
+) -> Option<String> {
+    match params.get(name) {
+        None => {
+            issues.push((name, STRING_MISSING));
+            None
+        }
+        Some(values) if values.len() == 1 => values.first().cloned(),
+        Some(_) => {
+            issues.push((name, STRING_ARRAY));
+            None
+        }
+    }
+}
+
+fn optional_string(
+    params: &IndexMapOf,
+    name: &'static str,
+    issues: &mut Vec<(&str, &'static str)>,
+) -> Option<String> {
+    match params.get(name) {
+        None => None,
+        Some(values) if values.len() == 1 => values.first().cloned(),
+        Some(_) => {
+            issues.push((name, STRING_ARRAY));
+            None
+        }
+    }
+}
+
+fn optional_limit(params: &IndexMapOf, issues: &mut Vec<(&str, &'static str)>) -> Option<i64> {
+    match params.get("limit") {
+        None => None,
+        Some(values) if values.len() == 1 => {
+            let raw = values.first().map_or("", |value| value.as_str());
+            match parse_limit(raw) {
+                Ok(limit) => Some(limit),
+                Err(messages) => {
+                    issues.extend(messages.into_iter().map(|message| ("limit", message)));
+                    None
+                }
+            }
+        }
+        Some(_) => {
+            issues.push(("limit", NUMBER_NAN));
+            None
+        }
+    }
+}
+
+fn parse_limit(raw: &str) -> Result<i64, Vec<&'static str>> {
+    let number = super::factory_js_text::js_number(Some(raw));
+    if number.is_nan() {
+        return Err(vec![NUMBER_NAN]);
+    }
+    if number == f64::INFINITY {
+        return Err(vec![NUMBER_INFINITY]);
+    }
+    if number == f64::NEG_INFINITY {
+        return Err(vec![NUMBER_NEG_INFINITY]);
+    }
+    if number.fract() != 0.0 {
+        return Err(vec![NUMBER_NOT_INT]);
+    }
+    if number > MAX_SAFE_INTEGER {
+        return Err(vec![NUMBER_TOO_BIG]);
+    }
+    if number < -MAX_SAFE_INTEGER {
+        return Err(vec![NUMBER_TOO_SMALL_INT, NUMBER_TOO_SMALL_ONE]);
+    }
+    if number < 1.0 {
+        return Err(vec![NUMBER_TOO_SMALL_ONE]);
+    }
+    Ok(number as i64)
+}
+
+fn issues_body(issues: &[(&str, &'static str)]) -> Value {
+    json!({"error": INVALID_QUERY, "issues": issues.iter().map(|(field, message)| json!({"field": field, "message": message})).collect::<Vec<_>>()})
+}
+
+fn is_delta_query(query: Option<&str>) -> bool {
+    super::factory_hono_query::pairs(query)
+        .into_iter()
+        .filter(|(key, _)| key == "mode")
+        .map(|(_, value)| value)
+        .last()
+        .is_some_and(|mode| mode == "delta")
+}
+
+fn unavailable_metric(params: &MetricParams) -> (StatusCode, Value) {
+    if params.limit.is_some() {
+        return (
+            StatusCode::BAD_REQUEST,
+            json!({"error": INVALID_QUERY, "issues": [{"field": "limit", "message": LIMIT_ONLY_DELTA}]}),
+        );
+    }
+    (StatusCode::NOT_IMPLEMENTED, json!({"error": DOMAIN_UNAVAILABLE}))
+}
+
+async fn query_metric(
+    client: &PgPool,
+    route: MetricRoute,
+    params: &MetricParams,
+) -> Result<Vec<String>, String> {
+    let prefix = params.prefix.as_deref().unwrap_or("");
+    let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
+    let metric = params.metric.as_deref().unwrap_or("");
+    let label_key = params.label_key.as_deref().unwrap_or("");
+    let rows = match route {
+        MetricRoute::Names => {
+            sqlx::query_scalar::<_, String>(METRIC_NAMES_SQL)
+                .bind(prefix)
+                .bind(limit)
+                .fetch_all(client)
+                .await
+        }
+        MetricRoute::LabelKeys => {
+            sqlx::query_scalar::<_, String>(METRIC_LABEL_KEYS_SQL)
+                .bind(metric)
+                .fetch_all(client)
+                .await
+        }
+        MetricRoute::LabelValues => {
+            sqlx::query_scalar::<_, String>(METRIC_LABEL_VALUES_SQL)
+                .bind(metric)
+                .bind(label_key)
+                .bind(prefix)
+                .bind(limit)
+                .fetch_all(client)
+                .await
+        }
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
+type IndexMapOf = indexmap::IndexMap<&'static str, Vec<String>>;
+
 fn param(query: &str, name: &str) -> Option<String> {
     url::form_urlencoded::parse(query.as_bytes())
         .find_map(|(key, value)| (key == name).then(|| value.into_owned()))
@@ -14,10 +272,6 @@ pub(super) async fn read(
     query: &str,
 ) -> Result<(StatusCode, Value), String> {
     let (sql, args): (&str, Vec<String>) = match path {
-        "/api/observability/discovery/metric-names" => (
-            "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' AND ($1='' OR payload->>'name' LIKE $1 || '%') ORDER BY 1 LIMIT 1000",
-            vec![param(query, "prefix").unwrap_or_default()],
-        ),
         "/api/observability/discovery/entity-types" => (
             "SELECT DISTINCT \"entityType\" FROM mastra_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
@@ -38,31 +292,6 @@ pub(super) async fn read(
             "SELECT DISTINCT tag FROM mastra_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
             vec![param(query, "entityType").unwrap_or_default()],
         ),
-        "/api/observability/discovery/metric-label-keys" => {
-            let Some(metric) = param(query, "metricName") else {
-                return Ok((
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"metricName is required"}),
-                ));
-            };
-            (
-                "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(COALESCE(payload->'labels','{}'::jsonb)) key WHERE kind='metric' AND payload->>'name'=$1 AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT 1000",
-                vec![metric],
-            )
-        }
-        "/api/observability/discovery/metric-label-values" => {
-            let (Some(metric), Some(key)) = (param(query, "metricName"), param(query, "labelKey"))
-            else {
-                return Ok((
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"metricName and labelKey are required"}),
-                ));
-            };
-            (
-                "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' AND COALESCE(payload->'labels'->>$2,'') <> '' ORDER BY 1 LIMIT 1000",
-                vec![metric, key],
-            )
-        }
         _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),
     };
     let values: Vec<String> = match args.len() {
@@ -83,10 +312,7 @@ pub(super) async fn read(
     }
     .map_err(|e| e.to_string())?;
     let key = match path {
-        "/api/observability/discovery/metric-names"
-        | "/api/observability/discovery/entity-names" => "names",
-        "/api/observability/discovery/metric-label-keys" => "keys",
-        "/api/observability/discovery/metric-label-values" => "values",
+        "/api/observability/discovery/entity-names" => "names",
         "/api/observability/discovery/entity-types" => "entityTypes",
         "/api/observability/discovery/service-names" => "serviceNames",
         "/api/observability/discovery/environments" => "environments",
@@ -97,7 +323,7 @@ pub(super) async fn read(
 
 #[cfg(test)]
 mod tests {
-    use super::param;
+    use super::*;
 
     #[test]
     fn reads_discovery_query_parameters() {
@@ -114,5 +340,79 @@ mod tests {
             Some("hello world")
         );
         assert_eq!(param("labelKey=team", "missing"), None);
+    }
+
+    #[test]
+    fn identifies_only_metric_discovery_paths() {
+        assert!(is_metric_discovery("/api/observability/discovery/metric-names"));
+        assert!(is_metric_discovery("/api/observability/discovery/metric-label-keys"));
+        assert!(is_metric_discovery("/api/observability/discovery/metric-label-values"));
+        assert!(!is_metric_discovery("/api/observability/discovery/tags"));
+        assert!(!is_metric_discovery("/api/observability/traces"));
+    }
+
+    #[test]
+    fn label_keys_requires_metric_name() {
+        assert_eq!(
+            validate_metric(MetricRoute::LabelKeys, None),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"metricName","message":"Invalid input: expected string, received undefined"}]})))
+        );
+    }
+
+    #[test]
+    fn label_values_reports_missing_params_in_schema_order() {
+        assert_eq!(
+            validate_metric(MetricRoute::LabelValues, Some("")),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"metricName","message":"Invalid input: expected string, received undefined"},{"field":"labelKey","message":"Invalid input: expected string, received undefined"}]})))
+        );
+    }
+
+    #[test]
+    fn limit_uses_zod_coercion_rules() {
+        assert_eq!(
+            validate_metric(MetricRoute::Names, Some("limit=10")),
+            Ok(MetricParams { metric: None, label_key: None, prefix: None, limit: Some(10) })
+        );
+        assert_eq!(
+            validate_metric(MetricRoute::Names, Some("limit=0")),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"limit","message":"Too small: expected number to be >=1"}]})))
+        );
+        assert_eq!(
+            validate_metric(MetricRoute::Names, Some("limit=abc")),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"limit","message":"Invalid input: expected number, received NaN"}]})))
+        );
+        assert_eq!(
+            validate_metric(MetricRoute::Names, Some("limit=1.5")),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"limit","message":"Invalid input: expected int, received number"}]})))
+        );
+    }
+
+    #[test]
+    fn repeated_required_param_reports_array_issue() {
+        assert_eq!(
+            validate_metric(MetricRoute::LabelValues, Some("metricName=cpu&metricName=mem&labelKey=team")),
+            Err((StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"metricName","message":"Invalid input: expected string, received array"}]})))
+        );
+    }
+
+    #[test]
+    fn delta_detection_uses_last_mode_value() {
+        assert!(is_delta_query(Some("mode=delta")));
+        assert!(is_delta_query(Some("mode=page&mode=delta")));
+        assert!(!is_delta_query(Some("mode=page&mode=delta&mode=page")));
+        assert!(!is_delta_query(None));
+    }
+
+    #[test]
+    fn unavailable_respects_limit_presence() {
+        let with_limit = unavailable_metric(&MetricParams { limit: Some(10), ..MetricParams::default() });
+        assert_eq!(with_limit.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            with_limit.1,
+            json!({"error":"Invalid query parameters","issues":[{"field":"limit","message":"`limit` is only allowed when `mode=delta`"}]})
+        );
+        let without_limit = unavailable_metric(&MetricParams::default());
+        assert_eq!(without_limit.0, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(without_limit.1, json!({"error":"Observability storage domain is not available"}));
     }
 }
