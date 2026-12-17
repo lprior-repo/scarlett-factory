@@ -82,10 +82,10 @@ pub(super) async fn handle(
     let method = request.method().clone();
     let headers = request.headers().clone();
     if path == "/api/scores/scorers" {
-        return registry(&headers, None);
+        return registry(&headers, None, &storage.pool).await;
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        return registry(&headers, Some(&hono_decode_component(id)));
+        return registry(&headers, Some(&hono_decode_component(id)), &storage.pool).await;
     }
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
@@ -168,8 +168,8 @@ fn not_found() -> Response {
     response
 }
 
-fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
-    let registry: Value = match serde_json::from_str(SCORERS) {
+async fn registry(headers: &HeaderMap, scorer_id: Option<&str>, pool: &PgPool) -> Response {
+    let mut registry: Value = match serde_json::from_str(SCORERS) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("Invalid embedded scorer registry: {error}");
@@ -180,6 +180,20 @@ fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
             );
         }
     };
+    if super::factory_stored_judge_runtime::enabled() {
+        match super::factory_stored_judge_runtime::hydrate(pool).await {
+            Ok(runtime) => {
+                super::factory_stored_judge_runtime::report_exclusions(&runtime);
+                if let Some(map) = registry.as_object_mut() {
+                    for handle in runtime.handles() {
+                        map.entry(handle.scorer_id.clone())
+                            .or_insert_with(|| handle.public_entry());
+                    }
+                }
+            }
+            Err(error) => eprintln!("Stored judge hydration failed: {error}"),
+        }
+    }
     let body = match scorer_id {
         Some(id) => registry.get(id).cloned().unwrap_or(Value::Null),
         None => registry,

@@ -83,5 +83,6 @@ tracing = { version = "0.1", features = ["attributes"] }
 
 [dev-dependencies]
 replay-db-rs = { path = "../replay-db-rs" }
+loopback-model-rs = { path = "../loopback-model-rs" }
 
 [workspace]

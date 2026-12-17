@@ -1,6 +1,7 @@
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
+use loopback_model_rs::Fixtures;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPool;
@@ -119,6 +120,277 @@ VALUES ($1,$2,$3,$4,$5,'EXTERNAL',$6,$7,$8,'{"name":"accuracy"}',NULL,NULL,NULL,
     .bind(sqlx::types::Json(json!({"ok": true})))
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+const JUDGE_INSTRUCTIONS: &str = "You are a strict answer judge. Score faithfulness.";
+
+async fn seed_definition(
+    pool: &PgPool,
+    definition_id: &str,
+    active_version_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definitions (id, status, "activeVersionId", "authorId", "organizationId", metadata, "createdAt", "updatedAt")
+VALUES ($1, 'published', $2, 'local', 'local', '{}', now(), now())"#,
+    )
+    .bind(definition_id)
+    .bind(active_version_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn seed_version(
+    pool: &PgPool,
+    version_id: &str,
+    definition_id: &str,
+    version_number: i32,
+    name: &str,
+    description: Option<&str>,
+    scorer_type: &str,
+    model: Option<Value>,
+    instructions: Option<&str>,
+    score_range: Option<Value>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, description, type, model, instructions, "scoreRange", "createdAt")
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, now())"#,
+    )
+    .bind(version_id)
+    .bind(definition_id)
+    .bind(version_number)
+    .bind(name)
+    .bind(description)
+    .bind(scorer_type)
+    .bind(model.map(|value| value.to_string()))
+    .bind(instructions)
+    .bind(score_range.map(|value| value.to_string()))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_judge_definitions(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mastra_model = json!({"provider": "mastra", "name": "loopback-judge"});
+    seed_definition(pool, "judge-live", Some("ver-live-1")).await?;
+    seed_version(
+        pool,
+        "ver-live-1",
+        "judge-live",
+        1,
+        "Loopback Judge",
+        None,
+        "llm-judge",
+        Some(mastra_model.clone()),
+        Some(JUDGE_INSTRUCTIONS),
+        Some(json!({"min": 0, "max": 1})),
+    )
+    .await?;
+    seed_definition(pool, "judge-custom-desc", Some("ver-custom-1")).await?;
+    seed_version(
+        pool,
+        "ver-custom-1",
+        "judge-custom-desc",
+        1,
+        "Eval Judge",
+        Some("Custom judge for eval harness"),
+        "llm-judge",
+        Some(mastra_model.clone()),
+        Some("Judge the evaluation output."),
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-preset", Some("ver-preset-1")).await?;
+    seed_version(
+        pool,
+        "ver-preset-1",
+        "judge-preset",
+        1,
+        "Toxicity",
+        None,
+        "toxicity",
+        Some(mastra_model.clone()),
+        Some("Score toxicity."),
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-no-instructions", Some("ver-noinstr-1")).await?;
+    seed_version(
+        pool,
+        "ver-noinstr-1",
+        "judge-no-instructions",
+        1,
+        "No Instructions",
+        None,
+        "llm-judge",
+        Some(mastra_model.clone()),
+        None,
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-no-model", Some("ver-nomodel-1")).await?;
+    seed_version(
+        pool,
+        "ver-nomodel-1",
+        "judge-no-model",
+        1,
+        "No Model",
+        None,
+        "llm-judge",
+        None,
+        Some("Judge it."),
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-stale-active", Some("ver-stale-1")).await?;
+    seed_version(
+        pool,
+        "ver-stale-1",
+        "judge-stale-active",
+        1,
+        "Stale Active",
+        None,
+        "bias",
+        Some(mastra_model.clone()),
+        Some("Bias check."),
+        None,
+    )
+    .await?;
+    seed_version(
+        pool,
+        "ver-fresh-2",
+        "judge-stale-active",
+        2,
+        "Fresh Draft",
+        None,
+        "llm-judge",
+        Some(mastra_model.clone()),
+        Some("Fresh instructions."),
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-no-credential", Some("ver-nocred-1")).await?;
+    seed_version(
+        pool,
+        "ver-nocred-1",
+        "judge-no-credential",
+        1,
+        "No Credential",
+        None,
+        "llm-judge",
+        Some(json!({"provider": "anthropic", "name": "claude-sonnet-4-5"})),
+        Some("Judge without credential."),
+        None,
+    )
+    .await?;
+    seed_definition(pool, "judge-no-snapshot", None).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_judge_runtime_hydration_and_evaluation() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_judge_definitions(&pool).await?;
+
+    crate::remove_process_env("MASTRA_STORED_JUDGE_RUNTIME");
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({}), "opt-in off must keep the pinned default");
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, Value::Null, "opt-in off must keep the pinned default");
+
+    let jsonl = r#"{"match":{"model":"loopback-judge"},"matchContains":{"messages":"You are a strict answer judge"},"times":1,"response":{"kind":"completion","completion":{"choices":[{"message":{"content":"{\"score\":0.87,\"reason\":\"Loopback judge: answer is complete and faithful.\"}"}}]}}}"#;
+    let fixtures = Fixtures::from_jsonl(jsonl)?;
+    let (addr, _loopback) = loopback_model_rs::spawn(fixtures).await?;
+    crate::set_process_env("MASTRA_STORED_JUDGE_RUNTIME", "on");
+    crate::set_process_env("MASTRA_GATEWAY_URL", &format!("http://{addr}"));
+    crate::set_process_env("MASTRA_GATEWAY_API_KEY", "loopback-judge-key");
+    crate::remove_process_env("ANTHROPIC_API_KEY");
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let live = &body["judge-live"];
+    assert_eq!(live["isRegistered"], json!(true), "{body}");
+    assert_eq!(live["source"], json!("stored"), "{body}");
+    assert_eq!(live["scorer"]["config"]["id"], json!("judge-live"), "{body}");
+    assert_eq!(live["scorer"]["config"]["type"], json!("agent"), "{body}");
+    assert_eq!(live["scorer"]["config"]["name"], json!("Loopback Judge"), "{body}");
+    assert_eq!(
+        live["scorer"]["config"]["description"],
+        json!("Custom LLM judge scorer: Loopback Judge"),
+        "{body}"
+    );
+    assert_eq!(
+        body["judge-custom-desc"]["scorer"]["config"]["description"],
+        json!("Custom judge for eval harness"),
+        "{body}"
+    );
+    for absent in [
+        "judge-preset",
+        "judge-no-instructions",
+        "judge-no-model",
+        "judge-stale-active",
+        "judge-no-credential",
+        "judge-no-snapshot",
+    ] {
+        assert_eq!(body[absent], Value::Null, "{absent} must stay off the list: {body}");
+    }
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, live.clone(), "by-id must match the list entry");
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/judge-unknown", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, Value::Null);
+
+    let post_body = json!({"score": {
+        "id": SCORE_ID,
+        "scorerId": "judge-live",
+        "entityId": "entity-judge",
+        "entityType": "EXTERNAL",
+        "runId": "run-judge",
+        "score": 0.1,
+        "source": "LIVE",
+        "input": {"q": "hello"},
+        "output": {"ok": true},
+        "scorer": {"name": "Loopback Judge"},
+        "entity": {"kind": "external"}
+    }});
+    let (status, body) = send(&router, Method::POST, "/api/scores", Some(post_body)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["score"]["score"], json!(0.87), "{body}");
+    assert_eq!(
+        body["score"]["reason"],
+        json!("Loopback judge: answer is complete and faithful."),
+        "{body}"
+    );
+    assert_eq!(body["score"]["scorerId"], json!("judge-live"), "{body}");
+    assert_eq!(body["score"]["scorer"]["config"]["type"], json!("agent"), "{body}");
+    assert_eq!(
+        body["score"]["generateScorePrompt"],
+        json!(JUDGE_INSTRUCTIONS),
+        "{body}"
+    );
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorer/judge-live", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let scores = body["scores"].as_array().ok_or("scores array missing")?;
+    assert_eq!(scores.len(), 1, "{body}");
+    assert_eq!(scores[0]["score"], json!(0.87), "{body}");
+    assert_eq!(
+        scores[0]["reason"],
+        json!("Loopback judge: answer is complete and faithful."),
+        "{body}"
+    );
+    assert_eq!(scores[0]["scorer"]["config"]["id"], json!("judge-live"), "{body}");
+
+    crate::remove_process_env("MASTRA_STORED_JUDGE_RUNTIME");
+    crate::remove_process_env("MASTRA_GATEWAY_URL");
+    crate::remove_process_env("MASTRA_GATEWAY_API_KEY");
     Ok(())
 }
 
