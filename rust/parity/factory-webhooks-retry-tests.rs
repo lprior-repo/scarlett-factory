@@ -23,6 +23,11 @@ const DELIVERY_ID: &str = "native-intake-retry-delivery-1";
 const REPOSITORY_PATH: &str = "octo/repo";
 const MAX_RESPONSE_BYTES: usize = 65_536;
 const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+const ATTACHED_WORK_ITEM_ID: &str = "f4700000-0000-4000-8000-000000000001";
+const ATTACHED_CARD_ID: &str = "f4800000-0000-4000-8000-000000000001";
+const ATTACHED_DELIVERY_ID: &str = "native-gitlab-attached-update-7";
+const ATTACHED_IDENTITY: &str = "gitlab:99:native-gitlab-attached-update-7";
+const ATTACHED_ORIGINAL_HEAD_AT: i64 = 1_767_484_800_000;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -84,6 +89,10 @@ async fn local_requester() -> TestResult<LocalRequester> {
 }
 
 async fn mounted() -> TestResult<Mounted> {
+    mounted_with_trigger(true).await
+}
+
+async fn mounted_with_trigger(fail_once: bool) -> TestResult<Mounted> {
     let requester = local_requester().await?;
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage =
@@ -122,7 +131,9 @@ async fn mounted() -> TestResult<Mounted> {
 
     crate::units::factory_intake_init::ensure_intake_ready(&pool).await?;
     link_gitlab_repository(&pool, &project, &requester.host).await?;
-    install_fail_once_trigger(&pool).await?;
+    if fail_once {
+        install_fail_once_trigger(&pool).await?;
+    }
 
     Ok(Mounted {
         router,
@@ -184,6 +195,265 @@ async fn link_gitlab_repository(pool: &PgPool, project: &str, host: &str) -> Tes
     .bind(project)
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+async fn seed_attached_merge_request(
+    mounted: &Mounted,
+    event: &mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook,
+) -> TestResult {
+    use factory_gitlab::gitlab_rules::route_source_keys;
+
+    let project_id = event.payload["project"]["id"].as_number().ok_or("project ID missing")?;
+    if project_id.as_i64() != Some(99) {
+        return Err("unexpected GitLab attached update project ID".into());
+    }
+    let (_, key) = route_source_keys(&mounted._requester.host, project_id, event)
+        .map_err(|error| error.to_string())?;
+    let key = key.ok_or("merge request source key missing")?;
+    let source_key = format!("pull-request:{key}");
+    if event.payload["object_attributes"]["iid"] != 7 {
+        return Err("unexpected attached merge request fixture IID".into());
+    }
+    crate::units::factory_intake_registry::registry_snapshot(
+        &mounted.pool,
+        "local",
+        &mounted.project,
+    )
+    .await?;
+    crate::units::factory_intake_bootstrap::ensure(
+        &mounted.pool,
+        "local",
+        &mounted.project,
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at)
+         VALUES ($2::uuid,'local',$1,'Fixture work item',1,now(),now())",
+    )
+    .bind(&mounted.project)
+    .bind(ATTACHED_WORK_ITEM_ID)
+    .execute(&mounted.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources
+         (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,
+          source_key,url,key,state,labels,author,metadata,role,revision,created_at,updated_at)
+         VALUES (gen_random_uuid(),'local',$1,$2,'gitlab','gitlab','issue','issue:fixture-origin',
+          'gitlab:issue:fixture-origin','http://127.0.0.1/octo/repo/-/issues/3','3','open','[]',
+          'alice','{}','origin',1,now(),now()),
+         (gen_random_uuid(),'local',$1,$2,'gitlab','gitlab','pull-request',$3,$4,
+          'http://127.0.0.1/octo/repo/-/merge_requests/7','7','open','[]','alice',
+          '{\"headBranch\":\"fixture-attached-branch\",\"preserve\":true}','attached',1,now(),now())",
+    )
+    .bind(&mounted.project)
+    .bind(ATTACHED_WORK_ITEM_ID)
+    .bind(&source_key)
+    .bind(&key)
+    .execute(&mounted.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items
+         (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,
+          revision,created_by,created_at,updated_at,changed_at)
+         VALUES ($3::uuid,'local',$1,$2,'work','[\"execute\"]','[]','{}',
+          '{\"openPullRequestNumber\":7,\"pullRequestHeadSha\":\"1234567890123456789012345678901234567890\",\"pullRequestHeadAt\":1767484800000,\"reviewVerdict\":\"approved\"}',
+          1,'local',now(),now(),now())",
+    )
+    .bind(&mounted.project)
+    .bind(ATTACHED_WORK_ITEM_ID)
+    .bind(ATTACHED_CARD_ID)
+    .execute(&mounted.pool)
+    .await?;
+    Ok(())
+}
+
+fn attached_update_body(requester: &LocalRequester) -> TestResult<(String, String, String, Value)> {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../app/tests/fixtures/gitlab-attached-update.json"
+    ))?;
+    let payload = fixture
+        .get_mut("payload")
+        .and_then(Value::as_object_mut)
+        .ok_or("GitLab attached update fixture payload missing")?;
+    payload["project"]["web_url"] = json!(format!("http://{}/{REPOSITORY_PATH}", requester.host));
+    payload["object_attributes"]["url"] = json!(format!(
+        "http://{}/{REPOSITORY_PATH}/-/merge_requests/7",
+        requester.host
+    ));
+    let delivery = fixture["deliveryId"]
+        .as_str()
+        .ok_or("GitLab attached update fixture delivery missing")?
+        .to_owned();
+    let identity = fixture["identity"]
+        .as_str()
+        .ok_or("GitLab attached update fixture identity missing")?
+        .to_owned();
+    if identity != ATTACHED_IDENTITY {
+        return Err("unexpected GitLab attached update identity".into());
+    }
+    let expected = fixture.get("expected").cloned().ok_or("GitLab attached update expectation missing")?;
+    if expected["receiptIdentity"] != identity {
+        return Err("GitLab attached update identity and expected identity differ".into());
+    }
+    Ok((delivery, identity, serde_json::to_string(&fixture["payload"])?, expected))
+}
+
+async fn attached_update_snapshot(pool: &PgPool, project: &str) -> TestResult<Value> {
+    let card: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('metadata',metadata,'revision',revision) FROM factory_board_items
+         WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let source: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('metadata',metadata,'revision',revision,'state',state)
+         FROM factory_work_item_sources WHERE org_id='local' AND factory_project_id=$1 AND role='attached'",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let ingress: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let evaluations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON i.id::text=e.ingress_id
+         WHERE i.org_id='local' AND i.factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let board_version: Option<String> = sqlx::query_scalar(
+        "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    let receipt: Option<Value> = sqlx::query_scalar(
+        "SELECT result FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    let receipt_item: Option<String> = sqlx::query_scalar(
+        "SELECT result->>'itemId' FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    let receipt_revision: Option<i64> = sqlx::query_scalar(
+        "SELECT (result->>'revision')::bigint FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    let identities: Vec<String> = sqlx::query_scalar(
+        "SELECT identity FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id=$1 ORDER BY identity",
+    )
+    .bind(project)
+    .fetch_all(pool)
+    .await?;
+    Ok(json!({"card":card,"source":source,"ingress":ingress,"evaluations":evaluations,
+        "decisions":decisions,"boardVersion":board_version,"receipt":receipt,"identities":identities,
+        "receiptItem":receipt_item,"receiptRevision":receipt_revision}))
+}
+
+#[tokio::test]
+async fn native_gitlab_attached_merge_request_update_records_head_and_receipt_once() -> TestResult {
+    use mastra_contracts::gitlab_webhook_request::{GitLabWebhookHeaders, parse_gitlab_webhook};
+
+    let mounted = mounted_with_trigger(false).await?;
+    let (delivery, identity, body, expected) = attached_update_body(&mounted._requester)?;
+    assert_eq!(delivery, ATTACHED_DELIVERY_ID);
+    let event = parse_gitlab_webhook(
+        WEBHOOK_SECRET,
+        GitLabWebhookHeaders {
+            event: Some("Merge Request Hook"),
+            token: Some(WEBHOOK_SECRET),
+            webhook_id: Some(&delivery),
+            ..GitLabWebhookHeaders::default()
+        },
+        body.as_bytes(),
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(factory_gitlab::gitlab_rules::event_name(&event), Some("mergeRequestUpdated"));
+    assert_eq!(
+        mastra_contracts::gitlab_rules_events::update_event_for(
+            &json!({"event":"mergeRequestUpdated","item":{}}),
+            event.payload.get("changes"),
+        ),
+        None,
+    );
+    seed_attached_merge_request(&mounted, &event).await?;
+    let before = attached_update_snapshot(&mounted.pool, &mounted.project).await?;
+    assert_eq!(before["card"]["revision"], json!(1));
+    assert_eq!(before["source"]["revision"], json!(1));
+    assert_eq!(before["source"]["state"], json!("open"));
+    assert_eq!(before["card"]["metadata"]["pullRequestHeadSha"], "1234567890123456789012345678901234567890");
+    assert_eq!(before["card"]["metadata"]["pullRequestHeadAt"], ATTACHED_ORIGINAL_HEAD_AT);
+    assert_eq!(before["ingress"], json!(0));
+
+    let response = request(
+        &mounted.router,
+        Method::POST,
+        "/web/gitlab/webhook",
+        body.clone(),
+        &[
+            ("x-gitlab-event", "Merge Request Hook"),
+            ("x-gitlab-token", WEBHOOK_SECRET),
+            ("webhook-id", &delivery),
+        ],
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(response_json(response).await?, json!({"ok":true}));
+    let after = attached_update_snapshot(&mounted.pool, &mounted.project).await?;
+    assert_eq!(after["card"]["metadata"]["pullRequestHeadSha"], expected["headSha"]);
+    assert_eq!(after["card"]["metadata"]["pullRequestHeadAt"], expected["headAt"]);
+    assert_eq!(after["card"]["metadata"]["pullRequestHeadDeliveryId"], Value::Null);
+    assert_eq!(after["card"]["metadata"]["reviewVerdict"], "approved");
+    assert_eq!(after["card"]["revision"], expected["cardRevision"]);
+    assert_eq!(after["receiptItem"], expected["receiptItemId"]);
+    assert_eq!(after["receiptRevision"], expected["receiptRevision"]);
+    assert_eq!(after["source"]["revision"], expected["sourceRevision"]);
+    assert_eq!(after["source"]["state"], "open");
+    assert_eq!(after["source"]["metadata"]["headBranch"], "fixture-attached-branch");
+    assert_eq!(after["source"]["metadata"]["preserve"], true);
+    assert_eq!(after["ingress"], json!(1));
+    assert_eq!(after["evaluations"], json!(1));
+    assert_eq!(after["decisions"], json!(0));
+    assert_eq!(after["receipt"]["status"], expected["receiptStatus"]);
+    assert_eq!(after["receipt"]["decisions"], expected["receiptDecisions"]);
+    assert_eq!(after["identities"], json!([expected["receiptIdentity"]]));
+    assert_eq!(after["identities"], json!([identity]));
+    assert_ne!(after["boardVersion"], before["boardVersion"]);
+
+    let duplicate = request(
+        &mounted.router,
+        Method::POST,
+        "/web/gitlab/webhook",
+        body,
+        &[
+            ("x-gitlab-event", "Merge Request Hook"),
+            ("x-gitlab-token", WEBHOOK_SECRET),
+            ("webhook-id", &delivery),
+        ],
+    )
+    .await?;
+    assert_eq!(duplicate.status(), StatusCode::ACCEPTED);
+    assert_eq!(response_json(duplicate).await?, json!({"ok":true}));
+    assert_eq!(attached_update_snapshot(&mounted.pool, &mounted.project).await?, after);
+    assert_eq!(mounted._requester.request_count.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
