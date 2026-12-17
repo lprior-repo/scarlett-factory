@@ -67,8 +67,6 @@ pub(super) enum AggregateWhere {
 pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, Vec<Value>> {
     let mut issues = Vec::new();
     let mut path = vec!["where".into()];
-    // The aggregate schema already checked shape; enforce the additional
-    // relation/literal complexity ceilings without executing either lane.
     validate_predicate(predicate, &mut issues);
     if issues.is_empty() {
         let mut nodes = 0;

@@ -1,11 +1,3 @@
-//! Zod-shaped schema validation, normalization, and planning for the root-only
-//! aggregate request.
-//!
-//! Schema phase emits top-level "The trace aggregate query is invalid" with
-//! ordinary issues carrying "The value does not match the trace-aggregate
-//! request contract"; planner phase emits "The trace query is invalid" with
-//! specific codes. The predicate node budget (100 nodes, 12 levels) is shared
-//! across the `where` and `having` trees in parse order.
 use super::super::observability_trace_query::{
     AggregateWhere, Planned, normalize_path, plan_aggregate_where, valid_predicate_leaf,
 };
@@ -30,7 +22,6 @@ const ORDER_FIELD: &str =
 const RELATED_UNSUPPORTED: &str = "Related record selectors are not supported by this server";
 const DISTINCT_TARGET: &str = "The measure is not supported";
 
-/// Fixed measure names accepted by the raw enum before normalization.
 const FIXED_MEASURES: [&str; 38] = [
     "tokens.input.sum",
     "tokens.input.avg",
@@ -149,9 +140,7 @@ pub(super) enum TokenStat {
 
 #[derive(Debug, Clone)]
 pub(super) enum DistinctTarget {
-    /// Index into the plan's selected dimensions (reuses the dN projection).
     Dim(usize),
-    /// Dimension registered for counting without being selected as a group key.
     Field(Dim),
     TraceId,
 }
@@ -171,7 +160,6 @@ pub(super) struct Plan {
     pub limit: i64,
     pub dims: Vec<Dim>,
     pub measures: Vec<Measure>,
-    /// Normalized display name per measure, parallel to `measures`.
     pub measure_names: Vec<String>,
     pub having: Option<Value>,
     pub order: Order,
@@ -206,7 +194,6 @@ fn generic(path: Vec<Value>) -> Value {
     issue("invalid_request", path, GENERIC)
 }
 
-/// Schema-phase early-return helper: schema rejections carry no planner issues.
 fn finish(result: Result<Plan, Rejection>) -> Result<Plan, Rejection> {
     result
 }
@@ -258,7 +245,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // ---- Schema phase ----------------------------------------------------
     let mut schema: Vec<Value> = Vec::new();
     let has_unknown_key = root.keys().any(|key| !ROOT_KEYS.contains(&key.as_str()));
 
@@ -307,7 +293,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // Predicate structural validation shares one node budget across both trees.
     let mut nodes: u32 = 0;
     if let Some(tree) = root.get("where") {
         let mut path = vec!["where".into()];
@@ -316,7 +301,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     }
 
-    // measures: required, non-empty array, raw enum, raw duplicates.
     let measures_raw: Vec<String> = match root.get("measures") {
         None => {
             schema.push(generic(vec!["measures".into()]));
@@ -361,7 +345,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // groupBy: optional array, at most two, raw duplicates fail refinement.
     let dims_raw: Vec<String> = match root.get("groupBy") {
         None => Vec::new(),
         Some(Value::Array(items)) => {
@@ -400,7 +383,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // having: optional predicate with the same op/shape rules as where.
     let having_tree = match root.get("having") {
         None => None,
         Some(tree) => {
@@ -414,7 +396,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // orderBy: optional complete {field,direction}.
     let order_raw = match root.get("orderBy") {
         None => None,
         Some(Value::Object(ob)) => {
@@ -448,7 +429,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // limit: integer 1..=1000, default 100.
     let limit = match root.get("limit") {
         None => 100i64,
         Some(Value::Number(number)) => match number.as_f64() {
@@ -464,7 +444,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     };
 
-    // interval: optional enum.
     let width_s = match root.get("interval") {
         None => None,
         Some(Value::String(text)) => match INTERVAL_WIDTHS.iter().find(|(name, _)| name == text) {
@@ -487,16 +466,12 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         return Err(Rejection::Schema(schema));
     }
 
-    // ---- Planner phase ---------------------------------------------------
     let Some((from_ms, to_ms)) = window else {
-        // Window issues were schema-phase; unreachable when schema is empty.
         return Err(Rejection::Schema(vec![generic(vec!["timeRange".into()])]));
     };
 
     let mut plan_issues: Vec<Value> = Vec::new();
 
-    // where: related selectors are outside the root-only slice; field/op/token
-    // planning emits native issues at the predicate leaf paths.
     let mut unsupported = None;
     let mut where_tree = None;
     if let Some(tree) = root.get("where") {
@@ -507,7 +482,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     }
 
-    // Bucket bounds: too_many_buckets first, then too_many_rows.
     if let Some(width) = width_s {
         let width_ms = width * 1000;
         let buckets = (to_ms - 1).div_euclid(width_ms) - from_ms.div_euclid(width_ms) + 1;
@@ -601,7 +575,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     }
 
-    // having: resolve measure paths, finite literals, presence rejection.
     let having_resolved = having_tree.as_ref().and_then(|tree| {
         if plan_having(tree, &measure_names, &mut plan_issues) {
             Some(tree.clone())
@@ -610,7 +583,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
         }
     });
 
-    // orderBy resolution; absent orderBy defaults to count desc.
     let (order, order_desc) = match order_raw {
         Some((field, desc)) => {
             let normalized = normalize_measure_reference(&field);
@@ -652,7 +624,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
     })
 }
 
-/// Static native column name for a registered dimension display name.
 fn static_column(display: &str) -> Option<&'static str> {
     match display {
         "entityType" => Some("entityType"),

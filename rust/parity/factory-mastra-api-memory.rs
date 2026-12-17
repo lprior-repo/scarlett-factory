@@ -702,8 +702,6 @@ async fn delete_thread(
             .execute(&mut *transaction)
             .await?
             .rows_affected();
-        // A separate statement sees messages committed by a writer that held the parent lock.
-        // Preserve the orphan sweep even when the parent did not exist.
         sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
             .bind(thread_id)
             .execute(&mut *transaction)

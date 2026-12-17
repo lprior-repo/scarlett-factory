@@ -1,7 +1,3 @@
-//! Mounted raw message mutation contract tests: parent-first locking with
-//! frozen discovery, scope revalidation after parent waits, insert-only saves,
-//! tuple-predicate deletes, and ordinary update/delete/alias behavior.
-
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -349,7 +345,6 @@ async fn delete_keeps_an_id_inserted_after_discovery() -> Result<(), Box<dyn Err
 async fn save_does_not_upsert_a_late_same_scope_winner() -> Result<(), Box<dyn Error + Send + Sync>>
 {
     for alias in ALIASES {
-        // Schedule 1: the competing insert commits before the request leaves the parent lock.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "sv-b", "local").await?;
@@ -394,7 +389,6 @@ async fn save_does_not_upsert_a_late_same_scope_winner() -> Result<(), Box<dyn E
             assert!(message_row(&fx.pool, "sv-sentinel-1").await?.is_none());
             assert_eq!(thread_updated_at(&fx.pool, "sv-b").await?, before);
         }
-        // Schedule 2: the competing insert stays uncommitted until the request waits on its unique key.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "sv-b2", "local").await?;
@@ -497,7 +491,6 @@ async fn save_revalidates_destination_after_parent_wait() -> Result<(), Box<dyn 
 async fn save_and_delete_reject_a_stale_discovered_source()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     for alias in ALIASES {
-        // Save: the discovered source moves into the requested destination while the request waits on the source parent.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "st-a", "local").await?;
@@ -547,7 +540,6 @@ async fn save_and_delete_reject_a_stale_discovered_source()
             assert_eq!(thread_updated_at(&fx.pool, "st-a").await?, a_before);
             assert_eq!(thread_updated_at(&fx.pool, "st-b").await?, b_before);
         }
-        // Delete: the discovered source moves away while the request waits on the parent.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "dl-st-a", "local").await?;
@@ -601,7 +593,6 @@ async fn save_and_delete_reject_a_stale_discovered_source()
             assert_eq!(sib["resourceId"], json!("local"));
             assert_eq!(thread_updated_at(&fx.pool, "dl-st-a").await?, before);
         }
-        // Delete: only the parent resource changes while the discovered message tuple stays untouched.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "pr-a", "local").await?;
@@ -642,7 +633,6 @@ async fn save_and_delete_reject_a_stale_discovered_source()
             assert_eq!(row["resourceId"], json!("local"));
             assert_eq!(thread_updated_at(&fx.pool, "pr-a").await?, before);
         }
-        // Save: only the parent resource changes; the discovered source must fail the agreement check.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "ps-a", "local").await?;
@@ -694,7 +684,6 @@ async fn save_and_delete_reject_a_stale_discovered_source()
 #[tokio::test]
 async fn raw_mutations_lock_parents_before_children() -> Result<(), Box<dyn Error + Send + Sync>> {
     for alias in ALIASES {
-        // Part 1: the request waits on the last sorted parent; the existing child is still lockable NOWAIT.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "pa-first", "local").await?;
@@ -744,7 +733,6 @@ async fn raw_mutations_lock_parents_before_children() -> Result<(), Box<dyn Erro
                 json!({"format":2,"parts":[{"type":"text","text":"two"}]})
             );
         }
-        // Part 2: the request waits on a held child while holding its parent; revalidation after the child wait rejects.
         {
             let fx = fixture().await?;
             seed_thread(&fx.pool, "pb-thread", "local").await?;
@@ -880,7 +868,6 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         );
         assert!(message_row(&fx.pool, "om-message").await?.is_none());
 
-        // Cross-resource destination refusal with exact response and no partial write.
         seed_thread(&fx.pool, "mem-thread-a", "local").await?;
         seed_message(
             &fx.pool,
@@ -912,7 +899,6 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         );
         assert_eq!(thread_updated_at(&fx.pool, "mem-thread-a").await?, a_before);
 
-        // Cross-thread discovered source: whole batch rolls back, both parents untouched.
         seed_thread(&fx.pool, "mem-thread-b", "local").await?;
         let b_before = thread_updated_at(&fx.pool, "mem-thread-b").await?;
         let handle = post(
@@ -942,7 +928,6 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         assert_eq!(thread_updated_at(&fx.pool, "mem-thread-a").await?, a_before);
         assert_eq!(thread_updated_at(&fx.pool, "mem-thread-b").await?, b_before);
 
-        // Compatibility controls.
         let handle = post(&fx.router, &delete_path(alias), delete_body(json!([]))).await;
         let (status, body) = join_bounded(handle).await?;
         assert_eq!(status, StatusCode::OK);

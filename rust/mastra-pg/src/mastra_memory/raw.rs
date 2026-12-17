@@ -1,11 +1,3 @@
-//! Raw `/api/memory/save-messages` and `/api/memory/messages/delete` mutations.
-//!
-//! Contract: freeze the discovered message targets before locking parents,
-//! revalidate destination and source scope after the parent locks, lock child
-//! tuples in stable order, then write only the verified plan in one
-//! READ COMMITTED transaction. Discovery-absent saves are insert-only;
-//! delete uses the discovered tuples as its predicate, never a bare ID list.
-
 use crate::mastra_memory::{MemoryError, NewMessage};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::{BTreeMap, HashMap};
@@ -236,8 +228,6 @@ async fn write_verified_plan(
 ) -> Result<(), MemoryError> {
     let mut inserted: HashMap<&str, (&str, &str)> = HashMap::with_capacity(messages.len());
     let mut ordered: Vec<_> = messages.iter().collect();
-    // Absent IDs share a global unique index even across unrelated parents. Stable sort
-    // keeps duplicate entries for one ID in request order while avoiding opposite key order.
     ordered.sort_by_key(|message| message.id);
     for message in ordered {
         if discovered.contains_key(message.id) {
