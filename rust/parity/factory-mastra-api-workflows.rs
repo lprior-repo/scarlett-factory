@@ -57,18 +57,18 @@ const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RunQuery {
-    partial: Option<String>,
-    page: Option<String>,
-    per_page: Option<String>,
-    limit: Option<String>,
-    offset: Option<String>,
-    from_date: Option<String>,
-    to_date: Option<String>,
-    resource_id: Option<String>,
-    status: Option<String>,
-    summary: Option<String>,
-    fields: Option<String>,
-    run_id: Option<String>,
+    pub(super) partial: Option<String>,
+    pub(super) page: Option<String>,
+    pub(super) per_page: Option<String>,
+    pub(super) limit: Option<String>,
+    pub(super) offset: Option<String>,
+    pub(super) from_date: Option<String>,
+    pub(super) to_date: Option<String>,
+    pub(super) resource_id: Option<String>,
+    pub(super) status: Option<String>,
+    pub(super) summary: Option<String>,
+    pub(super) fields: Option<String>,
+    pub(super) run_id: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -92,16 +92,156 @@ pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
 fn iso_time(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
+
+fn summary_snapshot(snapshot: &Value) -> Value {
+    let parsed = match snapshot {
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(parsed) => parsed,
+            Err(_) => return Value::String(String::new()),
+        },
+        parsed => parsed.clone(),
+    };
+    if !parsed.is_object() {
+        return Value::String(String::new());
+    }
+    let mut summary = serde_json::Map::new();
+    if let Some(status) = parsed.get("status").filter(|value| !value.is_null()) {
+        summary.insert("status".to_owned(), status.clone());
+    }
+    if let Some(timestamp) = parsed.get("timestamp").filter(|value| !value.is_null()) {
+        summary.insert("timestamp".to_owned(), timestamp.clone());
+    }
+    Value::Object(summary)
+}
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error": message}), headers)
 }
 
-fn invalid_query(field: &str, message: &str, headers: &HeaderMap) -> Response {
+pub(super) fn invalid_query(field: &str, message: &str, headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]}),
         headers,
     )
+}
+
+pub(super) fn invalid_query_multi(
+    issues: &[(&'static str, &'static str)],
+    headers: &HeaderMap,
+) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid query parameters","issues":issues
+            .iter()
+            .map(|(field, message)| json!({"field":field,"message":message}))
+            .collect::<Vec<_>>()}),
+        headers,
+    )
+}
+
+pub(super) const RUN_STATUSES: [&str; 11] = [
+    "running",
+    "waiting",
+    "suspended",
+    "success",
+    "failed",
+    "canceled",
+    "pending",
+    "bailed",
+    "tripwire",
+    "paused",
+    "skipped",
+];
+
+pub(super) fn status_enum_message() -> &'static str {
+    "Invalid option: expected one of \"running\"|\"waiting\"|\"suspended\"|\"success\"|\"failed\"|\"canceled\"|\"pending\"|\"bailed\"|\"tripwire\"|\"paused\"|\"skipped\""
+}
+
+fn number_issue(
+    issues: &mut Vec<(&'static str, &'static str)>,
+    field: &'static str,
+    values: &[&str],
+) -> Option<i64> {
+    if values.len() > 1 {
+        issues.push((field, "Invalid input: expected number, received NaN"));
+        return None;
+    }
+    match parse_uint(values.first().copied()) {
+        Ok(value) => value,
+        Err(message) => {
+            issues.push((field, message));
+            None
+        }
+    }
+}
+
+pub(super) fn parse_runs_query(
+    query: &str,
+) -> Result<RunQuery, Vec<(&'static str, &'static str)>> {
+    let pairs = form_urlencoded::parse(query.as_bytes())
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect::<Vec<_>>();
+    let values = |key: &str| -> Vec<&str> {
+        pairs
+            .iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    };
+    let mut issues: Vec<(&'static str, &'static str)> = Vec::new();
+    let page = number_issue(&mut issues, "page", &values("page"));
+    let per_page = number_issue(&mut issues, "perPage", &values("perPage"));
+    let offset = number_issue(&mut issues, "offset", &values("offset"));
+    let limit = number_issue(&mut issues, "limit", &values("limit"));
+    let from_date = values("fromDate");
+    if from_date.len() > 1 || parse_date(from_date.first().copied()).is_err() {
+        issues.push(("fromDate", "Invalid input: expected date, received Date"));
+    }
+    let to_date = values("toDate");
+    if to_date.len() > 1 || parse_date(to_date.first().copied()).is_err() {
+        issues.push(("toDate", "Invalid input: expected date, received Date"));
+    }
+    let resource_id = values("resourceId");
+    if resource_id.len() > 1 {
+        issues.push(("resourceId", "Invalid input: expected string, received array"));
+    }
+    let status = values("status");
+    if status.len() > 1 {
+        issues.push(("status", status_enum_message()));
+    } else if status
+        .first()
+        .copied()
+        .is_some_and(|value| !RUN_STATUSES.contains(&value))
+    {
+        issues.push(("status", status_enum_message()));
+    }
+    let summary = values("summary");
+    if summary.len() > 1 {
+        issues.push(("summary", "Invalid input: expected boolean, received array"));
+    } else if summary
+        .first()
+        .copied()
+        .is_some_and(|value| !matches!(value, "true" | "false"))
+    {
+        issues.push(("summary", "Invalid input: expected boolean, received string"));
+    }
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+    Ok(RunQuery {
+        partial: None,
+        page: page.map(|value| value.to_string()),
+        per_page: per_page.map(|value| value.to_string()),
+        limit: limit.map(|value| value.to_string()),
+        offset: offset.map(|value| value.to_string()),
+        from_date: from_date.first().copied().map(str::to_owned),
+        to_date: to_date.first().copied().map(str::to_owned),
+        resource_id: resource_id.first().copied().map(str::to_owned),
+        status: status.first().copied().map(str::to_owned),
+        summary: summary.first().copied().map(str::to_owned),
+        fields: None,
+        run_id: None,
+    })
 }
 fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
     native_json(
@@ -186,34 +326,80 @@ fn partial_workflow(info: &Value) -> Value {
     Value::Object(partial)
 }
 
-fn parse_uint(value: Option<&str>) -> Result<Option<i64>, &'static str> {
+pub(super) fn parse_uint(value: Option<&str>) -> Result<Option<i64>, &'static str> {
     value.map_or(Ok(None), |value| {
-        let number = value
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(Some(0));
+        }
+        if trimmed.eq_ignore_ascii_case("nan") {
+            return Err("Invalid input: expected number, received NaN");
+        }
+        let number = trimmed
             .parse::<f64>()
             .map_err(|_| "Invalid input: expected number, received NaN")?;
-        if number < 0.0 {
-            return Err("Too small: expected number to be >=0");
-        }
         if !number.is_finite() {
             return Err("Invalid input: expected number, received Infinity");
         }
         if number.fract() != 0.0 {
-            return Err("Invalid input: expected int, received float");
+            return Err("Invalid input: expected int, received number");
+        }
+        if number > 9_007_199_254_740_991.0 {
+            return Err("Too big: expected int to be <=9007199254740991");
+        }
+        if number < -9_007_199_254_740_991.0 {
+            return Err("Too small: expected int to be >=-9007199254740991");
+        }
+        if number < 0.0 {
+            return Err("Too small: expected number to be >=0");
         }
         Ok(Some(number as i64))
     })
 }
 
-fn parse_date(value: Option<&str>) -> Result<Option<DateTime<Utc>>, &'static str> {
+fn local_to_utc(naive: chrono::NaiveDateTime) -> DateTime<Utc> {
+    match chrono::Local.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(local) => local.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(earliest, _) => earliest.with_timezone(&Utc),
+        chrono::LocalResult::None => naive.and_utc(),
+    }
+}
+
+pub(super) fn parse_date(value: Option<&str>) -> Result<Option<DateTime<Utc>>, &'static str> {
     let Some(value) = value else {
         return Ok(None);
     };
     if let Ok(date) = DateTime::parse_from_rfc3339(value) {
         return Ok(Some(date.with_timezone(&Utc)));
     }
-    let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| "Invalid date")?;
-    let time = date.and_hms_opt(0, 0, 0).ok_or("Invalid date")?;
-    Ok(Some(time.and_utc()))
+    for format in [
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+        "%m/%d/%Y",
+        "%b %d %Y",
+        "%d %b %Y",
+        "%b %d, %Y",
+        "%d %B %Y",
+        "%B %d, %Y",
+    ] {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(value, format) {
+            return Ok(Some(local_to_utc(naive)));
+        }
+    }
+    for format in ["%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%b %d %Y", "%d %b %Y", "%b %d, %Y", "%d %B %Y", "%B %d, %Y"] {
+        if let Ok(date) = chrono::NaiveDate::parse_from_str(value, format) {
+            let time = date.and_hms_opt(0, 0, 0).ok_or("Invalid date")?;
+            return Ok(Some(local_to_utc(time)));
+        }
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y") {
+        return Ok(Some(date.and_hms_opt(0, 0, 0).ok_or("Invalid date")?.and_utc()));
+    }
+    Err("Invalid date")
 }
 
 fn push_filters<'a>(
@@ -223,16 +409,18 @@ fn push_filters<'a>(
 ) -> Result<(), &'static str> {
     query.push(" WHERE workflow_name = ").push_bind(workflow_id);
     if let Some(date) = parse_date(params.from_date.as_deref())? {
+        let bound = DateTime::from_timestamp_millis(date.timestamp_millis()).unwrap_or(date);
         query
-            .push(" AND \"createdAt\" >= ")
-            .push_bind(date.naive_utc());
+            .push(" AND date_trunc('milliseconds', \"createdAt\") >= ")
+            .push_bind(bound.naive_utc());
     }
     if let Some(date) = parse_date(params.to_date.as_deref())? {
+        let bound = DateTime::from_timestamp_millis(date.timestamp_millis()).unwrap_or(date);
         query
-            .push(" AND \"createdAt\" <= ")
-            .push_bind(date.naive_utc());
+            .push(" AND date_trunc('milliseconds', \"createdAt\") <= ")
+            .push_bind(bound.naive_utc());
     }
-    if let Some(resource_id) = params.resource_id.as_deref() {
+    if let Some(resource_id) = params.resource_id.as_deref().filter(|id| !id.is_empty()) {
         query.push(" AND \"resourceId\" = ").push_bind(resource_id);
     }
     if let Some(status) = params.status.as_deref() {
@@ -247,11 +435,15 @@ fn filtered_runs<'a>(
     workflow_id: &'a str,
     params: &'a RunQuery,
 ) -> Result<QueryBuilder<'a, Postgres>, &'static str> {
-    let mut query = QueryBuilder::new(
-        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot",
-    );
+    let summary = params.summary.as_deref() == Some("true");
+    let base_select = if summary {
+        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, CASE jsonb_typeof(snapshot) WHEN 'object' THEN jsonb_build_object('status', snapshot -> 'status', 'timestamp', snapshot -> 'timestamp') ELSE snapshot END AS snapshot, COALESCE(\"createdAtZ\", \"createdAt\") AS created_at, COALESCE(\"updatedAtZ\", \"updatedAt\") AS updated_at FROM mastra_workflow_snapshot"
+    } else {
+        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, COALESCE(\"createdAtZ\", \"createdAt\") AS created_at, COALESCE(\"updatedAtZ\", \"updatedAt\") AS updated_at FROM mastra_workflow_snapshot"
+    };
+    let mut query = QueryBuilder::new(base_select);
     push_filters(&mut query, workflow_id, params)?;
-    query.push(" ORDER BY \"createdAt\" DESC");
+    query.push(" ORDER BY \"createdAt\" DESC, run_id");
     Ok(query)
 }
 
@@ -264,26 +456,22 @@ fn count_runs<'a>(
     Ok(query)
 }
 
-async fn list_runs(
+pub(super) async fn list_runs(
     pool: &PgPool,
     workflow_id: &str,
     params: &RunQuery,
     headers: &HeaderMap,
 ) -> Response {
-    let page = match parse_uint(params.page.as_deref()) {
-        Ok(page) => page,
-        Err(message) => return invalid_query("page", message, headers),
-    };
-    let mut per_page = match parse_uint(params.per_page.as_deref()) {
-        Ok(per_page) => per_page,
-        Err(message) => return invalid_query("perPage", message, headers),
-    };
-    if per_page.is_none() {
-        per_page = match parse_uint(params.limit.as_deref()) {
-            Ok(limit) => limit,
-            Err(message) => return invalid_query("limit", message, headers),
-        };
-    }
+    let page = parse_uint(params.page.as_deref()).ok().flatten();
+    let per_page = parse_uint(params.per_page.as_deref())
+        .ok()
+        .flatten()
+        .or_else(|| parse_uint(params.limit.as_deref()).ok().flatten());
+    let offset_raw = parse_uint(params.offset.as_deref()).ok().flatten();
+    let page = page.or(match (offset_raw, per_page) {
+        (Some(offset), Some(per_page)) if per_page > 0 => Some(offset / per_page),
+        _ => None,
+    });
     if per_page == Some(0) {
         return error(
             StatusCode::BAD_REQUEST,
@@ -291,28 +479,10 @@ async fn list_runs(
             headers,
         );
     }
-    let offset = if let Some(page) = page {
-        per_page.map(|per_page| page.saturating_mul(per_page))
-    } else {
-        match parse_uint(params.offset.as_deref()) {
-            Ok(offset) => offset,
-            Err(message) => return invalid_query("offset", message, headers),
-        }
+    let offset = match page {
+        Some(page) => per_page.map(|per_page| page.saturating_mul(per_page)),
+        None => offset_raw,
     };
-    if parse_date(params.from_date.as_deref()).is_err() {
-        return invalid_query(
-            "fromDate",
-            "Invalid input: expected date, received Date",
-            headers,
-        );
-    }
-    if parse_date(params.to_date.as_deref()).is_err() {
-        return invalid_query(
-            "toDate",
-            "Invalid input: expected date, received Date",
-            headers,
-        );
-    }
     let mut query = match filtered_runs(workflow_id, params) {
         Ok(query) => query,
         Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid date", headers),
@@ -357,21 +527,21 @@ async fn list_runs(
         .into_iter()
         .map(|run| {
             let snapshot = if summary {
-                json!({
-                    "status": run.snapshot.get("status"),
-                    "timestamp": run.snapshot.get("timestamp")
-                })
+                summary_snapshot(&run.snapshot)
             } else {
                 run.snapshot
             };
-            json!({
+            let mut body = json!({
                 "workflowName":run.workflow_name,
                 "runId":run.run_id,
                 "snapshot":snapshot,
-                "resourceId":run.resource_id,
                 "createdAt":iso_time(run.created_at),
                 "updatedAt":iso_time(run.updated_at)
-            })
+            });
+            if let Some(resource_id) = run.resource_id.as_deref() {
+                body["resourceId"] = json!(resource_id);
+            }
+            body
         })
         .collect::<Vec<_>>();
     native_json(
@@ -1447,10 +1617,21 @@ pub(super) async fn handle(
             None => error(StatusCode::NOT_FOUND, "Workflow not found", headers),
         },
         [workflow_id, segment] if *segment == "runs" => {
+            let runs_query = match parse_runs_query(request.uri().query().unwrap_or("")) {
+                Ok(runs_query) => runs_query,
+                Err(issues) => return invalid_query_multi(&issues, headers),
+            };
+            if parse_uint(runs_query.per_page.as_deref()).ok().flatten() == Some(0) {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "perPage must be a positive integer",
+                    headers,
+                );
+            }
             if workflows.get(*workflow_id).is_none() {
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
-            list_runs(&storage.pool, workflow_id, &params, headers).await
+            list_runs(&storage.pool, workflow_id, &runs_query, headers).await
         }
         [workflow_id, segment, run_id] if *segment == "runs" => {
             if workflows.get(*workflow_id).is_none() {

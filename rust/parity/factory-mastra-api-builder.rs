@@ -399,6 +399,30 @@ pub(crate) async fn handle(
             ),
         };
     }
+    if method == "GET"
+        && let [_, "api", "agent-builder", action, "runs"] = segments.as_slice()
+    {
+        let action = decode_segment(action);
+        let headers = request.headers().clone();
+        let params = match factory_mastra_api_workflows::parse_runs_query(query) {
+            Ok(params) => params,
+            Err(issues) => {
+                return factory_mastra_api_workflows::invalid_query_multi(&issues, &headers);
+            }
+        };
+        if !ACTIONS.contains(&action.as_str())
+            && let Some(error) = action_error(path)
+        {
+            return native_json(StatusCode::BAD_REQUEST, error, &headers);
+        }
+        return factory_mastra_api_workflows::list_runs(
+            &storage.pool,
+            action_workflow(&action),
+            &params,
+            &headers,
+        )
+        .await;
+    }
     if method == "POST"
         && let [_, "api", "agent-builder", action, "create-run"] = segments.as_slice()
         && ACTIONS.contains(&decode_segment(action).as_str())
