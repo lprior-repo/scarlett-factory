@@ -42,6 +42,10 @@ async fn start_apply_query_stop_cycle() -> Result<(), Box<dyn Error>> {
     let pool = PgPool::connect(&db.url()).await?;
     assert_eq!(note_count(&pool, "cycle-a").await?, 1);
     assert_eq!(note_count(&pool, "cycle-b").await?, 1);
+    let trimmed: String = sqlx::query_scalar(r"SELECT btrim(U&'\00A0caf\00E9\00A0', U&'\00A0')")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(trimmed, "café");
     pool.close().await;
 
     let psql = tokio::process::Command::new("psql")

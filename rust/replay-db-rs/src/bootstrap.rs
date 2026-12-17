@@ -37,7 +37,8 @@ pub(crate) async fn run_initdb(
         .arg("--auth=trust")
         .arg("--username")
         .arg(DB_USER)
-        .arg("--no-locale");
+        .arg("--no-locale")
+        .arg("--encoding=UTF8");
     check_output("initdb", command.kill_on_drop(true).output()).await
 }
 

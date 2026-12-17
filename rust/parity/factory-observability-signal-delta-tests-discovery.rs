@@ -667,6 +667,7 @@ async fn mounted_metric_discovery_unavailable_router_declares_null_capabilities_
     assert_eq!(status, StatusCode::OK);
     assert_eq!(caps["observabilityStorageType"], json!(null));
     assert_eq!(caps["capabilities"]["logs"], json!(false));
+    assert_eq!(caps["capabilities"]["traceQueryDiscovery"], json!(false));
     assert_eq!(caps["capabilities"]["metrics"], json!(false));
     assert_eq!(caps["capabilities"]["deltaPolling"], json!(false));
     assert_eq!(caps["capabilities"]["discovery"]["metrics"], json!(false));
@@ -731,6 +732,7 @@ async fn mounted_metric_discovery_local_capabilities_declare_pg_storage_and_full
     // unsupported analytics families stay false.
     assert_eq!(caps["observabilityStorageType"], json!("pg"));
     assert_eq!(caps["capabilities"]["logs"], json!(true));
+    assert_eq!(caps["capabilities"]["traceQueryDiscovery"], json!(true));
     assert_eq!(caps["capabilities"]["metrics"], json!(false));
     assert_eq!(caps["capabilities"]["feedback"], json!(false));
     assert_eq!(caps["capabilities"]["deltaPolling"], json!(false));

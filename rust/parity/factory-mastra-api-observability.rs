@@ -32,7 +32,10 @@ pub(super) async fn handle(
             Err(_) => {
                 return native_json(
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    json!({"error": if path == "/api/observability/traces/aggregate" {
+                    json!({"error": if path == "/api/observability/traces/aggregate"
+                        || path == "/api/observability/traces/query/fields"
+                        || path == "/api/observability/traces/query/values"
+                    {
                         "Request body too large"
                     } else {
                         "Invalid request body"
@@ -171,6 +174,40 @@ pub(super) async fn handle(
                 }
             };
         }
+        if matches!(
+            path.as_str(),
+            "/api/observability/traces/query/fields" | "/api/observability/traces/query/values"
+        ) {
+            let parsed_media = match media::parse(&headers, body).await {
+                Ok(parsed_media) => parsed_media,
+                Err(reason) => {
+                    tracing::warn!(%reason, "Trace discovery body rejected");
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": reason}]}),
+                        &headers,
+                    );
+                }
+            };
+            let outcome = super::observability_trace_field_discovery::handle(
+                &storage.pool,
+                parsed_media,
+                &path,
+                local,
+            )
+            .await;
+            return match outcome {
+                Ok((status, payload)) => native_json(status, payload, &headers),
+                Err(message) => {
+                    tracing::warn!(%message, "Trace discovery failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error executing trace query"}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
@@ -192,6 +229,7 @@ pub(super) async fn handle(
             // Metric and feedback flags advertise the full analytics families,
             // not merely the presence of stored records and list endpoints.
             flags["logs"] = json!(true);
+            flags["traceQueryDiscovery"] = json!(true);
             if let Some(discovery) = flags["discovery"].as_object_mut() {
                 for value in discovery.values_mut() {
                     *value = json!(true);
