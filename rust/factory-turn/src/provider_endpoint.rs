@@ -199,6 +199,21 @@ pub fn provider_http(
     Some(configure_http(wire, base, provider.user_agent()))
 }
 
+pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
+    let url = reqwest::Url::parse(base)
+        .ok()
+        .filter(|url| {
+            url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+        })
+        .filter(|_| is_safe_root(base))
+        .ok_or_else(|| FactoryError::new("Invalid loopback provider base"))?;
+    configure_http(
+        wire,
+        url.as_str().trim_end_matches('/').to_owned(),
+        MASTRA_USER_AGENT.to_owned(),
+    )
+}
+
 pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
     let name = provider.name();
     let base = models_dev::base_url(name)

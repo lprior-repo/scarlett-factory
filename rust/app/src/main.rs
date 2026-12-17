@@ -685,7 +685,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
-        .layer(axum::Extension(Arc::clone(&custom_providers)));
+        .layer(axum::Extension(Arc::clone(&custom_providers)))
+        .layer(axum::Extension(
+            units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env(),
+        ));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());

@@ -353,14 +353,13 @@ pub(super) fn provider_request(
     turns: &[Turn<'_>],
     streaming: bool,
     tools: &[Value],
+    key_override: Option<&str>,
 ) -> Result<WireRequest, FactoryError> {
     let provider = provider.into();
-    let api_key = match provider {
+    let api_key = key_override.map(str::to_owned).unwrap_or_else(|| match provider {
         AgentProvider::Native(kind) => kind.api_key(),
-        AgentProvider::Chat(chat) => {
-            factory_turn::models_dev::api_key(chat.name()).unwrap_or_default()
-        }
-    };
+        AgentProvider::Chat(chat) => factory_turn::models_dev::api_key(chat.name()).unwrap_or_default(),
+    });
     provider_request_with_key(
         provider,
         model_id,

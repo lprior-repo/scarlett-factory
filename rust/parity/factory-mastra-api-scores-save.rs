@@ -15,7 +15,11 @@ use sqlx::PgPool;
 
 const BODY_LIMIT: usize = 4_718_592;
 
-pub(super) async fn save(pool: &PgPool, auth: &RequestAuth, request: Request) -> Response {
+pub(super) async fn save(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match to_bytes(body, BODY_LIMIT).await {

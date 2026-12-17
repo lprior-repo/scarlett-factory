@@ -15,6 +15,9 @@ const LOCAL_USER: &str = "local";
 const LOCAL_ORG: &str = "local";
 const SCORE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
+#[path = "factory-stored-judge-mounted-tests.rs"]
+mod stored_judge;
+
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
@@ -51,7 +54,7 @@ async fn send(
     };
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     Ok((status, value))
 }
@@ -70,7 +73,7 @@ async fn send_raw(
         .body(Body::from(raw_body.to_string()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let bytes = to_bytes(response.into_body(), 4_194_304).await?;
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     Ok((status, value))
 }

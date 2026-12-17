@@ -28,7 +28,8 @@ pub(super) async fn observe(
             .map(|text| Part::Text(Cow::Borrowed(text)))
             .collect(),
     };
-    let mut wire = provider_request(provider, model_id, &[&request.system], &[turn], true, &[])?;
+    let mut wire =
+        provider_request(provider, model_id, &[&request.system], &[turn], true, &[], None)?;
     wire.headers.clone_from(&main.headers);
     wire.path.clone_from(&main.path);
     let reply = Streamed {

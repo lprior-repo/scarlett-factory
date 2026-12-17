@@ -11,6 +11,7 @@ use super::{ProjectReads, local_mutation_request, native_json};
 mod version_routes;
 
 use super::factory_mastra_api_stored_agents::{invalid_body, read_body};
+use super::factory_request_auth::resolve_request_auth;
 const PROMPT_FIELDS: [&str; 5] = [
     "name",
     "description",
@@ -488,6 +489,13 @@ async fn create(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    let scorer_auth = match kind {
+        Kind::Prompt => None,
+        Kind::Scorer => match resolve_request_auth(&request) {
+            Ok(auth) => Some(auth),
+            Err(_) => return error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
+        },
+    };
     let body = match read_body(request, headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -523,18 +531,25 @@ async fn create(
             headers,
         );
     }
-    let metadata = body.get("metadata").cloned();
-    let sql = format!(
-        "INSERT INTO {} (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now(),now()) ON CONFLICT (id) DO NOTHING",
-        kind.table()
-    );
-    match sqlx::query(&sql)
+    let (sql, org) = match &scorer_auth {
+        Some(auth) => (
+            r#"INSERT INTO mastra_scorer_definitions (id,status,"authorId",metadata,"organizationId","createdAt","updatedAt") VALUES ($1,'draft',$2,$3,$4,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+            Some(auth.org_id.as_str()),
+        ),
+        None => (
+            r#"INSERT INTO mastra_prompt_blocks (id,status,"authorId",metadata,"createdAt","updatedAt") VALUES ($1,'draft',$2,$3,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+            None,
+        ),
+    };
+    let insert = sqlx::query(sql)
         .bind(&id)
         .bind(body.get("authorId").and_then(Value::as_str))
-        .bind(metadata)
-        .execute(pool)
-        .await
-    {
+        .bind(body.get("metadata"));
+    let insert = match org {
+        Some(org) => insert.bind(org),
+        None => insert,
+    };
+    match insert.execute(pool).await {
         Ok(result) if result.rows_affected() == 1 => (),
         Ok(_) => {
             return error(

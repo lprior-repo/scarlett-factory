@@ -40,6 +40,8 @@ mod openai_diagnostic;
 use factory_turn::provider_endpoint as provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
+#[path = "factory-mastra-api-agent-generate/scoring.rs"]
+pub(super) mod scoring;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
 #[path = "factory-mastra-api-agent-generate/stream_events.rs"]
@@ -62,7 +64,6 @@ use factory_turn::rig_boundary::ChatProvider;
 use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_wire::WireKind;
 use memory::Memory;
-use openai::generate_result;
 use openai::output_text;
 use provider::provider_http;
 use request::{Turns, active_tool_definitions, parse_turns, provider_request};
@@ -130,11 +131,21 @@ fn received_type(value: &Value) -> &'static str {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct ProviderEndpointOverride {
+    pub base: String,
+    pub key: String,
+}
+
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
+    judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
+    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
+    let judge = judge.map_or_else(Default::default, |Extension(config)| config);
     let headers = request.headers().clone();
     let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
@@ -271,6 +282,12 @@ pub(super) async fn handle(
         );
     };
     let provider_name = provider;
+    #[cfg(test)]
+    let endpoint_override = endpoint_override.as_ref().map(|ext| &ext.0);
+    #[cfg(test)]
+    let key_override = endpoint_override.map(|ext| ext.key.as_str());
+    #[cfg(not(test))]
+    let key_override = None;
     let provider = match provider {
         "openai" => AgentProvider::Native(WireKind::OpenAi),
         "anthropic" => AgentProvider::Native(WireKind::Anthropic),
@@ -278,20 +295,23 @@ pub(super) async fn handle(
             if let Some(error) = provider::unsafe_gateway_override() {
                 return provider_transport_error(error, &headers);
             }
-            if let Some(response) = missing_key_response(
-                provider,
-                model,
-                agent_id,
-                model_id,
-                action == "stream",
-                &turns,
-                &run_id,
-                &headers,
-            ) {
+            if key_override.is_none()
+                && let Some(response) = missing_key_response(
+                    provider,
+                    model,
+                    agent_id,
+                    model_id,
+                    action == "stream",
+                    &turns,
+                    &run_id,
+                    &headers,
+                )
+            {
                 return response;
             }
             if let Some(chat) = ChatProvider::from_id(provider)
-                && factory_turn::models_dev::api_key(provider).is_some()
+                && (key_override.is_some()
+                    || factory_turn::models_dev::api_key(provider).is_some())
             {
                 if turns
                     .iter()
@@ -391,8 +411,17 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let request_wire =
-        || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
+    let request_wire = || {
+        provider_request(
+            provider,
+            model_id,
+            &instructions,
+            &turns,
+            is_stream,
+            &tools,
+            key_override,
+        )
+    };
     let (wire, stored, ephemeral) = match memory {
         Some((Memory::Stored { run, wire }, call)) => (Ok(wire), Some((*run, call)), None),
         Some((Memory::Ephemeral { thread, resource }, _)) => {
@@ -414,9 +443,16 @@ pub(super) async fn handle(
     if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
         response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
     }
-    let endpoint = match provider {
-        AgentProvider::Native(kind) => provider_http(kind, &mut wire),
-        AgentProvider::Chat(chat) => Some(provider::chat_http(chat, &mut wire)),
+    let endpoint = |wire: &mut WireRequest| match provider {
+        AgentProvider::Native(kind) => provider_http(kind, wire),
+        AgentProvider::Chat(chat) => Some(provider::chat_http(chat, wire)),
+    };
+    #[cfg(not(test))]
+    let endpoint = endpoint(&mut wire);
+    #[cfg(test)]
+    let endpoint = match endpoint_override {
+        Some(fixture) => Some(provider::loopback_http(&fixture.base, &mut wire)),
+        None => endpoint(&mut wire),
     };
     let http = match endpoint {
         None => {
@@ -495,31 +531,29 @@ pub(super) async fn handle(
         AgentProvider::Chat(_) => Vec::new(),
     };
     let stored = stored.map(|(run, _)| run);
-    let thread_guard = stored
+    let thread_scope = stored
         .as_ref()
         .map(memory::Run::thread_scope)
         .or_else(|| {
             ephemeral
                 .as_ref()
                 .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
-        })
-        .map(|(resource, thread)| {
-            super::factory_mastra_api_agent_subscribe::begin_thread_run(
-                Some(resource),
-                thread,
-                &run_id,
-            )
         });
-    let (provider_headers, provider_response) = match response_text::send(&http, &wire, &headers).await {
-        Ok(response) => response,
-        Err(response) => {
-            if let Some(guard) = thread_guard {
-                guard.finish("failed");
+    let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+    let thread_guard = thread_scope.map(|(resource, thread)| {
+        super::factory_mastra_api_agent_subscribe::begin_thread_run(Some(resource), thread, &run_id)
+    });
+    let (provider_headers, provider_response) =
+        match response_text::send(&http, &wire, &headers).await {
+            Ok(response) => response,
+            Err(response) => {
+                if let Some(guard) = thread_guard {
+                    guard.finish("failed");
+                }
+                return response;
             }
-            return response;
-        }
-    };
-    if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
+        };
+    let result = if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
         let active = active_tool_names(&input);
@@ -527,7 +561,7 @@ pub(super) async fn handle(
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .collect();
-        let response = tool_run_result(
+        tool_run_result(
             &http,
             &wire,
             provider_response,
@@ -540,18 +574,9 @@ pub(super) async fn handle(
             &headers,
             &run_id,
         )
-        .await;
-        if let Some(guard) = thread_guard {
-            guard.finish(if response.status().is_success() {
-                "completed"
-            } else {
-                "failed"
-            });
-        }
-        return response;
-    }
-    if let Some(run) = stored {
-        let response = memory::complete(
+        .await
+    } else if let Some(run) = stored {
+        memory::complete(
             &storage.pool,
             run,
             &wire.body,
@@ -561,62 +586,63 @@ pub(super) async fn handle(
             warnings,
             &run_id,
         )
-        .await;
-        if let Some(guard) = thread_guard {
-            guard.finish(if response.status().is_success() {
-                "completed"
-            } else {
-                "failed"
-            });
-        }
-        return response;
-    }
-    let response = match provider {
-        AgentProvider::Native(WireKind::OpenAi) => generate_result(
-            model_id,
-            &wire.body,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-            &run_id,
-        ),
-        AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
-            match text_completion::generate_body(
-                provider,
+        .await
+    } else {
+        match provider {
+            AgentProvider::Native(WireKind::OpenAi) => Ok(openai::generate_body(
                 model_id,
                 &wire.body,
                 &turns,
                 &provider_response,
                 &provider_headers,
-                warnings,
                 &run_id,
-            ) {
-                Ok(mut body) => {
-                    if let Some((thread, resource)) = ephemeral {
-                        body = memory::attach_ids(body, &thread, &resource);
+            )),
+            AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
+                match text_completion::generate_body(
+                    provider,
+                    model_id,
+                    &wire.body,
+                    &turns,
+                    &provider_response,
+                    &provider_headers,
+                    warnings,
+                    &run_id,
+                ) {
+                    Ok(body) => Ok(match ephemeral {
+                        Some((thread, resource)) => memory::attach_ids(body, &thread, &resource),
+                        None => body,
+                    }),
+                    Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
+                        Err(response_text::invalid_response(&headers))
                     }
-                    native_json(StatusCode::OK, body, &headers)
+                    Err(error) => Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":error}),
+                        &headers,
+                    )),
                 }
-                Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
-                    response_text::invalid_response(&headers)
-                }
-                Err(error) => native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":error}),
-                    &headers,
-                ),
             }
         }
     };
     if let Some(guard) = thread_guard {
-        guard.finish(if response.status().is_success() {
-            "completed"
-        } else {
-            "failed"
-        });
+        guard.finish(if result.is_ok() { "completed" } else { "failed" });
     }
-    response
+    let mut body = match result {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if let Some(scoring) = scoring {
+        let identity = scoring::Identity {
+            agent_id,
+            agent_name: agent["name"].as_str().unwrap_or(agent_id),
+            run_id: &run_id,
+            provider,
+        };
+        scoring
+            .complete(&storage.pool, &auth, identity, &turns, &instructions, &mut body)
+            .await;
+    }
+    native_json(StatusCode::OK, body, &headers)
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {
@@ -662,7 +688,7 @@ async fn tool_run_result(
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
     run_id: &str,
-) -> Response {
+) -> Result<Value, Response> {
     let mut steps = match responses_tool_loop::run_classified(
         |request| async move {
             let reply = http.send_raw(&request).await?;
@@ -694,9 +720,9 @@ async fn tool_run_result(
     .await
     {
         Ok(steps) => steps,
-        Err(responses_tool_loop::Error::Resolve(_)) => return unavailable(headers),
+        Err(responses_tool_loop::Error::Resolve(_)) => return Err(unavailable(headers)),
         Err(responses_tool_loop::Error::Step(error)) => {
-            return provider_transport_error(&error, headers);
+            return Err(provider_transport_error(&error, headers));
         }
     };
     for step in steps.rest_mut() {
@@ -725,11 +751,11 @@ async fn tool_run_result(
     };
     let body = match project(&steps, &ctx) {
         Ok(body) => body,
-        Err(error) => return provider_transport_error(&error, headers),
+        Err(error) => return Err(provider_transport_error(&error, headers)),
     };
     match memory {
         Some((pool, run)) => run.complete_tools(pool, user_at, &ctx, body, headers).await,
-        None => native_json(StatusCode::OK, body, headers),
+        None => Ok(body),
     }
 }
 
@@ -848,7 +874,8 @@ mod tool_failure_tests {
             ),
         )
         .await
-        .expect("provider continuation completes");
+        .expect("provider continuation completes")
+        .expect_err("provider continuation fails");
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(
@@ -901,7 +928,7 @@ mod tool_failure_tests {
             STABLE_UUID,
         )
         .await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.is_ok(), "{response:?}");
         let sent = tokio::time::timeout(std::time::Duration::from_secs(5), received)
             .await
             .unwrap()
@@ -935,7 +962,8 @@ mod tool_failure_tests {
             &HeaderMap::new(),
             STABLE_UUID,
         )
-        .await;
+        .await
+        .expect_err("missing handler is unavailable");
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(

@@ -296,6 +296,8 @@ pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWak
 mod factory_mastra_api_scores;
 #[path = "factory-mastra-api-scores-json.rs"]
 mod factory_mastra_api_scores_json;
+#[path = "factory-stored-judge-runtime.rs"]
+pub(crate) mod factory_stored_judge_runtime;
 #[path = "factory-mastra-api-stored-agent-schema.rs"]
 mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]

@@ -339,6 +339,7 @@ fn memory_wire(
                 turns,
                 call.stream,
                 &[],
+                None,
             )
             .ok()?;
             if active || !history.is_empty() {
@@ -618,7 +619,7 @@ impl Run {
         ctx: &factory_turn::responses_tool_projection::Context<'_>,
         body: Value,
         headers: &HeaderMap,
-    ) -> Response {
+    ) -> Result<Value, Response> {
         let mut body = attach_ids(body, &self.thread, &self.resource);
         let mut content = body["messages"][1]["content"].take();
         for part in content["parts"].as_array_mut().into_iter().flatten() {
@@ -634,7 +635,7 @@ impl Run {
             created_at: ctx.created_at,
         };
         let Ok(mut stored) = self.save_and_list(pool, user_at, assistant).await else {
-            return storage_failure(headers);
+            return Err(storage_failure(headers));
         };
         if let Some(saved) = stored.iter_mut().find(|row| row["id"] == ctx.message_id) {
             for part in saved["content"]["parts"]
@@ -662,7 +663,7 @@ impl Run {
             Value::Array(self.history)
         };
         body["messages"] = Value::Array(stored);
-        native_json(StatusCode::OK, body, headers)
+        Ok(body)
     }
 
     async fn save_and_list(
@@ -1275,7 +1276,7 @@ pub(super) async fn complete(
     headers: &HeaderMap,
     cache_warnings: Vec<Value>,
     run_id: &str,
-) -> Response {
+) -> Result<Value, Response> {
     let reply = Reply::new(run.provider, provider_response);
     let warnings = match run.provider {
         WireKind::Anthropic => anthropic_warnings(&run.model_id, cache_warnings),
@@ -1306,7 +1307,7 @@ pub(super) async fn complete(
         )
         .await;
     let Ok(stored) = stored else {
-        return storage_failure(headers);
+        return Err(storage_failure(headers));
     };
 
     let request_data = json!({"body":request});
@@ -1361,14 +1362,13 @@ pub(super) async fn complete(
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
         "usage":reply.usage.clone(),"warnings":warnings,"request":request_data,"response":step_response
     });
-    let body = json!({
+    Ok(json!({
         "files":[],"finishReason":"stop","messages":stored,
         "providerMetadata":reply.provider_meta,"reasoning":[],"rememberedMessages":run.history,
         "request":request_data,"response":final_response,"runId":run_id,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":reply.usage.clone(),
         "usedFallbackValue":false,"usage":reply.usage,"warnings":warnings
-    });
-    native_json(StatusCode::OK, body, headers)
+    }))
 }
 
 pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value {

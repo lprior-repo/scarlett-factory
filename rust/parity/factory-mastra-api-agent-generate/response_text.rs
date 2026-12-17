@@ -93,8 +93,16 @@ pub(in super::super) async fn execute(
         native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error}), headers)
     })?;
     let system: Vec<_> = instructions.iter().map(|instruction| instruction.text.as_ref()).collect();
-    let mut wire = request::provider_request(WireKind::OpenAi, model, &system, &turns, false, &[])
-        .map_err(|error| provider_transport_error(&error, headers))?;
+    let mut wire = request::provider_request(
+        WireKind::OpenAi,
+        model,
+        &system,
+        &turns,
+        false,
+        &[],
+        None,
+    )
+    .map_err(|error| provider_transport_error(&error, headers))?;
     if format == Some(&TextFormat::JsonObject) {
         inject_json_object_instruction(&mut wire.body);
     }
