@@ -219,6 +219,8 @@ mod factory_mastra_api_agent_subscribe;
 mod factory_mastra_api_agent_voice;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
+#[path = "factory-mastra-notification-inbox.rs"]
+mod factory_mastra_notification_inbox;
 #[path = "factory-mastra-api-background-tasks.rs"]
 mod factory_mastra_api_background_tasks;
 #[path = "factory-mastra-api-builder.rs"]

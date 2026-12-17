@@ -1,4 +1,4 @@
-use axum::extract::{Path, Request, State};
+use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
-use super::{Original, native_json};
+use super::{Original, ProjectReads, native_json};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -953,6 +953,7 @@ pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
 pub(super) async fn execute_tool(
     State(_original): State<Original>,
     Path(tool_id): Path<String>,
+    Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     if !factory_request_gate::local_request(&request) {
@@ -969,6 +970,10 @@ pub(super) async fn execute_tool(
         Ok(call) => call,
         Err(response) => return response,
     };
+    if matches!(tool_id.as_str(), "notification_inbox" | "notification-inbox") {
+        let body = super::factory_mastra_notification_inbox::answer(&storage.pool, &data).await;
+        return native_json(StatusCode::OK, body, request.headers());
+    }
     dispatch_tool(&tool_id, &data, &request)
 }
 
