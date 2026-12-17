@@ -191,7 +191,7 @@ fn render_view(
         .collect();
     match item.and_then(|id| cards.get(id)) {
         Some(card) => {
-            let targets = move_targets(&board.phases, &card.stages);
+            let targets = move_targets(board_id, board, &card.stages);
             rsx! { CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
             card: (**card).clone(), targets, settlements: actions.settlements,
             card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
@@ -258,14 +258,18 @@ fn render_phase(
     }
 }
 
-fn move_targets(phases: &[api::Phase], stages: &[String]) -> Vec<api::Phase> {
+fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<api::Phase> {
+    if board_id == "review" && board.source == api::BoardSource::Builtin {
+        return Vec::new();
+    }
     let [stage] = stages else {
         return Vec::new();
     };
-    let Some(from) = phases.iter().find(|phase| phase.key == *stage) else {
+    let Some(from) = board.phases.iter().find(|phase| phase.key == *stage) else {
         return Vec::new();
     };
-    phases
+    board
+        .phases
         .iter()
         .filter(|target| {
             target.key != *stage
@@ -458,6 +462,122 @@ fn MoveForm(
                 for target in targets.read().iter() { option { key: "{target.key}", value: "{target.key}", "{target.name}" } }
             }
             button { r#type: "submit", disabled: submitting, "Move work item" }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, VecDeque};
+
+    use dioxus::{
+        core::{DynamicNode, NoOpMutations, TemplateNode},
+        prelude::*,
+    };
+    use serde_json::{from_value, json};
+
+    use super::{ViewActions, render_view};
+    use crate::card_metadata::Drafts;
+
+    #[derive(Clone, Debug, PartialEq, Routable)]
+    enum TestRoute {
+        #[route("/")]
+        FixtureCard {},
+    }
+
+    #[component]
+    fn FixtureCard() -> Element {
+        let (board_id, source) = use_context::<(&'static str, &'static str)>();
+        use_context_provider(|| Signal::new(Drafts::new()));
+        let (stage, kind, target, target_name) = if board_id == "review" {
+            ("review", "working", "intake", "Intake")
+        } else {
+            ("intake", "resting", "planning", "Planning")
+        };
+        let board = from_value(json!({
+            "source": source, "name": "Fixture board", "problems": [],
+            "phases": [
+                { "key": stage, "name": stage, "kind": kind, "nextPhases": [target] },
+                { "key": target, "name": target_name, "kind": "resting" }
+            ]
+        }))
+        .unwrap();
+        let view = from_value(json!({
+            "phases": [], "boardTotal": 1, "matchingTotal": 1,
+            "workItems": [{ "id": "card", "title": "Fixture card", "stages": [stage], "revision": 1 }]
+        }))
+        .unwrap();
+        render_view(
+            &board,
+            &view,
+            "project",
+            board_id,
+            Some("card"),
+            &HashMap::new(),
+            ViewActions {
+                show_more: EventHandler::new(|_| {}),
+                settlements: use_signal(VecDeque::new),
+                card_refresh: use_signal(|| 0),
+                refresh: EventHandler::new(|_| {}),
+            },
+        )
+    }
+
+    fn renders_text(dom: &VirtualDom, expected: &str) -> bool {
+        let root = dom.base_scope().root_node();
+        let mut nodes: Vec<_> = root.template.roots.iter().map(|node| (root, node)).collect();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text } if *text == expected => return true,
+                TemplateNode::Text { .. } => {}
+                TemplateNode::Element { children, .. } => {
+                    nodes.extend(children.iter().map(|node| (vnode, node)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(text) if text.value == expected => return true,
+                    DynamicNode::Text(_) | DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => nodes.extend(fragment.iter().flat_map(|child| {
+                        child.template.roots.iter().map(move |node| (child, node))
+                    })),
+                    DynamicNode::Component(component) => {
+                        let child = component.mounted_scope(*id, vnode, dom).unwrap().root_node();
+                        nodes.extend(child.template.roots.iter().map(|node| (child, node)));
+                    }
+                },
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn card_move_form_is_hidden_only_on_synthesized_review() {
+        for (board_id, source, destination) in [
+            ("review", "builtin", None),
+            ("review", "stored", Some("Intake")),
+            ("work", "builtin", Some("Planning")),
+        ] {
+            let mut dom = VirtualDom::new(|| rsx! { Router::<TestRoute> {} })
+                .with_root_context((board_id, source));
+            dom.rebuild(&mut NoOpMutations);
+
+            let case = format!("{board_id} ({source})");
+            assert!(
+                renders_text(&dom, "Fixture card"),
+                "{case}: card did not render"
+            );
+            for label in ["Move to", "Move work item"] {
+                assert_eq!(
+                    renders_text(&dom, label),
+                    destination.is_some(),
+                    "{case}: {label}"
+                );
+            }
+            if let Some(destination) = destination {
+                assert!(
+                    renders_text(&dom, destination),
+                    "{case}: destination did not render"
+                );
+            }
         }
     }
 }
