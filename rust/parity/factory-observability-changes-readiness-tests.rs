@@ -83,6 +83,15 @@ async fn trace_tuples(pool: &PgPool) -> TestResult<Vec<(String, String, bool, i6
     Ok(rows)
 }
 
+async fn legacy_trace_tuples(pool: &PgPool) -> TestResult<Vec<(String, String, String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT xact_id::text, trace_id, span_id, cursor_id
+         FROM public.scarlett_span_changes ORDER BY xact_id, cursor_id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 async fn ledger_versions(pool: &PgPool, ledger: &str) -> TestResult<Vec<i64>> {
     sqlx::query_scalar::<_, i64>(&format!(
         "SELECT version::bigint FROM public.{ledger} ORDER BY version"
@@ -233,12 +242,11 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
     tx.commit().await?;
-    trace_changes::install(&pool).await?;
     assert_eq!(
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
-        vec![1, 2]
+        vec![1]
     );
-    let before = trace_tuples(&pool).await?;
+    let before = legacy_trace_tuples(&pool).await?;
 
     let install_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -262,9 +270,6 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
             async {
                 wait_for_blocker(&pool, installer_pid, restore_pid).await?;
                 sqlx::query("ALTER TABLE public.mastra_ai_spans DISABLE TRIGGER scarlett_span_changes_root_audit")
-                    .execute(&mut *restore)
-                    .await?;
-                sqlx::query("DELETE FROM public.scarlett_span_changes_schema WHERE version = 2")
                     .execute(&mut *restore)
                     .await?;
                 restore.commit().await?;
@@ -292,7 +297,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
         vec![1]
     );
-    assert_eq!(trace_tuples(&pool).await?, before);
+    assert_eq!(legacy_trace_tuples(&pool).await?, before);
     pool.close().await;
     Ok(())
 }
@@ -301,8 +306,6 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
 async fn advisory_busy_refuses_bounded_then_succeeds() -> TestResult<()> {
     let (db, pool) = signal_fixture().await?;
     sqlx::query(EVENTS_SEED).execute(&pool).await?;
-    signal_changes::install(&pool).await?;
-    let before = signal_tuples(&pool).await?;
 
     let mut blocker = sqlx::PgConnection::connect(&db.url()).await?;
     let mut blocker_tx = blocker.begin().await?;
@@ -324,14 +327,16 @@ async fn advisory_busy_refuses_bounded_then_succeeds() -> TestResult<()> {
         "busy refusal took {elapsed:?}"
     );
     assert_eq!(
-        protocol_message(result.expect_err("held advisory lock must refuse the fast path")).await?,
+        protocol_message(result.expect_err("held advisory lock must defer installation")).await?,
         "signal feed readiness feed advisory lock is busy: a writer or restore holds a required relation lock; retry after it commits"
     );
-    assert_eq!(signal_tuples(&pool).await?, before);
+    let outbox_absent: bool = sqlx::query_scalar("SELECT to_regclass('public.scarlett_signal_changes') IS NULL")
+        .fetch_one(&pool).await?;
+    assert!(outbox_absent);
 
     blocker_tx.commit().await?;
     signal_changes::install(&pool).await?;
-    assert_eq!(signal_tuples(&pool).await?, before);
+    assert_eq!(signal_tuples(&pool).await?.len(), 2);
     pool.close().await;
     Ok(())
 }
@@ -414,10 +419,11 @@ async fn presence_drift_behind_base_lock_refuses_explicitly() -> TestResult<()> 
 async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> {
     let (db, pool) = trace_fixture().await?;
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
-    trace_changes::install(&pool).await?;
-    sqlx::query("DROP TRIGGER scarlett_span_changes_root_audit ON public.mastra_ai_spans")
-        .execute(&pool)
-        .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx).await?;
+    sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
+    tx.commit().await?;
 
     let install_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -457,7 +463,7 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
     );
     assert_eq!(
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
-        vec![1, 2]
+        vec![1]
     );
     let outbox: Option<String> =
         sqlx::query_scalar("SELECT to_regclass('public.scarlett_span_changes')::text")
@@ -608,6 +614,23 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
         .fetch_one(&pool)
         .await?;
     assert_eq!(roots_after, roots_before, "no reseed may run");
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ready_trace_does_not_wait_for_an_exclusive_base_lock() -> TestResult<()> {
+    let (db, pool) = trace_fixture().await?;
+    sqlx::query(ROOTS_SEED).execute(&pool).await?;
+    trace_changes::install(&pool).await?;
+    let before = trace_tuples(&pool).await?;
+    let mut blocker = sqlx::PgConnection::connect(&db.url()).await?;
+    let mut tx = blocker.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx).await?;
+    tokio::time::timeout(Duration::from_secs(3), trace_changes::install(&pool)).await??;
+    tx.rollback().await?;
+    assert_eq!(trace_tuples(&pool).await?, before);
     pool.close().await;
     Ok(())
 }

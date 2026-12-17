@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 
 const PROBE_LOCK_TIMEOUT: &str = "5s";
 const PROBE_STATEMENT_TIMEOUT: &str = "30s";
@@ -154,15 +154,12 @@ fn compiled_body(sql: &str) -> Option<&str> {
     rest.split_once("$$").map(|(body, _)| body)
 }
 
-// Slice the canonical audit-function statement out of the migration source so
-// the v1-to-v2 upgrade re-installs the exact same compiled body the Ready
-// check compares against. One source of truth; no second, divergent copy.
 fn audit_function_block(migration: &str) -> Option<&str> {
-    let start =
-        migration.find("CREATE OR REPLACE FUNCTION public.scarlett_span_changes_audit()")?;
-    let rest = &migration[start..];
-    let end = rest.find("$$;")? + "$$;".len();
-    Some(&rest[..end])
+    let signature = "CREATE OR REPLACE FUNCTION public.scarlett_span_changes_audit()";
+    let (prefix, _) = migration.split_once(signature)?;
+    let block = migration.get(prefix.len()..)?;
+    let (body, _) = block.split_once("$$;")?;
+    block.get(..body.len().checked_add("$$;".len())?)
 }
 
 fn trace_upgrade(migration: &str) -> Option<String> {
@@ -630,8 +627,29 @@ async fn install_tx(
     Ok(())
 }
 
+async fn already_ready(pool: &PgPool, feed: Feed, spec: &Spec) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut tx = connection
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .await?;
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{PROBE_LOCK_TIMEOUT}'"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("SET LOCAL statement_timeout = '{PROBE_STATEMENT_TIMEOUT}'"))
+        .execute(&mut *tx)
+        .await?;
+    let result = classify_locked(&mut tx, feed, spec).await;
+    let rollback = tx.rollback().await;
+    let (state, _) = result?;
+    rollback?;
+    Ok(state == State::Ready)
+}
+
 pub(super) async fn install(pool: &PgPool, feed: Feed) -> Result<(), sqlx::Error> {
     let spec = feed.spec();
+    if already_ready(pool, feed, &spec).await? {
+        return Ok(());
+    }
     let mut tx = pool.begin().await?;
     let result = install_tx(&mut tx, feed, &spec).await;
     match result {
