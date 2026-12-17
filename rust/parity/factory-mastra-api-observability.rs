@@ -26,6 +26,7 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
+        let auth = super::factory_request_auth::resolve_request_auth(&request).ok();
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
@@ -46,6 +47,15 @@ pub(super) async fn handle(
         };
         if path == "/api/observability/traces/query" {
             return completed_trace_query(&storage.pool, &headers, body, local).await;
+        }
+        if path == "/api/observability/spans/query" {
+            return super::factory_mastra_api_observability_span_query::spans_query(
+                &storage.pool,
+                &body,
+                auth.as_ref(),
+                &headers,
+            )
+            .await;
         }
         let numeric = match path.as_str() {
             "/api/observability/metrics/aggregate" => Some(Signal::Metric),
