@@ -19,6 +19,23 @@ pub(super) async fn read_delta(
 }
 
 pub(super) const SCOPE: &str = "(\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
+
+pub(super) const COMPLETED_CURRENT_ROOTS_WHERE: &str = r#"c."parentSpanId" IS NULL
+      AND (c."organizationId" IS NULL OR c."organizationId" = 'local')
+      AND (c."userId" IS NULL OR c."userId" = 'local')
+      AND c."endedAt" IS NOT NULL
+      AND c."startedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND c."startedAt" < ($2::timestamptz AT TIME ZONE 'UTC')
+      AND c."spanId" = (
+          SELECT root."spanId" FROM public.mastra_ai_spans root
+          LEFT JOIN LATERAL (
+              SELECT event.cursor_id FROM public.scarlett_span_changes event
+              WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
+              ORDER BY event.cursor_id DESC LIMIT 1
+          ) marker ON true
+          WHERE root."traceId" = c."traceId" AND root."parentSpanId" IS NULL
+          ORDER BY marker.cursor_id DESC NULLS LAST, root."spanId" LIMIT 1
+      )"#;
 const FIELDS: &str = r#"to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'startedAtZ' - 'endedAtZ' || jsonb_build_object('createdAt',(s."createdAt" AT TIME ZONE 'UTC'),'updatedAt',(s."updatedAt" AT TIME ZONE 'UTC'),'startedAt',(s."startedAt" AT TIME ZONE 'UTC'),'endedAt',(s."endedAt" AT TIME ZONE 'UTC'))"#;
 
 /// Native PostgreSQL-backed trace read routes. `path` is the decoded URI path;

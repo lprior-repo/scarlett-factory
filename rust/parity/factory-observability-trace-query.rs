@@ -27,7 +27,6 @@ mod tests;
 
 use super::factory_js_text::is_whitespace;
 use super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
-use super::observability_traces::SCOPE;
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use cursor::{decode_cursor, encode_cursor, sha256_hex, stable_stringify};

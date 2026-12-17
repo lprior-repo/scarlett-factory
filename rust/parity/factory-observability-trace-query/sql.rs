@@ -3,7 +3,8 @@
 //! Start at the indexed time range, then ensure each candidate is still its
 //! trace's current root, including across owners and outside the range. Limit
 //! narrow keys before projecting any payload.
-use super::{MAX_TRACE_BYTES, Plan, SCOPE};
+use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
+use super::{MAX_TRACE_BYTES, Plan};
 use serde_json::{Value, json};
 
 const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
@@ -32,22 +33,9 @@ pub(super) fn build_sql(plan: &Plan) -> String {
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
     FROM public.mastra_ai_spans c
-    WHERE c."parentSpanId" IS NULL AND {SCOPE}
-      AND c."endedAt" IS NOT NULL
-      AND c."startedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
-      AND c."startedAt" < ($2::timestamptz AT TIME ZONE 'UTC')
+    WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
 {env_conj}
 {keyset}
-      AND c."spanId" = (
-          SELECT root."spanId" FROM public.mastra_ai_spans root
-          LEFT JOIN LATERAL (
-              SELECT event.cursor_id FROM public.scarlett_span_changes event
-              WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
-              ORDER BY event.cursor_id DESC LIMIT 1
-          ) marker ON true
-          WHERE root."traceId" = c."traceId" AND root."parentSpanId" IS NULL
-          ORDER BY marker.cursor_id DESC NULLS LAST, root."spanId" LIMIT 1
-      )
     ORDER BY c."startedAt" DESC, c."traceId" ASC
     LIMIT ${limit_idx}::bigint
 ), page AS (
