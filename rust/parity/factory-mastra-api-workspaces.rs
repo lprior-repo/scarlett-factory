@@ -22,6 +22,9 @@ mod filesystem;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-registrations.rs"]
 mod registrations;
+#[cfg(target_os = "linux")]
+#[path = "factory-mastra-api-workspace-search.rs"]
+mod lexical;
 #[cfg(all(target_os = "linux", test))]
 #[path = "factory-mastra-api-workspace-tests.rs"]
 mod mounted_tests;
@@ -42,6 +45,22 @@ fn invalid_query(issues: Vec<Value>, request: &Request) -> Response {
         json!({"error": "Invalid query parameters", "issues": issues}),
         request.headers(),
     )
+}
+
+fn invalid_query_parts(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid query parameters", "issues": issues}),
+        &parts.headers,
+    )
+}
+
+fn error_parts(parts: &axum::http::request::Parts, status: StatusCode, message: impl Into<String>) -> Response {
+    native_json(status, json!({"error": message.into()}), &parts.headers)
+}
+
+fn ok_parts(body: Value, parts: &axum::http::request::Parts) -> Response {
+    native_json(StatusCode::OK, body, &parts.headers)
 }
 
 fn missing_query_issue(name: &str) -> Value {
@@ -142,7 +161,10 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
         return filesystem::handle(&storage, &auth, &workspace_id, operation, request).await;
     }
     match (request.method().as_str(), rest) {
-        ("GET", "search") => return workspace_search(&request),
+        ("GET", "search") => {
+            let workspace_id = workspace_id.to_owned();
+            return workspace_search(&storage, &auth, &workspace_id, request).await;
+        }
         ("POST", "index") => {
             let workspace_id = workspace_id.to_owned();
             return workspace_index(&storage, &auth, &workspace_id, request).await;
@@ -203,34 +225,36 @@ fn required_search_query(request: &Request) -> Result<String, Response> {
     Ok(query_value)
 }
 
-fn workspace_search(request: &Request) -> Response {
-    let raw = request.uri().query();
+async fn workspace_search(storage: &ProjectReads, auth: &RequestAuth, id: &str, request: Request) -> Response {
+    let (parts, _) = request.into_parts();
+    let raw = parts.uri.query();
     if raw.is_some_and(|raw| raw.len() > 8192) {
-        return error(StatusCode::URI_TOO_LONG, "Workspace query is too large", request);
+        return error_parts(&parts, StatusCode::URI_TOO_LONG, "Workspace query is too large");
     }
     let params = super::factory_hono_query::project(raw, &["query", "topK", "mode", "minScore"]);
     let mut issues = Vec::new();
     let search = match params.get("query").map(Vec::as_slice) {
-        Some([value]) => value.as_str(),
+        Some([value]) => value.as_str().to_owned(),
         Some(_) => {
             issues.push(json!({"field": "query", "message": "Invalid input: expected string, received array"}));
-            ""
+            String::new()
         }
         None => {
             issues.push(missing_query_issue("query"));
-            ""
+            String::new()
         }
     };
-    let number_issue = |name| match params.get(name).map(Vec::as_slice) {
-        None => None,
-        Some([value]) if valid_query_number(value) => None,
-        Some([value]) => Some(number_query_issue(name, value)),
-        Some(_) => Some(number_query_issue(name, "NaN")),
-    };
-    issues.extend(number_issue("topK"));
+    let mut top_k = 5.0;
+    match params.get("topK").map(Vec::as_slice) {
+        None => {}
+        Some([value]) if valid_query_number(value) => top_k = factory_js_text::js_number(Some(value)),
+        Some([value]) => issues.push(number_query_issue("topK", value)),
+        Some(_) => issues.push(number_query_issue("topK", "NaN")),
+    }
+    let mut min_score = 0.0;
     let mode = match params.get("mode").map(Vec::as_slice) {
         None => "bm25",
-        Some([value]) if matches!(value.as_str(), "bm25" | "vector" | "hybrid") => value,
+        Some([value]) if matches!(value.as_str(), "bm25" | "vector" | "hybrid") => value.as_str(),
         Some(_) => {
             issues.push(json!({
                 "field": "mode",
@@ -239,14 +263,49 @@ fn workspace_search(request: &Request) -> Response {
             "bm25"
         }
     };
-    issues.extend(number_issue("minScore"));
+    match params.get("minScore").map(Vec::as_slice) {
+        None => {}
+        Some([value]) if valid_query_number(value) => min_score = factory_js_text::js_number(Some(value)),
+        Some([value]) => issues.push(number_query_issue("minScore", value)),
+        Some(_) => issues.push(number_query_issue("minScore", "NaN")),
+    }
     if !issues.is_empty() {
-        return invalid_query(issues, request);
+        return invalid_query_parts(&parts, issues);
     }
     if search.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "Search query is required", request);
+        return error_parts(&parts, StatusCode::BAD_REQUEST, "Search query is required");
     }
-    ok(json!({"results": [], "query": search, "mode": mode}), request)
+    #[cfg(target_os = "linux")]
+    {
+        if !storage.bm25_search {
+            return ok_parts(json!({"results": [], "query": search, "mode": mode}), &parts);
+        }
+        let key = id.to_owned();
+        match registrations::read(storage, auth, &key, |_| ()).await {
+            Ok(None) => return ok_parts(json!({"results": [], "query": search, "mode": mode}), &parts),
+            Ok(Some(())) => {}
+            Err(cause) => return registrations::unavailable(&parts.headers, cause),
+        }
+        match mode {
+            "vector" => return error_parts(&parts, StatusCode::INTERNAL_SERVER_ERROR, "Vector search requires vector configuration."),
+            "hybrid" => return error_parts(&parts, StatusCode::INTERNAL_SERVER_ERROR, "Hybrid search requires both vector and BM25 configuration."),
+            _ => {}
+        }
+        let effective_top_k = if top_k == 0.0 { 5.0 } else { top_k };
+        let spec = lexical::SearchSpec { query: search.clone(), top_k: effective_top_k, min_score };
+        let search_key = key.clone();
+        match registrations::read(storage, auth, &key, move |checkout| lexical::search(&search_key, &spec, checkout)).await {
+            Ok(Some(Ok(results))) => ok_parts(json!({"results": results, "query": search, "mode": mode}), &parts),
+            Ok(Some(Err((cause, path)))) => filesystem::failure(cause, &path, &parts.headers),
+            Ok(None) => ok_parts(json!({"results": [], "query": search, "mode": mode}), &parts),
+            Err(cause) => registrations::unavailable(&parts.headers, cause),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (storage, auth, id);
+        ok_parts(json!({"results": [], "query": search, "mode": mode}), &parts)
+    }
 }
 
 fn index_body_issues(value: Option<&Value>) -> Vec<Value> {
@@ -283,10 +342,25 @@ async fn workspace_index(storage: &ProjectReads, auth: &RequestAuth, id: &str, r
         );
     }
     #[cfg(target_os = "linux")]
-    match registrations::read(storage, auth, id, |_| ()).await {
-        Ok(Some(())) => return body_error(&parts, StatusCode::BAD_REQUEST, "Workspace does not have search configured"),
-        Ok(None) => {}
-        Err(cause) => return registrations::unavailable(&parts.headers, cause),
+    {
+        let path = value.as_ref().and_then(|value| value.get("path")).and_then(Value::as_str).unwrap_or("").to_owned();
+        let content = value.as_ref().and_then(|value| value.get("content")).and_then(Value::as_str).unwrap_or("").to_owned();
+        if storage.bm25_search {
+            let response_path = path.clone();
+            let index_key = id.to_owned();
+            match registrations::read(storage, auth, &index_key.clone(), move |checkout| lexical::index_document(&index_key, &path, &content, checkout)).await {
+                Ok(Some(Ok(()))) => return ok_parts(json!({"success": true, "path": response_path}), &parts),
+                Ok(Some(Err(rejection))) => return lexical::index_failure(rejection, &parts.headers),
+                Ok(None) => {}
+                Err(cause) => return registrations::unavailable(&parts.headers, cause),
+            }
+        } else {
+            match registrations::read(storage, auth, id, |_| ()).await {
+                Ok(Some(())) => return body_error(&parts, StatusCode::BAD_REQUEST, "Workspace does not have search configured"),
+                Ok(None) => {}
+                Err(cause) => return registrations::unavailable(&parts.headers, cause),
+            }
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (storage, auth, id);

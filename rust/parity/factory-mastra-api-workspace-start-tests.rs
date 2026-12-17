@@ -182,6 +182,68 @@ async fn mounted_workspace_search_is_disabled_for_materialized_pin() -> TestResu
 }
 
 #[tokio::test]
+async fn mounted_workspace_bm25_ranked_search_on_git_checkout() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    native.storage.bm25_search = true;
+    let router = native.router();
+    assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started": true})));
+    let base = format!("{PREFIX}/{KEY}");
+    let index = format!("{base}/index");
+    let (status, detail) = request(&router, Method::GET, &base, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["capabilities"]["canBM25"], true);
+    assert_eq!(detail["capabilities"]["canVector"], false);
+    assert_eq!(detail["capabilities"]["canHybrid"], false);
+    let text = "proof/text.txt";
+    let pinned = "snapshot λ\n";
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path": text, "content": pinned}))).await?,
+        (StatusCode::OK, json!({"success": true, "path": text})));
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path": text, "content": pinned}))).await?,
+        (StatusCode::OK, json!({"success": true, "path": text})));
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=snapshot"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["query"], "snapshot");
+    assert_eq!(body["mode"], "bm25");
+    let results = body["results"].as_array().ok_or("results")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["id"], text);
+    assert_eq!(results[0]["content"], pinned);
+    assert_eq!(results[0]["lineRange"], json!({"start": 1, "end": 1}));
+    assert_eq!(results[0]["scoreDetails"]["bm25"], results[0]["score"]);
+    assert!(results[0]["score"].as_f64().ok_or("score")? > 0.0);
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=snapshot&mode=vector"), None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["error"], "Vector search requires vector configuration.");
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=snapshot&mode=hybrid"), None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["error"], "Hybrid search requires both vector and BM25 configuration.");
+    fs::write(native.checkout().join(text), "the ledger compiles once\n")?;
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=snapshot"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().ok_or("stale results")?.len(), 0);
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path": text, "content": "the ledger compiles once\n"}))).await?,
+        (StatusCode::OK, json!({"success": true, "path": text})));
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=ledger"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let results = body["results"].as_array().ok_or("reindexed results")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["content"], "the ledger compiles once\n");
+    fs::remove_file(native.checkout().join("proof/bytes.bin"))?;
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path": "proof/bytes.bin", "content": "any"}))).await?,
+        (StatusCode::NOT_FOUND, json!({"error": "Path \"proof/bytes.bin\" not found"})));
+    assert_eq!(request(&router, Method::DELETE, &format!("/web/user-sessions/{PUBLIC}"), None).await?.0,
+        StatusCode::OK);
+    let (status, body) = request(&router, Method::GET, &format!("{base}/search?query=ledger"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"results": [], "query": "ledger", "mode": "bm25"}));
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path": text, "content": "x"}))).await?,
+        (StatusCode::NOT_FOUND, json!({"error": "No workspace configured"})));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_search_and_index_validate_before_lookup() -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;

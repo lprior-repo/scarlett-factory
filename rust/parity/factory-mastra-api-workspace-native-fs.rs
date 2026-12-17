@@ -12,7 +12,7 @@ use super::{
 
 pub(in super::super) async fn detail(storage: &ProjectReads, auth: &RequestAuth, id: &str, headers: &HeaderMap) -> axum::response::Response {
     match registrations::read(storage, auth, id, |_| ()).await {
-        Ok(Some(())) => native_json(StatusCode::OK, registrations::info(id, true), headers),
+        Ok(Some(())) => native_json(StatusCode::OK, registrations::info(id, true, storage.bm25_search), headers),
         Ok(None) => not_configured(headers),
         Err(cause) => registrations::unavailable(headers, cause),
     }
@@ -58,7 +58,7 @@ fn stat(checkout: &Checkout, path: &WorkspacePath) -> Result<Value, FsError> {
     Ok(data)
 }
 
-fn failure(cause: FsError, path: &str, headers: &HeaderMap) -> axum::response::Response {
+pub(in super::super) fn failure(cause: FsError, path: &str, headers: &HeaderMap) -> axum::response::Response {
     let (status, message) = match cause {
         FsError::Unsafe | FsError::System(Errno::LOOP | Errno::XDEV) => (StatusCode::BAD_REQUEST, "Unsafe workspace path or file type".to_owned()),
         FsError::Limit => (StatusCode::PAYLOAD_TOO_LARGE, cause.to_string()),

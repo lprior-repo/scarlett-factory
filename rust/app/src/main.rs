@@ -616,6 +616,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
             && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
             && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
+        bm25_search: native_features
+            && std::env::var("SCARLETT_PARITY_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,
         gitlab,
         github_webhook_secret: match &source_control_config.github {
