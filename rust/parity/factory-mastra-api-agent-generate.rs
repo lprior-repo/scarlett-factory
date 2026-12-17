@@ -70,7 +70,7 @@ use usage::js_numbers;
 
 #[path = "factory-mastra-api-agent-generate/response_text.rs"]
 mod response_text;
-pub(super) use response_text::execute as execute_response_text;
+pub(super) use response_text::{TextFormat, execute as execute_response_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentProvider {

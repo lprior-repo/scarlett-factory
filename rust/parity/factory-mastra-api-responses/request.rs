@@ -2,7 +2,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 
-use super::{body_issue, unsupported};
+use super::{body_issue, unsupported, TextFormat};
 
 const MAX_INPUT_MESSAGES: usize = 128;
 
@@ -12,6 +12,8 @@ pub(super) struct Create<'a> {
     pub instructions: Option<&'a str>,
     pub messages: Vec<Value>,
     pub store: bool,
+    pub text: Option<Value>,
+    pub text_format: Option<TextFormat>,
 }
 
 impl<'a> Create<'a> {
@@ -27,6 +29,21 @@ impl<'a> Create<'a> {
         };
         let stream = flag(body, "stream", headers)?;
         let store = flag(body, "store", headers)?;
+        let (text, text_format) = match body.get("text") {
+            None => (None, None),
+            Some(text) => {
+                let text_obj = text.as_object().ok_or_else(|| body_issue(headers, "text", "Expected an object"))?;
+                let format = text_obj.get("format").ok_or_else(|| body_issue(headers, "text.format", "Required"))?;
+                let format_obj = format.as_object().ok_or_else(|| body_issue(headers, "text.format", "Expected an object"))?;
+                let kind = format_obj.get("type").and_then(Value::as_str).ok_or_else(|| body_issue(headers, "text.format.type", "Expected \"json_object\" or \"json_schema\""))?;
+                let text_format = match kind {
+                    "json_object" => TextFormat::JsonObject,
+                    "json_schema" => return Err(unsupported(headers, "text.format")),
+                    _ => return Err(body_issue(headers, "text.format.type", "Expected \"json_object\" or \"json_schema\"")),
+                };
+                (Some(text.clone()), Some(text_format))
+            }
+        };
         let previous = string(body, "previous_response_id", headers)?;
         let conversation = string(body, "conversation_id", headers)?;
         if agent_id.is_none() && previous.is_none() {
@@ -41,11 +58,11 @@ impl<'a> Create<'a> {
         if conversation.is_some() {
             return Err(unsupported(headers, "conversation_id"));
         }
-        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "input" | "model" | "instructions" | "stream" | "store")) {
+        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "input" | "model" | "instructions" | "stream" | "store" | "text")) {
             return Err(unsupported(headers, field));
         }
         let agent_id = agent_id.ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
-        Ok(Self { agent_id, model, instructions, messages, store })
+        Ok(Self { agent_id, model, instructions, messages, store, text, text_format })
     }
 
     pub(super) fn execution(&self) -> Value {
