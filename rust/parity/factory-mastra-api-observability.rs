@@ -161,17 +161,17 @@ pub(super) async fn handle(
                 Err(error) => {
                     use super::observability_numeric_aggregate::AggregateError;
                     tracing::warn!(%error, "Score time series failed");
-                    let message = match error {
-                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
-                            "Score time series failed".to_owned()
+                    let (status, message) = match error {
+                        AggregateError::Database { .. } => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Score time series failed".to_owned(),
+                        ),
+                        AggregateError::Readiness(_) | AggregateError::Deadline(_) => {
+                            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
                         }
-                        error => error.public_message(),
+                        error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
                     };
-                    native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error": message}),
-                        &headers,
-                    )
+                    native_json(status, json!({"error": message}), &headers)
                 }
             };
         }

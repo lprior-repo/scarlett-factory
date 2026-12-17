@@ -6,8 +6,7 @@ use factory_decisions::js_date::to_iso_string;
 use futures_util::TryStreamExt;
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
-use sqlx::error::DatabaseError;
-use sqlx::{Row, postgres::PgPool, sqlx};
+use sqlx::{Connection, Row, postgres::PgPool, sqlx};
 use tokio::sync::Semaphore;
 use tokio::time::Duration;
 
@@ -23,6 +22,7 @@ use super::factory_observability_score_filters::{
 
 const AGGREGATION_ISSUE: &str = "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\"";
 const INTERVAL_ISSUE: &str = "Invalid option: expected one of \"1m\"|\"5m\"|\"15m\"|\"1h\"|\"1d\"";
+const REQUIRED_ISSUE: &str = "Required";
 const GROUP_BY_THROW: &str = "groupBy.map is not a function";
 const GROUP_BY_COLUMN_THROW: &str = "Invalid groupBy column(s): ";
 const GROUP_BY_TOO_SMALL: &str = "Too small: expected array to have >=1 items";
@@ -32,6 +32,7 @@ const BUSY_MESSAGE: &str = "Score time series is busy";
 const GROUP_BY_BUDGET: &str = "Score time series groupBy dimension budget exceeded";
 const RESPONSE_BUDGET: &str = "Score time series result exceeds the response budget";
 const DIMENSION_BUDGET: &str = "Score time series dimension value exceeds the response budget";
+const OVERWIDTH_MARKER: &str = "__score_dimension_overwidth__";
 const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
 const SOURCE_PROJECTION: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
@@ -52,16 +53,28 @@ const AGGREGATIONS: [&str; 7] = [
     "count_distinct",
     "last",
 ];
-const TYPED_GROUP_BY_KEYS: [&str; 34] = [
+const TYPED_GROUP_BY_KEYS: [&str; 33] = [
+    "scoreId",
+    "timestamp",
+    "scorerId",
+    "scorerVersion",
+    "scoreSource",
+    "score",
+    "reason",
+    "scoreTraceId",
     "traceId",
     "spanId",
+    "experimentId",
     "entityType",
+    "entityId",
     "entityName",
     "entityVersionId",
     "parentEntityType",
+    "parentEntityId",
     "parentEntityName",
     "parentEntityVersionId",
     "rootEntityType",
+    "rootEntityId",
     "rootEntityName",
     "rootEntityVersionId",
     "userId",
@@ -71,22 +84,9 @@ const TYPED_GROUP_BY_KEYS: [&str; 34] = [
     "sessionId",
     "threadId",
     "requestId",
-    "experimentId",
     "environment",
-    "serviceName",
-    "scorerId",
-    "scoreSource",
-    "source",
     "executionSource",
-    "timestamp",
-    "score",
-    "latencyMs",
-    "status",
-    "tags",
-    "metadata",
-    "model",
-    "inputTokens",
-    "scoreId",
+    "serviceName",
 ];
 
 struct ResolvedDim {
@@ -97,7 +97,7 @@ struct ResolvedDim {
 struct Validated {
     scorer_id: String,
     score_source: Option<String>,
-    score_source_array: Option<String>,
+    source_display: Option<String>,
     interval_key: &'static str,
     aggregation: &'static str,
     filters: Option<Filters>,
@@ -132,7 +132,7 @@ pub(super) async fn handle(
             encode(&json!({"error": GROUP_BY_THROW})),
         ));
     }
-    let resolved = resolve_group_by(&validated.group_by, validated.interval_key)?;
+    let resolved = resolve_group_by(&validated.group_by)?;
     if resolved.len() > MAX_GROUP_BY_KEYS {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -163,20 +163,20 @@ fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     let projection = project(query, &["scoreSource", "groupBy"]);
     if validated.score_source.is_none() {
         if let Some(values) = projection.get("scoreSource") {
-            validated.score_source = match values.as_slice() {
-                [value] => Some(value.clone()),
-                _ => Some(pg_array_text(values)),
-            };
-            if values.len() > 1 {
-                validated.score_source_array = Some(pg_array_text(values));
-                validated.score_source = None;
+            match values.as_slice() {
+                [single] => validated.score_source = Some(single.clone()),
+                _ => {
+                    validated.source_display = Some(values.join(","));
+                    validated.score_source = Some(pg_array_text(values));
+                }
             }
         }
     }
-    if validated.group_by.is_empty() && !validated.group_by_string {
+    if validated.group_by.is_empty() {
         if let Some(values) = projection.get("groupBy") {
             match values.as_slice() {
-                [value] => validated.group_by_string = true,
+                [single] if single.is_empty() => {}
+                [single] => validated.group_by_string = true,
                 _ => validated.group_by = values.clone(),
             }
         }
@@ -211,7 +211,14 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
                 "1h"
             }
         },
-        None => "1h",
+        Some(_) => {
+            issues.push(("interval".to_owned(), INTERVAL_ISSUE.to_owned()));
+            "1h"
+        }
+        None => {
+            issues.push(("interval".to_owned(), REQUIRED_ISSUE.to_owned()));
+            "1h"
+        }
     };
     let aggregation = match root.get("aggregation") {
         Some(Value::String(aggregation)) => match AGGREGATIONS
@@ -225,11 +232,17 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
                 "avg"
             }
         },
-        None => "avg",
+        Some(_) => {
+            issues.push(("aggregation".to_owned(), AGGREGATION_ISSUE.to_owned()));
+            "avg"
+        }
+        None => {
+            issues.push(("aggregation".to_owned(), REQUIRED_ISSUE.to_owned()));
+            "avg"
+        }
     };
     let filters = match root.get("filters") {
         Some(Value::Object(filters)) => Some(validate_filters(filters, &mut issues)),
-        Some(Value::Null) => None,
         Some(other) => {
             issues.push((
                 "filters".to_owned(),
@@ -243,7 +256,6 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
         None => None,
     };
     let mut group_by: Vec<String> = Vec::new();
-    let mut group_by_string = false;
     match root.get("groupBy") {
         Some(Value::Array(items)) => {
             if items.is_empty() {
@@ -262,12 +274,14 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
                 }
             }
         }
-        Some(Value::String(_)) => group_by_string = true,
-        Some(Value::Null) => {}
+        Some(Value::Null) => issues.push((
+            "groupBy".to_owned(),
+            "Invalid input: expected array, received null".to_owned(),
+        )),
         Some(other) => issues.push((
             "groupBy".to_owned(),
             format!(
-                "Invalid input: expected array of strings or a comma-separated string, received {}",
+                "Invalid input: expected array, received {}",
                 json_type_name(other)
             ),
         )),
@@ -282,46 +296,34 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
     Ok(Validated {
         scorer_id,
         score_source,
-        score_source_array: None,
+        source_display: None,
         interval_key,
         aggregation,
         filters,
         group_by,
-        group_by_string,
+        group_by_string: false,
     })
 }
 
-fn resolve_group_by(
-    keys: &[String],
-    interval_key: &str,
-) -> Result<Vec<ResolvedDim>, (StatusCode, Value)> {
+fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError> {
     let mut resolved: Vec<ResolvedDim> = Vec::with_capacity(keys.len());
     for key in keys {
-        if key == "metadata" || key == "tags" {
-            return Err(column_throw(key));
+        if !TYPED_GROUP_BY_KEYS.contains(&key.as_str()) {
+            return Err(AggregateError::PinnedStorage(format!(
+                "{GROUP_BY_COLUMN_THROW}{key}"
+            )));
         }
-        if TYPED_GROUP_BY_KEYS.contains(&key.as_str()) {
-            let expression = match key.as_str() {
-                "timestamp" => format!("date_trunc('{interval_key}', timestamp)"),
-                "score" => SCORE_EXPRESSION.to_owned(),
-                _ => format!("payload->>'{key}'"),
-            };
-            resolved.push(ResolvedDim {
-                key: key.clone(),
-                expression,
-            });
-        } else {
-            return Err(column_throw(key));
-        }
+        let expression = match key.as_str() {
+            "timestamp" => "timestamp".to_owned(),
+            "score" => SCORE_EXPRESSION.to_owned(),
+            _ => format!("payload->>'{key}'"),
+        };
+        resolved.push(ResolvedDim {
+            key: key.clone(),
+            expression,
+        });
     }
     Ok(resolved)
-}
-
-fn column_throw(key: &str) -> (StatusCode, Value) {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": format!("{GROUP_BY_COLUMN_THROW}{key}")}),
-    )
 }
 
 async fn timeseries(
@@ -329,13 +331,51 @@ async fn timeseries(
     validated: &Validated,
     resolved: &[ResolvedDim],
 ) -> Result<(StatusCode, Value), AggregateError> {
-    let bucket_expression = format!("date_trunc('{}', timestamp)", validated.interval_key);
+    let mut connection = pool.acquire().await.map_err(classify)?;
+    connection.close_on_drop();
+    let mut transaction = connection
+        .begin_with("BEGIN READ ONLY")
+        .await
+        .map_err(classify)?;
+    let result = async {
+        sqlx::query(STATEMENT_TIMEOUT_SQL)
+            .execute(&mut *transaction)
+            .await
+            .map_err(classify)?;
+        fetch(&mut transaction, validated, resolved).await
+    }
+    .await;
+    let finalized = transaction.rollback().await.map_err(classify);
+    match result {
+        Ok(response) => {
+            finalized?;
+            connection.return_to_pool().await;
+            Ok(response)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn fetch(
+    transaction: &mut sqlx::PgConnection,
+    validated: &Validated,
+    resolved: &[ResolvedDim],
+) -> Result<(StatusCode, Value), AggregateError> {
+    let seconds = match validated.interval_key {
+        "1m" => 60,
+        "5m" => 300,
+        "15m" => 900,
+        "1d" => 86400,
+        _ => 3600,
+    };
+    let bucket_expression =
+        format!("to_timestamp(floor(extract(epoch FROM timestamp) / {seconds}) * {seconds})");
     let aggregate_expression = match validated.aggregation {
         "sum" | "count_distinct" => format!("SUM({SCORE_EXPRESSION})"),
         "avg" => format!("AVG({SCORE_EXPRESSION})"),
         "min" => format!("MIN({SCORE_EXPRESSION})"),
         "max" => format!("MAX({SCORE_EXPRESSION})"),
-        "count" => "COUNT(*)".to_owned(),
+        "count" => format!("COUNT({SCORE_EXPRESSION})::double precision"),
         _ => format!("(array_agg({SCORE_EXPRESSION} ORDER BY timestamp DESC))[1]"),
     };
     let mut conditions: Vec<String> = vec![
@@ -346,20 +386,9 @@ async fn timeseries(
     let mut binds: Vec<Bind> = Vec::new();
     binds.push(Bind::Text(validated.scorer_id.clone()));
     conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));
-    if let Some(source) = validated
-        .score_source
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        binds.push(Bind::Text(source.to_owned()));
+    if let Some(source) = &validated.score_source {
+        binds.push(Bind::Text(source.clone()));
         conditions.push(format!("{SOURCE_PROJECTION} = ${}::text", binds.len()));
-    }
-    if let Some(array_literal) = &validated.score_source_array {
-        binds.push(Bind::Text(array_literal.clone()));
-        conditions.push(format!(
-            "{SOURCE_PROJECTION} = ANY(${1}::text[])",
-            binds.len()
-        ));
     }
     if let Some(filters) = &validated.filters {
         if let Some(start_ms) = filters.start_ms {
@@ -385,10 +414,21 @@ async fn timeseries(
         format!("{bucket_expression} AS bucket_start"),
         format!("{aggregate_expression} AS aggregation_value"),
     ];
-    let mut group_parts: Vec<String> = vec![bucket_expression];
+    let mut group_parts: Vec<String> = vec!["bucket_start".to_owned()];
     for (index, dim) in resolved.iter().enumerate() {
         let alias = format!("group_by_{index}");
-        select_parts.push(format!("{} AS {alias}", dim.expression));
+        if dim.key == "timestamp" || dim.key == "score" {
+            select_parts.push(format!("{} AS {alias}", dim.expression));
+        } else {
+            select_parts.push(format!(
+                "CASE WHEN length({}) > {} THEN '{}' ELSE {} END AS {alias}",
+                dim.expression, MAX_DIMENSION_CHARS, OVERWIDTH_MARKER, dim.expression
+            ));
+            select_parts.push(format!(
+                "(length({}) > {}) AS over_{index}",
+                dim.expression, MAX_DIMENSION_CHARS
+            ));
+        }
         group_parts.push(alias);
     }
     let group_by_sql = format!(
@@ -412,32 +452,20 @@ async fn timeseries(
             Bind::PercentileArray(values) => query.bind(values.clone()),
         };
     }
-    sqlx::query(STATEMENT_TIMEOUT_SQL)
-        .fetch_one(pool)
-        .await
-        .map_err(classify)?;
-    let mut stream = query.fetch(pool);
+    let mut stream = query.fetch(&mut *transaction);
     let mut points: Vec<Value> = Vec::new();
     let mut series: Vec<Value> = Vec::new();
     let mut series_index: HashMap<String, usize> = HashMap::new();
     let mut cumulative_bytes: usize = 0;
     let mut row_count: usize = 0;
     let mut scratch = String::new();
-    let ungrouped_name = match validated
-        .score_source
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        Some(source) => format!("{}|{source}", validated.scorer_id),
-        None => validated.scorer_id.clone(),
-    };
     while let Some(row) = stream.try_next().await.map_err(classify)? {
         row_count += 1;
         let bucket: DateTime<Utc> = row.try_get("bucket_start").map_err(classify)?;
         let value: Option<f64> = row.try_get("aggregation_value").map_err(classify)?;
         let point = json!({
             "timestamp": to_iso_string(bucket.timestamp_millis()),
-            "value": finite_or_null(value),
+            "value": finite_or_null(Some(value.unwrap_or(0.0))),
         });
         scratch.clear();
         write_js_value(&point, &mut scratch);
@@ -453,32 +481,39 @@ async fn timeseries(
             continue;
         }
         let mut name_parts: Vec<String> = Vec::with_capacity(resolved.len());
+        let mut raw_tuple: Vec<Value> = Vec::with_capacity(resolved.len());
         for (index, dim) in resolved.iter().enumerate() {
             let alias = format!("group_by_{index}");
-            name_parts.push(match dim.key.as_str() {
+            match dim.key.as_str() {
                 "timestamp" => {
-                    let moment: DateTime<Utc> = row.try_get(&alias).map_err(classify)?;
-                    moment
-                        .format("%a %b %-d %Y %H:%M:%S GMT+0000 (UTC)")
-                        .to_string()
+                    let moment: DateTime<Utc> = row.try_get(alias.as_str()).map_err(classify)?;
+                    name_parts.push(
+                        moment
+                            .format("%a %b %-d %Y %H:%M:%S GMT+0000 (UTC)")
+                            .to_string(),
+                    );
+                    raw_tuple.push(json!(to_iso_string(moment.timestamp_millis())));
                 }
                 "score" => {
-                    let score: Option<f64> = row.try_get(&alias).map_err(classify)?;
-                    score.map_or_else(String::new, js_number_text)
+                    let score: Option<f64> = row.try_get(alias.as_str()).map_err(classify)?;
+                    name_parts.push(score.map_or_else(String::new, js_number_text));
+                    raw_tuple.push(score.map_or(Value::Null, |value| json!(value)));
                 }
                 _ => {
-                    let text: Option<String> = row.try_get(&alias).map_err(classify)?;
-                    if let Some(text) = &text {
-                        if text.len() > MAX_DIMENSION_CHARS {
-                            return Ok((
-                                StatusCode::SERVICE_UNAVAILABLE,
-                                json!({"error": DIMENSION_BUDGET}),
-                            ));
-                        }
+                    let overwidth: bool = row
+                        .try_get(format!("over_{index}").as_str())
+                        .map_err(classify)?;
+                    if overwidth {
+                        return Ok((
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            json!({"error": DIMENSION_BUDGET}),
+                        ));
                     }
-                    text.unwrap_or_default()
+                    let text: Option<String> = row.try_get(alias.as_str()).map_err(classify)?;
+                    name_parts.push(text.clone().unwrap_or_default());
+                    raw_tuple.push(text.map_or(Value::Null, |text| json!(text)));
                 }
-            });
+            }
         }
         cumulative_bytes += name_parts.iter().map(String::len).sum::<usize>();
         if cumulative_bytes > MAX_RESPONSE_BYTES {
@@ -487,14 +522,9 @@ async fn timeseries(
                 json!({"error": RESPONSE_BUDGET}),
             ));
         }
-        let key = name_parts.join("|");
-        let index = *series_index.entry(key.clone()).or_insert_with(|| {
-            let name = if name_parts.len() == 1 {
-                name_parts[0].clone()
-            } else {
-                name_parts.join("|")
-            };
-            series.push(json!({"name": name, "points": Vec::<Value>::new()}));
+        let key = raw_tuple.to_string();
+        let index = *series_index.entry(key).or_insert_with(|| {
+            series.push(json!({"name": name_parts.join("|"), "points": Vec::<Value>::new()}));
             series.len() - 1
         });
         series[index]["points"]
@@ -508,7 +538,15 @@ async fn timeseries(
         ));
     }
     if resolved.is_empty() {
-        series.push(json!({"name": ungrouped_name, "points"}));
+        let name = match validated
+            .source_display
+            .as_deref()
+            .or(validated.score_source.as_deref())
+        {
+            Some(source) => format!("{}|{source}", validated.scorer_id),
+            None => validated.scorer_id.clone(),
+        };
+        series.push(json!({"name": name, "points"}));
     }
     Ok((StatusCode::OK, json!({"series": series})))
 }
@@ -526,8 +564,8 @@ fn classify(source: sqlx::Error) -> AggregateError {
         sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) => readiness(),
         sqlx::Error::Database(db)
             if matches!(
-                db.code().as_ref(),
-                "57014" | "53300" | "57P01" | "57P02" | "57P03"
+                db.code().as_deref(),
+                Some("57014") | Some("53300") | Some("57P01") | Some("57P02") | Some("57P03")
             ) =>
         {
             readiness()
