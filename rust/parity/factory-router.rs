@@ -1356,7 +1356,15 @@ pub fn router(
         .route("/web/config/om", get(factory_om_observe_attachments::get))
         .route(
             "/web/config/om/observe-attachments",
-            put(factory_om_observe_attachments::put),
+            put(factory_om_observe_attachments::put_observe_attachments),
+        )
+        .route(
+            "/web/config/om/thresholds",
+            put(factory_om_observe_attachments::put_thresholds),
+        )
+        .route(
+            "/web/config/om/{role}/model",
+            put(factory_om_observe_attachments::put_model),
         )
         .route("/web/config/models", any(factory_models_route::models))
         .route(

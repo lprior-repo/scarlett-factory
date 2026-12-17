@@ -19,13 +19,26 @@ use crate::{
 
 const READ: &str = "/web/config/om";
 const WRITE: &str = "/web/config/om/observe-attachments";
+const THRESHOLDS: &str = "/web/config/om/thresholds";
+const OBSERVER_MODEL: &str = "/web/config/om/observer/model";
+const REFLECTOR_MODEL: &str = "/web/config/om/reflector/model";
 const FACTORY: &str = "00000000-0000-4000-8000-000000000067";
 const FACTORY_OWNER: &str = "factory-project:00000000-0000-4000-8000-000000000067";
 const BUILD_EFFECTIVE: &str = "openai/gpt-6-luna";
 const FACTORY_EFFECTIVE: &str = "anthropic/claude-haiku-4-5";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
-type Row = (String, String, Option<Value>, Option<i32>);
+
+#[derive(Debug, PartialEq, Clone, sqlx::FromRow)]
+struct Row {
+    org_id: String,
+    user_id: String,
+    observe_attachments: Option<Value>,
+    observation_threshold: Option<i32>,
+    reflection_threshold: Option<i32>,
+    observer_model_id: Option<String>,
+    reflector_model_id: Option<String>,
+}
 
 struct Fixture {
     router: Router,
@@ -36,10 +49,14 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> TestResult<Self> {
+        Self::start_with_catalog_state(CatalogState::Uncredentialed).await
+    }
+
+    async fn start_with_catalog_state(catalog_state: CatalogState) -> TestResult<Self> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage = storage_at(&db.url());
         storage.native_features = true;
-        storage.catalog_state = CatalogState::Uncredentialed;
+        storage.catalog_state = catalog_state;
         storage.cold_model_catalog = false;
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         let pool = storage.pool.clone();
@@ -76,7 +93,11 @@ impl Fixture {
     }
 
     async fn write(&self, body: Value, expected: Value) -> TestResult {
-        let actual = self.send(Method::PUT, WRITE, &body.to_string()).await?;
+        self.write_at(WRITE, body, expected).await
+    }
+
+    async fn write_at(&self, path: &str, body: Value, expected: Value) -> TestResult {
+        let actual = self.send(Method::PUT, path, &body.to_string()).await?;
         assert_eq!(
             actual,
             (StatusCode::OK, json!({"ok":true,"config":expected}))
@@ -117,7 +138,8 @@ impl Fixture {
 
     async fn rows(&self) -> TestResult<Vec<Row>> {
         Ok(sqlx::query_as(
-            "SELECT org_id, user_id, observe_attachments, observation_threshold
+            "SELECT org_id, user_id, observe_attachments, observation_threshold,
+                    reflection_threshold, observer_model_id, reflector_model_id
              FROM public.memory_settings ORDER BY org_id, user_id",
         )
         .fetch_all(&self.pool)
@@ -149,12 +171,18 @@ fn offline(value: Value, effective: &str, threshold: i32) -> Value {
 }
 
 fn row(owner: &str, value: Option<Value>, threshold: Option<i32>) -> Row {
-    ("local".to_owned(), owner.to_owned(), value, threshold)
+    Row {
+        org_id: "local".to_owned(),
+        user_id: owner.to_owned(),
+        observe_attachments: value,
+        observation_threshold: threshold,
+        reflection_threshold: None,
+        observer_model_id: None,
+        reflector_model_id: None,
+    }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResult {
-    let fixture = Fixture::start().await?;
+async fn seed_scopes(fixture: &Fixture) -> TestResult {
     sqlx::query(
         "INSERT INTO public.factory_projects
            (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at)
@@ -169,6 +197,13 @@ async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResul
     )
     .execute(&fixture.pool)
     .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
     let factory_read = format!("{READ}?factoryId={FACTORY}");
     fixture
         .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 34_678))
@@ -264,12 +299,7 @@ async fn cold_session_and_missing_project_do_not_require_tenant_policy() -> Test
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_model_and_shared_local_provider_affect_projection_not_row_address() -> TestResult {
-    let fixture = Fixture::start().await?;
-    fixture
-        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 30_000))
-        .await?;
+async fn seed_custom_provider(fixture: &Fixture) -> TestResult {
     sqlx::query(
         "INSERT INTO public.custom_providers
          (id, org_id, created_by, provider_id, name, url, models, created_at, updated_at)
@@ -278,6 +308,16 @@ async fn live_model_and_shared_local_provider_affect_projection_not_row_address(
     )
     .execute(&fixture.pool)
     .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_model_and_shared_local_provider_affect_projection_not_row_address() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture
+        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 30_000))
+        .await?;
+    seed_custom_provider(&fixture).await?;
     sqlx::query(
         "INSERT INTO public.factory_projects
          (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at)
@@ -401,5 +441,217 @@ async fn malformed_session_and_nonlocal_requests_leave_settings_untouched() -> T
     fixture
         .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 30_000))
         .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mounted_thresholds_round_and_patch_only_the_selected_scope() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
+    let factory_read = format!("{READ}?factoryId={FACTORY}");
+    let personal = row("local", None, Some(34_678));
+    assert_eq!(fixture.rows().await?, vec![personal.clone()]);
+
+    let mut factory_config = offline(json!("auto"), FACTORY_EFFECTIVE, 37_001);
+    factory_config["reflectionThreshold"] = json!(1500);
+    fixture
+        .write_at(
+            THRESHOLDS,
+            json!({"factoryId":FACTORY,"observationThreshold":37000.6,"reflectionThreshold":1500.4}),
+            factory_config.clone(),
+        )
+        .await?;
+    fixture.read(&factory_read, factory_config.clone()).await?;
+    fixture
+        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 34_678))
+        .await?;
+    let mut factory = Row {
+        reflection_threshold: Some(1500),
+        ..row(FACTORY_OWNER, None, Some(37_001))
+    };
+    assert_eq!(fixture.rows().await?, vec![factory.clone(), personal]);
+
+    factory_config["observeAttachments"] = json!(false);
+    fixture
+        .write(
+            json!({"factoryId":FACTORY,"value":false}),
+            factory_config.clone(),
+        )
+        .await?;
+    factory_config["observationThreshold"] = json!(2001);
+    fixture
+        .write_at(
+            THRESHOLDS,
+            json!({"factoryId":FACTORY,"observationThreshold":2000.5}),
+            factory_config.clone(),
+        )
+        .await?;
+    let personal_config = offline(json!("auto"), BUILD_EFFECTIVE, 42_001);
+    fixture
+        .write_at(
+            THRESHOLDS,
+            json!({"observationThreshold":42000.5}),
+            personal_config.clone(),
+        )
+        .await?;
+    fixture.read(READ, personal_config).await?;
+    fixture.read(&factory_read, factory_config).await?;
+    factory.observation_threshold = Some(2001);
+    factory.observe_attachments = Some(json!(false));
+    assert_eq!(
+        fixture.rows().await?,
+        vec![factory, row("local", None, Some(42_001))],
+    );
+    Ok(())
+}
+
+fn set_explicit(config: &mut Value, role: &str, model: &str, status: &str) {
+    config[role] = json!({
+        "model":model, "effectiveModelId":model,
+        "effectiveModelSource":"explicit", "providerStatus":status,
+    });
+    config[format!("{role}ModelId")] = json!(model);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mounted_role_models_use_provider_policy_and_clear_only_the_selected_role() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
+    seed_custom_provider(&fixture).await?;
+    sqlx::query(
+        "INSERT INTO public.memory_settings
+           (id, org_id, user_id, observation_threshold, observe_attachments, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'local', $1, 41400, 'true'::jsonb, now(), now())",
+    )
+    .bind(FACTORY_OWNER)
+    .execute(&fixture.pool)
+    .await?;
+    let factory_read = format!("{READ}?factoryId={FACTORY}");
+    let auto = offline(json!(true), FACTORY_EFFECTIVE, 41_400);
+    let mut expected = auto.clone();
+    let reflector = "offline-provider/synthetic";
+    set_explicit(&mut expected, "reflector", reflector, "available");
+    fixture
+        .write_at(
+            REFLECTOR_MODEL,
+            json!({"factoryId":FACTORY,"modelId":"  offline-provider/synthetic  "}),
+            expected.clone(),
+        )
+        .await?;
+    fixture.read(&factory_read, expected.clone()).await?;
+    let mut factory = Row {
+        reflector_model_id: Some(reflector.to_owned()),
+        ..row(FACTORY_OWNER, Some(json!(true)), Some(41_400))
+    };
+    let personal = row("local", None, Some(34_678));
+    assert_eq!(
+        fixture.rows().await?,
+        vec![factory.clone(), personal.clone()],
+    );
+
+    let observer = "anthropic/claude-x";
+    set_explicit(&mut expected, "observer", observer, "unavailable");
+    fixture
+        .write_at(
+            OBSERVER_MODEL,
+            json!({"factoryId":FACTORY,"modelId":observer}),
+            expected.clone(),
+        )
+        .await?;
+    expected["reflector"] = auto["reflector"].clone();
+    expected["reflectorModelId"] = auto["reflectorModelId"].clone();
+    fixture
+        .write_at(
+            REFLECTOR_MODEL,
+            json!({"factoryId":FACTORY,"modelId":" auto "}),
+            expected.clone(),
+        )
+        .await?;
+    fixture.read(&factory_read, expected).await?;
+    fixture
+        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 34_678))
+        .await?;
+    factory.reflector_model_id = None;
+    factory.observer_model_id = Some(observer.to_owned());
+    assert_eq!(fixture.rows().await?, vec![factory, personal]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mounted_threshold_and_model_rejections_do_not_change_settings() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
+    for (path, raw, error) in [
+        (THRESHOLDS, "{not json", "Invalid JSON body"),
+        (
+            THRESHOLDS,
+            r#"{"observationThreshold":2000,"reflectionThreshold":2000}"#,
+            "observationThreshold must be greater than 2000 tokens",
+        ),
+        (
+            "/web/config/om/other/model",
+            r#"{"modelId":"anthropic/claude-x"}"#,
+            "Unknown OM role \"other\"",
+        ),
+        (
+            REFLECTOR_MODEL,
+            r#"{"modelId":" "}"#,
+            "Missing required field: modelId",
+        ),
+        (
+            REFLECTOR_MODEL,
+            r#"{"modelId":"anthropic/claude-x","threadId":"thread-only"}"#,
+            "invalid_session_context",
+        ),
+    ] {
+        assert_eq!(
+            fixture.send(Method::PUT, path, raw).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":error})),
+            "{path}: {raw}",
+        );
+    }
+    for (path, raw) in [
+        (THRESHOLDS, r#"{"observationThreshold":2100}"#),
+        (REFLECTOR_MODEL, r#"{"modelId":"anthropic/claude-x"}"#),
+    ] {
+        assert_eq!(
+            fixture
+                .send_from(Method::PUT, path, raw, "localhost", "https://external.invalid")
+                .await?,
+            (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
+            "{path}",
+        );
+    }
+    assert_eq!(
+        fixture.rows().await?,
+        vec![row("local", None, Some(34_678))],
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mounted_om_writes_honor_catalog_readiness_before_persisting() -> TestResult {
+    let fixture = Fixture::start_with_catalog_state(CatalogState::GatewayV2NoKey).await?;
+    for (path, body) in [
+        (
+            THRESHOLDS,
+            json!({"factoryId":FACTORY,"observationThreshold":2100}),
+        ),
+        (
+            REFLECTOR_MODEL,
+            json!({"factoryId":FACTORY,"modelId":"anthropic/claude-x"}),
+        ),
+        (WRITE, json!({"factoryId":FACTORY,"value":false})),
+    ] {
+        assert_eq!(
+            fixture.send(Method::PUT, path, &body.to_string()).await?,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Missing MASTRA_GATEWAY_API_KEY environment variable"}),
+            ),
+            "{path}",
+        );
+    }
+    assert!(fixture.rows().await?.is_empty());
     Ok(())
 }
