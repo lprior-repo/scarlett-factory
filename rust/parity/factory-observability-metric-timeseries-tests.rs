@@ -211,6 +211,49 @@ async fn grouped_by_typed_column_uses_payload_projection() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn metric_id_uses_typed_projection_while_label_ties_and_bucket_boundaries_hold() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric("tie-a", "2026-02-10T10:00:00Z", json!({"metricId":"payload-tie-a","name":"latency","value":2.0,"estimatedCost":1.0,"costUnit":"USD","labels":{"metricId":"label-a","bucket":"shared"}}))
+        .await?;
+    f.metric("tie-b", "2026-02-10T10:00:00Z", json!({"metricId":"payload-tie-b","name":"latency","value":3.0,"estimatedCost":2.0,"costUnit":"USD","labels":{"metricId":"label-b","bucket":"shared"}}))
+        .await?;
+    f.metric("before-boundary", "2026-02-10T10:59:59Z", json!({"metricId":"payload-before-boundary","name":"latency","value":7.0,"estimatedCost":4.0,"costUnit":"USD","labels":{"metricId":"label-before","bucket":"shared"}}))
+        .await?;
+    f.metric("at-boundary", "2026-02-10T11:00:00Z", json!({"metricId":"payload-at-boundary","name":"latency","value":11.0,"estimatedCost":5.0,"costUnit":"USD","labels":{"metricId":"label-at","bucket":"shared"}}))
+        .await?;
+    let typed = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["metricId"]}),
+    )
+    .await?;
+    let mut typed_series = typed["series"].as_array().cloned().unwrap_or_default();
+    typed_series.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    assert_eq!(
+        typed_series,
+        json!([
+            {"name":"at-boundary","costUnit":"USD","points":[{"timestamp":"2026-02-10T11:00:00.000Z","value":11,"estimatedCost":5}]},
+            {"name":"before-boundary","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":7,"estimatedCost":4}]},
+            {"name":"tie-a","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":1}]},
+            {"name":"tie-b","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":2}]}
+        ])
+    );
+    let labels = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["bucket"]}),
+    )
+    .await?;
+    assert_eq!(
+        labels,
+        json!({"series":[{"name":"shared","costUnit":"USD","points":[
+            {"timestamp":"2026-02-10T10:00:00.000Z","value":12,"estimatedCost":7},
+            {"timestamp":"2026-02-10T11:00:00.000Z","value":11,"estimatedCost":5}
+        ]}]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn count_distinct_uses_distinct_column_projection() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);

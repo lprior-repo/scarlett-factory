@@ -359,6 +359,7 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
         let typed = TYPED_METRIC_KEYS.contains(&key.as_str());
         let (kind, expression) = if typed {
             match key.as_str() {
+                "metricId" => (DimKind::Text, "id".to_owned()),
                 "timestamp" => (DimKind::Timestamp, "timestamp".to_owned()),
                 "value" => (DimKind::Numeric, "(payload->>'value')::double precision".to_owned()),
                 "estimatedCost" => (
