@@ -145,7 +145,7 @@ pub(super) async fn get_resolved(
     id: &str,
     status: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
+    let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.\"agentId\"=a.id AND v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
         .bind(id).bind(status).fetch_optional(pool).await?;
     Ok(row.map(|row| {
         let mut parent: Value = row.get("parent");

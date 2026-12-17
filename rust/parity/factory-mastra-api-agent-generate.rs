@@ -42,6 +42,8 @@ use factory_turn::provider_endpoint as provider;
 mod request;
 #[path = "factory-mastra-api-agent-generate/scoring.rs"]
 pub(super) mod scoring;
+#[path = "factory-mastra-api-agent-generate/stored.rs"]
+mod stored;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
 #[path = "factory-mastra-api-agent-generate/stream_events.rs"]
@@ -182,13 +184,7 @@ pub(super) async fn handle(
     if bytes.is_empty() {
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
-    let Some(agent) = super::factory_mastra_api_agents::rendered_agent("agents", agent_id) else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {agent_id} not found")}),
-            &headers,
-        );
-    };
+    let rendered = super::factory_mastra_api_agents::rendered_agent("agents", agent_id);
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
         Err(error) => {
@@ -196,6 +192,20 @@ pub(super) async fn handle(
             let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
             return invalid_request(&headers, "body", &message);
         }
+    };
+    let (agent, stored_model) = match rendered {
+        Some(agent) => (agent, None),
+        None => match stored::resolve(
+            &storage.pool,
+            agent_id,
+            &auth.user_id,
+            input.get("model").and_then(Value::as_str),
+        )
+        .await
+        {
+            Ok(stored) => (stored.config, Some(format!("openai/{}", stored.model))),
+            Err(error) => return stored::error_response(error, agent_id, &headers),
+        },
     };
     // Reserve the whole namespace, including malformed incarnation IDs, before any direct start.
     let thread_target = input
@@ -249,7 +259,7 @@ pub(super) async fn handle(
         return unavailable(&headers);
     };
     let model = match input.get("model") {
-        None => "",
+        None => stored_model.as_deref().unwrap_or(""),
         Some(model) => match model.as_str() {
             Some(model) => model,
             None => {
@@ -984,3 +994,7 @@ mod run_id_tests;
 #[cfg(test)]
 #[path = "factory-mastra-api-agent-generate/run_id_front_door_tests.rs"]
 mod run_id_front_door_tests;
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-generate/stored_agent_tests.rs"]
+mod stored_agent_tests;
