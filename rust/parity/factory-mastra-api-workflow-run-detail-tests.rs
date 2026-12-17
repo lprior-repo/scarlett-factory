@@ -252,6 +252,55 @@ async fn detail_chooses_newer_raw_timestamp_and_prefers_legacy_on_equal_raw_time
 }
 
 #[tokio::test]
+async fn workflow_run_counts_resolve_cross_store_rows_once_using_effective_status() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    let empty_workflow = "code-agent-output-processor";
+    seed_legacy(&pool, PROCESSOR, "counts-v1-running", "2026-01-01 00:00:00").await?;
+    sqlx::query("UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"running\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-v1-running'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+
+    checkpoint(&pool, PROCESSOR, "counts-v2-running", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='running', header=jsonb_set(header, '{status}', '\"failed\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-v2-running'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+
+    seed_legacy(&pool, PROCESSOR, "counts-shadow", "2026-01-01 00:00:00").await?;
+    sqlx::query("UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"running\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-shadow'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+    checkpoint(&pool, PROCESSOR, "counts-shadow", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='failed', \"createdAt\"='2026-01-02 00:00:00' WHERE workflow_name=$1 AND run_id='counts-shadow'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+
+    seed_legacy(&pool, PROCESSOR, "counts-tie", "2026-01-03 00:00:00").await?;
+    sqlx::query("UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"running\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-tie'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+    checkpoint(&pool, PROCESSOR, "counts-tie", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='failed', \"createdAt\"='2026-01-03 00:00:00' WHERE workflow_name=$1 AND run_id='counts-tie'")
+        .bind(PROCESSOR)
+        .execute(&pool)
+        .await?;
+
+    checkpoint(&pool, PROCESSOR, "counts-v2-suspended", None, None).await?;
+    sqlx::query("INSERT INTO public.mastra_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") VALUES ('not-registered', 'ignored', '{\"status\":\"running\"}', now(), now())")
+        .execute(&pool)
+        .await?;
+
+    let counts = get(&router, "/api/workflows/run-counts", StatusCode::OK).await?;
+    assert_eq!(counts[PROCESSOR], json!({"running":2,"suspended":1}));
+    assert_eq!(counts[empty_workflow], json!({"running":0,"suspended":0}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn oversized_winning_snapshot_is_not_replaced_by_other_origin() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     journal_fixture(&pool, TEMPLATE, "large").await?;
