@@ -21,7 +21,10 @@ const VECTOR_TABLES_SQL: &str = r#"SELECT tablename FROM pg_tables
         WHERE schemaname = $1
         AND (tablename = 'memory_messages' OR tablename LIKE 'memory_messages_%')"#;
 
-const DELETE_THREAD_SQL: &str = r#"DELETE FROM mastra_threads WHERE id = $1"#;
+const BEGIN_READ_COMMITTED: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
+
+const DELETE_OWNED_THREAD_SQL: &str =
+    r#"DELETE FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
 
 pub(super) async fn handle(
     registry: &Registry,
@@ -69,7 +72,7 @@ pub(super) async fn handle(
             Err(error) => return storage_error(error, headers),
         }
     }
-    match owned_thread(&storage.pool, &thread_id, &resource).await {
+    match delete_owned_thread(&storage.pool, &thread_id, &resource).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(
@@ -79,9 +82,6 @@ pub(super) async fn handle(
             );
         }
         Err(error) => return storage_error(error, headers),
-    }
-    if let Err(error) = delete_thread(&storage.pool, &thread_id).await {
-        return storage_error(error, headers);
     }
     let cleared = live_thread.as_deref() == Some(thread_id.as_ref());
     if cleared {
@@ -129,20 +129,22 @@ async fn recoverable(
     }
 }
 
-async fn owned_thread(
+async fn delete_owned_thread(
     pool: &sqlx::PgPool,
     thread_id: &str,
     resource: &str,
 ) -> Result<bool, sqlx::Error> {
-    let bound = sqlx::query_scalar::<_, Option<String>>(THREAD_RESOURCE_SQL)
+    let mut tx = pool.begin_with(BEGIN_READ_COMMITTED).await?;
+    let deleted = sqlx::query(DELETE_OWNED_THREAD_SQL)
         .bind(thread_id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(bound.and_then(|resource| resource).as_deref() == Some(resource))
-}
-
-async fn delete_thread(pool: &sqlx::PgPool, thread_id: &str) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
+        .bind(resource)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if deleted == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     sqlx::query(DELETE_MESSAGES_SQL)
         .bind(thread_id)
         .execute(&mut *tx)
@@ -159,11 +161,8 @@ async fn delete_thread(pool: &sqlx::PgPool, thread_id: &str) -> Result<(), sqlx:
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query(DELETE_THREAD_SQL)
-        .bind(thread_id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {

@@ -694,26 +694,28 @@ async fn delete_thread(
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let result = async {
-        let mut transaction = pool.begin().await.map_err(|_| ())?;
-        sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
-            .bind(thread_id)
-            .execute(&mut *transaction)
-            .await
-            .map_err(|_| ())?;
+        let mut transaction = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
         let deleted = sqlx::query("DELETE FROM mastra_threads WHERE id=$1")
             .bind(thread_id)
             .execute(&mut *transaction)
-            .await
-            .map_err(|_| ())?
+            .await?
             .rows_affected();
-        transaction.commit().await.map_err(|_| ())?;
-        Ok::<bool, ()>(deleted > 0)
+        // A separate statement sees messages committed by a writer that held the parent lock.
+        // Preserve the orphan sweep even when the parent did not exist.
+        sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
+            .bind(thread_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok::<bool, sqlx::Error>(deleted > 0)
     }
     .await;
     match result {
         Ok(true) => native_json(StatusCode::OK, json!({"result":"Thread deleted"}), headers),
         Ok(false) => thread_not_found(headers),
-        Err(()) => storage_failure(headers),
+        Err(_) => storage_failure(headers),
     }
 }
 

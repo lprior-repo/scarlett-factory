@@ -18,6 +18,9 @@ const ALIASES: [&str; 2] = ["", "/network"];
 const BLOCKER_APP: &str = "raw-test-blocker";
 const OBSERVER_APP: &str = "raw-test-observer";
 
+#[path = "factory-mastra-api-memory-mounted-thread-delete-tests.rs"]
+mod thread_delete;
+
 struct Fixture {
     router: Router,
     pool: PgPool,
@@ -101,16 +104,20 @@ impl Drop for RequestTask {
 }
 
 async fn post(router: &Router, path: &str, body: Value) -> RequestTask {
+    request(router, Method::POST, path, Body::from(body.to_string()))
+}
+
+fn request(router: &Router, method: Method, path: &str, body: Body) -> RequestTask {
     let router = router.clone();
     let path = path.to_owned();
     RequestTask(tokio::spawn(async move {
         let request = axum::http::Request::builder()
-            .method(Method::POST)
+            .method(method)
             .uri(path)
             .header("host", "localhost")
             .header("origin", "http://localhost")
             .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))?;
+            .body(body)?;
         let response = router.oneshot(request).await?;
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 65_536).await?;

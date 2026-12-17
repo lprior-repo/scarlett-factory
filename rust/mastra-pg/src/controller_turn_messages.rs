@@ -6,9 +6,7 @@ use crate::memory_message_save::NewMessage;
 use crate::memory_messages::{
     MESSAGE_COLUMNS, MemoryMessage, RAW_CREATED_AT, bump_threads, content_text, message_from_row,
 };
-use crate::memory_threads::{
-    FENCES, MESSAGES, MemoryThreadError, THREAD_COLUMNS, THREADS, not_found, thread_from_row,
-};
+use crate::memory_threads::{FENCES, MESSAGES, MemoryThreadError, THREADS, not_found};
 use crate::workflow_write_fence::{RunWriteFence, assert_claim_fence};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,10 +62,10 @@ pub async fn save_turn_messages(
             .await
             .map_err(|error| TurnStoreError::Thread(error.into()))?;
     }
+    lock_scope_thread(&mut tx, scope).await?;
     for message in ordered {
         upsert_scoped_message(&mut tx, scope, message).await?;
     }
-    lock_scope_thread(&mut tx, scope).await?;
     bump_threads(&mut tx, &[scope.thread_id.to_owned()]).await?;
     tx.commit().await?;
     Ok(())
@@ -115,22 +113,20 @@ async fn lock_scope_thread(
     tx: &mut Transaction<'_, Postgres>,
     scope: TurnScope<'_>,
 ) -> Result<(), MemoryThreadError> {
-    let sql = format!("SELECT {THREAD_COLUMNS} FROM {THREADS} WHERE id = $1 FOR UPDATE");
-    let row = sqlx::query(&sql)
+    let sql = format!("SELECT \"resourceId\" FROM {THREADS} WHERE id = $1 FOR UPDATE");
+    let resource_id = sqlx::query_scalar::<_, String>(&sql)
         .bind(scope.thread_id)
         .fetch_optional(&mut **tx)
         .await?;
-    let thread = row
-        .as_ref()
-        .map(thread_from_row)
-        .transpose()?
-        .ok_or_else(|| not_found(scope.thread_id))?;
-    if thread.resource_id != scope.resource_id {
-        return Err(MemoryThreadError::ResourceMismatch {
-            thread_id: thread.id.clone(),
-        });
+    match resource_id {
+        None => Err(not_found(scope.thread_id)),
+        Some(resource_id) if resource_id != scope.resource_id => {
+            Err(MemoryThreadError::ResourceMismatch {
+                thread_id: scope.thread_id.to_owned(),
+            })
+        }
+        Some(_) => Ok(()),
     }
-    Ok(())
 }
 
 async fn upsert_scoped_message(
