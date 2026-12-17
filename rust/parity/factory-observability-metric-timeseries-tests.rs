@@ -228,6 +228,67 @@ async fn grouped_by_typed_column_uses_payload_projection() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn metric_ids_split_shared_name_series_by_canonical_event_id() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "event-a",
+        "2026-02-10T10:00:00Z",
+        json!({"metricId":"payload-id-a","name":"latency","value":2.0,"estimatedCost":1.0,"costUnit":"USD"}),
+    )
+    .await?;
+    f.metric(
+        "event-b",
+        "2026-02-10T10:00:00Z",
+        json!({"metricId":"payload-id-b","name":"latency","value":3.0,"estimatedCost":2.0,"costUnit":"USD"}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["metricId"]}),
+    )
+    .await?;
+    let mut series = result["series"].as_array().cloned().unwrap_or_default();
+    series.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    assert_eq!(
+        Value::Array(series),
+        json!([
+            {"name":"event-a","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":1}]},
+            {"name":"event-b","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":2}]}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn arbitrary_group_key_uses_label_and_omits_rows_without_it() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "labeled",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":2.0,"estimatedCost":1.0,"costUnit":"USD","labels":{"tenant":"one"}}),
+    )
+    .await?;
+    f.metric(
+        "unlabeled",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":3.0,"estimatedCost":2.0,"costUnit":"USD"}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["tenant"]}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[{"name":"one","costUnit":"USD","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":1}]}]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn count_distinct_uses_distinct_column_projection() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
