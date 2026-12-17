@@ -37,12 +37,13 @@ enum Status {
 pub(super) struct Record {
     pub id: String,
     pub thread: Option<String>,
+    pub previous_response_id: Option<String>,
     pub metadata: Metadata,
     text: String,
 }
 
 impl Record {
-    pub(super) fn new(input: &Create<'_>, model: &str, created_at: i64, response: &Value) -> Option<Self> {
+    pub(super) fn new(input: &Create<'_>, model: &str, created_at: i64, response: &Value, conversation: Option<&str>) -> Option<Self> {
         if !matches!(response["status"].as_str()?, "completed" | "incomplete") {
             return None;
         }
@@ -65,7 +66,12 @@ impl Record {
             message_ids: [id.clone()],
             output_items: [output_item(&id, status, &text)],
         };
-        Some(Self { id, thread: input.store.then(|| uuid::Uuid::new_v4().to_string()), metadata, text })
+        let thread = if input.store {
+            Some(conversation.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned))
+        } else {
+            conversation.map(str::to_owned)
+        };
+        Some(Self { id, thread, previous_response_id: input.previous_response_id.map(str::to_owned), metadata, text })
     }
 
     pub(super) fn from_anchor(id: &str, thread: String, content: &Value) -> Option<Self> {
@@ -84,7 +90,7 @@ impl Record {
         if metadata.output_items != [output_item(id, metadata.status, &text)] {
             return None;
         }
-        Some(Self { id: id.to_owned(), thread: Some(thread), metadata, text })
+        Some(Self { id: id.to_owned(), thread: Some(thread), previous_response_id: None, metadata, text })
     }
 
     pub(super) fn content(&self) -> Value {
@@ -100,7 +106,7 @@ impl Record {
             "completed_at":metadata.completed_at, "model":metadata.model, "status":metadata.status,
             "output":metadata.output_items, "usage":metadata.usage, "error":null,
             "incomplete_details":null, "instructions":metadata.instructions, "text":metadata.text.clone(),
-            "previous_response_id":null, "conversation_id":self.thread, "tools":metadata.tools,
+            "previous_response_id":self.previous_response_id, "conversation_id":self.thread, "tools":metadata.tools,
             "store":metadata.store,
         });
         if let Some(options) = &metadata.provider_options {

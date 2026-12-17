@@ -1,8 +1,15 @@
-use mastra_pg::mastra_memory::{MemoryError, NewMessage, append_turn_in};
+use mastra_pg::mastra_memory::{MemoryError, NewMessage};
+use mastra_pg::responses_lineage::{
+    LineageError, NewResponse, StoredResponse, append_in, get_in, lock_in, previous_in, turn_in,
+    delete_in,
+};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 use super::{Create, Record, agent};
+
+const MAX_HISTORY_MESSAGES: u32 = 128;
+const MAX_HISTORY_BYTES: usize = 1_048_576;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
@@ -10,9 +17,11 @@ pub(super) enum Error {
     Sql(#[from] sqlx::Error),
     #[error(transparent)]
     Memory(#[from] MemoryError),
+    #[error(transparent)]
+    Lineage(#[from] LineageError),
     #[error("Agent changed during response execution")]
     AgentChanged,
-    #[error("Access denied: thread belongs to a different resource")]
+    #[error("Access denied: response belongs to a different resource")]
     Denied,
 }
 
@@ -21,34 +30,42 @@ pub(super) async fn save(
     request: &Create<'_>,
     agent_version: &str,
     caller: &str,
-    resource: Option<&str>,
+    previous: Option<&StoredResponse>,
     record: &Record,
 ) -> Result<(), Error> {
-    let mut transaction = pool.begin().await?;
-    check_agent_version(&mut transaction, request.agent_id, agent_version, caller, true).await?;
-    let (Some(thread), Some(resource)) = (&record.thread, resource.or(record.thread.as_deref())) else {
+    let Some(thread) = record.thread.as_deref() else {
         return Err(MemoryError::MessageScope.into());
     };
-    sqlx::query(
-        r#"INSERT INTO public.mastra_threads
-             (id, "resourceId", title, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-           VALUES ($1,$2,'',now() AT TIME ZONE 'UTC',now(),now() AT TIME ZONE 'UTC',now())"#,
-    )
-    .bind(thread)
-    .bind(resource)
-    .execute(&mut *transaction)
-    .await?;
+    let agent_id = request.agent_id.ok_or(MemoryError::MessageScope)?;
+    let mut transaction = pool.begin().await?;
+    check_agent_version(&mut transaction, agent_id, agent_version, caller, true).await?;
+    if previous.is_none() {
+        sqlx::query(
+            r#"INSERT INTO public.mastra_threads
+                 (id, "resourceId", title, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+               VALUES ($1,$2,'',now() AT TIME ZONE 'UTC',now(),now() AT TIME ZONE 'UTC',now())
+               ON CONFLICT (id) DO NOTHING"#,
+        )
+        .bind(thread)
+        .bind(caller)
+        .execute(&mut *transaction)
+        .await?;
+    }
     let inputs = input_messages(request);
     let timestamps = timestamps(inputs.len())?;
     let mut messages = inputs.iter().zip(&timestamps).map(|((id, role, content), at)| NewMessage {
-        id, thread_id: thread, resource_id: resource, role, content, created_at: Some(at),
+        id, thread_id: thread, resource_id: caller, role, content, created_at: Some(at),
     }).collect::<Vec<_>>();
     let content = record.content().to_string();
     messages.push(NewMessage {
-        id: &record.id, thread_id: thread, resource_id: resource, role: "assistant", content: &content,
+        id: &record.id, thread_id: thread, resource_id: caller, role: "assistant", content: &content,
         created_at: timestamps.last().map(String::as_str),
     });
-    append_turn_in(&mut transaction, &messages, None).await?;
+    append_in(
+        &mut transaction,
+        NewResponse { agent_id, previous },
+        &messages,
+    ).await?;
     Ok(transaction.commit().await?)
 }
 
@@ -98,70 +115,6 @@ async fn check_agent_version(
     }
 }
 
-struct Anchor {
-    record: Record,
-    resource: Option<String>,
-    content: String,
-}
-
-impl Anchor {
-    fn check_owner(&self, resource: Option<&str>) -> Result<(), Error> {
-        if let Some(resource) = resource
-            && let Some(owner) = &self.resource
-            && !owner.is_empty()
-            && resource != owner.as_str()
-        {
-            return Err(Error::Denied);
-        }
-        Ok(())
-    }
-}
-
-async fn lookup(
-    connection: &mut sqlx::PgConnection,
-    id: &str,
-    caller: &str,
-    lock_agent: bool,
-) -> Result<Option<Anchor>, sqlx::Error> {
-    let row: Option<(String, Option<String>, String)> = sqlx::query_as(
-        r#"SELECT t.id, t."resourceId", m.content
-           FROM public.mastra_messages m
-           JOIN public.mastra_threads t ON t.id=m.thread_id
-               AND t."resourceId" IS NOT DISTINCT FROM m."resourceId"
-           WHERE m.id=$1 AND m.role='assistant' AND octet_length(m.content)<=$2"#,
-    )
-    .bind(id)
-    .bind(super::record::MAX_ANCHOR_BYTES)
-    .fetch_optional(&mut *connection)
-    .await?;
-    let Some((thread, resource, content)) = row else { return Ok(None); };
-    if super::super::factory_mastra_api_agent_generate::queue_reserved(&thread) {
-        return Ok(None);
-    }
-    let Ok(decoded) = serde_json::from_str::<Value>(&content) else { return Ok(None); };
-    let Some(record) = Record::from_anchor(id, thread, &decoded) else { return Ok(None); };
-    if !visible_agent(connection, &record.metadata.agent_id, caller, lock_agent).await? {
-        return Ok(None);
-    }
-    Ok(Some(Anchor { record, resource, content }))
-}
-
-async fn visible_agent(
-    connection: &mut sqlx::PgConnection, agent: &str, caller: &str, lock: bool,
-) -> Result<bool, sqlx::Error> {
-    const VISIBLE: &str = r#"SELECT true FROM public.mastra_agents a
-        JOIN public.mastra_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
-        WHERE a.id=$1 AND a.status='published' AND
-            (a."authorId" IS NULL OR a."authorId"=$2 OR a.visibility='public')"#;
-    let sql = agent_query(VISIBLE, lock);
-    Ok(sqlx::query_scalar::<_, bool>(&sql)
-        .bind(agent)
-        .bind(caller)
-        .fetch_optional(connection)
-        .await?
-        .is_some())
-}
-
 fn agent_query(sql: &str, lock: bool) -> std::borrow::Cow<'_, str> {
     if lock {
         std::borrow::Cow::Owned(format!("{sql} FOR SHARE OF a, v"))
@@ -170,36 +123,140 @@ fn agent_query(sql: &str, lock: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+pub(super) async fn preflight_previous(
+    pool: &PgPool,
+    id: &str,
+    caller: &str,
+) -> Result<Option<(StoredResponse, Vec<Value>)>, Error> {
+    let mut transaction = pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY").await?;
+    let Some(response) = get_in(&mut transaction, id).await? else {
+        return Ok(None);
+    };
+    if response.resource_id != caller {
+        return Err(Error::Denied);
+    }
+    if !visible_agent(&mut transaction, &response.agent_id, caller).await? {
+        return Ok(None);
+    }
+    let history = hydrate_history(&mut transaction, &response).await?;
+    transaction.commit().await?;
+    Ok(Some((response, history)))
+}
+
+pub(super) async fn preflight_conversation(
+    pool: &PgPool,
+    id: &str,
+    caller: &str,
+) -> Result<Option<()>, Error> {
+    let owner: Option<String> = sqlx::query_scalar(
+        r#"SELECT "resourceId" FROM public.mastra_threads WHERE id=$1"#,
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    match owner {
+        None => Ok(None),
+        Some(owner) if owner == caller => Ok(Some(())),
+        Some(_) => Err(Error::Denied),
+    }
+}
+
+async fn hydrate_history(
+    tx: &mut Transaction<'_, Postgres>,
+    response: &StoredResponse,
+) -> Result<Vec<Value>, Error> {
+    let mut turns = Vec::new();
+    let mut current = Some(response.clone());
+    let mut message_count = 0_u32;
+    let mut content_bytes = 0_usize;
+    while let Some(stored) = current {
+        let remaining_messages = MAX_HISTORY_MESSAGES.checked_sub(message_count)
+            .ok_or(LineageError::HistoryLimit)?;
+        let remaining_bytes = MAX_HISTORY_BYTES.checked_sub(content_bytes)
+            .ok_or(LineageError::HistoryLimit)?;
+        let rows = turn_in(tx, &stored, remaining_messages, remaining_bytes).await?;
+        message_count = message_count.checked_add(u32::try_from(rows.len()).map_err(|_| LineageError::HistoryLimit)?)
+            .ok_or(LineageError::HistoryLimit)?;
+        let mut turn = Vec::with_capacity(rows.len());
+        for (role, content) in rows {
+            content_bytes = content_bytes.checked_add(content.len()).filter(|bytes| *bytes <= MAX_HISTORY_BYTES)
+                .ok_or(LineageError::HistoryLimit)?;
+            let decoded: Value = serde_json::from_str(&content).map_err(|_| LineageError::Changed)?;
+            let text = decoded.get("parts").and_then(Value::as_array)
+                .and_then(|parts| match parts.as_slice() {
+                    [part] if part["type"] == "text" => part["text"].as_str(),
+                    _ => None,
+                }).ok_or(LineageError::Changed)?;
+            if !matches!(role.as_str(), "user" | "assistant") {
+                return Err(LineageError::Changed.into());
+            }
+            turn.push(json!({"role":role,"content":text}));
+        }
+        turns.push(turn);
+        current = previous_in(tx, &stored).await?;
+    }
+    let mut history = Vec::with_capacity(usize::try_from(message_count).map_err(|_| LineageError::HistoryLimit)?);
+    for turn in turns.into_iter().rev() {
+        history.extend(turn);
+    }
+    Ok(history)
+}
+
+async fn visible_agent(
+    connection: &mut sqlx::PgConnection, agent: &str, caller: &str,
+) -> Result<bool, sqlx::Error> {
+    const VISIBLE: &str = r#"SELECT true FROM public.mastra_agents a
+        JOIN public.mastra_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
+        WHERE a.id=$1 AND a.status='published' AND
+            (a."authorId" IS NULL OR a."authorId"=$2 OR a.visibility='public')"#;
+    Ok(sqlx::query_scalar::<_, bool>(VISIBLE)
+        .bind(agent)
+        .bind(caller)
+        .fetch_optional(connection)
+        .await?
+        .is_some())
+}
+
 pub(super) async fn get(
-    pool: &PgPool, id: &str, caller: &str, resource: Option<&str>,
+    pool: &PgPool, id: &str, caller: &str,
 ) -> Result<Option<Value>, Error> {
     let mut transaction = pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY").await?;
-    let Some(anchor) = lookup(&mut transaction, id, caller, false).await? else { return Ok(None); };
-    anchor.check_owner(resource)?;
+    let Some(response) = get_in(&mut transaction, id).await? else { return Ok(None); };
+    if response.resource_id != caller {
+        return Err(Error::Denied);
+    }
+    if !visible_agent(&mut transaction, &response.agent_id, caller).await? {
+        return Ok(None);
+    }
+    let members = turn_in(&mut transaction, &response, MAX_HISTORY_MESSAGES, MAX_HISTORY_BYTES).await?;
+    let Some((role, content)) = members.last() else { return Ok(None); };
+    if role != "assistant" {
+        return Ok(None);
+    }
+    let Ok(decoded) = serde_json::from_str::<Value>(content) else { return Ok(None); };
+    let Some(record) = Record::from_anchor(
+        id,
+        response.conversation_id.clone(),
+        &response.agent_id,
+        response.previous_response_id.as_deref(),
+        &decoded,
+    ) else { return Ok(None); };
     transaction.commit().await?;
-    Ok(Some(anchor.record.public()))
+    Ok(Some(record.public()))
 }
 
 pub(super) async fn delete(
-    pool: &PgPool, id: &str, caller: &str, resource: Option<&str>,
+    pool: &PgPool, id: &str, caller: &str,
 ) -> Result<Option<Value>, Error> {
-    let mut transaction = pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED").await?;
-    let found = sqlx::query_scalar::<_, String>(
-        r#"SELECT t.id FROM public.mastra_threads t WHERE t.id=(
-               SELECT m.thread_id FROM public.mastra_messages m WHERE m.id=$1 AND m.role='assistant'
-           ) FOR UPDATE"#,
-    ).bind(id).fetch_optional(&mut *transaction).await?;
-    let Some(thread) = found else { return Ok(None); };
-    let Some(anchor) = lookup(&mut transaction, id, caller, true).await? else { return Ok(None); };
-    anchor.check_owner(resource)?;
-    if anchor.record.thread.as_deref() != Some(thread.as_str()) {
+    let mut transaction = pool.begin().await?;
+    let Some(response) = lock_in(&mut transaction, id).await? else { return Ok(None); };
+    if response.resource_id != caller {
+        return Err(Error::Denied);
+    }
+    if !visible_agent(&mut transaction, &response.agent_id, caller).await? {
         return Ok(None);
     }
-    let result = sqlx::query(
-        r#"DELETE FROM public.mastra_messages
-           WHERE id=$1 AND thread_id=$2 AND "resourceId" IS NOT DISTINCT FROM $3
-               AND role='assistant' AND content=$4"#,
-    ).bind(id).bind(&thread).bind(anchor.resource.as_deref()).bind(&anchor.content).execute(&mut *transaction).await?;
+    delete_in(&mut transaction, &response).await?;
     transaction.commit().await?;
-    Ok((result.rows_affected() == 1).then(|| json!({"id":id,"object":"response","deleted":true})))
+    Ok(Some(json!({"id":id,"object":"response","deleted":true})))
 }

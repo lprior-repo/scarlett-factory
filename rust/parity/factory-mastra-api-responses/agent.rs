@@ -25,7 +25,7 @@ pub(super) async fn resolve(
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Agent, Response> {
-    let id = input.agent_id;
+    let id = input.agent_id.ok_or_else(|| super::body_issue(headers, "agent_id", "Agent ID is required"))?;
     if agent_is_registered(id) {
         return Err(unsupported(headers, "configured agent tools or processors"));
     }

@@ -64,9 +64,9 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     };
     let caller = Caller::from_request(&request);
     let result = if request.method() == Method::GET {
-        storage::get(&storage.pool, &id, caller.author(), caller.resource.as_deref()).await
+        storage::get(&storage.pool, &id, caller.author()).await
     } else {
-        storage::delete(&storage.pool, &id, caller.author(), caller.resource.as_deref()).await
+        storage::delete(&storage.pool, &id, caller.author()).await
     };
     match result {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
@@ -105,17 +105,48 @@ async fn create(request: Request) -> Response {
     }
 }
 
-async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers: &HeaderMap, query: Option<&str>) -> Result<Record, Response> {
-    let agent = agent::resolve(pool, &input, caller.author(), headers, query).await?;
-    storage::check_agent(pool, input.agent_id, &agent.version, caller.author())
+async fn execute(pool: &sqlx::PgPool, mut input: Create<'_>, caller: Caller, headers: &HeaderMap, query: Option<&str>) -> Result<Record, Response> {
+    let scope = caller.author();
+    let previous = match input.previous_response_id {
+        Some(id) => Some(storage::preflight_previous(pool, id, scope).await
+            .map_err(|source| storage_error(headers, &source))?
+            .ok_or_else(|| not_found(headers, id))?),
+        None => None,
+    };
+    if let Some(previous) = &previous {
+        if input.agent_id.is_some_and(|agent| agent != previous.agent_id)
+            || input.conversation_id.is_some_and(|thread| thread != previous.conversation_id)
+        {
+            return Err(not_found(headers, &previous.response_id));
+        }
+        input.agent_id = Some(&previous.agent_id);
+    }
+    let conversation = match input.conversation_id {
+        Some(thread) => {
+            storage::preflight_conversation(pool, thread, scope).await
+                .map_err(|source| storage_error(headers, &source))?
+                .ok_or_else(|| not_found(headers, thread))?;
+            Some(thread)
+        }
+        None => previous.as_ref().map(|response| response.conversation_id.as_str()),
+    };
+    let mut history = match previous.as_ref() {
+        Some(response) => storage::history(pool, response).await
+            .map_err(|source| storage_error(headers, &source))?,
+        None => Vec::new(),
+    };
+    let agent_id = input.agent_id.ok_or_else(|| body_issue(headers, "agent_id", "Agent ID is required"))?;
+    let agent = agent::resolve(pool, &input, scope, headers, query).await?;
+    storage::check_agent(pool, agent_id, &agent.version, scope)
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
-    let execution = input.execution();
+    let execution = input.execution(&history);
+    history.clear();
     let result = execute_response_text(&agent.model, &execution, &agent.config, agent.tool_policy, input.text_format.as_ref(), headers).await?;
-    let record = Record::new(&input, &agent.model, created_at, &result)
+    let record = Record::new(&input, &agent.model, created_at, &result, conversation)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, headers, "Invalid or unsupported text response from model provider"))?;
     if input.store {
-        storage::save(pool, &input, &agent.version, caller.author(), caller.resource.as_deref(), &record)
+        storage::save(pool, &input, &agent.version, scope, previous.as_ref(), &record)
             .await.map_err(|source| storage_error(headers, &source))?;
     }
     Ok(record)
@@ -133,6 +164,10 @@ fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
         storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
         storage::Error::AgentChanged => error(StatusCode::CONFLICT, headers, source.to_string()),
+        storage::Error::Lineage(mastra_pg::responses_lineage::LineageError::HistoryLimit) =>
+            error(StatusCode::BAD_REQUEST, headers, source.to_string()),
+        storage::Error::Lineage(mastra_pg::responses_lineage::LineageError::Changed) =>
+            error(StatusCode::CONFLICT, headers, source.to_string()),
         _ => internal(headers, source),
     }
 }

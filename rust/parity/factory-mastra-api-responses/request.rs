@@ -7,7 +7,7 @@ use super::{body_issue, unsupported, TextFormat};
 const MAX_INPUT_MESSAGES: usize = 128;
 
 pub(super) struct Create<'a> {
-    pub agent_id: &'a str,
+    pub agent_id: Option<&'a str>,
     pub model: Option<&'a str>,
     pub instructions: Option<&'a str>,
     pub request_context: Option<&'a Value>,
@@ -15,6 +15,8 @@ pub(super) struct Create<'a> {
     pub store: bool,
     pub text: Option<Value>,
     pub text_format: Option<TextFormat>,
+    pub previous_response_id: Option<&'a str>,
+    pub conversation_id: Option<&'a str>,
 }
 
 impl<'a> Create<'a> {
@@ -77,33 +79,29 @@ impl<'a> Create<'a> {
                 }
             }
         };
-        let previous = string(body, "previous_response_id", headers)?;
-        let conversation = string(body, "conversation_id", headers)?;
-        if agent_id.is_none() && previous.is_none() {
+        let previous_response_id = string(body, "previous_response_id", headers)?;
+        let conversation_id = string(body, "conversation_id", headers)?;
+        if agent_id.is_none() && previous_response_id.is_none() {
             return Err(body_issue(headers, "root", "agent_id is required unless previous_response_id is provided"));
         }
         if stream {
             return Err(unsupported(headers, "stream"));
         }
-        if previous.is_some() {
-            return Err(unsupported(headers, "previous_response_id"));
-        }
-        if conversation.is_some() {
-            return Err(unsupported(headers, "conversation_id"));
-        }
         let request_context = body.get("requestContext");
         if request_context.is_some_and(|context| !context.is_object()) {
             return Err(body_issue(headers, "requestContext", "Expected an object"));
         }
-        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "input" | "model" | "instructions" | "stream" | "store" | "text" | "requestContext")) {
+        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "input" | "model" | "instructions" | "stream" | "store" | "text" | "requestContext" | "previous_response_id" | "conversation_id")) {
             return Err(unsupported(headers, field));
         }
-        let agent_id = agent_id.ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
-        Ok(Self { agent_id, model, instructions, request_context, messages, store, text, text_format })
+        Ok(Self { agent_id, model, instructions, request_context, messages, store, text, text_format, previous_response_id, conversation_id })
     }
 
-    pub(super) fn execution(&self) -> Value {
-        let mut input = json!({"messages": self.messages});
+    pub(super) fn execution(&self, history: &[Value]) -> Value {
+        let mut messages = Vec::with_capacity(history.len().saturating_add(self.messages.len()));
+        messages.extend_from_slice(history);
+        messages.extend(self.messages.iter().cloned());
+        let mut input = json!({"messages": messages});
         if let Some(instructions) = self.instructions {
             input["instructions"] = json!(instructions);
         }
