@@ -254,6 +254,11 @@ mod observability_feedback_breakdown;
 #[cfg(test)]
 #[path = "factory-observability-feedback-breakdown-tests.rs"]
 mod observability_feedback_breakdown_tests;
+#[path = "factory-observability-feedback-percentiles.rs"]
+mod observability_feedback_percentiles;
+#[cfg(test)]
+#[path = "factory-observability-feedback-percentiles-tests.rs"]
+mod observability_feedback_percentiles_tests;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
 #[path = "factory-observability-feedback-timeseries.rs"]

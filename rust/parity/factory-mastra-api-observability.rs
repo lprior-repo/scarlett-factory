@@ -373,6 +373,36 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/feedback/percentiles" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_feedback_percentiles::handle(
+                &storage.pool,
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    tracing::warn!(%error, "Feedback percentiles failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Feedback percentiles failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
