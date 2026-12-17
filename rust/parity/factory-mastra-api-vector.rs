@@ -1,31 +1,103 @@
 use axum::{
     body::to_bytes,
-    extract::{Path, Request, State},
+    extract::{Extension, Path, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json};
+use super::{Original, ProjectReads, native_json};
+
+fn native_error(status: u16, message: String, headers: &HeaderMap) -> Response {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    cors_json(status, json!({"error": message}), headers)
+}
+
+async fn dispatch_store(
+    projects: &ProjectReads,
+    vector_name: &str,
+    route: Option<BodyRoute>,
+    body: Option<&Value>,
+    headers: &HeaderMap,
+) -> Response {
+    let Some(store) = projects
+        .vector_store
+        .as_ref()
+        .filter(|store| store.config().store_name == vector_name)
+    else {
+        return vector_missing(vector_name, headers);
+    };
+    let Some(route) = route else {
+        return store_list(store, headers).await;
+    };
+    let Some(body) = body else {
+        return vector_missing(vector_name, headers);
+    };
+    let result = match route {
+        BodyRoute::CreateIndex => store.create_index(body).await,
+        BodyRoute::Upsert => store.upsert(body).await,
+        BodyRoute::Query => store.query(body).await,
+    };
+    match result {
+        Ok(value) => cors_json(StatusCode::OK, value, headers),
+        Err(error) => native_error(error.status, error.message, headers),
+    }
+}
+
+async fn store_list(store: &super::factory_mastra_api_vector_pg::VectorPgStore, headers: &HeaderMap) -> Response {
+    match store.list_indexes().await {
+        Ok(value) => cors_json(StatusCode::OK, value, headers),
+        Err(error) => native_error(error.status, error.message, headers),
+    }
+}
 
 pub(super) async fn indexes(
     State(_original_state): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
     Path(vector_name): Path<String>,
     request: Request,
 ) -> Response {
+    if let Some(store) = projects
+        .vector_store
+        .as_ref()
+        .filter(|store| store.config().store_name == vector_name)
+    {
+        return store_list(store, request.headers()).await;
+    }
     vector_missing(&vector_name, request.headers())
 }
 
 pub(super) async fn describe(
     State(_original_state): State<Original>,
-    Path((vector_name, _index_name)): Path<(String, String)>,
+    Extension(projects): Extension<ProjectReads>,
+    Path((vector_name, index_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
+    if let Some(store) = projects
+        .vector_store
+        .as_ref()
+        .filter(|store| store.config().store_name == vector_name)
+    {
+        let headers = request.headers();
+        let result = store.describe_index(&index_name).await;
+        return match result {
+            Ok(value) => cors_json(StatusCode::OK, value, headers),
+            Err(error) => native_error(error.status, error.message, headers),
+        };
+    }
     vector_missing(&vector_name, request.headers())
 }
 
-pub(super) async fn vectors(State(_original_state): State<Original>, request: Request) -> Response {
-    cors_json(StatusCode::OK, json!({"vectors":[]}), request.headers())
+pub(super) async fn vectors(
+    State(_original_state): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let body = match projects.vector_store.as_ref() {
+        Some(store) => store.list_vectors(),
+        None => json!({"vectors":[]}),
+    };
+    cors_json(StatusCode::OK, body, request.headers())
 }
 
 fn vector_missing(name: &str, headers: &HeaderMap) -> Response {
@@ -212,6 +284,7 @@ fn body_issues(route: BodyRoute, body: Option<&Value>) -> Vec<Issue> {
 
 pub(super) async fn no_vector_post(
     State(_original_state): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
     Path(vector_name): Path<String>,
     request: Request,
 ) -> Response {
@@ -251,7 +324,7 @@ pub(super) async fn no_vector_post(
             &parts.headers,
         );
     }
-    vector_missing(&vector_name, &parts.headers)
+    dispatch_store(&projects, &vector_name, Some(route), Some(&body), &parts.headers).await
 }
 
 fn invalid_json_body(headers: &HeaderMap) -> Response {

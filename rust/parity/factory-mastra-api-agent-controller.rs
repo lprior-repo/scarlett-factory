@@ -1157,6 +1157,7 @@ pub(crate) mod test_support {
                 Some(8.0),
                 Some(2.0),
             ),
+            vector_store: None,
         }
     }
 }
