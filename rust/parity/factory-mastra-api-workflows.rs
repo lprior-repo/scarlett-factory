@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -54,6 +54,9 @@ use super::{
 
 const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
 
+#[path = "factory-mastra-api-workflow-run-detail.rs"]
+pub(super) mod run_detail;
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RunQuery {
@@ -76,18 +79,7 @@ pub(super) struct RunQuery {
     _status: Option<String>,
     #[serde(rename = "summary")]
     _summary: Option<String>,
-    fields: Option<String>,
     run_id: Option<String>,
-}
-
-#[derive(sqlx::FromRow)]
-struct StoredRun {
-    workflow_name: String,
-    run_id: String,
-    resource_id: Option<String>,
-    snapshot: Value,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
 }
 
 pub(super) fn workflow_map() -> Result<Value, serde_json::Error> {
@@ -98,9 +90,6 @@ pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
     workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
 }
 
-fn iso_time(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error": message}), headers)
 }
@@ -195,89 +184,6 @@ fn partial_workflow(info: &Value) -> Value {
     Value::Object(partial)
 }
 
-fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
-    let snapshot = run.snapshot;
-    let fields = fields.map(|fields| fields.split(',').map(str::trim).collect::<BTreeSet<_>>());
-    let include = |field: &str| {
-        fields
-            .as_ref()
-            .is_none_or(|fields| fields.is_empty() || fields.contains(field))
-    };
-    let context = snapshot.get("context").and_then(Value::as_object);
-    let steps = snapshot
-        .get("steps")
-        .and_then(Value::as_object)
-        .filter(|_| context.is_some_and(|context| context.contains_key("scheduleTrigger")))
-        .or(context);
-    let initial_state = snapshot
-        .get("value")
-        .filter(|value| value.as_object().is_some_and(|object| !object.is_empty()));
-    let mut result = Map::new();
-    result.insert("runId".to_owned(), json!(run.run_id));
-    result.insert("workflowName".to_owned(), json!(run.workflow_name));
-    result.insert("resourceId".to_owned(), json!(run.resource_id));
-    result.insert("createdAt".to_owned(), json!(iso_time(run.created_at)));
-    result.insert("updatedAt".to_owned(), json!(iso_time(run.updated_at)));
-    if let Some(status) = snapshot.get("status") {
-        result.insert("status".to_owned(), status.clone());
-    }
-    if let Some(initial_state) = initial_state {
-        result.insert("initialState".to_owned(), initial_state.clone());
-    }
-    ["result", "error"].into_iter().for_each(|field| {
-        if include(field)
-            && let Some(value) = snapshot.get(field)
-        {
-            result.insert(field.to_owned(), value.clone());
-        }
-    });
-    if include("payload")
-        && let Some(input) = context.and_then(|context| context.get("input"))
-    {
-        result.insert("payload".to_owned(), input.clone());
-    }
-    if include("steps") {
-        let steps = steps
-            .into_iter()
-            .flatten()
-            .filter(|(key, _)| *key != "input" && *key != "__state")
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        result.insert("steps".to_owned(), Value::Object(steps));
-    }
-    [
-        "activeStepsPath",
-        "serializedStepGraph",
-        "suspendedPaths",
-        "resumeLabels",
-        "waitingPaths",
-    ]
-    .into_iter()
-    .for_each(|field| {
-        if include(field)
-            && let Some(value) = snapshot.get(field)
-        {
-            result.insert(field.to_owned(), value.clone());
-        }
-    });
-    Value::Object(result)
-}
-
-pub(crate) async fn run_result(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-    fields: Option<&str>,
-) -> Result<Option<Value>, sqlx::Error> {
-    let run = sqlx::query_as::<_, StoredRun>(
-        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 ORDER BY \"createdAt\" DESC LIMIT 1",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(run.map(|run| run_result_value(run, fields)))
-}
 async fn cancel_workflow_run(
     pool: &PgPool,
     workflow_id: &str,
@@ -847,7 +753,8 @@ pub(super) async fn handle(
     let segments = path.as_deref().into_iter().flat_map(|path| path.split('/'))
         .filter(|segment| !segment.is_empty()).collect::<Vec<_>>();
     let is_list = request.method() == Method::GET && matches!(segments.as_slice(), [_, "runs"]);
-    let params = if is_list {
+    let is_detail = request.method() == Method::GET && matches!(segments.as_slice(), [_, "runs", _]);
+    let params = if is_list || is_detail {
         RunQuery::default()
     } else {
         match Query::<RunQuery>::try_from_uri(request.uri()) {
@@ -1283,19 +1190,24 @@ pub(super) async fn handle(
             Some(info) => native_json(StatusCode::OK, info.clone(), headers),
             None => error(StatusCode::NOT_FOUND, "Workflow not found", headers),
         },
-        [workflow_id, segment, run_id] if *segment == "runs" => {
-            if workflows.get(*workflow_id).is_none() {
+        [workflow_id, "runs", run_id] => {
+            let fields = match run_detail::fields(request.uri().query(), headers) {
+                Ok(fields) => fields,
+                Err(response) => return response,
+            };
+            let workflow_id = run_detail::decode_segment(workflow_id);
+            if workflows.get(workflow_id.as_ref()).is_none() {
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
-            match run_result(&storage.pool, workflow_id, run_id, params.fields.as_deref()).await {
-                Ok(Some(result)) => native_json(StatusCode::OK, result, headers),
-                Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-                Err(_) => error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Error getting workflow run",
-                    headers,
-                ),
-            }
+            run_detail::read(
+                &storage.pool,
+                &workflow_id,
+                &run_detail::decode_segment(run_id),
+                fields,
+                "Error getting workflow run",
+                headers,
+            )
+            .await
         }
         [_, segment, _, tail] if *segment == "runs" && *tail == "execution-result" => {
             plain_not_found(headers)

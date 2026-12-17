@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json,
+    Original, ProjectReads, factory_health, factory_mastra_api_workflows::run_detail, native_json,
     native_raw_json,
 };
 
@@ -19,10 +19,6 @@ const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
 const BUILDER_GRAPHS: &str = include_str!("factory-mastra-builder-graphs.json");
-#[derive(serde::Deserialize)]
-struct BuilderRunQuery {
-    fields: Option<String>,
-}
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunQuery {
@@ -35,16 +31,6 @@ fn invalid_query(field: &str) -> Value {
         "issues": [{
             "field": field,
             "message": "Invalid input: expected string, received undefined"
-        }]
-    })
-}
-
-fn duplicate_fields_issue() -> Value {
-    json!({
-        "error": "Invalid query parameters",
-        "issues": [{
-            "field": "fields",
-            "message": "Invalid input: expected string, received array"
         }]
     })
 }
@@ -376,47 +362,29 @@ pub(crate) async fn handle(
     }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
-        && ACTIONS.contains(&decode_segment(action).as_str())
     {
+        let headers = request.headers();
+        let fields = match run_detail::fields(request.uri().query(), headers) {
+            Ok(fields) => fields,
+            Err(response) => return response,
+        };
         let action = decode_segment(action);
-        let run_id = decode_segment(run_id);
-        let headers = request.headers().clone();
-        let fields = match axum::extract::Query::<BuilderRunQuery>::try_from_uri(request.uri()) {
-            Ok(axum::extract::Query(params)) => params.fields,
-            Err(_) => {
-                let issue = if form_urlencoded::parse(query.as_bytes())
-                    .filter(|(key, _)| key == "fields")
-                    .count()
-                    > 1
-                {
-                    duplicate_fields_issue()
-                } else {
-                    invalid_query("fields")
-                };
-                return native_json(StatusCode::BAD_REQUEST, issue, &headers);
-            }
-        };
-        let workflow_id = action_workflow(&action);
-        return match factory_mastra_api_workflows::run_result(
+        if !ACTIONS.contains(&action.as_str()) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": format!("Invalid agent-builder action: {action}")}),
+                headers,
+            );
+        }
+        return run_detail::read(
             &storage.pool,
-            workflow_id,
-            &run_id,
-            fields.as_deref(),
+            action_workflow(&action),
+            &decode_segment(run_id),
+            fields,
+            "Error getting agent builder action run",
+            headers,
         )
-        .await
-        {
-            Ok(Some(result)) => native_json(StatusCode::OK, result, &headers),
-            Ok(None) => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Workflow run not found"}),
-                &headers,
-            ),
-            Err(_) => native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "Error getting agent builder action run"}),
-                &headers,
-            ),
-        };
+        .await;
     }
     if method == "POST"
         && let [_, "api", "agent-builder", action, "create-run"] = segments.as_slice()
