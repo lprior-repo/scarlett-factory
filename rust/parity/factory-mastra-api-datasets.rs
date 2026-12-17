@@ -320,7 +320,7 @@ pub(super) async fn handle(
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,
         (Method::POST, []) => create_dataset(&storage.pool, request).await,
         (Method::PATCH, [id]) => update_dataset(&storage.pool, request, id).await,
-        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id, query_value(&query, "organizationId").as_deref()).await,
+        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id, query_value(&query, "organizationId").as_deref(), query_value(&query, "projectId").as_deref()).await,
         (Method::GET, [id, "items"]) => {
             dataset_items(&storage.pool, request.headers(), id, &query).await
         }
@@ -470,7 +470,7 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     }
 }
 
-async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organization_id: Option<&str>) -> Response {
+async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organization_id: Option<&str>, project_id: Option<&str>) -> Response {
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -481,21 +481,17 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
             );
         }
     };
-    let owner = match sqlx::query_scalar::<_, Option<String>>(
-        "SELECT \"organizationId\" FROM mastra_datasets WHERE id=$1 FOR UPDATE",
+    let scoped = organization_id.is_some() || project_id.is_some();
+    let in_scope = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_datasets WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3) FOR UPDATE)",
     )
     .bind(id)
-    .fetch_optional(&mut *transaction)
+    .bind(organization_id)
+    .bind(project_id)
+    .fetch_one(&mut *transaction)
     .await
     {
-        Ok(Some(owner)) => owner,
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Dataset not found"}),
-                headers,
-            );
-        }
+        Ok(exists) => exists,
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -504,12 +500,37 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
             );
         }
     };
-    if let Some(requested) = organization_id
-        && owner.as_deref() != Some(requested)
-    {
-        return native_json(StatusCode::OK, json!({"success":true}), headers);
+    if !in_scope {
+        if scoped {
+            return native_json(StatusCode::OK, json!({"success":true}), headers);
+        }
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}), headers);
     }
-    if sqlx::query("DELETE FROM mastra_datasets WHERE id=$1")
+    if sqlx::query("SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE")
+        .bind(id)
+        .fetch_all(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("UPDATE mastra_experiments SET \"datasetId\"=NULL,\"datasetVersion\"=NULL WHERE \"datasetId\"=$1")
         .bind(id)
         .execute(&mut *transaction)
         .await
@@ -545,19 +566,7 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
             headers,
         );
     }
-    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
-        .bind(id)
-        .execute(&mut *transaction)
-        .await
-        .is_err()
-    {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error deleting dataset"}),
-            headers,
-        );
-    }
-    if sqlx::query("UPDATE mastra_experiments SET \"datasetId\"=NULL,\"datasetVersion\"=NULL WHERE \"datasetId\"=$1")
+    if sqlx::query("DELETE FROM mastra_datasets WHERE id=$1")
         .bind(id)
         .execute(&mut *transaction)
         .await
@@ -597,8 +606,8 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
             );
         }
     };
-    match lock_dataset_version(&mut transaction, dataset_id).await {
-        Ok(Some(_)) => {}
+    let (organization_id, project_id) = match lock_dataset_version(&mut transaction, dataset_id).await {
+        Ok(Some((_version, organization_id, project_id))) => (organization_id, project_id),
         Ok(None) => {
             return native_json(
                 StatusCode::NOT_FOUND,
@@ -613,7 +622,7 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
                 &headers,
             );
         }
-    }
+    };
     let groups = if item_external_id(&value).is_some() {
         match fetch_identity_history(&mut transaction, dataset_id, &collect_external_ids(&[value.clone()])).await {
             Ok(groups) => groups,
@@ -672,7 +681,7 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
             let version = match sqlx::query_scalar::<_,i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
                 Ok(Some(version)) => version, Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers), Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers),
             };
-            let projection = match insert_planned_item(&mut transaction, dataset_id, version, item, item_external_id(&value), Some(effective_request_context(&value))).await {
+            let projection = match insert_planned_item(&mut transaction, dataset_id, version, item, item_external_id(&value), Some(effective_request_context(&value)), organization_id, project_id).await {
                 Ok(projection) => projection,
                 Err(_) => {
                     return native_json(
@@ -905,11 +914,13 @@ async fn lock_dataset(
 async fn lock_dataset_version(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     dataset_id: &str,
-) -> sqlx::Result<Option<i32>> {
-    Ok(sqlx::query_scalar::<_, i32>("SELECT version FROM mastra_datasets WHERE id=$1 FOR UPDATE")
-        .bind(dataset_id)
-        .fetch_optional(&mut **transaction)
-        .await?)
+) -> sqlx::Result<Option<(i32, Option<String>, Option<String>)>> {
+    Ok(sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
+        "SELECT version,\"organizationId\",\"projectId\" FROM mastra_datasets WHERE id=$1 FOR UPDATE",
+    )
+    .bind(dataset_id)
+    .fetch_optional(&mut **transaction)
+    .await?)
 }
 
 async fn purge_target_exists(
@@ -1033,8 +1044,8 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             );
         }
     };
-    match lock_dataset_version(&mut transaction, dataset_id).await {
-        Ok(Some(_)) => {}
+    let (organization_id, project_id) = match lock_dataset_version(&mut transaction, dataset_id).await {
+        Ok(Some((_version, organization_id, project_id))) => (organization_id, project_id),
         Ok(None) => {
             return native_json(
                 StatusCode::NOT_FOUND,
@@ -1042,14 +1053,14 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                 &headers,
             );
         }
-        Err(error) => {
+        Err(_error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error batch inserting items"}),
                 &headers,
             );
         }
-    }
+    };
     for item in items {
         if let Some(rejection) = reject_item(item) {
             return item_rejection_response(rejection, &headers);
@@ -1086,7 +1097,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             let external_id = item_external_id(item);
             let request_context = submitted_request_context(item);
             let request_context = if request_context.is_null() { None } else { Some(request_context) };
-            match insert_planned_item(&mut transaction, dataset_id, version, item, external_id, request_context).await {
+            match insert_planned_item(&mut transaction, dataset_id, version, item, external_id, request_context, organization_id.clone(), project_id.clone()).await {
                 Ok(projection) => {
                     if let Some(slot) = inserted_projections.get_mut(index) {
                         *slot = Some(projection);

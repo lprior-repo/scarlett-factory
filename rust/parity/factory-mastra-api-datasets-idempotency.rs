@@ -58,11 +58,12 @@ pub(super) enum PlanFailure {
 pub(super) struct HistoryGroup {
     pub external_id: String,
     pub id_count: i64,
+    pub open_count: i64,
     pub first_id: String,
-    pub first_payload: Value,
     pub current_id: Option<String>,
     pub current_deleted: Option<bool>,
     pub current_projection: Option<Value>,
+    pub current_payload: Option<Value>,
 }
 
 pub(super) fn reject_item(item: &Value) -> Option<ItemRejection> {
@@ -175,7 +176,7 @@ pub(super) fn effective_request_context(item: &Value) -> Value {
             )
             .unwrap_or_default();
             for (key, value) in caller {
-                if key == "organizationId" {
+                if key == "organizationId" || key == "projectId" {
                     continue;
                 }
                 merged.insert(key.clone(), value.clone());
@@ -232,10 +233,14 @@ fn canonical_payload(payload: &Value, request_context: &Value) -> Value {
 }
 
 pub(super) fn canonical_stored_payload(group: &HistoryGroup) -> Value {
+    let payload = group
+        .current_payload
+        .as_ref()
+        .cloned()
+        .unwrap_or(Value::Null);
     canonical_payload(
-        &group.first_payload,
-        &group
-            .first_payload
+        &payload,
+        &payload
             .get("requestContext")
             .cloned()
             .unwrap_or(Value::Null),
@@ -251,7 +256,7 @@ pub(super) fn plan_dataset_items(
     groups: &[HistoryGroup],
     single_route: bool,
 ) -> Result<InsertPlan, PlanFailure> {
-    if let Some(group) = groups.iter().find(|group| group.id_count > 1) {
+    if let Some(group) = groups.iter().find(|group| group.open_count > 1) {
         return Err(PlanFailure::Corrupt(group.external_id.clone()));
     }
     let accepted: HashMap<&str, &HistoryGroup> = groups
@@ -329,7 +334,7 @@ pub(super) async fn fetch_identity_history(
     external_ids: &[String],
 ) -> sqlx::Result<Vec<HistoryGroup>> {
     let query = format!(
-        "WITH scoped AS MATERIALIZED (SELECT id, \"datasetId\", \"externalId\", \"organizationId\", \"projectId\", \"datasetVersion\", \"validTo\", \"isDeleted\", input, \"groundTruth\", \"expectedTrajectory\", \"toolMocks\", \"unmockedToolPolicy\", \"scorerIds\", \"requestContext\", metadata, source, \"createdAt\", \"updatedAt\" FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"externalId\"=ANY($2::text[])), group_stats AS (SELECT \"externalId\", count(DISTINCT id) AS id_count FROM scoped GROUP BY \"externalId\"), firsts AS (SELECT DISTINCT ON (\"externalId\") id AS first_id, \"externalId\" AS f_ext, \"datasetVersion\" AS first_ver, jsonb_build_object('input', input, 'groundTruth', \"groundTruth\", 'expectedTrajectory', \"expectedTrajectory\", 'toolMocks', \"toolMocks\", 'unmockedToolPolicy', \"unmockedToolPolicy\", 'scorerIds', \"scorerIds\", 'requestContext', \"requestContext\", 'metadata', metadata, 'source', source) AS first_payload FROM scoped ORDER BY \"externalId\", \"datasetVersion\" ASC, id ASC), currents AS (SELECT DISTINCT ON (\"externalId\") id AS current_id, \"externalId\" AS c_ext, \"datasetVersion\" AS current_ver, \"isDeleted\" AS current_deleted, {ROW_PROJECTION} AS current_projection FROM scoped m WHERE m.\"validTo\" IS NULL ORDER BY \"externalId\", \"datasetVersion\" DESC, id DESC) SELECT gs.\"externalId\" AS external_id, gs.id_count, f.first_id, f.first_payload, c.current_id, c.current_deleted, c.current_projection FROM group_stats gs JOIN firsts f ON f.f_ext=gs.\"externalId\" LEFT JOIN currents c ON c.c_ext=gs.\"externalId\""
+        "WITH keys AS MATERIALIZED (SELECT id, \"externalId\", \"datasetVersion\", \"validTo\", \"isDeleted\" FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"externalId\"=ANY($2::text[])), group_stats AS (SELECT \"externalId\", count(DISTINCT id) AS id_count, count(DISTINCT id) FILTER (WHERE \"validTo\" IS NULL) AS open_count FROM keys GROUP BY \"externalId\"), firsts AS (SELECT DISTINCT ON (\"externalId\") id AS first_id, \"externalId\" AS f_ext FROM keys ORDER BY \"externalId\", \"datasetVersion\" ASC, id ASC), currents AS (SELECT DISTINCT ON (\"externalId\") id AS current_id, \"externalId\" AS c_ext, \"datasetVersion\" AS current_ver, \"isDeleted\" AS current_deleted FROM keys WHERE \"validTo\" IS NULL ORDER BY \"externalId\", \"datasetVersion\" DESC, id DESC), current_payload AS (SELECT c.c_ext, c.current_id, c.current_deleted, jsonb_build_object('input', m.input, 'groundTruth', m.\"groundTruth\", 'expectedTrajectory', m.\"expectedTrajectory\", 'toolMocks', m.\"toolMocks\", 'unmockedToolPolicy', m.\"unmockedToolPolicy\", 'scorerIds', m.\"scorerIds\", 'requestContext', m.\"requestContext\", 'metadata', m.metadata, 'source', m.source) AS current_payload, {ROW_PROJECTION} AS current_projection FROM currents c JOIN mastra_dataset_items m ON m.id=c.current_id AND m.\"datasetVersion\"=c.current_ver) SELECT gs.\"externalId\" AS external_id, gs.id_count, gs.open_count, f.first_id, cp.current_id, cp.current_deleted, cp.current_projection, cp.current_payload FROM group_stats gs JOIN firsts f ON f.f_ext=gs.\"externalId\" LEFT JOIN current_payload cp ON cp.c_ext=gs.\"externalId\""
     );
     sqlx::query_as::<_, HistoryGroup>(&query)
         .bind(dataset_id)
@@ -351,9 +356,11 @@ pub(super) async fn insert_planned_item(
     item: &Value,
     external_id: Option<&str>,
     request_context: Option<Value>,
+    organization_id: Option<String>,
+    project_id: Option<String>,
 ) -> sqlx::Result<Value> {
     let query = format!(
-        "INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING {}",
+        "INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,$13,$14,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING {}",
         ROW_PROJECTION
             .replace("to_jsonb(m)", "to_jsonb(mastra_dataset_items)")
             .replace("m.", "")
@@ -371,6 +378,8 @@ pub(super) async fn insert_planned_item(
         .bind(json_field_strict(item, "toolMocks"))
         .bind(item.get("unmockedToolPolicy").and_then(Value::as_str))
         .bind(json_field_strict(item, "scorerIds"))
+        .bind(organization_id)
+        .bind(project_id)
         .fetch_one(connection)
         .await
 }
