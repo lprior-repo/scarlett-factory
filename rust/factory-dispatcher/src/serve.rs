@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use factory_feed::broker::Broker;
 use factory_feed::dispatch_wake::subscribe_dispatch_wakes;
-use factory_run_start::pending_start::{PendingStart, PendingStartStore};
+use factory_run_start::pending_start::PendingStart;
 use futures_util::future::FutureExt;
 use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_policy::SlotsInUse;
@@ -29,6 +29,7 @@ pub trait PendingHandler: Clone + Send + Sync + 'static {
     fn run(
         &self,
         record: PendingStart,
+        owner: &str,
     ) -> impl Future<Output = Result<PendingStartDisposition, factory_run_start::StartError>> + Send;
 
     fn changed(&self, _project: &str) {}
@@ -38,6 +39,7 @@ pub trait PendingHandler: Clone + Send + Sync + 'static {
 pub enum PendingStartDisposition {
     Complete,
     Defer { available_at_ms: i64 },
+    Settled,
 }
 
 pub struct Serve<'a, DE, H> {
@@ -138,17 +140,18 @@ fn spawn_settlements<DE, H>(
         });
     }
     for row in claims.pending_starts {
+        let Some(owner_id) = row.lease_owner.clone() else {
+            ledger.release(Slot::Run);
+            continue;
+        };
         let record = pending_start_from_row(row);
         let handler = pending_handler.clone();
         let ledger = ledger.clone();
         let wake = wake.clone();
-        let mut pending_store = PgPendingStartStore {
-            pool: pool.clone(),
-            owner_id: dispatcher.owner().to_owned(),
-        };
+        let pending_store = PgPendingStartStore { pool: pool.clone(), owner_id };
         in_flight.spawn(async move {
             if record.message.is_none() {
-                let completed = pending_store.complete(&record).await.unwrap_or(false);
+                let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
                 if completed {
                     handler.changed(&record.factory_project_id);
                 }
@@ -157,19 +160,26 @@ fn spawn_settlements<DE, H>(
                 return completed;
             }
             let outcome = while_pending(
-                handler.run(record.clone()),
+                handler.run(record.clone(), &pending_store.owner_id),
                 Duration::from_millis((LEASE_MS / 3) as u64),
                 || async {
-                    matches!(
-                        pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await,
-                        Ok(true)
-                    )
+                    match pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await {
+                        Ok(held) => held,
+                        Err(error) => {
+                            eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
+                            true
+                        }
+                    }
                 },
             )
             .await;
             let worked = match outcome {
+                Some(Ok(PendingStartDisposition::Settled)) => {
+                    handler.changed(&record.factory_project_id);
+                    true
+                }
                 Some(Ok(PendingStartDisposition::Complete)) => {
-                    if pending_store.complete(&record).await.unwrap_or(false) {
+                    if pending_store.complete_claim(&record).await.unwrap_or(false) {
                         handler.changed(&record.factory_project_id);
                         true
                     } else {
@@ -178,7 +188,7 @@ fn spawn_settlements<DE, H>(
                 }
                 Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
                     if pending_store
-                        .defer(&record, available_at_ms, SystemClock::now_ms())
+                        .defer(&record, available_at_ms)
                         .await
                         .unwrap_or(false)
                     {

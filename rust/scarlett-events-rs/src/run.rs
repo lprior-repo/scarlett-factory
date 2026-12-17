@@ -116,6 +116,27 @@ pub async fn record_run_start(
     at_ms: i64,
     model: Option<&str>,
 ) -> Result<bool, EventError> {
+    record_run_start_on(pool, run, at_ms, model).await
+}
+
+pub async fn audit_run_start(
+    tx: &mut Transaction<'_, Postgres>,
+    run: &Run<'_>,
+    at_ms: i64,
+) -> Result<(), EventError> {
+    if record_run_start_on(&mut **tx, run, at_ms, None).await? {
+        Ok(())
+    } else {
+        Err(EventError::AuditConflict(run.run_id.to_owned()))
+    }
+}
+
+async fn record_run_start_on<'e>(
+    executor: impl PgExecutor<'e>,
+    run: &Run<'_>,
+    at_ms: i64,
+    model: Option<&str>,
+) -> Result<bool, EventError> {
     let at = timestamp(at_ms)?;
     let done = sqlx::query(INSERT_SQL)
         .bind(start_key(run.run_id))
@@ -132,7 +153,7 @@ pub async fn record_run_start(
         .bind(model)
         .bind(None::<i64>)
         .bind(None::<f64>)
-        .execute(pool)
+        .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
 }

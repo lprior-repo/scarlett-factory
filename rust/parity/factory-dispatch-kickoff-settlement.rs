@@ -1,6 +1,9 @@
 use factory_run_start::kickoff::kickoff_run_id;
 use factory_run_start::pending_start::PendingStart;
-use mastra_pg::factory_dispatch_leases::LeaseIdentity;
+use mastra_contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure, retry_at_ms};
+use mastra_pg::factory_dispatch_leases::{
+    LeaseIdentity, PendingClaimUpdate, begin_claim_transaction, update_pending_claim,
+};
 use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun, FactoryOpenRunsError, KickoffRun};
 use scarlett_events_rs::{EventError, Run, RunCompletion, RunEnd, RunEndWrite, RunOutcome};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -30,7 +33,8 @@ pub(super) enum Error {
 pub(super) enum Recovery {
     Start,
     Complete(String),
-    Failed,
+    LegacyComplete,
+    Settled,
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -39,23 +43,16 @@ pub(super) struct PendingSettlement {
     pub(super) run: FactoryOpenRun,
     pub(super) attempt: i64,
     pub(super) completion: Option<RunCompletion>,
-    outcome: Option<RunOutcome>,
+    disposition: Recovery,
 }
 
 impl PendingSettlement {
-    pub(super) fn next(self, current_attempt: i64) -> Recovery {
-        let Self {
-            run,
-            attempt,
-            completion,
-            outcome,
-        } = self;
-        let outcome = completion.map_or(outcome, |receipt| Some(receipt.end().outcome));
-        match outcome {
-            Some(RunOutcome::Complete) => Recovery::Complete(run.kickoff_id),
-            Some(_) if attempt == current_attempt => Recovery::Failed,
-            _ => Recovery::Start,
-        }
+    pub(super) fn next(self) -> Recovery {
+        self.disposition
+    }
+
+    pub(super) fn acknowledged(&self) -> bool {
+        self.disposition == Recovery::Settled
     }
 }
 
@@ -73,10 +70,9 @@ impl Attempt<'_> {
         }
     }
 
-    async fn begin<'a>(&self, pool: &'a PgPool) -> Result<Tx<'a>, Error> {
-        let mut tx = pool.begin().await?;
+    pub(super) async fn verify_claim(&self, tx: &mut Tx<'_>) -> Result<(), Error> {
         if !runs::lock_kickoff_lease(
-            &mut tx,
+            tx,
             self.lease(),
             &self.record.binding_id,
             self.record.attempts,
@@ -85,6 +81,12 @@ impl Attempt<'_> {
         {
             return Err(Error::OwnershipLost);
         }
+        Ok(())
+    }
+
+    async fn begin<'a>(&self, pool: &'a PgPool) -> Result<Tx<'a>, Error> {
+        let mut tx = begin_claim_transaction(pool).await?;
+        self.verify_claim(&mut tx).await?;
         Ok(tx)
     }
 
@@ -117,6 +119,8 @@ impl Attempt<'_> {
         }
         let mut tx = self.begin(pool).await?;
         runs::open_kickoff_run(&mut tx, run, now).await?;
+        scarlett_events_rs::audit_run_start(&mut tx, &event_run(run, self.record.attempts), now).await?;
+        self.verify_claim(&mut tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -141,6 +145,41 @@ impl Attempt<'_> {
         Ok(tx)
     }
 
+    pub(super) async fn heartbeat(&self, pool: &PgPool, run_id: &str, at: i64) -> Result<(), Error> {
+        let mut tx = self.begin(pool).await?;
+        if !runs::heartbeat_kickoff_run(&mut tx, run_id, self.owner, at).await? {
+            return Err(Error::OwnershipLost);
+        }
+        self.verify_claim(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn acknowledge_failure(
+        &self,
+        tx: &mut Tx<'_>,
+        run_attempt: i64,
+        now: i64,
+        terminal: bool,
+    ) -> Result<Recovery, Error> {
+        if !update_pending_claim(
+            tx,
+            self.lease(),
+            &self.record.binding_id,
+            self.record.attempts,
+            PendingClaimUpdate::Fail {
+                terminal,
+                retry_at_ms: retry_at_ms(now, run_attempt),
+                run_attempt,
+            },
+        )
+        .await?
+        {
+            return Err(Error::OwnershipLost);
+        }
+        Ok(Recovery::Settled)
+    }
+
     pub(super) async fn resume<'a>(
         &self,
         pool: &'a PgPool,
@@ -154,35 +193,61 @@ impl Attempt<'_> {
         if let Some(completion) =
             scarlett_events_rs::take_run_completion(&mut tx, &run.run.kickoff_id).await?
         {
-            if run.run.owner_id.as_deref() != Some(completion.owner_id.as_str()) || !is_open(&run) {
+            if !native_owner(&run.run)
+                || run.run.owner_id.as_deref() != Some(completion.owner_id.as_str())
+                || !is_open(&run)
+            {
                 return Err(Error::OwnershipLost);
             }
             apply_end(&mut tx, &run, attempt, completion.at_ms, &completion.end()).await?;
+            let disposition = if completion.end().outcome == RunOutcome::Complete {
+                Recovery::Complete(run.run.kickoff_id.clone())
+            } else {
+                let terminal = completion.end().outcome == RunOutcome::Interrupted || terminal_failure(attempt);
+                self.acknowledge_failure(&mut tx, attempt, now, terminal).await?
+            };
             return Ok((
                 tx,
                 Some(PendingSettlement {
                     run: run.run,
                     attempt,
                     completion: Some(completion),
-                    outcome: None,
+                    disposition,
                 }),
             ));
         }
-        let current = attempt == self.record.attempts;
-        let outcome = recover_without_receipt(&mut tx, &run, attempt, current, now).await?;
-        if current && outcome.is_none() {
-            return Err(Error::Unsettled);
-        }
+        let outcome = recover_without_receipt(&mut tx, &run, now).await?;
+        let disposition = match outcome {
+            Some(RunOutcome::Complete) if native_owner(&run.run) => {
+                Recovery::Complete(run.run.kickoff_id.clone())
+            }
+            Some(RunOutcome::Complete) => Recovery::LegacyComplete,
+            Some(RunOutcome::Interrupted) => self.acknowledge_failure(&mut tx, attempt, now, true).await?,
+            Some(_) if terminal_failure(attempt) || attempt == self.record.attempts => {
+                self.acknowledge_failure(&mut tx, attempt, now, terminal_failure(attempt)).await?
+            }
+            Some(_) => Recovery::Start,
+            None => {
+                if is_open(&run) && native_owner(&run.run) {
+                    runs::detach_unknown_kickoff(&mut tx, &run, now).await?;
+                }
+                self.acknowledge_failure(&mut tx, attempt, now, true).await?
+            }
+        };
         Ok((
             tx,
             Some(PendingSettlement {
                 run: run.run,
                 attempt,
                 completion: None,
-                outcome,
+                disposition,
             }),
         ))
     }
+}
+
+fn terminal_failure(attempt: i64) -> bool {
+    is_terminal_failure(attempt, FailureCode::RunFailed)
 }
 
 fn is_open(run: &KickoffRun) -> bool {
@@ -224,39 +289,37 @@ async fn apply_end(
 async fn recover_without_receipt(
     tx: &mut Tx<'_>,
     run: &KickoffRun,
-    attempt: i64,
-    current: bool,
     now: i64,
 ) -> Result<Option<RunOutcome>, Error> {
-    if let (Some(at), Some(outcome)) = (
+    let (Some(at), Some(outcome)) = (
         run.ended_at,
         run.end_reason.as_deref().and_then(RunOutcome::from_reason),
-    ) {
-        let end = bare_end(outcome);
+    ) else {
+        return Ok(None);
+    };
+    if native_owner(&run.run) {
         if run.closed_at.is_none() && !runs::close_kickoff_run(tx, run, now).await? {
             return Err(Error::OwnershipLost);
         }
         scarlett_events_rs::audit_run_end(
             tx,
-            &event_run(&run.run, attempt),
+            &event_run(&run.run, run.attempt),
             at,
-            &end,
+            &bare_end(outcome),
             RunEndWrite::PreserveExisting,
         )
         .await?;
-        return Ok(Some(outcome));
     }
-    let audited_owner = run
-        .run
-        .owner_id
-        .as_deref()
-        .is_some_and(|id| id.starts_with("factory:"));
-    if !current && is_open(run) && audited_owner {
-        let end = bare_end(RunOutcome::Interrupted);
-        apply_end(tx, run, attempt, now, &end).await?;
-        return Ok(Some(end.outcome));
-    }
-    Ok(None)
+    Ok(Some(outcome))
+}
+
+fn native_owner(run: &FactoryOpenRun) -> bool {
+    run.owner_id.as_deref().and_then(|owner| owner.strip_prefix("factory:")).is_some_and(|owner| {
+        match owner.split_once(':') {
+            Some((worker, claim)) => uuid::Uuid::try_parse(worker).is_ok() && uuid::Uuid::try_parse(claim).is_ok(),
+            None => uuid::Uuid::try_parse(owner).is_ok(),
+        }
+    })
 }
 
 fn bare_end(outcome: RunOutcome) -> RunEnd<'static> {

@@ -445,10 +445,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     units::observability_store::ensure_schema(&pool).await?;
-    match scarlett_events_rs::ensure_schema(&pool).await {
-        Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
-        Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
-    }
+    let kickoff_audit_ready = match scarlett_events_rs::ensure_schema(&pool).await {
+        Ok(installed) => {
+            eprintln!("scarlett outcome events: {installed:?}");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Scarlett outcome events unavailable; kickoff dispatcher disabled");
+            false
+        }
+    };
     if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
@@ -649,7 +655,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             schedule_wake.clone(),
         ))
     });
-    let dispatcher = dispatch_enabled.then(|| {
+    let dispatcher = (dispatch_enabled && kickoff_audit_ready).then(|| {
         tokio::spawn(
             runtime
                 .clone()

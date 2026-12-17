@@ -252,6 +252,24 @@ pub async fn lock_kickoff_lease(
     Ok(row.is_some())
 }
 
+pub async fn heartbeat_kickoff_run(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    owner: &str,
+    at: i64,
+) -> Result<bool, FactoryOpenRunsError> {
+    let updated = sqlx::query(
+        "UPDATE factory_open_runs SET heartbeat_at = $3
+         WHERE kickoff_id = $1 AND owner_id = $2 AND ended_at IS NULL AND closed_at IS NULL",
+    )
+    .bind(run_id)
+    .bind(owner)
+    .bind(at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
 pub async fn lock_kickoff_run(
     transaction: &mut Transaction<'_, Postgres>,
     lease: LeaseIdentity<'_>,
@@ -315,6 +333,24 @@ pub async fn settle_kickoff_run(
     .execute(&mut **transaction)
     .await?;
     Ok(matched.rows_affected() == 1)
+}
+
+pub async fn detach_unknown_kickoff(
+    tx: &mut Transaction<'_, Postgres>,
+    run: &KickoffRun,
+    at: i64,
+) -> Result<(), FactoryOpenRunsError> {
+    sqlx::query(
+        "UPDATE factory_open_runs SET closed_at = $3
+         WHERE kickoff_id = $1 AND owner_id = $2
+           AND end_reason IS NULL AND ended_at IS NULL AND closed_at IS NULL",
+    )
+    .bind(&run.run.kickoff_id)
+    .bind(run.run.owner_id.as_deref())
+    .bind(at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub async fn close_kickoff_run(

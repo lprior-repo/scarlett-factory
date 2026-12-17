@@ -1,12 +1,14 @@
 use super::*;
+use super::super::{Effects, PendingHandler, PendingStartDisposition, Runtime};
 use factory_run_start::kickoff::kickoff_run_id;
+use mastra_pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts_for_org};
 use scarlett_events_rs::{FailureClass, Usage};
 use serde_json::{Value, json};
 
 const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
 const FIRST: &str = "factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1";
-const OWNER: &str = "factory:old";
-const NEW_OWNER: &str = "factory:new";
+const OWNER: &str = "factory:74a08ae6-55bf-46e7-9ae7-9368f161444a:5d76402c-53a6-491a-82ec-0455d9f411c3";
+const NEW_OWNER: &str = "factory:74a08ae6-55bf-46e7-9ae7-9368f161444a:71ac93e8-b8bd-4207-901e-da7ece75f047";
 const STARTED: i64 = 1_797_210_000_000;
 const ENDED: i64 = STARTED + 11;
 const RESUMED: i64 = ENDED + 9;
@@ -83,7 +85,8 @@ impl Fixture {
     }
 
     async fn claim(&mut self, attempt: i32) -> TestResult {
-        sqlx::query("UPDATE factory_pending_starts SET lease_owner=$1, attempts=$2 WHERE id=$3::uuid")
+        sqlx::query("UPDATE factory_pending_starts SET lease_owner=$1, attempts=$2, status='leased',
+                     lease_expires_at=clock_timestamp() + interval '1 minute' WHERE id=$3::uuid")
             .bind(NEW_OWNER)
             .bind(attempt)
             .bind(ID)
@@ -96,7 +99,12 @@ impl Fixture {
     async fn recover(&self, owner: &str) -> Result<Recovery, Error> {
         let (tx, result) = self.attempt(owner).resume(&self.pool, RESUMED).await?;
         tx.commit().await?;
-        Ok(result.map_or(Recovery::Start, |state| state.next(self.record.attempts)))
+        Ok(result.map_or(Recovery::Start, |state| state.next()))
+    }
+
+    async fn pending(&self) -> Result<(String, i32, Option<String>), sqlx::Error> {
+        sqlx::query_as("SELECT status, attempts, lease_owner FROM factory_pending_starts WHERE id=$1::uuid")
+            .bind(ID).fetch_one(&self.pool).await
     }
 
     async fn stored(&self) -> Result<(Value, Vec<Value>, bool), sqlx::Error> {
@@ -146,12 +154,35 @@ async fn kickoff_settlement_rolls_back_audit_failure_and_retries_original_comple
 }
 
 #[tokio::test]
+async fn kickoff_settlement_releases_its_claim_lock_if_the_audit_table_is_blocked() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    let mut blocker = fixture.pool.begin().await?;
+    sqlx::query("LOCK TABLE scarlett.event IN SHARE MODE").execute(&mut *blocker).await?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        fixture.recover(OWNER),
+    ).await?;
+    assert!(matches!(result, Err(Error::Audit(EventError::Store(sqlx::Error::Database(db))))
+        if db.code().as_deref() == Some("55P03")));
+    let store = factory_dispatcher::pending_store::PgPendingStartStore {
+        pool: fixture.pool.clone(), owner_id: OWNER.into(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!(store.renew(&fixture.record, now + 30_000).await?);
+    assert_eq!(fixture.stored().await?, (json!([OWNER, null, null, null]), vec![], true));
+    blocker.rollback().await?;
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Complete(FIRST.into()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn kickoff_settlement_rejects_stale_pending_lease_and_changed_run_owner() -> TestResult {
     let mut fixture = Fixture::start().await?;
     let end = bare_end(RunOutcome::Complete);
     fixture.stage(end).await?;
     fixture.stage(end).await?;
-    fixture.claim(2).await?;
+    fixture.claim(1).await?;
     let mut stale_record = fixture.record.clone();
     stale_record.attempts = 1;
     let stale = Attempt { record: &stale_record, owner: OWNER };
@@ -205,22 +236,66 @@ async fn kickoff_settlement_leaves_unknown_legacy_end_untouched() -> TestResult 
         .execute(&fixture.pool)
         .await?;
     fixture.claim(2).await?;
-    assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::Start);
+    assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
     assert_eq!(fixture.stored().await?, (json!([OWNER, "aborted", ENDED, null]), vec![], false));
     Ok(())
 }
 
 #[tokio::test]
-async fn kickoff_settlement_interrupts_only_an_unfinished_prior_dispatch_attempt() -> TestResult {
+async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outcome() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1::uuid")
+        .bind(ID).execute(&fixture.pool).await?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let claim = LeaseClaim {
+        owner_id: "factory:74a08ae6-55bf-46e7-9ae7-9368f161444a",
+        now_ms: now,
+        lease_expires_at_ms: now + 30_000,
+        limit: 1,
+    };
+    let rows = claim_pending_starts_for_org(&fixture.pool, claim, "local").await?;
+    let row = rows.first().ok_or("expired claim was not recovered")?;
+    let owner = row.lease_owner.as_deref().ok_or("claim has no owner")?;
+    assert_ne!(owner, OWNER);
+    assert_eq!(row.attempts, 1);
+    let store = factory_dispatcher::pending_store::PgPendingStartStore {
+        pool: fixture.pool.clone(), owner_id: OWNER.into(),
+    };
+    assert!(!store.renew(&fixture.record, now + 30_000).await?);
+    assert!(!store.complete_claim(&fixture.record).await?);
+    assert!(!store.defer(&fixture.record, now).await?);
+    assert!(!store.settle_failure(
+        &fixture.record, &factory_run_start::StartError::unknown("stale"), now,
+    ).await.map_err(|error| format!("{error:?}"))?);
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let effects = Effects {
+        runtime: Runtime::new(fixture.pool.clone(), shutdown),
+        storage: crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fixture._database.url()),
+        feed: Default::default(),
+        owner: claim.owner_id.to_owned(),
+    };
+    let result = effects.run(fixture.record.clone(), owner).await.map_err(|error| format!("{error:?}"))?;
+    assert_eq!(result, PendingStartDisposition::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    let (run, ends, has_receipt) = fixture.stored().await?;
+    assert_eq!(run[0], OWNER);
+    assert!(run[1].is_null() && run[2].is_null());
+    assert!(run[3].as_i64().is_some());
+    assert!(ends.is_empty());
+    assert!(!has_receipt);
+    assert!(claim_pending_starts_for_org(&fixture.pool, claim, "local").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_leaves_matching_ownerless_completion_unchanged() -> TestResult {
     let mut fixture = Fixture::start().await?;
+    sqlx::query("UPDATE factory_open_runs SET owner_id=NULL, end_reason='complete', ended_at=$2 WHERE kickoff_id=$1")
+        .bind(FIRST).bind(ENDED).execute(&fixture.pool).await?;
     fixture.claim(2).await?;
-    assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::Start);
-    assert_eq!(fixture.stored().await?, (
-        json!([OWNER, "interrupted", RESUMED, RESUMED]),
-        vec![json!(["run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
-             1,"local","p1","work1","build",RESUMED,"interrupted",null,null,null,null])],
-        false,
-    ));
+    assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::LegacyComplete);
+    assert_eq!(fixture.stored().await?, (json!([null, "complete", ENDED, null]), vec![], false));
     Ok(())
 }
 
@@ -242,13 +317,34 @@ async fn kickoff_settlement_keeps_receipt_if_the_caller_rolls_back_the_transacti
 }
 
 #[tokio::test]
+async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_attempt() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    let fifth = kickoff_run_id(ID, 5);
+    fixture.claim(5).await?;
+    let mut run = fixture.run();
+    run.owner_id = Some(NEW_OWNER.into());
+    fixture.attempt(NEW_OWNER).open(&fixture.pool, &run, STARTED).await?;
+    fixture.attempt(NEW_OWNER).stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error)).await?.commit().await?;
+    fixture.claim(6).await?;
+    let (tx, state) = fixture.attempt(NEW_OWNER).resume(&fixture.pool, RESUMED).await?;
+    assert!(matches!(state, Some(state) if state.attempt == 5 && state.next() == Recovery::Settled));
+    assert_eq!(fixture.pending().await?, ("leased".into(), 6, Some(NEW_OWNER.into())));
+    tx.rollback().await?;
+    assert_eq!(fixture.pending().await?, ("leased".into(), 6, Some(NEW_OWNER.into())));
+    assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 5, None));
+    Ok(())
+}
+
+#[tokio::test]
 async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_attempt() -> TestResult {
     let mut fixture = Fixture::start().await?;
     fixture.stage(RunEnd {
         failure: Some(FailureClass::EnvFailure),
         ..bare_end(RunOutcome::Error)
     }).await?;
-    assert_eq!(fixture.recover(OWNER).await?, Recovery::Failed);
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("retry".into(), 1, None));
     fixture.claim(2).await?;
     assert_eq!(fixture.recover(NEW_OWNER).await?, Recovery::Start);
     assert_eq!(fixture.stored().await?, (
