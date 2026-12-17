@@ -325,6 +325,10 @@ pub(super) fn to_iso_ms(dt: chrono::DateTime<chrono::Utc>) -> String {
     dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
+pub(super) fn to_iso_exact(dt: chrono::DateTime<chrono::Utc>) -> String {
+    dt.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
 fn normalize_literal(value: &Value, kind: FieldKind) -> Option<PlannedValue> {
     match kind {
         FieldKind::Number => {
@@ -338,7 +342,7 @@ fn normalize_literal(value: &Value, kind: FieldKind) -> Option<PlannedValue> {
         FieldKind::Timestamp => {
             let text = value.as_str()?;
             let dt = parse_offset_datetime(text)?;
-            Some(PlannedValue::Timestamp(to_iso_ms(dt)))
+            Some(PlannedValue::Timestamp(to_iso_exact(dt)))
         }
         FieldKind::Text | FieldKind::String | FieldKind::Presence => {
             let text = value.as_str()?;

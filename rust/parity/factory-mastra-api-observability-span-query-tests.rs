@@ -196,6 +196,45 @@ async fn post(
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
+fn sub_ms_schema() -> String {
+    format!(
+        "{FULL_SCHEMA}
+    INSERT INTO mastra_ai_spans
+        (\"traceId\", \"spanId\", \"parentSpanId\", name, \"spanType\", \"isEvent\",
+         \"startedAt\", \"endedAt\", \"startedAtZ\", \"endedAtZ\",
+         \"organizationId\", \"userId\")
+    VALUES
+        ('qa:trace', 'win-to', 'root-span', 'at-to-boundary', 'tool_call', false,
+         '2026-01-01 08:00:03.001000', '2026-01-01 08:00:04.001000',
+         '2026-01-01 08:00:03.001000+00', '2026-01-01 08:00:04.001000+00',
+         'local', 'local'),
+        ('qa:trace', 'cur-hi', 'root-span', 'hi-start', 'tool_call', false,
+         '2026-01-01 08:00:03.000900', '2026-01-01 08:00:04.000900',
+         '2026-01-01 08:00:03.000900+00', '2026-01-01 08:00:04.000900+00',
+         'local', 'local'),
+        ('qa:trace', 'win-a', 'root-span', 'sub-ms-start', 'tool_call', false,
+         '2026-01-01 08:00:03.000500', '2026-01-01 08:00:04.000750',
+         '2026-01-01 08:00:03.000500+00', '2026-01-01 08:00:04.000750+00',
+         'local', 'local'),
+        ('qa:trace', 'win-b', 'root-span', 'mid-window', 'tool_call', false,
+         '2026-01-01 08:00:03.000300', '2026-01-01 08:00:04.000300',
+         '2026-01-01 08:00:03.000300+00', '2026-01-01 08:00:04.000300+00',
+         'local', 'local'),
+        ('qa:trace', 'cur-lo', 'root-span', 'lo-start', 'tool_call', false,
+         '2026-01-01 08:00:03.000100', '2026-01-01 08:00:04.000100',
+         '2026-01-01 08:00:03.000100+00', '2026-01-01 08:00:04.000100+00',
+         'local', 'local');"
+    )
+}
+
+fn span_ids(body: &serde_json::Value) -> Vec<String> {
+    body["spans"]
+        .as_array()
+        .expect("spans array")
+        .iter()
+        .map(|span| span["spanId"].as_str().expect("spanId").to_owned())
+        .collect()
+}
 fn base_body() -> serde_json::Value {
     serde_json::json!({
         "timeRange": {"from": "2026-01-01T07:00:00Z", "to": "2026-01-01T11:00:00Z"}
@@ -348,6 +387,76 @@ async fn spans_query_cursor_paginates_and_detects_conflicts() -> Result<(), Box<
     Ok(())
 }
 
+#[tokio::test]
+async fn spans_query_window_keeps_sub_millisecond_boundaries() -> Result<(), Box<dyn Error>> {
+    let (_db, router) = fixture_router(&sub_ms_schema(), true).await?;
+    let mut body = children_body(None, None);
+    body["timeRange"] = serde_json::json!({
+        "from": "2026-01-01T08:00:03.000500Z",
+        "to": "2026-01-01T08:00:03.001000Z"
+    });
+    let (status, body) = post(&router, body, "localhost:4111").await?;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    // Window is startedAtZ in [08:00:03.000500, 08:00:03.001000), ordered startedAt DESC.
+    // In-window: cur-hi (.000900), win-a (.000500, the inclusive lower boundary).
+    // win-to (.001000) equals the exclusive upper boundary and is excluded; win-b (.000300),
+    // cur-lo (.000100) and child-two (.000000) precede the lower boundary. A millisecond-truncated
+    // lower bound (.000000) would wrongly admit win-b/cur-lo/child-two, proving exact sub-ms bounds.
+    assert_eq!(span_ids(&body), vec!["cur-hi", "win-a"]);
+    let spans = body["spans"].as_array().expect("spans array");
+    // Whole-millisecond duration serializes as a JSON integer; fractional stays a float.
+    assert_eq!(spans[0]["durationMs"], serde_json::json!(1000));
+    assert_eq!(spans[1]["durationMs"].as_f64(), Some(1000.25));
+
+    // A sub-millisecond where-literal must keep microsecond precision: with a millisecond-truncated
+    // bound (.000000) win-b/cur-lo/child-two would leak in.
+    let mut body = children_body(None, None);
+    body["timeRange"] = serde_json::json!({
+        "from": "2026-01-01T08:00:00.000000Z",
+        "to": "2026-01-01T09:00:00.000000Z"
+    });
+    body["where"] = serde_json::json!({
+        "op": "and",
+        "args": [
+            {"op": "eq", "left": {"path": "parentSpanId"}, "right": {"literal": "root-span"}},
+            {"op": "gte", "left": {"path": "startedAt"}, "right": {"literal": "2026-01-01T08:00:03.000400Z"}}
+        ]
+    });
+    let (status, body) = post(&router, body, "localhost:4111").await?;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(span_ids(&body), vec!["win-to", "cur-hi", "win-a"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn spans_query_cursor_walks_sub_millisecond_started_at_order() -> Result<(), Box<dyn Error>> {
+    let (_db, router) = fixture_router(&sub_ms_schema(), true).await?;
+    let mut after: Option<String> = None;
+    // startedAt DESC over local root-span children: win-to (.001000), cur-hi (.000900),
+    // win-a (.000500), win-b (.000300), cur-lo (.000100), child-two (08:00:03.000000),
+    // child-one (08:00:01.000000). pending-span is excluded (endedAt NULL); peers/greek are out of scope.
+    let expected: &[&[&str]] = &[
+        &["win-to"],
+        &["cur-hi"],
+        &["win-a"],
+        &["win-b"],
+        &["cur-lo"],
+        &["child-two"],
+        &["child-one"],
+    ];
+    for (index, ids) in expected.iter().enumerate() {
+        let (status, body) = post(&router, children_body(Some(1), after.clone()), "localhost:4111").await?;
+        assert_eq!(status, axum::http::StatusCode::OK, "page {}", index + 1);
+        assert_eq!(span_ids(&body), ids.to_vec(), "page {}", index + 1);
+        after = body["page"]["next"].as_str().map(str::to_owned);
+        if index + 1 < expected.len() {
+            assert!(after.is_some(), "page {} must advertise a cursor", index + 1);
+        } else {
+            assert_eq!(after, None, "last page must not advertise a cursor");
+        }
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn spans_query_rejects_invalid_contracts_with_422_and_401() -> Result<(), Box<dyn Error>> {
     let (_db, router) = fixture_router(FULL_SCHEMA, true).await?;

@@ -306,9 +306,9 @@ pub(super) fn build_span_query(
     sql.push_str("WITH candidate_ids AS MATERIALIZED (
     SELECT DISTINCT \"organizationId\", \"resourceId\", \"traceId\", \"spanId\" FROM public.mastra_ai_spans
     WHERE \"startedAtZ\" >= ");
-    let from_ph = sql.ph(Param::Text(super::planner::to_iso_ms(request.from_dt)));
+    let from_ph = sql.ph(Param::Text(super::planner::to_iso_exact(request.from_dt)));
     sql.push_str(&format!("{from_ph}::timestamptz AND \"startedAtZ\" < "));
-    let to_ph = sql.ph(Param::Text(super::planner::to_iso_ms(request.to_dt)));
+    let to_ph = sql.ph(Param::Text(super::planner::to_iso_exact(request.to_dt)));
     sql.push_str(&format!("{to_ph}::timestamptz AND \"endedAt\" IS NOT NULL AND \"endedAtZ\" >= {from_ph}::timestamptz
       AND \"organizationId\" = "));
     let org_ph = sql.ph(Param::Text(org.to_owned()));
