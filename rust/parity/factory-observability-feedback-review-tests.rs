@@ -1,12 +1,19 @@
 use super::*;
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    http::{Method, Request},
+};
 use replay_db_rs::{ReplayDb, ToolPaths};
-use std::time::Duration;
-use tokio::time::timeout;
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::{Notify, watch}, time::timeout};
+use tower::ServiceExt;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Fixture {
     pool: sqlx::PgPool,
+    router: Router,
     _db: ReplayDb,
 }
 
@@ -15,7 +22,41 @@ async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
-    Ok(Fixture { pool, _db: db })
+    let storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let (_stop, stopped) = watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
+    let router = crate::units::router(
+        storage,
+        Arc::default(),
+        Arc::new(Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    )
+    .layer(Extension(crate::units::observability_store::LocalObservabilityForTest));
+    Ok(Fixture {
+        pool,
+        router,
+        _db: db,
+    })
+}
+
+async fn mounted_request(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: &[u8],
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost:4111")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_vec()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
 }
 
 fn local_payload(id: &str, review_status: &str) -> Value {
@@ -146,8 +187,81 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
 }
 
 #[tokio::test]
-async fn foreign_tenant_patch_is_denied_without_any_write() -> Result<(), Box<dyn std::error::Error>>
-{
+async fn mounted_review_mutation_changes_the_scoped_feedback_consumer_query()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-target",
+        &local_payload("fb-target", "needs-review"),
+    )
+    .await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-prior-review",
+        &local_payload("fb-prior-review", "reviewed"),
+    )
+    .await?;
+    seed_feedback(
+        &fx.pool,
+        "fb-foreign-review",
+        &json!({
+            "id": "fb-foreign-review",
+            "organizationId": "other-org",
+            "userId": "other-user",
+            "reviewStatus": "reviewed",
+        }),
+    )
+    .await?;
+
+    let query = "/api/observability/feedback?reviewStatus=reviewed&organizationId=local&userId=local";
+    let (status, body) = mounted_request(&fx.router, Method::GET, query, b"").await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut ids = body["feedback"]
+        .as_array()
+        .ok_or("missing feedback collection")?
+        .iter()
+        .filter_map(|feedback| feedback["id"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, vec!["fb-prior-review"]);
+
+    let (status, body) = mounted_request(
+        &fx.router,
+        Method::PATCH,
+        "/api/observability/feedback/fb-target/review-status",
+        br#"{"reviewStatus":"reviewed"}"#,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reviewStatus"], json!("reviewed"));
+
+    let (status, body) = mounted_request(&fx.router, Method::GET, query, b"").await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut ids = body["feedback"]
+        .as_array()
+        .ok_or("missing feedback collection")?
+        .iter()
+        .filter_map(|feedback| feedback["id"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, vec!["fb-prior-review", "fb-target"]);
+
+    let (status, body) = mounted_request(
+        &fx.router,
+        Method::GET,
+        "/api/observability/feedback?reviewStatus=needs-review&organizationId=local&userId=local",
+        b"",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["feedback"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreign_tenant_patch_is_denied_without_any_write()
+-> Result<(), Box<dyn std::error::Error>> {
     let fx = fixture().await?;
     seed_feedback(
         &fx.pool,
