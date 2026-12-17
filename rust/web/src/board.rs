@@ -101,16 +101,27 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .map(|(_, catalog)| catalog);
-    let queue = queue.read();
-    let queue = queue.as_ref().and_then(|result| result.as_ref().ok());
-    let positions = queue.map_or_else(HashMap::new, board_run_queue::RunQueue::positions);
+    let queue_result = queue.read();
+    let positions = match &*queue_result {
+        Some(Ok(queue)) => queue.positions(),
+        _ => HashMap::new(),
+    };
     rsx! {
         main { class: "board", "data-testid": "factory-board",
             header { class: "board-header",
                 h1 { "{board.name}" }
-                span { class: "connection", "data-live": connected().to_string(), if connected() { "Live" } else { "Connecting…" } }
-                if let Some(queue) = queue {
-                    { board_run_queue::render(&project_id, catalog, queue, queue_expanded) }
+                span { class: "connection", "data-live": connected().to_string(),
+                    if connected() { "Board feed connected" } else { "Connecting to board feed…" }
+                }
+                match &*queue_result {
+                    Some(Ok(queue)) => board_run_queue::render(&project_id, catalog, queue, queue_expanded),
+                    Some(Err(_)) => rsx! {
+                        RunQueueFailure {
+                            state: queue.state()(),
+                            on_retry: move |_| queue.restart(),
+                        }
+                    },
+                    None => rsx! { span { role: "status", "Loading run queue…" } },
                 }
                 button { class: "board-create", aria_expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
             }
@@ -163,6 +174,34 @@ fn BoardToolbar(mut options: Signal<Options>) -> Element {
                 option { value: "created-newest", "Newest created" }
                 option { value: "created-oldest", "Oldest created" }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Props)]
+struct QueueStatusProps {
+    state: UseResourceState,
+}
+
+#[cfg(test)]
+#[component]
+fn QueueStatusFixture(props: QueueStatusProps) -> Element {
+    rsx! { RunQueueFailure { state: props.state, on_retry: EventHandler::new(|_| {}) } }
+}
+
+#[component]
+fn RunQueueFailure(state: UseResourceState, on_retry: EventHandler<()>) -> Element {
+    let (message, retrying) = match state {
+        UseResourceState::Pending => ("Loading run queue…", true),
+        UseResourceState::Paused => ("Run queue updates paused", false),
+        UseResourceState::Stopped => ("Run queue stopped", false),
+        UseResourceState::Ready => ("Run queue unavailable", false),
+    };
+    rsx! {
+        span { role: "status", "{message}" }
+        button { r#type: "button", "data-testid": "retry-run-queue", disabled: retrying,
+            onclick: move |_| on_retry.call(()), "Retry run queue"
         }
     }
 }
@@ -221,6 +260,10 @@ fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
     }
 }
 
+pub(super) fn render_queue_badge(position: u64) -> Element {
+    rsx! { span { class: "run-queue-badge", "Queued (#{position})" } }
+}
+
 fn render_phase(
     phase: &api::Phase,
     view: &api::PhaseView,
@@ -243,7 +286,7 @@ fn render_phase(
                             Link { to: board_route(project, board_id, Some(card.id.clone())),
                                 "{card.title}"
                                 if let Some(position) = positions.get(card.id.as_str()) {
-                                    span { class: "run-queue-badge", "Queued (#{position})" }
+                                    { render_queue_badge(*position) }
                                 }
                             }
                         }
@@ -476,7 +519,7 @@ mod tests {
     };
     use serde_json::{from_value, json};
 
-    use super::{ViewActions, render_view};
+    use super::{QueueStatusFixture, QueueStatusProps, ViewActions, render_view};
     use crate::card_metadata::Drafts;
 
     #[derive(Clone, Debug, PartialEq, Routable)]
@@ -525,7 +568,12 @@ mod tests {
 
     fn renders_text(dom: &VirtualDom, expected: &str) -> bool {
         let root = dom.base_scope().root_node();
-        let mut nodes: Vec<_> = root.template.roots.iter().map(|node| (root, node)).collect();
+        let mut nodes: Vec<_> = root
+            .template
+            .roots
+            .iter()
+            .map(|node| (root, node))
+            .collect();
         while let Some((vnode, node)) = nodes.pop() {
             match node {
                 TemplateNode::Text { text } if *text == expected => return true,
@@ -536,17 +584,209 @@ mod tests {
                 TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
                     DynamicNode::Text(text) if text.value == expected => return true,
                     DynamicNode::Text(_) | DynamicNode::Placeholder(_) => {}
-                    DynamicNode::Fragment(fragment) => nodes.extend(fragment.iter().flat_map(|child| {
-                        child.template.roots.iter().map(move |node| (child, node))
-                    })),
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().flat_map(|child| {
+                            child.template.roots.iter().map(move |node| (child, node))
+                        }))
+                    }
                     DynamicNode::Component(component) => {
-                        let child = component.mounted_scope(*id, vnode, dom).unwrap().root_node();
+                        let child = component
+                            .mounted_scope(*id, vnode, dom)
+                            .unwrap()
+                            .root_node();
                         nodes.extend(child.template.roots.iter().map(|node| (child, node)));
                     }
                 },
             }
         }
         false
+    }
+
+    fn rendered_fixture(state: UseResourceState) -> VirtualDom {
+        let mut dom = VirtualDom::new_with_props(QueueStatusFixture, QueueStatusProps { state });
+        dom.rebuild(&mut NoOpMutations);
+        dom
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Props)]
+    struct QueueBadgesProps {
+        positions: [u64; 2],
+    }
+
+    #[component]
+    fn QueueBadgesFixture(props: QueueBadgesProps) -> Element {
+        let [first, second] = props.positions;
+        rsx! {
+            div {
+                { super::render_queue_badge(first) }
+                { super::render_queue_badge(second) }
+            }
+        }
+    }
+
+    #[test]
+    fn queue_badges_render_matching_positions() {
+        let mut dom =
+            VirtualDom::new_with_props(QueueBadgesFixture, QueueBadgesProps { positions: [1, 2] });
+        dom.rebuild(&mut NoOpMutations);
+        let text = rendered_strings(&dom);
+        assert!(text.iter().any(|value| value == "Queued (#1)"));
+        assert!(text.iter().any(|value| value == "Queued (#2)"));
+        assert_eq!(
+            find_element(&dom, "span", Some("run-queue-badge"), None),
+            Some((None, None))
+        );
+    }
+
+    fn find_element(
+        dom: &VirtualDom,
+        tag: &str,
+        class: Option<&str>,
+        role: Option<&str>,
+    ) -> Option<(Option<String>, Option<bool>)> {
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        while let Some((vnode, template)) = nodes.pop() {
+            match template {
+                TemplateNode::Element {
+                    tag: element_tag,
+                    attrs,
+                    children,
+                    ..
+                } => {
+                    let static_value = |name: &str| {
+                        attrs.iter().find_map(|attribute| match attribute {
+                            dioxus::core::TemplateAttribute::Static {
+                                name: attr_name,
+                                value,
+                                ..
+                            } if *attr_name == name => Some((*value).to_owned()),
+                            _ => None,
+                        })
+                    };
+                    let dynamic_value = |name: &str| {
+                        vnode.dynamic_attrs.iter().flatten().find_map(|attribute| {
+                            (attribute.name == name)
+                                .then(|| match &attribute.value {
+                                    dioxus::core::AttributeValue::Text(value) => {
+                                        Some(value.clone())
+                                    }
+                                    _ => None,
+                                })
+                                .flatten()
+                        })
+                    };
+                    let actual_class = static_value("class").or_else(|| dynamic_value("class"));
+                    let actual_role = static_value("role").or_else(|| dynamic_value("role"));
+                    let class_matches =
+                        class.is_none_or(|expected| actual_class.as_deref() == Some(expected));
+                    let role_matches =
+                        role.is_none_or(|expected| actual_role.as_deref() == Some(expected));
+                    if *element_tag == tag && class_matches && role_matches {
+                        let label =
+                            static_value("aria-label").or_else(|| dynamic_value("aria-label"));
+                        let disabled = vnode.dynamic_attrs.iter().flatten().find_map(|attribute| {
+                            (attribute.name == "disabled")
+                                .then(|| match attribute.value {
+                                    dioxus::core::AttributeValue::Bool(value) => Some(value),
+                                    _ => None,
+                                })
+                                .flatten()
+                        });
+                        return Some((label, disabled));
+                    }
+                    nodes.extend(children.iter().map(|child| (vnode, child)));
+                }
+                TemplateNode::Text { .. } => {}
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(_) | DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().flat_map(|child| {
+                            child
+                                .template
+                                .roots
+                                .iter()
+                                .map(move |template| (child, template))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, dom) {
+                            let child = child.root_node();
+                            nodes.extend(
+                                child
+                                    .template
+                                    .roots
+                                    .iter()
+                                    .map(|template| (child, template)),
+                            );
+                        }
+                    }
+                },
+            }
+        }
+        None
+    }
+
+    fn rendered_strings(dom: &VirtualDom) -> Vec<String> {
+        let root = dom.base_scope().root_node();
+        let mut nodes = root
+            .template
+            .roots
+            .iter()
+            .map(|node| (root, node))
+            .collect::<Vec<_>>();
+        let mut strings = Vec::new();
+        while let Some((vnode, node)) = nodes.pop() {
+            match node {
+                TemplateNode::Text { text } => strings.push((*text).to_owned()),
+                TemplateNode::Element { children, .. } => {
+                    nodes.extend(children.iter().map(|child| (vnode, child)));
+                }
+                TemplateNode::Dynamic { id } => match &vnode.dynamic_nodes[*id] {
+                    DynamicNode::Text(text) => strings.push(text.value.clone()),
+                    DynamicNode::Placeholder(_) => {}
+                    DynamicNode::Fragment(fragment) => {
+                        nodes.extend(fragment.iter().flat_map(|child| {
+                            child.template.roots.iter().map(move |node| (child, node))
+                        }))
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(child) = component.mounted_scope(*id, vnode, dom) {
+                            let child = child.root_node();
+                            nodes.extend(child.template.roots.iter().map(|node| (child, node)));
+                        }
+                    }
+                },
+            }
+        }
+        strings
+    }
+
+    #[test]
+    fn queue_status_distinguishes_pending_paused_stopped_and_failed_states() {
+        let cases = [
+            (UseResourceState::Pending, "Loading run queue…", true),
+            (UseResourceState::Paused, "Run queue updates paused", false),
+            (UseResourceState::Stopped, "Run queue stopped", false),
+            (UseResourceState::Ready, "Run queue unavailable", false),
+        ];
+        for (state, expected, disabled) in cases {
+            let dom = rendered_fixture(state);
+            let strings = rendered_strings(&dom);
+            assert!(strings.iter().any(|value| value == expected));
+            assert!(find_element(&dom, "button", Some("run-queue-trigger"), None).is_none());
+            assert!(find_element(&dom, "span", None, Some("status")).is_some());
+            let retry = find_element(&dom, "button", None, None);
+            assert_eq!(
+                retry.and_then(|(_, is_disabled)| is_disabled),
+                Some(disabled)
+            );
+        }
     }
 
     #[test]

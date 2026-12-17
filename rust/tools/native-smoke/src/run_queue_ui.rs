@@ -11,16 +11,6 @@
 //! `signalActivity` run (no work item), one interactive waiting reply, and
 //! three automated waiting runs including one expired-lease row and one
 //! missing-card row.
-//!
-//! Checks, on the `/work` route:
-//! - the queue trigger renders even though the popover must also carry the
-//!   claimed run, with the queued count, per-lane breakdown, and claimed count
-//!   in its accessible name;
-//! - clicking the trigger opens the popover with the original section order:
-//!   waiting runs with positions, then the claimed run under "Running now"
-//!   with the no-card title fallback and its type label;
-//! - saving card metadata refreshes the queue: reopening it shows the saved
-//!   card title in both waiting rows without navigating away or reloading.
 
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
@@ -48,23 +38,47 @@ const QUEUE_CARD: &str = "72000000-0000-4000-8000-000000000002";
 
 const TRIGGER_TEXT_SCRIPT: &str = "const el = document.querySelector('.run-queue-trigger'); return el ? el.innerText.trim() : null;";
 const TRIGGER_ARIA_SCRIPT: &str = "const el = document.querySelector('.run-queue-trigger'); return el ? el.getAttribute('aria-label') : null;";
+const POPULATED_QUEUE_LABEL: &str = "4 queued (3 automated, 1 reply), 1 claimed";
 const TRIGGER_PRESENT_SCRIPT: &str = "return !!document.querySelector('.run-queue-trigger');";
+const QUEUE_READ_STATE_SCRIPT: &str = r"
+const header = document.querySelector('.board-header');
+if (!header || !document.querySelector('.phase .cards li')) return null;
+const trigger = header.querySelector('.run-queue-trigger');
+return {
+    unavailable: Array.from(header.querySelectorAll('[role=status]'))
+        .some(el => el.innerText.trim() === 'Run queue unavailable'),
+    feed_connected: header.querySelector('.connection')?.innerText.trim() === 'Board feed connected',
+    trigger: !!trigger,
+    trigger_label: trigger?.getAttribute('aria-label'),
+    badges: document.querySelectorAll('.run-queue-badge').length,
+};
+";
 const MENU_STATE_SCRIPT: &str = r"
 const menu = document.getElementById('board-run-queue-menu');
 if (!menu || !menu.matches(':popover-open') || menu.dataset.ready !== 'true') return null;
 const text = menu.innerText;
-const running = Array.from(menu.querySelectorAll('h2')).find(el => el.textContent === 'Running now');
-const active = running?.nextElementSibling;
+const headings = Array.from(menu.querySelectorAll('h2'));
+const replies = headings[0]?.nextElementSibling;
+const automated = headings[1]?.nextElementSibling;
+const claimed = headings[2]?.nextElementSibling;
+const expired = automated?.children[1];
+const positions = list => Array.from(list?.children ?? [], row =>
+    row.querySelector('.run-queue-position')?.textContent
+).join(',');
 return {
     text: text,
-    replies_heading: text.includes('Replies waiting'),
-    waiting_heading: text.includes('Waiting for a run slot, oldest first'),
-    running_heading: text.includes('Running now'),
+    sections_in_order: ['Replies waiting', 'Waiting for a run slot, oldest first', 'Claimed by a worker']
+        .every((heading, i) => headings[i]?.textContent === heading),
     fallback_titles: (text.match(/Card no longer on the board/g) || []).length,
-    running_reply_without_position: active?.textContent.includes('Reply from a person') && !active.querySelector('.run-queue-position'),
-    reopened_card: text.includes('Reopened issue card'),
-    positions_one_to_three: [1, 2, 3].every(n => text.includes('#' + n)),
-    no_position_four: !text.includes('#4'),
+    claimed_reply_without_position: claimed?.children.length === 1
+        && claimed.textContent.includes('Reply from a person') && !claimed.querySelector('.run-queue-position'),
+    no_extra_status_sections: headings.length === 3
+        || (headings.length === 4 && headings[3].textContent === 'Server slot usage'),
+    failed_decision_not_listed: !Array.from(menu.querySelectorAll('.run-queue-details span'))
+        .some(el => el.textContent === 'failed'),
+    expired_lease_waiting: expired?.textContent.includes('Reopened issue card')
+        && expired.querySelector('.run-queue-position')?.textContent === '#2',
+    positions_by_lane: positions(replies) === '#1' && positions(automated) === '#1,#2,#3',
 };
 ";
 const EDIT_TITLE_SCRIPT: &str = r"
@@ -311,12 +325,10 @@ fn queue_flow(driver_client: &Client, session_id: &str, ui_base: &str) -> Result
     let trigger_aria = trigger_aria
         .as_str()
         .ok_or_else(|| "trigger aria-label was not a string".to_owned())?;
-    for expected in ["4 queued", "(3 automated, 1 replies)", "1 claimed running"] {
-        if !trigger_aria.contains(expected) {
-            return Err(format!(
-                "trigger aria-label did not contain {expected:?}: {trigger_aria:?}"
-            ));
-        }
+    if trigger_aria != POPULATED_QUEUE_LABEL {
+        return Err(format!(
+            "trigger aria-label did not report just the project queue and claims: {trigger_aria:?}"
+        ));
     }
 
     let trigger_id = find_element(
@@ -345,7 +357,54 @@ fn queue_flow(driver_client: &Client, session_id: &str, ui_base: &str) -> Result
 
     let card_url = format!("{ui_base}/factories/{QUEUE_PROJECT}/work?item={QUEUE_CARD}");
     navigate(driver_client, session_id, &card_url)?;
-    check_metadata_refresh(driver_client, session_id)
+    check_metadata_refresh(driver_client, session_id)?;
+    check_queue_read_recovery(driver_client, session_id, &work_url)
+}
+
+fn check_queue_read_recovery(driver: &Client, session: &str, work_url: &str) -> Result<(), String> {
+    let cdp = format!("/session/{session}/goog/cdp/execute");
+    driver_call(
+        driver,
+        &cdp,
+        Some(&json!({"cmd": "Network.enable", "params": {}})),
+    )?;
+    let blocked = |urls: Value| {
+        driver_call(
+            driver,
+            &cdp,
+            Some(&json!({"cmd": "Network.setBlockedURLs", "params": {"urls": urls}})),
+        )
+    };
+    blocked(json!([format!("*/web/factory/projects/{QUEUE_PROJECT}/run-queue")]))?;
+    navigate(driver, session, work_url)?;
+    let state = watch_for_script(
+        driver,
+        session,
+        QUEUE_READ_STATE_SCRIPT,
+        &json!([]),
+        |value| value["unavailable"] == true && value["feed_connected"] == true,
+        SHORT_ATTEMPTS,
+        "a blocked queue read did not report unavailable with a healthy board feed",
+    )?;
+    if state["trigger"] != false || state["badges"] != 0 {
+        return Err(format!("an unreadable queue published status: {state}"));
+    }
+    blocked(json!([]))?;
+    click_selector(driver, session, "[data-testid=retry-run-queue]")?;
+    watch_for_script(
+        driver,
+        session,
+        QUEUE_READ_STATE_SCRIPT,
+        &json!([]),
+        |value| {
+            value["trigger_label"].as_str() == Some(POPULATED_QUEUE_LABEL)
+                && value["badges"].as_u64().is_some_and(|badges| badges > 0)
+                && value["unavailable"] == false
+        },
+        SHORT_ATTEMPTS,
+        "retry did not restore the real queue and badges after unblocking its request",
+    )?;
+    Ok(())
 }
 
 fn check_metadata_refresh(driver_client: &Client, session_id: &str) -> Result<(), String> {
@@ -419,13 +478,12 @@ fn check_menu_state(menu_state: &Value) -> Result<(), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "popover state carried no text".to_owned())?;
     for (field, expected) in [
-        ("replies_heading", true),
-        ("waiting_heading", true),
-        ("running_heading", true),
-        ("running_reply_without_position", true),
-        ("reopened_card", true),
-        ("positions_one_to_three", true),
-        ("no_position_four", true),
+        ("sections_in_order", true),
+        ("claimed_reply_without_position", true),
+        ("no_extra_status_sections", true),
+        ("failed_decision_not_listed", true),
+        ("expired_lease_waiting", true),
+        ("positions_by_lane", true),
     ] {
         if menu_state.get(field).and_then(Value::as_bool) != Some(expected) {
             return Err(format!("popover missing {field:?}; text was: {text:?}"));
