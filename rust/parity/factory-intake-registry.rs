@@ -116,117 +116,51 @@ impl Version {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Split {
-    Legacy,
-    Pending,
-    Done,
+async fn review_in_use(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_items \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
+         AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages::jsonb) AS s(stage) \
+                     WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL))",
+    )
+    .bind(scope.org)
+    .bind(scope.project)
+    .fetch_one(connection)
+    .await
 }
 
-impl Split {
-    async fn status(connection: &mut PgConnection) -> Result<Self, sqlx::Error> {
-        if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-            return Ok(Self::Legacy);
-        }
-        let (legacy_table, split_marker): (bool, bool) = sqlx::query_as(
-            "SELECT to_regclass('work_items') IS NOT NULL, \
-                    to_regclass('factory_work_item_split_state') IS NOT NULL",
-        )
-        .fetch_one(&mut *connection)
-        .await?;
-        if !legacy_table {
-            return Ok(Self::Done);
-        }
-        let latest: Option<(String, i64)> = sqlx::query_as(
-            "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
-             FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1",
-        )
-        .fetch_optional(&mut *connection)
-        .await?;
-        let Some(latest) = latest else {
-            return Ok(Self::Done);
+async fn occupied_phases(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+    keep_review: bool,
+) -> Result<HashMap<String, HashSet<String>>, sqlx::Error> {
+    let rows: Vec<(Option<String>, sqlx::types::Json<Vec<String>>)> = sqlx::query_as(
+        "SELECT board, stages FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2",
+    )
+    .bind(scope.org)
+    .bind(scope.project)
+    .fetch_all(connection)
+    .await?;
+    let mut occupied = HashMap::<_, HashSet<_>>::new();
+    for (board, sqlx::types::Json(stages)) in rows {
+        let retired_review = board.as_deref() == Some(REVIEW) && !keep_review;
+        let destination = match board {
+            Some(key) if !retired_review => key,
+            _ => WORK.to_owned(),
         };
-        if !split_marker {
-            return Ok(Self::Pending);
-        }
-        let finished: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
-             WHERE id = 'work_item_split' AND legacy_id = $1 \
-               AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)",
-        )
-        .bind(latest.0)
-        .bind(latest.1)
-        .fetch_one(connection)
-        .await?;
-        Ok(if finished { Self::Done } else { Self::Pending })
-    }
-
-    async fn review_in_use(
-        self,
-        connection: &mut PgConnection,
-        scope: Scope<'_>,
-    ) -> Result<bool, sqlx::Error> {
-        const OPEN_PLACEMENT: &str = "WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
-                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages::jsonb) stage \
-                             WHERE stage NOT IN ('done', 'canceled') OR stage IS NULL)";
-        let tables: &[&str] = match self {
-            Self::Legacy => &["work_items"],
-            Self::Pending => &["factory_board_items", "work_items"],
-            Self::Done => &["factory_board_items"],
-        };
-        for table in tables {
-            let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} {OPEN_PLACEMENT})");
-            if sqlx::query_scalar::<_, bool>(&sql)
-                .bind(scope.org)
-                .bind(scope.project)
-                .fetch_one(&mut *connection)
-                .await?
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    async fn occupied_phases(
-        self,
-        connection: &mut PgConnection,
-        scope: Scope<'_>,
-        review_in_use: bool,
-    ) -> Result<Option<HashMap<String, HashSet<String>>>, sqlx::Error> {
-        let query = match self {
-            Self::Pending => return Ok(None),
-            Self::Legacy => {
-                "SELECT board, stages FROM work_items WHERE org_id = $1 AND factory_project_id = $2"
-            }
-            Self::Done => {
-                "SELECT board, stages FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2"
-            }
-        };
-        let rows: Vec<(Option<String>, sqlx::types::Json<Vec<String>>)> = sqlx::query_as(query)
-            .bind(scope.org)
-            .bind(scope.project)
-            .fetch_all(connection)
-            .await?;
-        let mut occupied = HashMap::<_, HashSet<_>>::new();
-        for (board, sqlx::types::Json(stages)) in rows {
-            let legacy_review = board.as_deref() == Some(REVIEW) && !review_in_use;
-            let destination = if legacy_review {
-                WORK.to_owned()
+        let phases = occupied.entry(destination).or_default();
+        phases.extend(stages.into_iter().map(|stage| {
+            if retired_review && stage == REVIEW {
+                "pr-review".to_owned()
             } else {
-                board.unwrap_or_else(|| WORK.to_owned())
-            };
-            let phases = occupied.entry(destination).or_default();
-            phases.extend(stages.into_iter().map(|stage| {
-                if legacy_review && stage == REVIEW {
-                    "pr-review".to_owned()
-                } else {
-                    stage
-                }
-            }));
-        }
-        Ok(Some(occupied))
+                stage
+            }
+        }));
     }
+    Ok(occupied)
 }
 
 pub(super) struct RegistrySnapshot {
@@ -297,7 +231,6 @@ pub(super) async fn registry_snapshot(
 ) -> Result<RegistrySnapshot, RegistryError> {
     let scope = Scope { org, project };
     let mut connection = pool.acquire().await?;
-    let split = Split::status(&mut connection).await?;
     let marker = version_row(&mut connection, scope).await?;
     let mut prepared = true;
     if !marker
@@ -305,13 +238,13 @@ pub(super) async fn registry_snapshot(
         .is_some_and(|current| current.work_known() && current.complete())
     {
         drop(connection);
-        if let Err(error) = prepare(pool, scope, split, marker).await {
+        if let Err(error) = prepare(pool, scope, marker).await {
             prepared = false;
             eprintln!("Could not prepare stored boards for project {project}: {error}");
         }
         connection = pool.acquire().await?;
     }
-    snapshot(&mut connection, scope, split, prepared).await
+    snapshot(&mut connection, scope, prepared).await
 }
 
 pub(super) async fn ready_registry_snapshot(
@@ -326,17 +259,16 @@ pub(super) async fn ready_registry_snapshot(
     {
         return Ok(None);
     }
-    let split = Split::status(connection).await?;
-    snapshot(connection, scope, split, true).await.map(Some)
+    snapshot(connection, scope, true).await.map(Some)
 }
+
 pub(super) async fn review_placements_kept(
     connection: &mut PgConnection,
     org: &str,
     project: &str,
 ) -> Result<bool, RegistryError> {
     let scope = Scope { org, project };
-    let split = Split::status(connection).await?;
-    Ok(snapshot(connection, scope, split, true)
+    Ok(snapshot(connection, scope, true)
         .await?
         .keeps_review_placements())
 }
@@ -349,23 +281,19 @@ pub(super) async fn keeps_review_placements(
     if let Some(snapshot) = ready_registry_snapshot(connection, org, project).await? {
         return Ok(snapshot.keeps_review_placements());
     }
-    let split = Split::status(connection).await?;
-    Ok(split
-        .review_in_use(connection, Scope { org, project })
-        .await?)
+    Ok(review_in_use(connection, Scope { org, project }).await?)
 }
 
 async fn snapshot(
     connection: &mut PgConnection,
     scope: Scope<'_>,
-    split: Split,
     prepared: bool,
 ) -> Result<RegistrySnapshot, RegistryError> {
     let mut boards = load_boards(connection, scope, None).await?;
     let own_review = boards
         .iter()
         .any(|board| board.key == REVIEW && !board.untouched_review());
-    let retired_review_in_use = !own_review && split.review_in_use(connection, scope).await?;
+    let retired_review_in_use = !own_review && review_in_use(connection, scope).await?;
     let work = boards
         .iter()
         .position(|board| board.key == WORK)
@@ -392,8 +320,7 @@ pub(super) async fn review_board_in_use(
     {
         return Ok(true);
     }
-    let split = Split::status(connection).await?;
-    Ok(split.review_in_use(connection, scope).await?)
+    Ok(review_in_use(connection, scope).await?)
 }
 
 pub(super) async fn load_work_board(
@@ -630,12 +557,7 @@ fn completed_phase(key: &str, phases: &[(String, String)]) -> Option<String> {
         .map(|(phase, _)| phase.clone())
 }
 
-async fn prepare(
-    pool: &PgPool,
-    scope: Scope<'_>,
-    split: Split,
-    before: Option<Version>,
-) -> Result<(), RegistryError> {
+async fn prepare(pool: &PgPool, scope: Scope<'_>, before: Option<Version>) -> Result<(), RegistryError> {
     if before.is_none() {
         ensure_version_row(pool, scope).await?;
     }
@@ -646,7 +568,7 @@ async fn prepare(
         let migrate_work = before
             .as_ref()
             .is_none_or(|marker| marker.seeded_boards.is_none() || marker.work_known());
-        retry_concurrent(|| apply_migrations(pool, scope, split, migrate_work)).await?;
+        retry_concurrent(|| apply_migrations(pool, scope, migrate_work)).await?;
     }
     Ok(())
 }
@@ -673,11 +595,7 @@ pub(super) async fn seed_new_project(
     let scope = Scope { org, project };
     ensure_version_row(pool, scope).await?;
     retry_concurrent(|| seed_work(pool, scope, true)).await?;
-    let split = {
-        let mut connection = pool.acquire().await?;
-        Split::status(&mut connection).await?
-    };
-    retry_concurrent(|| apply_migrations(pool, scope, split, true)).await
+    retry_concurrent(|| apply_migrations(pool, scope, true)).await
 }
 
 async fn retry_concurrent<Fut: Future<Output = Result<(), RegistryError>>>(
@@ -773,7 +691,6 @@ async fn seed_work(
 async fn apply_migrations(
     pool: &PgPool,
     scope: Scope<'_>,
-    split: Split,
     migrate_work: bool,
 ) -> Result<(), RegistryError> {
     let mut tx = pool.begin().await?;
@@ -794,13 +711,13 @@ async fn apply_migrations(
     .fetch_optional(&mut *tx)
     .await?;
     let occupied = if settings.is_some() && !boards.is_empty() {
-        let review = boards
+        let keep_review = boards
             .iter()
             .any(|board| board.key == REVIEW && !board.untouched_review())
-            || split.review_in_use(&mut tx, scope).await?;
-        split.occupied_phases(&mut tx, scope, review).await?
+            || review_in_use(&mut tx, scope).await?;
+        occupied_phases(&mut tx, scope, keep_review).await?
     } else {
-        None
+        HashMap::new()
     };
     let empty = HashSet::new();
     let mut applied = marker
@@ -819,9 +736,7 @@ async fn apply_migrations(
                 settings.map(|(self_review_enabled, auto_run_enabled)| RetiredSettings {
                     self_review_enabled,
                     auto_run_enabled,
-                    occupied_phases: occupied
-                        .as_ref()
-                        .map(|phases| phases.get(&board.key).unwrap_or(&empty)),
+                    occupied_phases: Some(occupied.get(&board.key).map_or(&empty, |phases| phases)),
                 });
             let rewritten =
                 migrate(migration, &mut board.definition, settings).map_err(|error| {
@@ -944,3 +859,7 @@ async fn load_boards(
     });
     Ok(boards)
 }
+
+#[cfg(test)]
+#[path = "factory-intake-registry-tests.rs"]
+mod tests;
