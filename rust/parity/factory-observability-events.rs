@@ -43,6 +43,19 @@ const EQ_KEYS: [&str; 19] = [
     "costUnit",
 ];
 
+const LOG_EQ_KEYS: [&str; 10] = [
+    "entityVersionId",
+    "experimentId",
+    "parentEntityName",
+    "parentEntityType",
+    "parentEntityVersionId",
+    "requestId",
+    "rootEntityName",
+    "rootEntityType",
+    "rootEntityVersionId",
+    "source",
+];
+
 /// Keys bound as explicit tenant-scope equality on top of the trusted local
 /// baseline (null telemetry coalesces to `local`). A requested scope outside
 /// the baseline intersects to an honest empty list, never local fallback data.
@@ -211,8 +224,10 @@ pub(super) fn parse_query(
     let mut names: Option<Vec<String>> = None;
     let mut levels: Option<Vec<String>> = None;
 
-    for key in EQ_KEYS {
-        if key == "level" && kind == "log" {
+    let log = kind == "log";
+    let log_keys: &[&str] = if log { &LOG_EQ_KEYS } else { &[] };
+    for key in EQ_KEYS.into_iter().chain(log_keys.iter().copied()) {
+        if key == "level" && log {
             parse_log_level(pairs, &mut filters, &mut levels, issues);
             continue;
         }

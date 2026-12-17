@@ -8,8 +8,8 @@ use sqlx::PgPool;
 use super::factory_projects::is_uuid;
 
 const WAITING_LIMIT: usize = 50;
-const PROJECT_EXISTS: &str =
-    "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
+const PROJECT_READ_CLOCK: &str =
+    "SELECT transaction_timestamp() FROM factory_projects WHERE org_id = $1 AND id = $2::uuid";
 const DECISIONS: &str = "SELECT id::text, work_item_id, actor, causal_chain, decision, status, \
     available_at, lease_expires_at, created_at, updated_at \
     FROM factory_deferred_decisions WHERE org_id = $1 AND factory_project_id = $2 \
@@ -267,20 +267,24 @@ pub(super) async fn read(
     project: &str,
     slots: Option<Slots>,
 ) -> Result<Read, sqlx::Error> {
-    if !is_uuid(project)
-        || !sqlx::query_scalar::<_, bool>(PROJECT_EXISTS)
-            .bind(org)
-            .bind(project)
-            .fetch_one(pool)
-            .await?
-    {
+    if !is_uuid(project) {
         return Ok(Read::ProjectNotFound);
     }
-    let now = Utc::now();
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
+    let Some(now) = sqlx::query_scalar::<_, DateTime<Utc>>(PROJECT_READ_CLOCK)
+        .bind(org)
+        .bind(project)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Read::ProjectNotFound);
+    };
     let rows = sqlx::query_as::<_, Decision>(DECISIONS)
         .bind(org)
         .bind(project)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
     let queue = Queue::collect(&rows, now);
     let ids = queue.card_ids();
@@ -290,7 +294,7 @@ pub(super) async fn read(
             .bind(org)
             .bind(project)
             .bind(&ids)
-            .fetch_all(pool)
+            .fetch_all(&mut *tx)
             .await?;
         for row in rows {
             if !row.work_item_exists {
@@ -305,7 +309,9 @@ pub(super) async fn read(
             cards.insert(id, card);
         }
     }
-    Ok(Read::Found(queue.body(slots, &cards)))
+    let body = queue.body(slots, &cards);
+    tx.commit().await?;
+    Ok(Read::Found(body))
 }
 
 #[cfg(test)]
@@ -382,10 +388,14 @@ mod tests {
         .await??;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(missing["queuedCount"], 1);
-        assert_eq!(missing["queued"][0]["decisionId"], "bbc2ac60-42c6-4caf-818a-a07b4c85b701");
+        assert_eq!(
+            missing["queued"][0]["decisionId"],
+            "bbc2ac60-42c6-4caf-818a-a07b4c85b701"
+        );
         assert_eq!(missing["queued"][0]["workItem"], Value::Null);
 
-        db.apply(r#"
+        db.apply(
+            r#"
             INSERT INTO factory_board_items (
                 id, org_id, factory_project_id, work_item_id, board, stages,
                 stage_history, sessions, created_by, created_at, updated_at
@@ -403,12 +413,11 @@ mod tests {
                 '72000000-0000-4000-8000-000000000002', 'job-broken-card-link', '[]',
                 '{"type":"invokeSkill","skillName":"broken-card-link"}', 'pending', 0,
                 now(), now(), now());
-        "#).await?;
-        let (status, broken) = tokio::time::timeout(
-            Duration::from_secs(5),
-            queue_response(router, project),
+        "#,
         )
-        .await??;
+        .await?;
+        let (status, broken) =
+            tokio::time::timeout(Duration::from_secs(5), queue_response(router, project)).await??;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(broken["error"], "internal_error");
         assert_eq!(
@@ -476,6 +485,140 @@ mod tests {
         let (status, _) =
             queue_response(router(false), "bb193bc0-e112-4f28-88a0-bd904be90aa9").await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        drop(storage);
+        db.stop().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mounted_queue_keeps_counts_and_card_projection_on_one_snapshot()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        use std::time::Duration;
+
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        let project = "bb193bc0-e112-4f28-88a0-bd904be90aa8";
+        db.apply(r#"
+            INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+            VALUES ('bb193bc0-e112-4f28-88a0-bd904be90aa8', 'local', 'owner', 'Local', now(), now());
+            INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+            VALUES ('71000000-0000-4000-8000-000000000101', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'Snapshot card', now(), now());
+            INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                stage_history, sessions, created_by, created_at, updated_at)
+            VALUES ('72000000-0000-4000-8000-000000000101', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8',
+                '71000000-0000-4000-8000-000000000101', 'work', '["planning"]',
+                '[]', '{}', 'queue-snapshot-test', now(), now());
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                available_at, created_at, updated_at)
+            VALUES ('bbc2ac60-42c6-4caf-818a-a07b4c85b701', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'queue-snapshot',
+                '72000000-0000-4000-8000-000000000101', 'queue-snapshot-target', '[]',
+                '{"type":"invokeSkill","skillName":"snapshot-target"}', 'pending', 0,
+                now() - interval '1 hour', now(), now());
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                idempotency_key, causal_chain, decision, status, attempts, available_at,
+                lease_expires_at, created_at, updated_at)
+            VALUES ('bbc2ac60-42c6-4caf-818a-a07b4c85b702', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'queue-snapshot',
+                'queue-snapshot-claimed', '[]', '{"type":"invokeSkill"}', 'leased', 1,
+                now() - interval '1 hour', now() + interval '1 hour', now(), now());
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                idempotency_key, causal_chain, decision, status, attempts, available_at, created_at, updated_at)
+            SELECT ('bbc2ac60-42c6-4caf-818a-' || lpad(n::text, 12, '0'))::uuid,
+                'local', 'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'queue-snapshot',
+                'queue-snapshot-waiting-' || n, '[]', '{"type":"invokeSkill"}', 'pending', 0,
+                now() - interval '1 hour', now() + n * interval '1 second', now()
+            FROM generate_series(1, 51) AS n;
+        "#).await?;
+        let (_stop, shutdown) = watch::channel(false);
+        let mut mounted = storage.clone();
+        mounted.dispatch_enabled = false;
+        let runtime = units::DispatchRuntime::new(mounted.pool.clone(), shutdown);
+        let router = units::router(
+            mounted,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            units::Original::Disabled,
+            runtime,
+        );
+        let mut lock = storage.pool.begin().await?;
+        sqlx::query("LOCK TABLE factory_board_items IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await?;
+        let request = tokio::spawn(async move {
+            queue_response(router, project)
+                .await
+                .map_err(|error| error.to_string())
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
+                     AND query LIKE 'SELECT b.id::text, b.work_item_id, b.board, b.stages%')",
+                )
+                .fetch_one(&storage.pool)
+                .await?;
+                if blocked {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<(), sqlx::Error>(())
+        })
+        .await??;
+
+        let mut transition = storage.pool.begin().await?;
+        sqlx::query("UPDATE factory_deferred_decisions SET status = 'leased', lease_expires_at = now() + interval '1 hour', updated_at = now() WHERE idempotency_key = 'queue-snapshot-target'")
+            .execute(&mut *transition)
+            .await?;
+        sqlx::query("UPDATE factory_work_items SET title = 'Concurrent card' WHERE id = '71000000-0000-4000-8000-000000000101'")
+            .execute(&mut *transition)
+            .await?;
+        transition.commit().await?;
+        lock.commit().await?;
+
+        let (status, body) = request.await??;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["running"], 1);
+        assert_eq!(body["claimed"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            body["claimed"][0]["decisionId"],
+            "bbc2ac60-42c6-4caf-818a-a07b4c85b702"
+        );
+        assert_eq!(body["queuedCount"], 52);
+        assert_eq!(body["queuedByLane"]["automated"], 52);
+        assert_eq!(body["queuedByLane"]["interactive"], 0);
+        let listed = body["queued"].as_array().map(Vec::len);
+        assert_eq!(listed, Some(WAITING_LIMIT));
+        let truncated = body["queuedCount"]
+            .as_u64()
+            .zip(listed.and_then(|count| u64::try_from(count).ok()))
+            .and_then(|(total, visible)| total.checked_sub(visible));
+        assert_eq!(truncated, Some(2));
+        assert_eq!(
+            body["queued"][0]["decisionId"],
+            "bbc2ac60-42c6-4caf-818a-a07b4c85b701"
+        );
+        assert_eq!(body["queued"][0]["state"], "waiting");
+        assert_eq!(body["queued"][0]["workItem"]["title"], "Snapshot card");
+        let total = body["running"]
+            .as_u64()
+            .zip(body["queuedCount"].as_u64())
+            .and_then(|(running, queued)| running.checked_add(queued));
+        assert_eq!(total, Some(53));
+        assert_eq!(body["queued"][49]["position"], 50);
+        let status_after: String = sqlx::query_scalar(
+            "SELECT status FROM factory_deferred_decisions WHERE idempotency_key = 'queue-snapshot-target'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(status_after, "leased");
+
         drop(storage);
         db.stop().await?;
         Ok(())
