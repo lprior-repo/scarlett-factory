@@ -42,9 +42,16 @@ async fn counts(pool: &PgPool) -> Result<(i32, i64, i64), Box<dyn Error>> {
 }
 
 async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
+    mounted_fixture(db, false).await
+}
+
+async fn mounted_fixture(db: &ReplayDb, full_schema: bool) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
+    if full_schema {
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    }
     let (_stop, shutdown) = watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
     let router = crate::units::router(
@@ -299,3 +306,5 @@ async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>>
 
 #[path = "factory-mastra-api-datasets-experiments-tests.rs"]
 mod experiments_tests;
+#[path = "factory-mastra-api-datasets-targeted-run-tests.rs"]
+mod targeted_run_tests;

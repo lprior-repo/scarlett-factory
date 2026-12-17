@@ -373,22 +373,6 @@ pub(super) async fn list_experiment_results(
     dataset_id: &str,
     experiment_id: &str,
 ) -> Response {
-    if !matches!(
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2)"
-        )
-        .bind(experiment_id)
-        .bind(dataset_id)
-        .fetch_one(pool)
-        .await,
-        Ok(true)
-    ) {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Experiment not found: {experiment_id}")}),
-            headers,
-        );
-    }
     let page = query_value(query, "page")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(0, |value| value);
@@ -397,42 +381,35 @@ pub(super) async fn list_experiment_results(
         .map_or(10, |value| value);
     let per_page = per_page.max(1);
     let offset = page.saturating_mul(per_page);
-    let total = match sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM mastra_experiment_results WHERE \"experimentId\"=$1",
-    )
-    .bind(experiment_id)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(total) => total,
-        Err(_) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error listing experiment results"}),
-                headers,
-            );
-        }
-    };
-    let results = if total == 0 {
-        Ok(json!([]))
-    } else {
-        sqlx::query_scalar::<_, Value>(
-            "SELECT COALESCE(jsonb_agg(((to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',NULL)) ORDER BY r.\"startedAt\" ASC,r.id ASC),'[]'::jsonb) FROM (SELECT * FROM mastra_experiment_results WHERE \"experimentId\"=$1 ORDER BY \"startedAt\" ASC,id ASC LIMIT $2 OFFSET $3) r",
-        )
+    let projection =
+        super::analysis::targeted_results::experiment_result_projection(r#"e."targetType""#);
+    let query = format!(
+        r#"SELECT
+           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."startedAt",r.id),'[]'::jsonb)
+            FROM (SELECT * FROM mastra_experiment_results WHERE "experimentId"=e.id
+                  ORDER BY "startedAt",id LIMIT $3 OFFSET $4) r),
+           (SELECT count(*) FROM mastra_experiment_results WHERE "experimentId"=e.id)
+           FROM mastra_experiments e WHERE e.id=$1 AND e."datasetId"=$2"#,
+    );
+    let result = sqlx::query_as::<_, (Value, i64)>(&query)
         .bind(experiment_id)
+        .bind(dataset_id)
         .bind(per_page)
         .bind(offset)
-        .fetch_one(pool)
-        .await
-        .map_err(|_| ())
-    };
-    match results {
-        Ok(results) => native_json(
+        .fetch_optional(pool)
+        .await;
+    match result {
+        Ok(Some((results, total))) => native_json(
             StatusCode::OK,
             json!({"results":results,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}),
             headers,
         ),
-        Err(()) => native_json(
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Experiment not found: {experiment_id}")}),
+            headers,
+        ),
+        Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error listing experiment results"}),
             headers,
