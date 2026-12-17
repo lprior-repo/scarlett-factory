@@ -14,6 +14,7 @@ use mastra_pg::mastra_memory::{self, Order};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 use super::factory_mastra_api_agents::{
     json_type_name, malformed_json, root_not_expected, root_not_object,
@@ -25,6 +26,8 @@ const EVENT_BUS_CAPACITY: usize = 256;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
 const HEARTBEAT_FRAME: &[u8] = b": heartbeat\n\n";
 const DEFAULT_INITIAL_HISTORY_PER_PAGE: i64 = 40;
+const MAX_SAFE_INITIAL_HISTORY_PER_PAGE: f64 = 9_007_199_254_740_991.0;
+const TERMINAL_OUTCOME_CAP: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
@@ -45,16 +48,23 @@ impl ThreadKey {
 
 #[derive(Clone, Debug)]
 enum ThreadEvent {
-    Part(Bytes),
+    Part(Bytes, i64, Uuid),
     RunStatus {
         run_id: String,
         status: &'static str,
     },
 }
 
+struct ActiveRun {
+    id: String,
+    attempt: Uuid,
+}
+
 struct ThreadChannel {
     tx: broadcast::Sender<ThreadEvent>,
-    active_run_id: Option<String>,
+    active: Option<ActiveRun>,
+    last_attempt: Option<Uuid>,
+    terminal_outcomes: VecDeque<(String, &'static str)>,
 }
 
 impl ThreadChannel {
@@ -62,7 +72,9 @@ impl ThreadChannel {
         let (tx, _) = broadcast::channel(EVENT_BUS_CAPACITY);
         Self {
             tx,
-            active_run_id: None,
+            active: None,
+            last_attempt: None,
+            terminal_outcomes: VecDeque::new(),
         }
     }
 }
@@ -73,12 +85,34 @@ fn hub() -> &'static Mutex<HashMap<ThreadKey, ThreadChannel>> {
     THREAD_HUB.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn subscribe_key(key: &ThreadKey) -> (broadcast::Receiver<ThreadEvent>, Option<String>) {
+struct ThreadSubscription {
+    // Drop the receiver before checking whether its channel can be pruned.
+    rx: broadcast::Receiver<ThreadEvent>,
+    key: ThreadKey,
+    _cleanup: SubscriptionCleanup,
+}
+
+struct SubscriptionCleanup(ThreadKey);
+
+impl Drop for SubscriptionCleanup {
+    fn drop(&mut self) {
+        let mut guard = hub()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        prune_if_idle(&mut guard, &self.0);
+    }
+}
+
+fn subscribe_key(key: &ThreadKey) -> ThreadSubscription {
     let mut guard = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let channel = guard.entry(key.clone()).or_insert_with(ThreadChannel::new);
-    (channel.tx.subscribe(), channel.active_run_id.clone())
+    ThreadSubscription {
+        rx: channel.tx.subscribe(),
+        key: key.clone(),
+        _cleanup: SubscriptionCleanup(key.clone()),
+    }
 }
 
 fn active_run_id_for(key: &ThreadKey) -> Option<String> {
@@ -87,13 +121,20 @@ fn active_run_id_for(key: &ThreadKey) -> Option<String> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard
         .get(key)
-        .and_then(|channel| channel.active_run_id.clone())
+        .and_then(|channel| channel.active.as_ref())
+        .map(|run| run.id.clone())
 }
 
 fn prune_if_idle(map: &mut HashMap<ThreadKey, ThreadChannel>, key: &ThreadKey) {
+    // Keep channels that still owe a retained terminal outcome to a reconnecting
+    // subscriber; they are drained and pruned by the next idle pass.
     let is_idle = map
         .get(key)
-        .is_some_and(|channel| channel.tx.receiver_count() == 0 && channel.active_run_id.is_none());
+        .is_some_and(|channel| {
+            channel.tx.receiver_count() == 0
+                && channel.active.is_none()
+                && channel.terminal_outcomes.is_empty()
+        });
     if is_idle {
         map.remove(key);
     }
@@ -101,33 +142,47 @@ fn prune_if_idle(map: &mut HashMap<ThreadKey, ThreadChannel>, key: &ThreadKey) {
 
 pub(super) struct ThreadRunGuard {
     key: ThreadKey,
-    run_id: String,
+    attempt: Uuid,
     finished: bool,
 }
 
 impl ThreadRunGuard {
     pub(super) fn publish_sse_chunk(&self, raw_sse: &str) {
-        let sender = {
-            let guard = hub()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.get(&self.key).map(|channel| channel.tx.clone())
-        };
-        let Some(sender) = sender else {
-            return;
-        };
-        for frame in raw_sse.split("\n\n") {
-            let trimmed = frame.trim();
-            if trimmed.is_empty() {
-                continue;
+        let frames = raw_sse.split("\n\n").map(str::trim).filter(|frame| {
+            !frame.is_empty()
+                && !frame
+                    .strip_prefix("data:")
+                    .is_some_and(|data| data.trim() == "[DONE]")
+        });
+        for frame in frames {
+            if !self.publish_part(frame) {
+                break;
             }
-            if let Some(data) = trimmed.strip_prefix("data:")
-                && data.trim() == "[DONE]"
-            {
-                continue;
-            }
-            let _ = sender.send(ThreadEvent::Part(Bytes::from(format!("{trimmed}\n\n"))));
         }
+    }
+
+    fn publish_part(&self, frame: &str) -> bool {
+        let channels = hub().lock().unwrap_or_else(|error| error.into_inner());
+        channels
+            .get(&self.key)
+            .filter(|channel| self.owns(channel) && channel.tx.receiver_count() != 0)
+            .is_some_and(|channel| {
+                channel
+                    .tx
+                    .send(ThreadEvent::Part(
+                        Bytes::from(format!("{frame}\n\n")),
+                        chrono::Utc::now().timestamp_millis(),
+                        self.attempt,
+                    ))
+                    .is_ok()
+            })
+    }
+
+    fn owns(&self, channel: &ThreadChannel) -> bool {
+        channel
+            .active
+            .as_ref()
+            .is_some_and(|run| run.attempt == self.attempt)
     }
 
     pub(super) fn finish(mut self, status: &'static str) {
@@ -142,14 +197,20 @@ impl ThreadRunGuard {
         let mut guard = hub()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(channel) = guard.get_mut(&self.key) {
-            if channel.active_run_id.as_deref() == Some(self.run_id.as_str()) {
-                channel.active_run_id = None;
+        if let Some(channel) = guard.get_mut(&self.key)
+            && self.owns(channel)
+            && let Some(run) = channel.active.take()
+        {
+            channel.terminal_outcomes.push_back((run.id.clone(), status));
+            if channel.terminal_outcomes.len() > TERMINAL_OUTCOME_CAP {
+                channel.terminal_outcomes.pop_front();
             }
-            let _ = channel.tx.send(ThreadEvent::RunStatus {
-                run_id: self.run_id.clone(),
+            if let Err(error) = channel.tx.send(ThreadEvent::RunStatus {
+                run_id: run.id,
                 status,
-            });
+            }) {
+                tracing::trace!(%error, "Agent thread completed without a live subscriber");
+            }
         }
         prune_if_idle(&mut guard, &self.key);
     }
@@ -167,14 +228,19 @@ pub(super) fn begin_thread_run(
     run_id: &str,
 ) -> ThreadRunGuard {
     let key = ThreadKey::new(resource_id, thread_id);
+    let attempt = Uuid::new_v4();
     let mut guard = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let channel = guard.entry(key.clone()).or_insert_with(ThreadChannel::new);
-    channel.active_run_id = Some(run_id.to_owned());
+    channel.active = Some(ActiveRun {
+        id: run_id.to_owned(),
+        attempt,
+    });
+    channel.last_attempt = Some(attempt);
     ThreadRunGuard {
         key,
-        run_id: run_id.to_owned(),
+        attempt,
         finished: false,
     }
 }
@@ -227,7 +293,12 @@ pub(super) async fn handle(
     let Some(object) = input.as_object() else {
         return root_not_object(&input, &headers);
     };
-    let issues = validate_body(object);
+    let mut issues = validate_body(object);
+    let history_page =
+        initial_history_page(object.get("withInitialHistory")).unwrap_or_else(|issue| {
+            issues.push(issue);
+            None
+        });
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -258,10 +329,6 @@ pub(super) async fn handle(
         .get("resourceId")
         .and_then(Value::as_str)
         .filter(|resource_id| !resource_id.is_empty());
-    let with_initial_history = object
-        .get("withInitialHistory")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let with_run_status = object
         .get("withRunStatus")
         .and_then(Value::as_bool)
@@ -269,7 +336,7 @@ pub(super) async fn handle(
 
     let agent_has_memory = has_memory(agent_id);
     let mut stored_owner: Option<String> = None;
-    if agent_has_memory && (resource_id.is_some() || with_initial_history) {
+    if agent_has_memory && (resource_id.is_some() || history_page.is_some()) {
         let owner = match sqlx::query_scalar::<_, Option<String>>(
             r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
         )
@@ -302,13 +369,14 @@ pub(super) async fn handle(
         stored_owner = owner.filter(|owner| !owner.is_empty());
     }
 
+    let history_resource = resource_id.or(stored_owner.as_deref());
     let key = ThreadKey::new(resource_id, thread_id);
-    let (rx, _) = subscribe_key(&key);
+    let subscription = subscribe_key(&key);
     let mut initial = VecDeque::new();
-    if with_initial_history {
-        let history_resource = resource_id.or(stored_owner.as_deref());
+    let mut filter = None;
+    if let Some(per_page) = history_page {
         let (messages, has_more) = if agent_has_memory {
-            match load_thread_history(&storage.pool, thread_id, history_resource).await {
+            match load_thread_history(&storage.pool, thread_id, history_resource, per_page).await {
                 Ok(history) => history,
                 Err(error) => {
                     tracing::warn!(%error, "native agent thread subscribe history load failed");
@@ -322,6 +390,25 @@ pub(super) async fn handle(
         } else {
             (Vec::new(), false)
         };
+        let mut stamps = HashMap::with_capacity(messages.len());
+        for message in &messages {
+            let Some(id) = message.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(stamp) = message
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|time| time.timestamp_millis())
+            else {
+                continue;
+            };
+            stamps.insert(id.to_owned(), stamp);
+        }
+        filter = Some(HistoryFilter {
+            stamps,
+            message_id_by_run: HashMap::new(),
+        });
         let active_run_id = active_run_id_for(&key);
         initial.push_back(encode_sse_json(&json!({
             "type": "thread-history",
@@ -333,15 +420,76 @@ pub(super) async fn handle(
                 "activeRunId": active_run_id,
             }
         })));
+        if with_run_status {
+            let retained = {
+                let mut guard = hub().lock().unwrap_or_else(|error| error.into_inner());
+                guard
+                    .get_mut(&key)
+                    .map(|channel| std::mem::take(&mut channel.terminal_outcomes))
+                    .unwrap_or_default()
+            };
+            for (run_id, status) in retained {
+                initial.push_back(encode_sse_json(&json!({
+                    "type": "thread-run-status",
+                    "runId": run_id,
+                    "from": "AGENT",
+                    "payload": { "status": if status == "completed" { "success" } else { status } },
+                })));
+            }
+        }
     }
 
-    sse_subscription(key, rx, initial, with_run_status, &headers)
+    sse_subscription(subscription, initial, filter, with_run_status, &headers)
+}
+
+struct HistoryFilter {
+    stamps: HashMap<String, i64>,
+    message_id_by_run: HashMap<String, String>,
+}
+
+impl HistoryFilter {
+    /// Mirrors the pinned `createThreadHistoryFilter`: parts attributed to a
+    /// stored message are dropped once that message's stored version covers
+    /// their production time; data signals dedupe by signal id.
+    fn covers(&mut self, frame: &[u8], produced_at_ms: i64) -> bool {
+        let Ok(parsed) = serde_json::from_slice::<Value>(frame) else {
+            return false;
+        };
+        let Some(parsed) = parsed.as_object() else {
+            return false;
+        };
+        let frame_type = parsed.get("type").and_then(Value::as_str).unwrap_or_default();
+        let run_id = parsed.get("runId").and_then(Value::as_str).unwrap_or_default();
+        if matches!(frame_type, "start" | "step-start")
+            && let Some(message_id) = parsed
+                .get("payload")
+                .and_then(|payload| payload.get("messageId"))
+                .and_then(Value::as_str)
+        {
+            self.message_id_by_run.insert(run_id.to_owned(), message_id.to_owned());
+        }
+        if matches!(frame_type, "data-signal" | "data-user-message") {
+            let signal_id = parsed
+                .get("data")
+                .and_then(|data| data.get("id"))
+                .and_then(Value::as_str);
+            return signal_id.is_some_and(|id| self.stamps.contains_key(id));
+        }
+        let Some(message_id) = self.message_id_by_run.get(run_id) else {
+            return false;
+        };
+        let Some(stamp) = self.stamps.get(message_id) else {
+            return false;
+        };
+        produced_at_ms <= *stamp
+    }
 }
 
 async fn load_thread_history(
     pool: &PgPool,
     thread_id: &str,
     resource_id: Option<&str>,
+    per_page: i64,
 ) -> Result<(Vec<Value>, bool), mastra_memory::MemoryError> {
     let Some(resource_id) = resource_id.filter(|value| !value.is_empty()) else {
         return Ok((Vec::new(), false));
@@ -349,18 +497,13 @@ async fn load_thread_history(
     if !mastra_memory::thread_exists(pool, thread_id, resource_id).await? {
         return Ok((Vec::new(), false));
     }
-    let total = mastra_memory::count_messages(pool, thread_id, resource_id).await?;
-    let mut messages = mastra_memory::list_messages(
-        pool,
-        thread_id,
-        resource_id,
-        0,
-        DEFAULT_INITIAL_HISTORY_PER_PAGE,
-        Order::Desc,
-    )
-    .await?;
+    let mut messages =
+        mastra_memory::list_messages(pool, thread_id, resource_id, 0, per_page + 1, Order::Desc)
+            .await?;
+    let limit = usize::try_from(per_page).unwrap_or_default();
+    let has_more = messages.len() > limit;
+    messages.truncate(limit);
     messages.reverse();
-    let has_more = total > messages.len() as i64;
     Ok((messages, has_more))
 }
 
@@ -369,33 +512,24 @@ fn encode_sse_json(payload: &Value) -> Bytes {
 }
 
 struct SubscriptionStreamState {
-    key: ThreadKey,
-    rx: broadcast::Receiver<ThreadEvent>,
+    subscription: ThreadSubscription,
     initial: VecDeque<Bytes>,
+    filter: Option<HistoryFilter>,
     with_run_status: bool,
 }
 
-impl Drop for SubscriptionStreamState {
-    fn drop(&mut self) {
-        let mut guard = hub()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        prune_if_idle(&mut guard, &self.key);
-    }
-}
-
 fn sse_subscription(
-    key: ThreadKey,
-    rx: broadcast::Receiver<ThreadEvent>,
+    subscription: ThreadSubscription,
     initial: VecDeque<Bytes>,
+    filter: Option<HistoryFilter>,
     with_run_status: bool,
     headers: &HeaderMap,
 ) -> Response {
     let event_stream = stream::unfold(
         SubscriptionStreamState {
-            key,
-            rx,
+            subscription,
             initial,
+            filter,
             with_run_status,
         },
         |mut state| async move {
@@ -404,8 +538,24 @@ fn sse_subscription(
             }
             let deadline = tokio::time::Instant::now() + HEARTBEAT_INTERVAL;
             loop {
-                match tokio::time::timeout_at(deadline, state.rx.recv()).await {
-                    Ok(Ok(ThreadEvent::Part(frame))) => {
+                match tokio::time::timeout_at(deadline, state.subscription.rx.recv()).await {
+                    Ok(Ok(ThreadEvent::Part(frame, produced_at_ms, attempt))) => {
+                        if state
+                            .filter
+                            .as_mut()
+                            .is_some_and(|filter| filter.covers(&frame, produced_at_ms))
+                        {
+                            continue;
+                        }
+                        let fenced = hub()
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .get(&state.subscription.key)
+                            .and_then(|channel| channel.last_attempt)
+                            .is_some_and(|last| last != attempt);
+                        if fenced {
+                            continue;
+                        }
                         return Some((Ok(frame), state));
                     }
                     Ok(Ok(ThreadEvent::RunStatus { run_id, status })) => {
@@ -414,12 +564,18 @@ fn sse_subscription(
                                 "type": "thread-run-status",
                                 "runId": run_id,
                                 "from": "AGENT",
-                                "payload": { "status": status },
+                                "payload": { "status": if status == "completed" { "success" } else { status } },
                             }));
                             return Some((Ok(frame), state));
                         }
                     }
-                    Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(broadcast::error::RecvError::Lagged(skipped))) => {
+                        tracing::warn!(
+                            skipped,
+                            "Closing an agent subscription that fell behind; history must be fetched again"
+                        );
+                        return None;
+                    }
                     Ok(Err(broadcast::error::RecvError::Closed)) => return None,
                     Err(_) => {
                         return Some((Ok(Bytes::from_static(HEARTBEAT_FRAME)), state));
@@ -477,15 +633,43 @@ fn validate_body(object: &Map<String, Value>) -> Vec<Value> {
             "message": format!("Invalid input: expected boolean, received {}", json_type_name(Some(value))),
         }));
     }
-    if let Some(value) = object.get("withInitialHistory")
-        && !value.is_boolean()
-    {
-        issues.push(json!({
-            "field": "withInitialHistory",
-            "message": format!("Invalid input: expected boolean, received {}", json_type_name(Some(value))),
-        }));
-    }
     issues
+}
+
+fn initial_history_page(value: Option<&Value>) -> Result<Option<i64>, Value> {
+    match value {
+        None | Some(Value::Bool(false)) => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(DEFAULT_INITIAL_HISTORY_PER_PAGE)),
+        Some(Value::Object(options)) => {
+            let Some(per_page) = options.get("perPage") else {
+                return Ok(Some(DEFAULT_INITIAL_HISTORY_PER_PAGE));
+            };
+            positive_safe_integer(per_page)
+                .map(Some)
+                .ok_or_else(|| json!({
+                    "field":"withInitialHistory.perPage",
+                    "message":"Expected a positive integer",
+                }))
+        }
+        other => Err(json!({
+            "field": "withInitialHistory",
+            "message": format!("Invalid input: expected boolean, received {}", json_type_name(other)),
+        })),
+    }
+}
+
+/// Pinned contract: `z.number().int().positive()`. Integer-valued numbers in
+/// any spelling (2, 2.0, 2e0) pass; no ceiling beyond the safe-integer range.
+fn positive_safe_integer(value: &Value) -> Option<i64> {
+    let number = value.as_f64()?;
+    if !number.is_finite() {
+        return None;
+    }
+    let integer = number as i64;
+    if number - integer as f64 != 0.0 || integer <= 0 {
+        return None;
+    }
+    (number <= MAX_SAFE_INITIAL_HISTORY_PER_PAGE).then_some(integer)
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -513,6 +697,10 @@ fn parse_path(path: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
+#[path = "factory-mastra-api-agent-subscribe-tests.rs"]
+mod mounted_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use futures_util::StreamExt;
@@ -523,37 +711,22 @@ mod tests {
         let sibling_thread_key = ThreadKey::new(Some("res-iso-a"), "thread-iso-2");
         let other_resource_key = ThreadKey::new(Some("res-iso-b"), "thread-iso-1");
 
-        let (rx_target, _) = subscribe_key(&target_key);
-        let (rx_sibling, _) = subscribe_key(&sibling_thread_key);
-        let (rx_other_res, _) = subscribe_key(&other_resource_key);
+        let rx_target = subscribe_key(&target_key);
+        let rx_sibling = subscribe_key(&sibling_thread_key);
+        let rx_other_res = subscribe_key(&other_resource_key);
 
-        let mut target_stream = sse_subscription(
-            target_key,
-            rx_target,
-            VecDeque::new(),
-            true,
-            &HeaderMap::new(),
-        )
-        .into_body()
-        .into_data_stream();
-        let mut sibling_stream = sse_subscription(
-            sibling_thread_key,
-            rx_sibling,
-            VecDeque::new(),
-            true,
-            &HeaderMap::new(),
-        )
-        .into_body()
-        .into_data_stream();
-        let mut other_res_stream = sse_subscription(
-            other_resource_key,
-            rx_other_res,
-            VecDeque::new(),
-            true,
-            &HeaderMap::new(),
-        )
-        .into_body()
-        .into_data_stream();
+        let mut target_stream =
+            sse_subscription(rx_target, VecDeque::new(), None, true, &HeaderMap::new())
+                .into_body()
+                .into_data_stream();
+        let mut sibling_stream =
+            sse_subscription(rx_sibling, VecDeque::new(), None, true, &HeaderMap::new())
+                .into_body()
+                .into_data_stream();
+        let mut other_res_stream =
+            sse_subscription(rx_other_res, VecDeque::new(), None, true, &HeaderMap::new())
+                .into_body()
+                .into_data_stream();
 
         let guard = begin_thread_run(Some("res-iso-a"), "thread-iso-1", "run-iso-1");
         guard.publish_sse_chunk(
@@ -587,7 +760,7 @@ mod tests {
         assert_eq!(status_json["type"], "thread-run-status");
         assert_eq!(status_json["runId"], "run-iso-1");
         assert_eq!(status_json["from"], "AGENT");
-        assert_eq!(status_json["payload"]["status"], "completed");
+        assert_eq!(status_json["payload"]["status"], "success");
 
         assert!(
             tokio::time::timeout(Duration::from_millis(50), sibling_stream.next())
@@ -604,27 +777,17 @@ mod tests {
     #[tokio::test]
     async fn suppresses_run_status_when_disabled_and_emits_aborted_on_drop() {
         let key = ThreadKey::new(Some("res-status"), "thread-status-1");
-        let (rx_quiet, _) = subscribe_key(&key);
-        let (rx_loud, _) = subscribe_key(&key);
+        let rx_quiet = subscribe_key(&key);
+        let rx_loud = subscribe_key(&key);
 
-        let mut quiet_stream = sse_subscription(
-            key.clone(),
-            rx_quiet,
-            VecDeque::new(),
-            false,
-            &HeaderMap::new(),
-        )
-        .into_body()
-        .into_data_stream();
-        let mut loud_stream = sse_subscription(
-            key.clone(),
-            rx_loud,
-            VecDeque::new(),
-            true,
-            &HeaderMap::new(),
-        )
-        .into_body()
-        .into_data_stream();
+        let mut quiet_stream =
+            sse_subscription(rx_quiet, VecDeque::new(), None, false, &HeaderMap::new())
+                .into_body()
+                .into_data_stream();
+        let mut loud_stream =
+            sse_subscription(rx_loud, VecDeque::new(), None, true, &HeaderMap::new())
+            .into_body()
+            .into_data_stream();
 
         let guard = begin_thread_run(Some("res-status"), "thread-status-1", "run-drop-1");
         assert_eq!(active_run_id_for(&key).as_deref(), Some("run-drop-1"));
@@ -671,9 +834,25 @@ mod tests {
             "threadId": 42,
             "resourceId": false,
             "withRunStatus": "yes",
-            "withInitialHistory": 1,
+            "withInitialHistory": 1.5,
         });
-        let bad_issues = validate_body(bad_types.as_object().unwrap());
+        let mut bad_issues = validate_body(bad_types.as_object().unwrap());
+        bad_issues.extend(initial_history_page(bad_types.get("withInitialHistory")).err());
+        for (literal, expected) in [("2", 2i64), ("2.0", 2i64), ("2e0", 2i64), ("1001", 1001i64)] {
+            let value: Value = serde_json::from_str(literal).unwrap();
+            assert_eq!(
+                initial_history_page(Some(&json!({"perPage": value}))),
+                Ok(Some(expected)),
+                "perPage {literal} should be accepted"
+            );
+        }
+        for literal in ["\"2\"", "1.5", "0", "-1"] {
+            let value: Value = serde_json::from_str(literal).unwrap();
+            assert!(
+                initial_history_page(Some(&json!({"perPage": value}))).is_err(),
+                "perPage {literal} should be rejected"
+            );
+        }
         assert_eq!(
             bad_issues,
             vec![
@@ -695,5 +874,26 @@ mod tests {
                 }),
             ]
         );
+    }
+
+    #[test]
+    fn history_filter_mirrors_pinned_attribution() {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut filter = HistoryFilter {
+            stamps: HashMap::from([("msg-covered".to_string(), now + 60_000)]),
+            message_id_by_run: HashMap::new(),
+        };
+        let start = br#"{"type":"start","runId":"run-1","payload":{"messageId":"msg-covered"}}"#;
+        assert!(filter.covers(start, now), "covered start frame should drop");
+        let covered_delta = br#"{"type":"text-delta","runId":"run-1","payload":{"text":"covered"}}"#;
+        assert!(filter.covers(covered_delta, now), "covered delta should drop");
+        let later_delta = br#"{"type":"text-delta","runId":"run-1","payload":{"text":"later"}}"#;
+        assert!(!filter.covers(later_delta, now + 120_000), "later delta should pass");
+        let unattributed = br#"{"type":"text-delta","runId":"run-2","payload":{"text":"x"}}"#;
+        assert!(!filter.covers(unattributed, now), "unattributed run should pass");
+        let stored_signal = br#"{"type":"data-signal","data":{"id":"msg-covered"}}"#;
+        assert!(filter.covers(stored_signal, now), "stored signal should drop");
+        let fresh_signal = br#"{"type":"data-signal","data":{"id":"msg-fresh"}}"#;
+        assert!(!filter.covers(fresh_signal, now), "fresh signal should pass");
     }
 }
