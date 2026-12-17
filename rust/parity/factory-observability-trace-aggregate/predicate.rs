@@ -90,7 +90,7 @@ pub(super) fn compile_where(plan: &Planned, binds: &mut Vec<Value>) -> Option<St
             ));
             match operator.as_str() {
                 "includes" => contains,
-                "notIncludes" => format!("({} AND NOT {contains})", any_tag("")),
+                "notIncludes" => format!("NOT {contains}"),
                 _ => return None,
             }
         }
