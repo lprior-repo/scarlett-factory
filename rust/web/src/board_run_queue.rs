@@ -11,8 +11,18 @@ use crate::{api, board_route, dates};
 #[serde(rename_all = "camelCase")]
 pub(super) struct RunQueue {
     slots: Option<Slots>,
+    running: u64,
+    claimed: Vec<QueuedRun>,
     queued_count: u64,
+    queued_by_lane: QueuedByLane,
     queued: Vec<QueuedRun>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuedByLane {
+    automated: u64,
+    interactive: u64,
 }
 
 #[derive(Deserialize)]
@@ -39,7 +49,8 @@ struct QueuedRun {
     lane: String,
     skill_name: Option<String>,
     queued_since: String,
-    position: u64,
+    #[serde(default)]
+    position: Option<u64>,
     work_item: Option<QueuedCard>,
 }
 
@@ -53,15 +64,15 @@ struct QueuedCard {
 }
 
 impl RunQueue {
-    pub(super) fn has_waiters(&self) -> bool {
-        self.queued_count > 0
+    pub(super) fn has_content(&self) -> bool {
+        self.queued_count > 0 || !self.claimed.is_empty()
     }
 
     pub(super) fn positions(&self) -> HashMap<&str, u64> {
         let mut positions = HashMap::new();
         for run in &self.queued {
-            if let Some(card) = &run.work_item {
-                positions.entry(card.id.as_str()).or_insert(run.position);
+            if let (Some(position), Some(card)) = (run.position, run.work_item.as_ref()) {
+                positions.entry(card.id.as_str()).or_insert(position);
             }
         }
         positions
@@ -125,20 +136,49 @@ pub(super) fn render(
     queue: &RunQueue,
     mut expanded: Signal<bool>,
 ) -> Element {
-    if !queue.has_waiters() {
+    if !queue.has_content() {
         return rsx! {};
     }
-    let running = queue.slots.as_ref().map_or_else(String::new, |slots| {
+    let running_suffix = queue.slots.as_ref().map_or_else(String::new, |slots| {
         format!(
             ", {} running on this server",
             slots.in_use + slots.interactive.in_use
         )
     });
+    let lane_detail = if queue.queued_count > 0 {
+        format!(
+            " ({} automated, {} replies)",
+            queue.queued_by_lane.automated, queue.queued_by_lane.interactive
+        )
+    } else {
+        String::new()
+    };
+    let claimed_detail = if queue.running > 0 {
+        format!(", {} claimed running", queue.running)
+    } else {
+        String::new()
+    };
+    let trigger_label = if queue.queued_count > 0 {
+        format!("{} queued", queue.queued_count)
+    } else {
+        format!("{} running", queue.running)
+    };
+    let aria_label = format!(
+        "{} queued{lane_detail}{running_suffix}{claimed_detail}",
+        queue.queued_count
+    );
     let slot_line = queue.slots.as_ref().map(|slots| {
         format!(
             "{} of {} run slots in use on this server",
             slots.in_use, slots.cap
         )
+    });
+    let menu_title = slot_line.clone().unwrap_or_else(|| {
+        if queue.queued_count > 0 {
+            "Runs waiting for a run slot".to_owned()
+        } else {
+            format!("{} claimed runs are active", queue.running)
+        }
     });
     let unlisted = queue.queued_count.saturating_sub(queue.queued.len() as u64);
     let now = expanded().then(Date::new_0);
@@ -147,11 +187,11 @@ pub(super) fn render(
             button {
                 r#type: "button",
                 class: "run-queue-trigger",
-                aria_label: "{queue.queued_count} queued{running}",
+                aria_label: "{aria_label}",
                 popovertarget: MENU_ID,
-                title: slot_line.as_deref().unwrap_or("Runs waiting for a run slot"),
+                title: "{menu_title}",
                 span { aria_hidden: "true", "⌛ " }
-                "{queue.queued_count} queued"
+                "{trigger_label}"
             }
             div { id: MENU_ID, popover: "auto", class: "run-queue-menu", "data-ready": "{expanded()}",
                 ontoggle: move |event| {
@@ -167,7 +207,7 @@ pub(super) fn render(
                         h2 { "Replies waiting" }
                         ul {
                             for run in queue.queued.iter().filter(|run| run.is_reply()) {
-                                { render_run(project, catalog, run, now) }
+                                { render_run(project, catalog, run, now, run.position) }
                             }
                         }
                     }
@@ -175,11 +215,19 @@ pub(super) fn render(
                         h2 { "Waiting for a run slot, oldest first" }
                         ul {
                             for run in queue.queued.iter().filter(|run| !run.is_reply()) {
-                                { render_run(project, catalog, run, now) }
+                                { render_run(project, catalog, run, now, run.position) }
                             }
                         }
                     }
                     if unlisted > 0 { p { "And {unlisted} more" } }
+                    if !queue.claimed.is_empty() {
+                        h2 { "Running now" }
+                        ul {
+                            for run in queue.claimed.iter() {
+                                { render_run(project, catalog, run, now, None) }
+                            }
+                        }
+                    }
                     if let (Some(slots), Some(slot_line)) = (&queue.slots, &slot_line) {
                         hr {}
                         p { "{slot_line}" }
@@ -196,6 +244,7 @@ fn render_run(
     catalog: Option<&api::BoardCatalog>,
     run: &QueuedRun,
     now: &Date,
+    position: Option<u64>,
 ) -> Element {
     let card = run.work_item.as_ref();
     let title = card.map_or("Card no longer on the board", |card| card.title.as_str());
@@ -210,7 +259,9 @@ fn render_run(
         card.and_then(|card| phase_name(card, catalog)),
     ];
     let content = rsx! {
-        span { class: "run-queue-position", "#{run.position}" }
+        if let Some(position) = position {
+            span { class: "run-queue-position", "#{position}" }
+        }
         span { class: "run-queue-menu-run",
             "{title}"
             span { class: "run-queue-details",
