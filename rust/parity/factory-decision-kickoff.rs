@@ -272,7 +272,6 @@ async fn invoke_skill(
     let (link, card) = if repos.is_empty() {
         let target = local_run_target(
             &mut connection,
-            &storage.split_window,
             &row.factory_project_id,
             item,
         )
@@ -284,14 +283,12 @@ async fn invoke_skill(
         for repo in repos {
             let target = run_target(
                 &mut connection,
-                &storage.split_window,
                 &row.factory_project_id,
                 &repo.provider,
                 &repo.link,
                 CardSeed {
                     id: item,
                     metadata: None,
-                    copy_attempted: false,
                 },
             )
             .await
@@ -413,7 +410,6 @@ async fn invoke_skill(
     let controller = LiveController::new(pool, Arc::clone(&storage.sessions));
     match factory_manual_run_start::start(
         storage,
-        &storage.split_window,
         feed,
         &controller,
         &request,
@@ -542,9 +538,6 @@ fn ready_card(
         RunTarget::BoundRepositoryMissing => {
             Err(AttemptError::plain("Factory session repository not found"))
         }
-        RunTarget::Legacy => Err(AttemptError::plain(
-            "Factory work item migration is incomplete",
-        )),
         RunTarget::Orphan(_) => Err(AttemptError::plain("Factory work item not found")),
     }
 }

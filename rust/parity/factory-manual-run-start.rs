@@ -9,7 +9,6 @@ use super::ProjectReads;
 use super::factory_decision_kickoff::{DecisionRegistration, commit_registration};
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_mastra_api_agent_generate::queue_reserved;
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
 use super::factory_tenant_credentials::{prime_tenant_credentials_for_tenant, snapshot_providers};
@@ -18,9 +17,7 @@ use super::factory_tenant_model_fallback::{
 };
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
-use super::factory_work_item_split_migration::{
-    copy_legacy_card_on, insert_split_card, unique_violation,
-};
+use super::factory_work_item_split_migration::{insert_split_card, unique_violation};
 
 const LOCAL: &str = "local";
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
@@ -233,7 +230,6 @@ pub(super) enum StartError {
 
 pub(super) async fn start(
     storage: &ProjectReads,
-    window: &SplitWindow,
     feed: &Feed,
     controller: &impl RunStartController,
     request: &StartRequest<'_>,
@@ -356,7 +352,7 @@ pub(super) async fn start(
         .set_thread_setting(request.session, "factorySessionId", &json!(request.session))
         .await?;
 
-    let prepared = match prepare_with_retry(pool, window, request, source, &resource).await? {
+    let prepared = match prepare_with_retry(pool, request, source, &resource).await? {
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
@@ -433,7 +429,6 @@ struct Prepared {
 
 async fn prepare_with_retry(
     pool: &PgPool,
-    window: &SplitWindow,
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
@@ -450,7 +445,7 @@ async fn prepare_with_retry(
             tx.rollback().await?;
             return Ok(Err(Rejection::Superseded));
         }
-        match prepare(&mut tx, window, request, source, resource).await {
+        match prepare(&mut tx, request, source, resource).await {
             Ok(Ok(prepared)) => {
                 if request.deferred.is_some() {
                     stage_registration_metadata(&mut tx, request, &prepared).await?;
@@ -674,7 +669,6 @@ fn js_number(value: f64) -> String {
 
 async fn prepare(
     tx: &mut PgConnection,
-    window: &SplitWindow,
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
@@ -746,7 +740,7 @@ async fn prepare(
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
             (card.id, revision)
         }
-        None => match insert_card(tx, window, request, session, now).await? {
+        None => match insert_card(tx, request, session, now).await? {
             Ok(id) => (id, 1),
             Err(message) => return Ok(Err(message)),
         },
@@ -862,7 +856,6 @@ async fn update_sessions(
 
 async fn insert_card(
     tx: &mut PgConnection,
-    window: &SplitWindow,
     request: &StartRequest<'_>,
     session: Value,
     now: chrono::DateTime<Utc>,
@@ -873,12 +866,8 @@ async fn insert_card(
         .await?;
     let parent = input.get("parentWorkItemId").and_then(Value::as_str);
     if let Some(parent) = parent {
-        copy_legacy_card_on(tx, window, LOCAL, Some(request.project), parent).await?;
         match factory_work_item_parent::validate(tx, LOCAL, request.project, &id, parent).await? {
             Relation::Valid => {}
-            Relation::Legacy => {
-                return Ok(Err("Related work item not found in this project.".into()));
-            }
             Relation::Invalid(message) => return Ok(Err(message.to_owned())),
         }
     }

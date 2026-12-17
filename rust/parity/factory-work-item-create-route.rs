@@ -157,7 +157,6 @@ pub(super) async fn handle(
     }
     let opened = match file_work_card(
         &storage.pool,
-        &storage.split_window,
         LOCAL,
         LOCAL,
         &project,

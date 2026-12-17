@@ -7,7 +7,6 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Relation {
     Valid,
-    Legacy,
     Invalid(&'static str),
 }
 
@@ -44,29 +43,6 @@ pub(super) async fn begin(
     Ok((guard, tx))
 }
 
-pub(super) async fn needs_legacy_card(
-    conn: &mut PgConnection,
-    org: &str,
-    id: &str,
-) -> Result<bool, sqlx::Error> {
-    let legacy: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-        .fetch_one(&mut *conn)
-        .await?;
-    if !legacy {
-        return Ok(false);
-    }
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM work_items w \
-         WHERE w.org_id = $1 AND w.id = $2::uuid \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = w.id) \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = w.id))",
-    )
-    .bind(org)
-    .bind(id)
-    .fetch_one(conn)
-    .await
-}
-
 pub(super) async fn validate(
     conn: &mut PgConnection,
     org: &str,
@@ -84,9 +60,6 @@ pub(super) async fn validate(
     .await?
     .into_iter()
     .collect::<HashMap<_, _>>();
-    if !graph.contains_key(parent) && needs_legacy_card(conn, org, parent).await? {
-        return Ok(Relation::Legacy);
-    }
     Ok(match validate_graph(&graph, current, parent) {
         Ok(()) => Relation::Valid,
         Err(message) => Relation::Invalid(message),
@@ -121,3 +94,7 @@ fn validate_graph(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "factory-work-item-parent-tests.rs"]
+mod tests;

@@ -8,10 +8,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_parent::needs_legacy_card;
-use super::factory_work_item_split_migration::copy_legacy_card_owned;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -62,17 +59,13 @@ pub(super) async fn resource_can_be_shared(
     let Some(project) = project else {
         return Ok(None);
     };
-    if !needs_legacy_card(conn, org, item).await? {
-        let card = sqlx::query_as::<_, Card>(CARD)
-            .bind(org)
-            .bind(project)
-            .bind(item)
-            .fetch_optional(conn)
-            .await?;
-        return Ok(Some(card.is_some_and(card_can_be_shared)));
-    }
-    let legacy = load_legacy_card(conn, org, project, item).await?;
-    Ok(Some(legacy.is_some_and(card_can_be_shared)))
+    let card = sqlx::query_as::<_, Card>(CARD)
+        .bind(org)
+        .bind(project)
+        .bind(item)
+        .fetch_optional(conn)
+        .await?;
+    Ok(Some(card.is_some_and(card_can_be_shared)))
 }
 
 fn card_can_be_shared(card: Card) -> bool {
@@ -94,12 +87,6 @@ const LINKS: &str = "\
             AND ri.org_id = $1 AND ri.integration_id = c.integration_id)
     WHERE c.factory_project_id = $2
         AND (c.integration_id = 'github' OR c.integration_id = ANY($3::text[]))";
-const LEGACY_CARD: &str = "\
-    SELECT metadata::jsonb AS metadata,
-           external_source::jsonb ->> 'url' AS source_url,
-           external_source::jsonb ->> 'integrationId' AS integration_id,
-           external_source::jsonb ->> 'type' AS source_type
-    FROM work_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid";
 
 #[derive(Default, sqlx::FromRow)]
 struct Card {
@@ -130,13 +117,6 @@ struct Link {
     in_environment: bool,
     position: i64,
     created_ms: i64,
-}
-#[derive(sqlx::FromRow)]
-struct LegacyCard {
-    metadata: Option<Value>,
-    source_url: Option<String>,
-    integration_id: Option<String>,
-    source_type: Option<String>,
 }
 
 enum Read {
@@ -206,12 +186,6 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
                 "Internal Server Error",
             ));
         }
-        None if needs_legacy_card(&mut conn, LOCAL, card).await? => {
-            let Some(legacy) = load_legacy_card(&mut conn, LOCAL, project, card).await? else {
-                return Ok(card_not_found());
-            };
-            legacy
-        }
         None => return Ok(card_not_found()),
     };
     if !storage.session_repository_registered {
@@ -253,58 +227,6 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
     )
 }
 
-async fn load_legacy_card(
-    conn: &mut PgConnection,
-    org: &str,
-    project: &str,
-    card: &str,
-) -> Result<Option<Card>, sqlx::Error> {
-    sqlx::query_as::<_, LegacyCard>(LEGACY_CARD)
-        .bind(org)
-        .bind(project)
-        .bind(card)
-        .fetch_optional(&mut *conn)
-        .await
-        .map(|legacy| legacy.map(Card::from_legacy))
-}
-
-impl Card {
-    fn from_legacy(legacy: LegacyCard) -> Self {
-        let repository = legacy
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.get("repository"))
-            .cloned();
-        let repository_choice = legacy
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.get("repositoryChoice"))
-            .cloned();
-        let trusted_author = legacy.metadata.as_ref().is_some_and(|metadata| {
-            metadata.get("authorTrusted").and_then(Value::as_bool) == Some(true)
-                || metadata.get("factoryAuthored").and_then(Value::as_bool) == Some(true)
-        });
-        Self {
-            joined: true,
-            work_item_id: None,
-            repository,
-            repository_choice,
-            source_metadata: legacy.metadata.clone(),
-            branch_source: None,
-            source_url: legacy.source_url,
-            stored_project: None,
-            board: None,
-            stage: None,
-            primary_pull_request: legacy.source_type.as_deref() == Some("pull-request"),
-            external_author: legacy.integration_id.as_deref() == Some("gitlab")
-                || legacy.integration_id.as_deref() == Some("github")
-                    && legacy.source_type.as_deref() != Some("dependabot-alert"),
-            has_pull_request: false,
-            trusted_author,
-            merged_metadata: legacy.metadata.clone(),
-        }
-    }
-}
 pub(super) struct RunRejection {
     pub(super) code: &'static str,
     pub(super) message: String,
@@ -314,7 +236,6 @@ pub(super) enum RunTarget {
     Ready(Box<RunCard>),
     Conflict(RunRejection),
     BoundRepositoryMissing,
-    Legacy,
     Orphan(Option<String>),
 }
 
@@ -355,23 +276,13 @@ impl RunRepository {
     }
 }
 
-async fn load_run_card(
-    conn: &mut PgConnection,
-    window: &SplitWindow,
-    item: &str,
-) -> Result<Option<Card>, sqlx::Error> {
-    let lookup = || {
-        sqlx::query_as::<_, Card>(CARD)
-            .bind(LOCAL)
-            .bind(None::<&str>)
-            .bind(item)
-    };
-    let card = lookup().fetch_optional(&mut *conn).await?;
-    if card.is_some() || !needs_legacy_card(conn, LOCAL, item).await? {
-        return Ok(card);
-    }
-    copy_legacy_card_owned(conn, window, LOCAL, item).await?;
-    lookup().fetch_optional(conn).await
+async fn load_run_card(conn: &mut PgConnection, item: &str) -> Result<Option<Card>, sqlx::Error> {
+    sqlx::query_as::<_, Card>(CARD)
+        .bind(LOCAL)
+        .bind(None::<&str>)
+        .bind(item)
+        .fetch_optional(conn)
+        .await
 }
 
 fn ready(card: Card, repository: RunRepository) -> RunTarget {
@@ -392,11 +303,10 @@ fn ready(card: Card, repository: RunRepository) -> RunTarget {
 
 pub(super) async fn local_run_target(
     conn: &mut PgConnection,
-    window: &SplitWindow,
     project: &str,
     item: &str,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = load_run_card(conn, window, item).await?;
+    let card = load_run_card(conn, item).await?;
     let Some(card) =
         card.filter(|card| card.joined && card.stored_project.as_deref() == Some(project))
     else {
@@ -440,18 +350,16 @@ pub(super) struct StoredRunCard {
 pub(super) struct CardSeed<'a> {
     pub(super) id: &'a str,
     pub(super) metadata: Option<&'a Value>,
-    pub(super) copy_attempted: bool,
 }
 
 pub(super) async fn run_target(
     conn: &mut PgConnection,
-    window: &SplitWindow,
     project: &str,
     provider: &str,
     bound_link: &str,
     seed: CardSeed<'_>,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = load_run_card(conn, window, seed.id).await?;
+    let card = load_run_card(conn, seed.id).await?;
     let card = match card {
         Some(card) if card.joined => card,
         Some(card) => {
@@ -459,9 +367,6 @@ pub(super) async fn run_target(
                 .work_item_id
                 .filter(|_| card.stored_project.as_deref() == Some(project));
             return Ok(RunTarget::Orphan(missing));
-        }
-        None if !seed.copy_attempted && needs_legacy_card(conn, LOCAL, seed.id).await? => {
-            return Ok(RunTarget::Legacy);
         }
         None => Card {
             source_metadata: seed.metadata.cloned(),
@@ -828,7 +733,7 @@ fn unlinked(hint: impl Into<Value>) -> Read {
 
 #[cfg(test)]
 mod tests {
-    use super::{Card, LegacyCard, Link, repository_name_from_url};
+    use super::{Card, Link, repository_name_from_url};
     use serde_json::json;
 
     #[test]
@@ -886,33 +791,5 @@ mod tests {
         ] {
             assert_eq!(repository_name_from_url(url), expected, "{url}");
         }
-    }
-    #[test]
-    fn legacy_card_source_and_repository_metadata_survive_native_projection() {
-        let card = Card::from_legacy(LegacyCard {
-            metadata: Some(json!({
-                "repository":"acme/alpha",
-                "repositoryChoice":{"slug":"acme/alpha"},
-                "githubRepositoryId":9001,
-                "authorTrusted":true
-            })),
-            source_url: Some("https://github.com/acme/alpha/pull/4".into()),
-            integration_id: Some("github".into()),
-            source_type: Some("pull-request".into()),
-        });
-
-        assert_eq!(card.repository(), Some("acme/alpha"));
-        assert_eq!(
-            card.repository_choice.as_ref(),
-            Some(&json!({"slug":"acme/alpha"}))
-        );
-        assert_eq!(
-            card.source_url.as_deref(),
-            Some("https://github.com/acme/alpha/pull/4")
-        );
-        assert_eq!(card.field("githubRepositoryId"), Some(&json!(9001)));
-        assert!(card.primary_pull_request);
-        assert!(card.external_author);
-        assert!(card.trusted_author);
     }
 }
