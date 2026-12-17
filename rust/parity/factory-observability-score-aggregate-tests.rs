@@ -15,6 +15,7 @@ use tokio::{
 use tower::ServiceExt as _;
 
 const PATH: &str = "/api/observability/scores/aggregate";
+const PERCENTILES: &str = "/api/observability/scores/percentiles";
 const LIMIT: Duration = Duration::from_secs(8);
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
@@ -476,6 +477,46 @@ async fn cancelling_a_blocked_aggregate_leaves_shared_pool_usable_for_writes_and
     f.event("score", "after-cancel", "2026-02-10T10:00:00Z", score(2.0))
         .await?;
     assert_eq!(aggregate(&router, request).await?, json!({"value":2}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn percentiles_interpolate_scoped_scores_in_sparse_epoch_buckets() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    for (id, timestamp, value) in [
+        ("first", "2026-02-10T10:00:51Z", 2.0),
+        ("second", "2026-02-10T10:04:59Z", 10.0),
+        ("late", "2026-02-10T10:10:01Z", 6.0),
+    ] {
+        f.event("score", id, timestamp, score(value)).await?;
+    }
+    let mut foreign = score(100.0);
+    foreign["organizationId"] = json!("peer");
+    f.event("score", "foreign", "2026-02-10T10:04:00Z", foreign)
+        .await?;
+    let mut other_source = score(1_000.0);
+    other_source["scoreSource"] = json!("other");
+    f.event("score", "other", "2026-02-10T10:04:00Z", other_source)
+        .await?;
+    let query = json!({"scorerId":"judge","percentiles":[0.75,0.25,0.75],"interval":"5m"});
+    let path = format!("{PERCENTILES}?scoreSource=offline");
+    let (status, result) = send_request(
+        &f.router(true),
+        &path,
+        "application/json",
+        Body::from(query.to_string()),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let points = |first| json!([{"timestamp":"2026-02-10T10:00:00.000Z","value":first},{"timestamp":"2026-02-10T10:10:00.000Z","value":6}]);
+    assert_eq!(
+        result,
+        json!({"series":[{"percentile":0.75,"points":points(8)},{"percentile":0.25,"points":points(4)},{"percentile":0.75,"points":points(8)}]})
+    );
+    let (status, result) = send_request(&f.router(true), &path, "application/json", Body::from(json!({"scorerId":"judge","scoreSource":"missing","percentiles":[0.25],"interval":"5m"}).to_string()), None).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result, json!({"series":[{"percentile":0.25,"points":[]}]}));
     Ok(())
 }
 
