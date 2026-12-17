@@ -27,6 +27,7 @@ mod rule_decisions;
 mod sessions;
 mod settings;
 mod ui;
+mod workflow_runs;
 
 use dioxus::prelude::*;
 
@@ -35,6 +36,7 @@ use std::str::FromStr;
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
 use new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
+use workflow_runs::{WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
@@ -226,6 +228,18 @@ enum Route {
     },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/workflows")]
+    Workflows {},
+    #[route("/workflows/:workflow_id/runs?:page")]
+    WorkflowRuns {
+        workflow_id: WorkflowSegment,
+        page: Option<u32>,
+    },
+    #[route("/workflows/:workflow_id/runs/:run_id")]
+    WorkflowRun {
+        workflow_id: WorkflowSegment,
+        run_id: WorkflowSegment,
+    },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -876,6 +890,7 @@ fn Sidebar(active: String) -> Element {
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }
+                Link { to: Route::Workflows {}, "Workflow runs" }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
             }
             sessions::SessionSidebar { project_id: project.id.clone() }

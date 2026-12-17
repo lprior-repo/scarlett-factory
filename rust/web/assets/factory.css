@@ -462,3 +462,11 @@ button:disabled { opacity: .55; }
 .flow-board .metrics-tiles dd { font-size: 22px; }
 .outcome-sources { display: grid; grid-template-columns: minmax(0, 1fr) auto; max-width: 36rem; gap: 12px; }
 .outcome-sources dd { margin: 0; color: var(--muted); }
+
+.workflow-history { max-inline-size: 70rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2rem); }
+.workflow-history nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+.workflow-history-table { overflow-x: auto; }
+.workflow-history-table nav { margin-block: 1rem; }
+.workflow-run-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
+.workflow-run-meta dd { margin: 0; }
+.workflow-history pre { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem; background: var(--panel); border: 1px solid var(--rule); border-radius: .4rem; }
