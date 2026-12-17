@@ -19,7 +19,7 @@ fn valid_body() -> Value {
 }
 
 fn parse(body: &Value) -> Result<super::Plan, Rejection> {
-    parse_query(Some(body.clone()))
+    parse_query(Some(body))
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn missing_root_reports_undefined_at_root_path() {
 
 #[test]
 fn missing_time_range_reports_field_issue_first() {
-    let err = parse_query(Some(json!({}))).expect_err("empty body invalid");
+    let err = parse_query(Some(&json!({}))).expect_err("empty body invalid");
     match err {
         Rejection::Validation(issues) => {
             assert_eq!(issues[0].path, vec![Value::from("timeRange")]);

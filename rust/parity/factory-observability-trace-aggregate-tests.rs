@@ -221,12 +221,122 @@ async fn validates_before_storage_and_rejects_outside_slice() -> Result<()> {
     assert_eq!(rejected["issues"][1]["path"], json!(["measures"]));
     for body in [
         json!({"timeRange":window(),"measures":["tokens.input.sum"]}),
-        json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"exists","path":"error"}}}}),
+        json!({"timeRange":window(),"measures":["count"],"where":{"scores":{"some":{"op":"exists","path":"spanId"}}}}),
+        json!({"timeRange":window(),"measures":["count"],"where":{"feedback":{"some":{"op":"eq","left":{"path":"feedbackType"},"right":{"literal":"thumbs-up"}}}}}),
+        json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"gt","left":{"path":"durationMs"},"right":{"literal":10}}}}}),
+        json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"matches","left":{"path":"name"},"right":{"literal":"tool"}}}}}),
     ] {
         let rejected = submit(&app, body, StatusCode::NOT_IMPLEMENTED).await?;
         assert_eq!(rejected["code"], "TRACE_AGGREGATE_UNSUPPORTED");
     }
+    let eligible = submit(
+        &app,
+        json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"exists","path":"error"}}}}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(eligible["rows"], json!([]));
+    assert_eq!(eligible["truncated"], false);
     let rejected = submit(&app, json!({"timeRange":window(),"measures":["countDistinct.threadId","countDistinct.${threadId}"]}), StatusCode::UNPROCESSABLE_ENTITY).await?;
     assert_eq!(rejected["issues"][0]["path"], json!(["measures", 1]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn related_span_selectors_filter_roots_without_child_fanout() -> Result<()> {
+    let fx = fixture().await?;
+    let app = router_for(&fx).await?;
+    seed(&fx.pool, json!([
+        {"id":"t-err","minute":0,"elapsed":100,"env":"hit","failed":true},
+        {"id":"t-err","span":"c1","parent":"r","minute":0,"elapsed":10,"failed":true},
+        {"id":"t-err","span":"c2","parent":"r","minute":0,"elapsed":10,"failed":false},
+        {"id":"t-clean","minute":1,"elapsed":50,"env":"hit","failed":false},
+        {"id":"t-clean","span":"c1","parent":"r","minute":1,"elapsed":5,"failed":false},
+        {"id":"t-peer","minute":2,"elapsed":50,"env":"hit","failed":false},
+        {"id":"t-peer","span":"c1","parent":"r","minute":2,"elapsed":5,"org":"peer","failed":true},
+        {"id":"t-model","minute":0,"elapsed":50,"env":"model","failed":false},
+        {"id":"t-model","span":"c1","parent":"r","minute":0,"elapsed":5,"failed":false}
+    ])).await?;
+    let status_eq = json!({"op":"eq","left":{"path":"status"},"right":{"literal":"error"}});
+    let cases: [(Value, Value); 6] = [
+        (
+            json!({"spans":{"some":status_eq.clone()}}),
+            json!([{"dimensions":{"environment":"hit"},"measures":{"count":1}}]),
+        ),
+        (
+            json!({"spans":{"some":{"op":"ne","left":{"path":"status"},"right":{"literal":"error"}}}}),
+            json!([
+                {"dimensions":{"environment":"hit"},"measures":{"count":3}},
+                {"dimensions":{"environment":"model"},"measures":{"count":1}}
+            ]),
+        ),
+        (
+            json!({"op":"and","args":[
+                {"op":"eq","left":{"path":"environment"},"right":{"literal":"hit"}},
+                {"op":"not","arg":{"spans":{"none":status_eq.clone()}}}
+            ]}),
+            json!([{"dimensions":{"environment":"hit"},"measures":{"count":1}}]),
+        ),
+        (
+            json!({"spans":{"none":status_eq.clone()}}),
+            json!([
+                {"dimensions":{"environment":"hit"},"measures":{"count":2}},
+                {"dimensions":{"environment":"model"},"measures":{"count":1}}
+            ]),
+        ),
+        (
+            json!({"spans":{"some":{"op":"eq","left":{"path":"model"},"right":{"literal":"gpt-4"}}}}),
+            json!([]),
+        ),
+        (
+            json!({"spans":{"some":{"op":"in","value":{"path":"spanType"},"set":["agent_run"]}}}),
+            json!([
+                {"dimensions":{"environment":"hit"},"measures":{"count":3}},
+                {"dimensions":{"environment":"model"},"measures":{"count":1}}
+            ]),
+        ),
+    ];
+    for (cond, rows) in cases {
+        let body = json!({"timeRange":window(),"groupBy":["environment"],"measures":["count"],"where":cond});
+        assert_eq!(
+            submit(&app, body, StatusCode::OK).await?,
+            json!({"rows":rows,"truncated":false})
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn related_span_where_respects_resource_budget() -> Result<()> {
+    let fx = fixture().await?;
+    let app = router_for(&fx).await?;
+    seed(&fx.pool, json!([
+        {"id":"ta","minute":0,"elapsed":10,"env":"x","failed":true},
+        {"id":"tb","minute":1,"elapsed":10,"env":"y","failed":true}
+    ])).await?;
+    let plan = json!({"timeRange":window(),"groupBy":["environment"],"measures":["count"],
+        "where":{"spans":{"some":{"op":"eq","left":{"path":"status"},"right":{"literal":"error"}}}}});
+    async fn relabel(pool: &PgPool, trace: &str, letter: &str, size: i32) -> Result<()> {
+        sqlx::query(r#"UPDATE public.mastra_ai_spans SET environment = repeat($2, $1) WHERE "traceId" = $3"#)
+            .bind(size)
+            .bind(letter)
+            .bind(trace)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+    let under = (super::sql::BYTE_CAP / 2 - 512) as i32;
+    relabel(&fx.pool, "ta", "a", under).await?;
+    relabel(&fx.pool, "tb", "b", under).await?;
+    let ok = submit(&app, plan.clone(), StatusCode::OK).await?;
+    assert_eq!(ok["rows"].as_array().map(|rows| rows.len()), Some(2));
+    for size in [super::sql::BYTE_CAP / 2, super::sql::BYTE_CAP / 2 + 1] {
+        relabel(&fx.pool, "ta", "a", size as i32).await?;
+        relabel(&fx.pool, "tb", "b", size as i32).await?;
+        assert_eq!(
+            submit(&app, plan.clone(), StatusCode::SERVICE_UNAVAILABLE).await?,
+            json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"})
+        );
+    }
     Ok(())
 }

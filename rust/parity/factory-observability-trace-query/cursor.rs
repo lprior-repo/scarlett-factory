@@ -62,6 +62,11 @@ pub(super) fn sha256_hex(input: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+pub(super) enum CursorKind {
+    Traces { sort_value: Value, trace_id: String },
+    Groups { thread_id: String },
+}
+
 pub(super) fn encode_cursor(binding: &str, sort_value: Value, trace_id: &str) -> String {
     let envelope = json!({
         "version": 1,
@@ -71,7 +76,20 @@ pub(super) fn encode_cursor(binding: &str, sort_value: Value, trace_id: &str) ->
     URL_SAFE_NO_PAD.encode(envelope.to_string().as_bytes())
 }
 
-pub(super) fn decode_cursor(raw: &str, binding: &str) -> Result<(Value, String), Rejection> {
+pub(super) fn encode_group_cursor(binding: &str, thread_id: &str) -> String {
+    let envelope = json!({
+        "version": 1,
+        "binding": binding,
+        "values": {"result": "groups", "threadId": thread_id},
+    });
+    URL_SAFE_NO_PAD.encode(envelope.to_string().as_bytes())
+}
+
+pub(super) fn decode_cursor(
+    raw: &str,
+    binding: &str,
+    expected: &str,
+) -> Result<CursorKind, Rejection> {
     let bytes = decode_base64url_lenient(raw).ok_or(Rejection::CursorMalformed)?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Rejection::CursorMalformed)?;
     let root = value.as_object().ok_or(Rejection::CursorMalformed)?;
@@ -120,10 +138,13 @@ pub(super) fn decode_cursor(raw: &str, binding: &str) -> Result<(Value, String),
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .ok_or(Rejection::CursorMalformed)?;
-            if envelope_binding != binding || result != "traces" {
+            if envelope_binding != binding || result != expected {
                 return Err(Rejection::CursorConflict);
             }
-            Ok((sort_value, trace_id.to_owned()))
+            Ok(CursorKind::Traces {
+                sort_value,
+                trace_id: trace_id.to_owned(),
+            })
         }
         "groups" | "threads" => {
             if vkeys != ["result", "threadId"] {
@@ -134,14 +155,12 @@ pub(super) fn decode_cursor(raw: &str, binding: &str) -> Result<(Value, String),
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .ok_or(Rejection::CursorMalformed)?;
-            if envelope_binding != binding {
+            if envelope_binding != binding || result != expected {
                 return Err(Rejection::CursorConflict);
             }
-            // result != traces -> conflict handled by caller via sort check; return traces shape
-            if result != "traces" {
-                return Err(Rejection::CursorConflict);
-            }
-            Ok((Value::Null, thread_id.to_owned()))
+            Ok(CursorKind::Groups {
+                thread_id: thread_id.to_owned(),
+            })
         }
         _ => Err(Rejection::CursorMalformed),
     }

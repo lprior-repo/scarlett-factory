@@ -12,7 +12,7 @@ use super::{Original, native_json, observability_numeric_aggregate::Signal};
 mod media;
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-const QUERY_BODY_LIMIT: usize = 262_144;
+pub(super) const QUERY_BODY_LIMIT: usize = 262_144;
 
 pub(super) async fn handle(
     State(_original): State<Original>,

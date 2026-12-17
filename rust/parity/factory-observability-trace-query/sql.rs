@@ -11,7 +11,7 @@ const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
 const TO_CHAR_MS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
 const QUERY_TIMEOUT_MESSAGE: &str = "The query exceeded its execution timeout";
 
-const RELATED_SCOPE: &str = r#"(s."organizationId" IS NULL OR s."organizationId" = 'local')
+pub(crate) const RELATED_SCOPE: &str = r#"(s."organizationId" IS NULL OR s."organizationId" = 'local')
                   AND (s."userId" IS NULL OR s."userId" = 'local')"#;
 
 /// Column resolution pinned from pg index.js compileScalarPredicate: status is
@@ -81,7 +81,12 @@ fn membership_sql(
     }
 }
 
-fn compile_root(planned: &Planned, alias: &str, idx: &mut usize, binds: &mut Vec<Value>) -> String {
+pub(crate) fn compile_root(
+    planned: &Planned,
+    alias: &str,
+    idx: &mut usize,
+    binds: &mut Vec<Value>,
+) -> String {
     match planned {
         Planned::Comparison {
             field,

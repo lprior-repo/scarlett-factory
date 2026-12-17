@@ -15,6 +15,8 @@
 //! `sql` (canon query construction), `tests` (synthetic fixtures).
 #[path = "factory-observability-trace-query/cursor.rs"]
 mod cursor;
+#[path = "factory-observability-trace-query/group.rs"]
+mod group;
 #[path = "factory-observability-trace-query/predicate.rs"]
 mod predicate;
 #[path = "factory-observability-trace-query/preview.rs"]
@@ -29,8 +31,9 @@ use super::factory_js_text::is_whitespace;
 use super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
-use cursor::{decode_cursor, encode_cursor, sha256_hex, stable_stringify};
+use cursor::{CursorKind, decode_cursor, encode_cursor, sha256_hex, stable_stringify};
 use futures_util::TryStreamExt;
+use group::{build_group_sql, continuation_fits, render_groups};
 use predicate::{coerce_int, json_type_name, plan_predicate, validate_predicate};
 use preview::read_preview;
 use serde_json::{Value, json};
@@ -82,11 +85,13 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
         if issues.is_empty()
             && let Some(plan) = plan
         {
-            return Ok(if plan.has_relation() {
-                AggregateWhere::Related
-            } else {
-                AggregateWhere::Root(plan)
-            });
+            return Ok(
+                if plan.has_relation() && !spans_relation_executable(&plan) {
+                    AggregateWhere::Related
+                } else {
+                    AggregateWhere::Root(plan)
+                },
+            );
         }
     }
     if issues.is_empty() {
@@ -104,6 +109,8 @@ pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, 
 
 pub(super) use predicate::normalize_path;
 pub(super) use predicate::valid_leaf as valid_predicate_leaf;
+pub(crate) use sql::RELATED_SCOPE;
+pub(crate) use sql::compile_root;
 
 #[derive(Debug)]
 enum Rejection {
@@ -120,8 +127,10 @@ struct Plan {
     planned: Option<Planned>,
     limit: i64,
     binding: String,
+    grouped: bool,
     cursor_sort: Option<String>,
     cursor_trace: Option<String>,
+    cursor_thread: Option<String>,
 }
 
 #[derive(Debug)]
@@ -176,6 +185,19 @@ fn predicate_executable(planned: &Planned) -> bool {
         Planned::Boolean { args, .. } => args.iter().all(predicate_executable),
         Planned::Not(inner) => predicate_executable(inner),
         Planned::Membership { .. } | Planned::Presence { .. } | Planned::Text { .. } => false,
+    }
+}
+
+fn spans_relation_executable(planned: &Planned) -> bool {
+    match planned {
+        Planned::Relation {
+            collection,
+            predicate,
+            ..
+        } => collection == "spans" && span_child_executable(predicate),
+        Planned::Boolean { args, .. } => args.iter().all(spans_relation_executable),
+        Planned::Not(inner) => spans_relation_executable(inner),
+        _ => true,
     }
 }
 
@@ -279,7 +301,7 @@ pub(super) async fn handle(
     parsed: Option<Value>,
     local: bool,
 ) -> Result<Reply, String> {
-    match parse_query(parsed) {
+    match parse_query(parsed.as_ref()) {
         Err(Rejection::Validation(issues)) => Ok(Reply::Json(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({
@@ -316,7 +338,23 @@ pub(super) async fn handle(
                 ));
             };
             match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan)).await {
-                Ok(Ok(page)) => encode_page(&render_page(page, &plan.binding)?),
+                Ok(Ok(page)) => {
+                    let rendered = if plan.grouped {
+                        let rendered = render_groups(page, &plan.binding);
+                        if let Some(token) = rendered
+                            .get("page")
+                            .and_then(|page| page.get("next"))
+                            .and_then(Value::as_str)
+                            && !continuation_fits(parsed.as_ref(), token)
+                        {
+                            return Ok(resource_limit());
+                        }
+                        rendered
+                    } else {
+                        render_page(page, &plan.binding)?
+                    };
+                    encode_page(&rendered)
+                }
                 Ok(Err(ReadFailure::Budget)) => Ok(resource_limit()),
                 Ok(Err(ReadFailure::Database(error))) if !is_statement_timeout(&error) => {
                     Err(error.to_string())
@@ -327,7 +365,7 @@ pub(super) async fn handle(
     }
 }
 
-fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
+fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     let root_value = match parsed {
         Some(value) => value,
         None => {
@@ -708,11 +746,19 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
 
     // binding over normalized selection
     let mut material = serde_json::Map::new();
-    material.insert(
-        "orderBy".into(),
-        json!({"direction": order_direction, "field": order_field}),
-    );
-    material.insert("result".into(), json!("traces"));
+    if group_present {
+        material.insert(
+            "orderBy".into(),
+            json!({"direction": "asc", "field": "threadId"}),
+        );
+        material.insert("result".into(), json!("groups"));
+    } else {
+        material.insert(
+            "orderBy".into(),
+            json!({"direction": order_direction, "field": order_field}),
+        );
+        material.insert("result".into(), json!("traces"));
+    }
     material.insert("timeRange".into(), json!({"from": from_iso, "to": to_iso}));
     material.insert("scope".into(), json!("local"));
     if let Some(p) = &planned {
@@ -724,28 +770,28 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
     // cursor decode for keyset
     let mut cursor_sort = None;
     let mut cursor_trace = None;
+    let mut cursor_thread = None;
     if let Some(raw) = after_cursor {
-        let (sort_value, trace_id) = decode_cursor(&raw, &binding)?;
-        // startedAt ordering requires a string sort value
-        if !NUMERIC_SORT.contains(&order_field.as_str()) {
-            let is_string = sort_value.is_string();
-            if !is_string {
-                return Err(Rejection::CursorMalformed);
+        let expected = if group_present { "groups" } else { "traces" };
+        match decode_cursor(&raw, &binding, expected)? {
+            CursorKind::Traces {
+                sort_value,
+                trace_id,
+            } => {
+                if !NUMERIC_SORT.contains(&order_field.as_str()) && !sort_value.is_string() {
+                    return Err(Rejection::CursorMalformed);
+                }
+                cursor_sort = sort_value.as_str().map(str::to_owned);
+                cursor_trace = Some(trace_id);
             }
+            CursorKind::Groups { thread_id } => cursor_thread = Some(thread_id),
         }
-        cursor_sort = sort_value.as_str().map(str::to_owned);
-        cursor_trace = Some(trace_id);
     }
 
     // store support asserts
     if pagination_present {
         return Err(Rejection::Unsupported(
             "Page pagination is not supported by this server".to_owned(),
-        ));
-    }
-    if group_present {
-        return Err(Rejection::Unsupported(
-            "Grouped trace queries are not supported by this server".to_owned(),
         ));
     }
     if mode_delta {
@@ -770,8 +816,10 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
         planned,
         limit,
         binding,
+        grouped: group_present,
         cursor_sort,
         cursor_trace,
+        cursor_thread,
     })
 }
 
@@ -916,7 +964,11 @@ async fn fetch_query(
     connection: &mut sqlx::postgres::PgConnection,
     plan: &Plan,
 ) -> Result<TracePage, ReadFailure> {
-    let (sql, plan_binds) = build_sql(plan);
+    let (sql, plan_binds) = if plan.grouped {
+        build_group_sql(plan)
+    } else {
+        build_sql(plan)
+    };
     let mut query = sqlx::query_as::<_, (bool, Option<String>)>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);
     for value in &plan_binds {
