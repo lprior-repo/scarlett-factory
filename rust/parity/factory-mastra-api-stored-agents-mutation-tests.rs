@@ -299,16 +299,24 @@ async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Res
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["source"], "stored");
     assert_eq!(detail["editor"], listing["subject"]["editor"]);
-    let (status, conflict) = app
-        .send(Method::POST, AGENTS, Some(json!({
-            "id":"code-agent",
-            "name":"Conflicting stored agent",
-            "instructions":"Do not shadow the registered agent"
-        })))
+    let (status, saved_override) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"code-agent",
+                "name":"Stored code agent configuration",
+                "instructions":"Persist without changing the registered agent",
+                "autoPublish":false
+            })),
+        )
         .await?;
-    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
-    let (agent, versions) = snapshot(&app.pool, "code-agent").await?;
-    assert!(agent.is_none() && versions.is_empty());
+    assert_eq!(status, StatusCode::OK, "{saved_override}");
+    assert_eq!(saved_override["status"], "draft");
+    let (_, built_in) = app
+        .send(Method::GET, "/api/agents/code-agent", None)
+        .await?;
+    assert_ne!(built_in["source"], "stored");
 
     let edit = json!({
         "instructions":"edited under the advertised contract",
@@ -340,6 +348,40 @@ async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Res
     let (status, catalog) = app.send(Method::GET, AGENTS, None).await?;
     assert_eq!(status, StatusCode::OK, "{catalog}");
     assert_eq!(catalog["agents"], json!([]));
+    let version_id = readback["resolvedVersionId"]
+        .as_str()
+        .ok_or("missing draft version id")?;
+    for path in [
+        AGENT.to_owned(),
+        format!("{AGENT}?status=draft"),
+        format!("{AGENT}/dependents"),
+        VERSIONS.to_owned(),
+        format!("{VERSIONS}/{version_id}"),
+    ] {
+        assert_eq!(
+            app.send(Method::GET, &path, None).await?.0,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        app.send(Method::POST, &format!("{AGENT}/export"), Some(json!({})))
+            .await?
+            .0,
+        StatusCode::NOT_FOUND,
+    );
+    sqlx::query(r#"UPDATE mastra_agents SET visibility='public' WHERE id='subject'"#)
+        .execute(&app.pool)
+        .await?;
+    let (status, published) = app.send(Method::GET, AGENT, None).await?;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["instructions"], "initial instructions");
+    assert_eq!(
+        app.send(Method::GET, &format!("{AGENT}?status=draft"), None)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         app.send(Method::GET, "/api/agents/subject", None).await?.0,
         StatusCode::NOT_FOUND,

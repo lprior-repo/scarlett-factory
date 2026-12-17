@@ -13,7 +13,7 @@ use super::{
 };
 
 const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
-const CALLER_AUTHOR_ID: &str = "local";
+use super::super::factory_request_auth::LOCAL_USER_ID;
 
 static VERSION_INSERT: LazyLock<String> = LazyLock::new(|| {
     let config_exprs = VERSION_CONFIG.iter().map(|field| match *field {
@@ -126,7 +126,7 @@ impl<'a> AgentWrite<'a> {
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
-        .filter(|(_, author_id)| author_id.as_deref() == Some(CALLER_AUTHOR_ID))
+        .filter(|(_, author_id)| author_id.as_deref() == Some(LOCAL_USER_ID))
         .ok_or(WriteError::MissingAgent)?;
         Ok(Self {
             tx,
@@ -147,7 +147,7 @@ impl<'a> AgentWrite<'a> {
                VALUES ($1,'draft',$2,$3,$4,0,now(),now()) ON CONFLICT (id) DO NOTHING"#,
         )
         .bind(id)
-        .bind(CALLER_AUTHOR_ID)
+        .bind(LOCAL_USER_ID)
         .bind(visibility)
         .bind(body.get("metadata"))
         .execute(&mut *tx)
@@ -307,9 +307,6 @@ pub(super) async fn create(pool: &PgPool, request: Request, headers: &HeaderMap)
 }
 
 async fn create_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, WriteError> {
-    if super::super::factory_mastra_api_agents::agent_is_registered(id) {
-        return Err(WriteError::DuplicateAgent);
-    }
     let mut writer = AgentWrite::insert(pool, id, body).await?;
     let changed = CONFIG.iter().map(|field| json!(field)).collect();
     let (version_id, _) = writer
@@ -404,7 +401,7 @@ async fn delete_agent(pool: &PgPool, id: &str) -> Result<Value, WriteError> {
         "DELETE FROM mastra_agents WHERE id=$1 AND \"authorId\"=$2 AND status='published'",
     )
     .bind(id)
-    .bind(CALLER_AUTHOR_ID)
+    .bind(LOCAL_USER_ID)
     .execute(&mut *tx)
     .await?;
     if deleted.rows_affected() != 1 {

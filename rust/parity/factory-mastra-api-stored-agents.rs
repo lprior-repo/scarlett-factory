@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use sqlx::{Executor, PgPool, Postgres, Row};
 
 use super::factory_mastra_api_stored_agent_schema::snapshot_config_issues;
+use super::factory_request_auth::LOCAL_USER_ID;
 use super::{ProjectReads, local_mutation_request, native_json};
 
 #[cfg(test)]
@@ -170,9 +171,20 @@ async fn resolve<'e>(
     }))
 }
 
+fn owned(agent: &Value) -> bool {
+    agent.get("authorId").and_then(Value::as_str) == Some(LOCAL_USER_ID)
+}
+
+fn readable(agent: &Value, status: &str) -> bool {
+    owned(agent)
+        || (status == "published"
+            && agent["status"] == "published"
+            && agent["visibility"] == "public")
+}
+
 async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error> {
-    sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.\"agentId\"=$1 ORDER BY v.\"versionNumber\" DESC")
-        .bind(id).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
+    sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v JOIN mastra_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY v.\"versionNumber\" DESC")
+        .bind(id).bind(LOCAL_USER_ID).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
 }
 async fn version_missing_response(
     pool: &PgPool,
@@ -180,8 +192,9 @@ async fn version_missing_response(
     version_id: &str,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    match sqlx::query("SELECT \"agentId\" FROM mastra_agent_versions WHERE id=$1")
+    match sqlx::query("SELECT v.\"agentId\" FROM mastra_agent_versions v JOIN mastra_agents a ON a.id=v.\"agentId\" WHERE v.id=$1 AND a.\"authorId\"=$2")
         .bind(version_id)
+        .bind(LOCAL_USER_ID)
         .fetch_optional(pool)
         .await
     {
@@ -227,8 +240,8 @@ pub(super) async fn editor_agents(
 }
 
 async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
-    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\"='local' ORDER BY a.\"createdAt\" DESC")
-        .fetch_all(pool).await?;
+    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\"=$1 ORDER BY a.\"createdAt\" DESC")
+        .bind(LOCAL_USER_ID).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -254,10 +267,9 @@ pub(super) async fn editor_agent(
     if status != "draft" && status != "published" {
         return Ok(None);
     }
-    Ok(resolve(pool, id, status).await?.filter(|agent| {
-        agent.get("authorId").and_then(Value::as_str) == Some("local")
-            && agent.get("status").and_then(Value::as_str) == Some("published")
-    }))
+    Ok(resolve(pool, id, status)
+        .await?
+        .filter(|agent| owned(agent) && agent["status"] == "published"))
 }
 
 pub(super) fn mark_editor_capabilities(agent: &mut Value) {
@@ -273,7 +285,13 @@ pub(super) fn mark_editor_capabilities(agent: &mut Value) {
 async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
     let agents = match published_editor_agents(pool).await {
         Ok(agents) => agents,
-        Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
     let total = agents.len();
     native_json(
@@ -359,9 +377,10 @@ async fn versions(
     };
     let version_id = hono_param(raw_selector);
     let version = match sqlx::query(
-        "SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1",
+        "SELECT to_jsonb(v) AS version FROM mastra_agent_versions v JOIN mastra_agents a ON a.id=v.\"agentId\" WHERE v.id=$1 AND a.\"authorId\"=$2",
     )
     .bind(&version_id)
+    .bind(LOCAL_USER_ID)
     .fetch_optional(pool)
     .await
     {
@@ -399,9 +418,10 @@ async fn versions(
 
 async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
     let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)",
+        "SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1 AND (\"authorId\"=$2 OR (status='published' AND visibility='public')))",
     )
     .bind(id)
+    .bind(LOCAL_USER_ID)
     .fetch_one(pool)
     .await
     {
@@ -421,7 +441,8 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
             headers,
         );
     }
-    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" WHERE a.status='published' ORDER BY a.\"createdAt\" DESC")
+    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND (a.\"authorId\"=$1 OR a.visibility='public') ORDER BY a.\"createdAt\" DESC")
+        .bind(LOCAL_USER_ID)
         .fetch_all(pool)
         .await
     {
@@ -554,9 +575,9 @@ async fn export(
     }
     let code_agent = id == "code-agent";
     let stored = match get_resolved(pool, id, "draft").await {
-        Ok(Some(stored)) => stored,
+        Ok(Some(stored)) if owned(&stored) => stored,
         Ok(None) if code_agent => Value::Object(serde_json::Map::new()),
-        Ok(None) => {
+        Ok(_) => {
             return response(
                 StatusCode::NOT_FOUND,
                 format!("Agent with id {id} not found"),
@@ -978,8 +999,10 @@ pub(super) async fn handle(
             .map_or("published", |value| value);
         return match method {
             Method::GET => match get_resolved(&storage.pool, id, status).await {
-                Ok(Some(value)) => native_json(StatusCode::OK, value, &headers),
-                Ok(None) => response(
+                Ok(Some(value)) if readable(&value, status) => {
+                    native_json(StatusCode::OK, value, &headers)
+                }
+                Ok(_) => response(
                     StatusCode::NOT_FOUND,
                     format!("Stored agent with id {id} not found"),
                     &headers,
@@ -1003,18 +1026,22 @@ pub(super) async fn handle(
         return mutation.handle(&storage.pool, id, request, &headers).await;
     }
     if segments.get(1) == Some(&"versions") && !(method == Method::GET && segments.len() == 3) {
-        let exists = sqlx::query("SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)")
-            .bind(id)
-            .fetch_one(&storage.pool)
-            .await;
+        let exists = sqlx::query_scalar::<_, bool>(
+            "SELECT \"authorId\" IS NOT DISTINCT FROM $2 FROM mastra_agents WHERE id=$1",
+        )
+        .bind(id)
+        .bind(LOCAL_USER_ID)
+        .fetch_optional(&storage.pool)
+        .await;
         match exists {
-            Ok(row) if !row.get::<bool, _>(0) => {
+            Ok(None)
                 if method == Method::GET
                     && segments.len() == 2
-                    && super::factory_mastra_api_agents::agent_is_registered(id)
-                {
-                    return versions(&storage.pool, id, &[], method, request, &headers).await;
-                }
+                    && super::factory_mastra_api_agents::agent_is_registered(id) =>
+            {
+                return versions(&storage.pool, id, &[], method, request, &headers).await;
+            }
+            Ok(None | Some(false)) => {
                 return native_json(
                     StatusCode::NOT_FOUND,
                     json!({"error":format!("Agent with id {id} not found")}),
