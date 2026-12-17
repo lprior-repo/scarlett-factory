@@ -42,7 +42,7 @@ const TASK_ROWS: &str = r#"
         '2026-01-03', '2026-01-06', '2026-01-07', '2026-01-06 16:00', 'resource-a', NULL, NULL, NULL,
         NULL, NULL, NULL, '2026-01-06T18:00:00+02', NULL, NULL),
        ('unscoped', 'call-4', 'test', 'agent-b', 'run-b', NULL, NULL, 'completed',
-        '{}', to_jsonb(to_jsonb('42'::text)::text), 'null', NULL, 0, 3, 3000,
+        'null', to_jsonb(to_jsonb('42'::text)::text), 'null', NULL, 0, 3, 3000,
         '2026-01-04', NULL, '2026-01-06', NULL, NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL, NULL);
 "#;
@@ -173,7 +173,7 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
     assert_eq!(cancelled["suspendPayload"], json!({"prompt":"stored history"}));
     let unscoped = get(&reopened, "/api/background-tasks/unscoped", StatusCode::OK).await?;
     assert_eq!(unscoped["result"], "42");
-    for absent in ["error", "startedAt", "resourceId", "threadId"] {
+    for absent in ["args", "error", "startedAt", "resourceId", "threadId"] {
         assert!(unscoped.get(absent).is_none(), "nonexistent {absent} in {unscoped}");
     }
     assert_eq!(get(&reopened, "/api/background-tasks/unknown", StatusCode::NOT_FOUND).await?,
@@ -286,5 +286,21 @@ async fn background_task_reads_refuse_over_budget_without_truncating_or_leaking_
     }
     assert_list(&router, "?toolName=tiny&page=1&perPage=1000", &["small-1001"], 1001).await?;
     assert_list(&router, "?toolName=large&perPage=0", &[], 1).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn background_task_reads_end_blocked_query_and_recover() -> TestResult {
+    let (db, reader) = fixture(TASK_ROWS).await?;
+    let writer = PgPool::connect(&db.url()).await?;
+    let mut tx = writer.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_background_tasks IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx).await?;
+    let (_, router) = mounted_router(&reader, Some("yes"));
+    let response = timeout(Duration::from_secs(8), request(&router, Method::GET, PATH, None)).await??;
+    assert_eq!(json_response(response, StatusCode::GATEWAY_TIMEOUT).await?,
+        json!({"error":"Background task read timed out"}));
+    tx.rollback().await?;
+    assert_list(&router, "?perPage=1", &["archived/task"], 4).await?;
     Ok(())
 }

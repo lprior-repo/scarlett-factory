@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::{convert::Infallible, io};
+use std::{convert::Infallible, io, time::Duration};
 
 use axum::{
     body::Body,
@@ -13,10 +13,14 @@ use factory_decisions::js_date::{parse_js_date, to_iso_string};
 use futures_util::stream;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, QueryBuilder};
+use tokio::{sync::Semaphore, time::timeout};
 use tokio_util::bytes::Bytes;
 
-use super::{factory_hono_query, factory_js_text::js_number, native_json, native_raw_json};
+use super::{
+    factory_hono_query, factory_js_text::js_number, native_json, native_raw_json,
+    observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL,
+};
 
 #[cfg(test)]
 #[path = "factory-mastra-api-background-tasks-tests.rs"]
@@ -75,6 +79,8 @@ const DIRECTIONS: &[&str] = &["asc", "desc"];
 const TABLE: &str = "public.mastra_background_tasks";
 const MAX_TASK_ROWS: i64 = 1_000;
 const MAX_TASK_BYTES: usize = 4 * 1024 * 1024;
+const READ_DEADLINE: Duration = Duration::from_secs(5);
+static READ_ADMISSION: Semaphore = Semaphore::const_new(2);
 const PROJECTION: &str = r#"SELECT id, status, tool_name, tool_call_id, args, agent_id,
     thread_id, resource_id, run_id, result, error, retry_count, max_retries, timeout_ms,
     suspend_payload, "ownerId" AS owner_id, metadata,
@@ -284,7 +290,8 @@ struct Task {
     status: String,
     tool_name: String,
     tool_call_id: String,
-    args: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    args: Option<Value>,
     agent_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread_id: Option<String>,
@@ -357,8 +364,7 @@ fn parse_stored_json(value: Value) -> Value {
 
 impl Task {
     fn decode(&mut self) {
-        self.args = parse_stored_json(std::mem::take(&mut self.args));
-        for field in [&mut self.result, &mut self.error, &mut self.suspend_payload, &mut self.metadata] {
+        for field in [&mut self.args, &mut self.result, &mut self.error, &mut self.suspend_payload, &mut self.metadata] {
             *field = field.take().filter(|value| !value.is_null()).map(parse_stored_json);
         }
         for (mirror, fallback) in [
@@ -388,40 +394,67 @@ enum ReadError {
     Database(#[from] sqlx::Error),
     #[error("Background task response exceeds read budget")]
     BudgetExceeded,
+    #[error("Background task reads are busy")]
+    Busy,
+    #[error("Background task read timed out")]
+    Timeout,
     #[error(transparent)]
     Encode(#[from] serde_json::Error),
 }
 
 enum Selection<'a> {
     Task(&'a str),
-    Page { filters: &'a Filters, offset: i64 },
+    Page { filters: &'a Filters, offset: i64, limit: i64 },
 }
 
 impl Selection<'_> {
-    fn push<'a>(&'a self, query: &mut QueryBuilder<'a, Postgres>) {
-        query.push(PROJECTION).push(TABLE);
+    fn push<'a>(&'a self, query: &mut QueryBuilder<'a, Postgres>, ordered: bool) {
         match self {
             Self::Task(id) => {
-                query.push(" WHERE id = ").push_bind(*id);
+                query.push(PROJECTION).push(TABLE).push(" WHERE id = ").push_bind(*id);
             }
-            Self::Page { filters, offset } => {
+            Self::Page { filters, offset, limit } => {
+                let direction = if filters.descending { " DESC" } else { " ASC" };
+                query.push("WITH selected AS MATERIALIZED (SELECT id, ")
+                    .push(filters.order_column.sql()).push(" AS sort_key FROM ").push(TABLE);
                 filters.push_where(query);
-                query.push(" ORDER BY ").push(filters.order_column.sql())
-                    .push(if filters.descending { " DESC" } else { " ASC" }).push(", id ASC");
-                let sentinel = MAX_TASK_ROWS + 1;
-                let limit = filters.per_page.map_or(sentinel, |limit| limit.min(sentinel));
-                query.push(" LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(*offset);
+                query.push(" ORDER BY sort_key").push(direction).push(", id ASC LIMIT ")
+                    .push_bind(*limit).push(" OFFSET ").push_bind(*offset).push(") ")
+                    .push(PROJECTION).push(TABLE).push(" JOIN selected USING (id)");
+                if ordered {
+                    query.push(" ORDER BY selected.sort_key").push(direction).push(", id ASC");
+                }
             }
         }
     }
 }
 
-async fn snapshot(pool: &PgPool) -> Result<sqlx::Transaction<'_, Postgres>, ReadError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+async fn snapshot(connection: &mut PgConnection) -> Result<sqlx::Transaction<'_, Postgres>, ReadError> {
+    let mut tx = connection.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await?;
+    sqlx::query(STATEMENT_TIMEOUT_SQL).execute(&mut *tx).await?;
     Ok(tx)
+}
+
+async fn admitted_read<T>(
+    pool: &PgPool,
+    read: impl AsyncFnOnce(&mut PgConnection) -> Result<T, ReadError>,
+    render: impl FnOnce(T) -> Result<Response, ReadError>,
+) -> Result<Response, ReadError> {
+    let _permit = READ_ADMISSION.try_acquire().map_err(|_| ReadError::Busy)?;
+    let result = timeout(READ_DEADLINE, async {
+        let mut connection = pool.acquire().await?;
+        connection.close_on_drop();
+        let result = read(&mut connection).await;
+        if result.is_ok() || matches!(result, Err(ReadError::BudgetExceeded)) {
+            connection.return_to_pool().await;
+        }
+        result
+    }).await.map_err(|_| ReadError::Timeout)?;
+    match result {
+        Err(ReadError::Database(sqlx::Error::Database(error)))
+            if error.code().as_deref() == Some("57014") => Err(ReadError::Timeout),
+        other => other.and_then(render),
+    }
 }
 
 async fn bounded_tasks(
@@ -430,7 +463,7 @@ async fn bounded_tasks(
     let mut budget = QueryBuilder::new(
         "SELECT count(*), COALESCE(sum(octet_length(row_to_json(selected)::text)), 0) FROM (",
     );
-    selection.push(&mut budget);
+    selection.push(&mut budget, false);
     budget.push(") AS selected");
     let (rows, bytes) = budget
         .build_query_as::<(i64, i64)>()
@@ -443,33 +476,35 @@ async fn bounded_tasks(
         return Ok(Vec::new());
     }
     let mut query = QueryBuilder::new("");
-    selection.push(&mut query);
+    selection.push(&mut query, true);
     let mut tasks = query.build_query_as::<Task>().fetch_all(&mut **tx).await?;
     tasks.iter_mut().for_each(Task::decode);
     Ok(tasks)
 }
 
-async fn read_list(pool: &PgPool, filters: &Filters) -> Result<TaskList, ReadError> {
-    let mut tx = snapshot(pool).await?;
+async fn read_list(connection: &mut PgConnection, filters: &Filters) -> Result<TaskList, ReadError> {
+    let mut tx = snapshot(connection).await?;
     let mut count = QueryBuilder::new("SELECT COUNT(*) FROM ");
     count.push(TABLE);
     filters.push_where(&mut count);
     let total = count.build_query_scalar::<i64>().fetch_one(&mut *tx).await?;
     let offset = filters.offset();
-    let tasks = if offset >= total || filters.per_page == Some(0) {
-        Vec::new()
-    } else {
-        bounded_tasks(&mut tx, Selection::Page { filters, offset }).await?
+    let remaining = total.saturating_sub(offset).max(0);
+    let limit = filters.per_page.map_or(remaining, |per_page| per_page.min(remaining));
+    let tasks = match limit {
+        0 => Ok(Vec::new()),
+        1..=MAX_TASK_ROWS => bounded_tasks(&mut tx, Selection::Page { filters, offset, limit }).await,
+        _ => Err(ReadError::BudgetExceeded),
     };
-    tx.commit().await?;
-    Ok(TaskList { tasks, total })
+    tx.rollback().await?;
+    Ok(TaskList { tasks: tasks?, total })
 }
 
-async fn read_task(pool: &PgPool, id: &str) -> Result<Option<Task>, ReadError> {
-    let mut tx = snapshot(pool).await?;
-    let mut tasks = bounded_tasks(&mut tx, Selection::Task(id)).await?;
-    tx.commit().await?;
-    Ok(tasks.pop())
+async fn read_task(connection: &mut PgConnection, id: &str) -> Result<Option<Task>, ReadError> {
+    let mut tx = snapshot(connection).await?;
+    let tasks = bounded_tasks(&mut tx, Selection::Task(id)).await;
+    tx.rollback().await?;
+    Ok(tasks?.pop())
 }
 
 #[derive(Default)]
@@ -508,6 +543,12 @@ fn read_error(error: ReadError, headers: &HeaderMap) -> Response {
             json!({"error": "Background task response exceeds read budget"}),
             headers,
         ),
+        ReadError::Busy => native_json(
+            StatusCode::SERVICE_UNAVAILABLE, json!({"error": error.to_string()}), headers,
+        ),
+        ReadError::Timeout => native_json(
+            StatusCode::GATEWAY_TIMEOUT, json!({"error": error.to_string()}), headers,
+        ),
         ReadError::Database(_) | ReadError::Encode(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": "Internal server error"}),
@@ -528,10 +569,14 @@ pub(super) async fn list_tasks(
         Err(issues) => return native_json(StatusCode::BAD_REQUEST, json!({"error": "Invalid query parameters", "issues": issues}), headers),
     };
     let result = match reads {
-        BackgroundTaskReads::Unconfigured => Ok(TaskList::default()),
-        BackgroundTaskReads::Enabled => read_list(pool, &filters).await,
+        BackgroundTaskReads::Unconfigured => json_response(&TaskList::default(), headers),
+        BackgroundTaskReads::Enabled => admitted_read(
+            pool,
+            async |connection| read_list(connection, &filters).await,
+            |list| json_response(&list, headers),
+        ).await,
     };
-    match result.and_then(|list| json_response(&list, headers)) {
+    match result {
         Ok(response) => response,
         Err(error) => read_error(error, headers),
     }
@@ -546,12 +591,16 @@ pub(super) async fn get_task(
         return not_found(headers);
     };
     let id = super::decode_uri_component(segment);
-    let response = read_task(pool, &id).await.and_then(|task| {
-        task.map(|task| json_response(&task, headers)).transpose()
-    });
+    let response = admitted_read(
+        pool,
+        async |connection| read_task(connection, &id).await,
+        |task| match task {
+            Some(task) => json_response(&task, headers),
+            None => Ok(not_found(headers)),
+        },
+    ).await;
     match response {
-        Ok(Some(response)) => response,
-        Ok(None) => not_found(headers),
+        Ok(response) => response,
         Err(error) => read_error(error, headers),
     }
 }
