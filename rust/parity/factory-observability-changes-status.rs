@@ -174,9 +174,9 @@ SELECT base IS NOT NULL AS base, outbox IS NOT NULL AS outbox,
        shape.version_type AS version_type,
        CASE WHEN shape.version_type IN (20, 21, 23) THEN
         (SELECT COALESCE(array_agg(r.version ORDER BY r.version), ARRAY[]::bigint[])
-         FROM (SELECT ((to_jsonb(l)->>'version'))::bigint AS version
+         FROM (SELECT ((row_to_json(l.*)->>'version'))::bigint AS version
                FROM {ledger} l
-               ORDER BY ((to_jsonb(l)->>'version'))::bigint
+               ORDER BY ((row_to_json(l.*)->>'version'))::bigint
                LIMIT 3) r)
        ELSE ARRAY[]::bigint[] END AS versions,
        EXISTS (SELECT 1 FROM pg_locks pl
@@ -471,12 +471,15 @@ pub(super) async fn install(pool: &PgPool, feed: Feed) -> Result<(), sqlx::Error
         .await
         .map_err(|error| probe_error(error, &spec, "feed advisory lock"))?;
 
-    // Base writer fence: the installer blocks behind any restore holding the
-    // base writer lock, so classification sees one consistent post-restore
-    // state. Bounded 42P01 retry re-resolves presence between resolve and lock.
+    // Base reader-compatible fence: ACCESS SHARE blocks behind any restore
+    // holding the base ACCESS EXCLUSIVE lock (so classification sees one
+    // consistent post-restore state) without conflicting with ordinary readers
+    // or row writers, preserving the landed healthy-startup privilege profile.
+    // Bounded 42P01 retry re-resolves presence between resolve and lock.
+    let base_share_sql = format!("LOCK TABLE {} IN ACCESS SHARE MODE", spec.base);
     for attempt in 0..=LOCK_RETRIES {
         sqlx::query("SAVEPOINT base_lock").execute(&mut *tx).await?;
-        match sqlx::query(spec.lock_sql).execute(&mut *tx).await {
+        match sqlx::query(&base_share_sql).execute(&mut *tx).await {
             Ok(_) => {
                 sqlx::query("RELEASE SAVEPOINT base_lock")
                     .execute(&mut *tx)
@@ -497,13 +500,37 @@ pub(super) async fn install(pool: &PgPool, feed: Feed) -> Result<(), sqlx::Error
 
     let (state, mut catalog) = classify_state(&mut *tx, feed, &spec).await?;
     if state == State::Ready {
-        // Healthy restart under the base fence: no change-table mutation, commit
-        // the read-only classification and return.
+        // Healthy restart under the reader-compatible base fence: no change-table
+        // mutation and no exclusive base lock, commit and return.
         return tx.commit().await;
     }
 
-    // Mutation may be needed. Take the change-table fences under the base fence
-    // with a bounded retry for a 42P01 between resolve and lock.
+    // Mutation is needed. Escalate the base fence to ACCESS EXCLUSIVE and take
+    // the change-table fences, each with a bounded 42P01 retry.
+    for attempt in 0..=LOCK_RETRIES {
+        sqlx::query("SAVEPOINT mutation_locks")
+            .execute(&mut *tx)
+            .await?;
+        match sqlx::query(spec.lock_sql).execute(&mut *tx).await {
+            Ok(_) => {
+                sqlx::query("RELEASE SAVEPOINT mutation_locks")
+                    .execute(&mut *tx)
+                    .await?;
+                break;
+            }
+            Err(error)
+                if sql_code(&error).as_deref() == Some("42P01") && attempt < LOCK_RETRIES =>
+            {
+                sqlx::query("ROLLBACK TO SAVEPOINT mutation_locks")
+                    .execute(&mut *tx)
+                    .await?;
+                let (_, refreshed) = classify_state(&mut *tx, feed, &spec).await?;
+                catalog = refreshed;
+                continue;
+            }
+            Err(error) => return Err(probe_error(error, &spec, "base relation lock")),
+        }
+    }
     for attempt in 0..=LOCK_RETRIES {
         sqlx::query("SAVEPOINT readiness_locks")
             .execute(&mut *tx)

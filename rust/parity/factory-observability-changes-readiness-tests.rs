@@ -517,3 +517,61 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
     pool.close().await;
     Ok(())
 }
+
+/// Given a trace feed upgraded to Ready, a restore that leaves the actual ledger
+/// holding only version 2 and adds an extra JSONB column named like the scan
+/// alias carrying a stale version 1,
+/// when install() runs,
+/// then the whole-row version read cannot be shadowed by the extra column, the
+/// actual [2] ledger refuses as an unsupported version set, and no reseed runs.
+#[tokio::test]
+async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<()> {
+    let (_db, pool) = trace_fixture().await?;
+    sqlx::query(ROOTS_SEED).execute(&pool).await?;
+
+    // Manual v1 install, then the real upgrade so the feed starts Ready [1, 2].
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
+    tx.commit().await?;
+    trace_changes::install(&pool).await?;
+    assert_eq!(
+        ledger_versions(&pool, "scarlett_span_changes_schema").await?,
+        vec![1, 2]
+    );
+
+    // Forge: actual ledger keeps only version 2; a JSONB column named like the
+    // scan alias `l` carries a stale version 1 that a whole-row JSON read would
+    // otherwise pick up and downgrade the feed to Legacy [1].
+    sqlx::query("DELETE FROM public.scarlett_span_changes_schema WHERE version = 1")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "ALTER TABLE public.scarlett_span_changes_schema
+         ADD COLUMN l jsonb NOT NULL DEFAULT '{}'::jsonb",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE public.scarlett_span_changes_schema SET l = '{\"version\":1}'::jsonb")
+        .execute(&pool)
+        .await?;
+
+    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+        .fetch_one(&pool)
+        .await?;
+    let error = trace_changes::install(&pool)
+        .await
+        .expect_err("actual [2] ledger must refuse, not downgrade to Legacy [1]");
+    assert_eq!(
+        protocol_message(error).await?,
+        "trace ledger version set [2] is not supported"
+    );
+    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(roots_after, roots_before, "no reseed may run");
+    pool.close().await;
+    Ok(())
+}
