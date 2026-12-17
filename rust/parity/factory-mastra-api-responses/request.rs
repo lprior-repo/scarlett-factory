@@ -36,12 +36,44 @@ impl<'a> Create<'a> {
                 let format = text_obj.get("format").ok_or_else(|| body_issue(headers, "text.format", "Required"))?;
                 let format_obj = format.as_object().ok_or_else(|| body_issue(headers, "text.format", "Expected an object"))?;
                 let kind = format_obj.get("type").and_then(Value::as_str).ok_or_else(|| body_issue(headers, "text.format.type", "Expected \"json_object\" or \"json_schema\""))?;
-                let text_format = match kind {
-                    "json_object" => TextFormat::JsonObject,
-                    "json_schema" => return Err(unsupported(headers, "text.format")),
+                match kind {
+                    "json_object" => (Some(json!({"format":{"type":kind}})), Some(TextFormat::JsonObject)),
+                    "json_schema" => {
+                        let name = format_obj.get("name").and_then(Value::as_str)
+                            .ok_or_else(|| body_issue(headers, "text.format.name", "Expected a string"))?;
+                        let description = match format_obj.get("description") {
+                            None => None,
+                            Some(Value::String(description)) => Some(description.as_str()),
+                            Some(_) => return Err(body_issue(headers, "text.format.description", "Expected a string")),
+                        };
+                        let schema = format_obj.get("schema").ok_or_else(|| body_issue(headers, "text.format.schema", "Required"))?;
+                        if !schema.is_object() {
+                            return Err(body_issue(headers, "text.format.schema", "Expected an object"));
+                        }
+                        let strict = match format_obj.get("strict") {
+                            None => None,
+                            Some(Value::Bool(strict)) => Some(*strict),
+                            Some(_) => return Err(body_issue(headers, "text.format.strict", "Expected a boolean")),
+                        };
+                        let prepared = super::schema::prepare(schema)
+                            .map_err(|message| body_issue(headers, "text.format.schema", &message))?;
+                        let wire_strict = if strict == Some(false) { false } else { prepared.strict };
+                        let wire_schema = if wire_strict { prepared.schema.clone() } else { schema.clone() };
+                        let mut stored = json!({"type":kind,"name":name});
+                        if let Some(description) = description {
+                            stored["description"] = json!(description);
+                        }
+                        stored["schema"] = schema.clone();
+                        if let Some(strict) = strict {
+                            stored["strict"] = json!(strict);
+                        }
+                        (Some(json!({"format":stored})), Some(TextFormat::JsonSchema {
+                            schema: wire_schema, strict: wire_strict, name: name.to_owned(),
+                            description: description.map(str::to_owned),
+                        }))
+                    }
                     _ => return Err(body_issue(headers, "text.format.type", "Expected \"json_object\" or \"json_schema\"")),
-                };
-                (Some(json!({"format":{"type":kind}})), Some(text_format))
+                }
             }
         };
         let previous = string(body, "previous_response_id", headers)?;
