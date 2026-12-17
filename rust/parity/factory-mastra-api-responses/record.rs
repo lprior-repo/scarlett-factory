@@ -18,6 +18,8 @@ pub(super) struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     instructions: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     provider_options: Option<Value>,
     tools: [Value; 0],
     store: bool,
@@ -55,6 +57,7 @@ impl Record {
             status,
             usage: usage(response),
             instructions: input.instructions.map(str::to_owned),
+            text: input.text.clone(),
             provider_options: response["id"].as_str().filter(|id| id.len() <= 256)
                 .map(|id| json!({"openai":{"responseId":id}})),
             tools: [],
@@ -96,7 +99,7 @@ impl Record {
             "id":self.id, "object":"response", "created_at":metadata.created_at,
             "completed_at":metadata.completed_at, "model":metadata.model, "status":metadata.status,
             "output":metadata.output_items, "usage":metadata.usage, "error":null,
-            "incomplete_details":null, "instructions":metadata.instructions, "text":null,
+            "incomplete_details":null, "instructions":metadata.instructions, "text":metadata.text.clone(),
             "previous_response_id":null, "conversation_id":self.thread, "tools":metadata.tools,
             "store":metadata.store,
         });

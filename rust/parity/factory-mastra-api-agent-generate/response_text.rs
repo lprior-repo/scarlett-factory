@@ -7,6 +7,38 @@ use serde_json::{Value, json};
 
 use super::{native_json, provider_http, provider_status_error, provider_transport_error, request};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum TextFormat {
+    JsonObject,
+}
+
+const JSON_OBJECT_INJECTION: &str = concat!(
+    "JSON schema:\n",
+    "{\"type\":\"object\",\"additionalProperties\":true}\n",
+    "You MUST answer with a JSON object that matches the JSON schema above."
+);
+
+fn inject_json_object_instruction(body: &mut Value) {
+    let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in input.iter_mut() {
+        if item["role"].as_str() != Some("system") {
+            continue;
+        }
+        match item.get_mut("content") {
+            Some(Value::String(content)) => {
+                content.push_str("\n\n");
+                content.push_str(JSON_OBJECT_INJECTION);
+            }
+            Some(Value::Array(parts)) => parts.push(json!({"type":"text","text":JSON_OBJECT_INJECTION})),
+            _ => {}
+        }
+        return;
+    }
+    input.insert(0, json!({"role":"system","content":JSON_OBJECT_INJECTION}));
+}
+
 pub(super) fn invalid_response(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_GATEWAY,
@@ -47,6 +79,7 @@ pub(in super::super) async fn execute(
     model: &str,
     input: &Value,
     agent: &Value,
+    format: Option<&TextFormat>,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
     let request::Turns::Native(turns) = request::parse_turns(input) else {
@@ -62,6 +95,9 @@ pub(in super::super) async fn execute(
     let system: Vec<_> = instructions.iter().map(|instruction| instruction.text.as_ref()).collect();
     let mut wire = request::provider_request(WireKind::OpenAi, model, &system, &turns, false, &[])
         .map_err(|error| provider_transport_error(&error, headers))?;
+    if format == Some(&TextFormat::JsonObject) {
+        inject_json_object_instruction(&mut wire.body);
+    }
     apply_openai_instruction_roles(model, &mut wire.body);
     wire.body["store"] = json!(false);
     let http = provider_http(WireKind::OpenAi, &mut wire)
