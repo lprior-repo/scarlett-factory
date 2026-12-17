@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
     LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -57,6 +58,7 @@ use super::{
 };
 
 const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
+const WORKFLOW_COUNTS_READ_TIME: Duration = Duration::from_secs(5);
 
 #[path = "factory-mastra-api-workflow-run-detail.rs"]
 pub(super) mod run_detail;
@@ -933,15 +935,40 @@ pub(super) async fn handle(
             .flat_map(|all| all.keys())
             .cloned()
             .collect::<Vec<_>>();
-        let rows = sqlx::query_as::<_, (String, i64, i64)>(
-            "SELECT workflow_name, COUNT(*) FILTER (WHERE snapshot->>'status' = 'running'), COUNT(*) FILTER (WHERE snapshot->>'status' = 'suspended') FROM mastra_workflow_snapshot WHERE workflow_name = ANY($1) GROUP BY workflow_name",
-        )
-        .bind(&workflow_ids)
-        .fetch_all(&storage.pool)
+        let rows = tokio::time::timeout(WORKFLOW_COUNTS_READ_TIME, async {
+            let mut tx = storage.pool.begin().await?;
+            sqlx::query("SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'")
+                .execute(&mut *tx)
+                .await?;
+            let rows = sqlx::query_as::<_, (String, i64, i64)>(
+                "WITH candidates AS MATERIALIZED (SELECT workflow_name, run_id, \"createdAt\", false AS journal, snapshot->>'status' AS status FROM public.mastra_workflow_snapshot WHERE workflow_name = ANY($1) UNION ALL SELECT workflow_name, run_id, \"createdAt\", true AS journal, status FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1)), effective AS MATERIALIZED (SELECT DISTINCT ON (workflow_name, run_id) workflow_name, run_id, status FROM candidates ORDER BY workflow_name, run_id, \"createdAt\" DESC, journal) SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'), COUNT(*) FILTER (WHERE status = 'suspended') FROM effective GROUP BY workflow_name",
+            )
+            .bind(&workflow_ids)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(rows)
+        })
         .await;
         let rows = match rows {
-            Ok(rows) => rows,
+            Ok(Ok(rows)) => rows,
+            Ok(Err(sqlx::Error::Database(database_error)))
+                if database_error.code().as_deref() == Some("57014") =>
+            {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Workflow run counts exceed the read budget",
+                    headers,
+                );
+            }
             Err(_) => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Workflow run counts exceed the read budget",
+                    headers,
+                );
+            }
+            Ok(Err(_)) => {
                 return error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Error getting workflow run counts",
