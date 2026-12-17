@@ -8,7 +8,6 @@ const EXTERNAL_ID_TYPE_MESSAGE: &str = "Dataset item externalId must be a string
 const REQUEST_CONTEXT_TYPE_MESSAGE: &str = "Dataset item requestContext must be an object.";
 const TOOL_POLICY_MESSAGE: &str = "Dataset item unmockedToolPolicy must be 'allow' or 'deny'.";
 const SCORER_IDS_MESSAGE: &str = "Dataset item scorerIds must be an array of strings.";
-pub(super) const HISTORY_ROW_CAP: i64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ItemRejection {
@@ -52,7 +51,6 @@ pub(super) struct InsertPlan {
 #[derive(Debug, PartialEq)]
 pub(super) enum PlanFailure {
     Corrupt(String),
-    Overflow,
     Conflicts(Vec<IdentityConflict>),
 }
 
@@ -60,10 +58,10 @@ pub(super) enum PlanFailure {
 pub(super) struct HistoryGroup {
     pub external_id: String,
     pub id_count: i64,
-    pub row_count: i64,
     pub first_id: String,
     pub first_payload: Value,
     pub current_id: Option<String>,
+    pub current_deleted: Option<bool>,
     pub current_projection: Option<Value>,
 }
 
@@ -147,13 +145,6 @@ pub(super) fn corrupt_history_response(external_id: &str, headers: &HeaderMap) -
     )
 }
 
-pub(super) fn history_overflow_response(dataset_id: &str, headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": format!("Dataset identity history overflow for dataset: {dataset_id}")}),
-        headers,
-    )
-}
 
 pub(super) fn item_external_id(item: &Value) -> Option<&str> {
     item.get("externalId")
@@ -184,8 +175,12 @@ pub(super) fn effective_request_context(item: &Value) -> Value {
             )
             .unwrap_or_default();
             for (key, value) in caller {
+                if key == "organizationId" {
+                    continue;
+                }
                 merged.insert(key.clone(), value.clone());
             }
+            merged.insert("factoryInteractive".to_string(), json!(true));
             Value::Object(merged)
         }
         _ => default_request_context_value(),
@@ -259,9 +254,6 @@ pub(super) fn plan_dataset_items(
     if let Some(group) = groups.iter().find(|group| group.id_count > 1) {
         return Err(PlanFailure::Corrupt(group.external_id.clone()));
     }
-    if groups.iter().any(|group| group.row_count > HISTORY_ROW_CAP) {
-        return Err(PlanFailure::Overflow);
-    }
     let accepted: HashMap<&str, &HistoryGroup> = groups
         .iter()
         .map(|group| (group.external_id.as_str(), group))
@@ -269,7 +261,7 @@ pub(super) fn plan_dataset_items(
     let mut conflicts: Vec<IdentityConflict> = Vec::new();
     let mut inserts: Vec<Value> = Vec::new();
     let mut resolutions: Vec<ItemResolution> = Vec::new();
-    let mut request_local: HashMap<&str, usize> = HashMap::new();
+    let mut request_local: HashMap<&str, (usize, Value)> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
         let normalized_item = normalized(item);
         let request_context = if single_route {
@@ -284,7 +276,7 @@ pub(super) fn plan_dataset_items(
             continue;
         };
         if let Some(group) = accepted.get(external_id) {
-            if group.current_id.is_none() {
+            if group.current_id.is_none() || group.current_deleted == Some(true) {
                 conflicts.push(IdentityConflict {
                     index,
                     external_id: external_id.to_owned(),
@@ -304,11 +296,8 @@ pub(super) fn plan_dataset_items(
             }
             continue;
         }
-        if let Some(&local_index) = request_local.get(external_id) {
-            let matched = inserts.get(local_index).is_some_and(|local| {
-                payloads_equal(&submitted, &canonical_payload(local, &request_context))
-            });
-            if !matched {
+        if let Some(&(local_index, ref first_canonical)) = request_local.get(external_id) {
+            if !payloads_equal(&submitted, first_canonical) {
                 conflicts.push(IdentityConflict {
                     index,
                     external_id: external_id.to_owned(),
@@ -319,7 +308,7 @@ pub(super) fn plan_dataset_items(
             continue;
         }
         inserts.push(normalized_item);
-        request_local.insert(external_id, inserts.len() - 1);
+        request_local.insert(external_id, (inserts.len() - 1, submitted.clone()));
         resolutions.push(ItemResolution::Inserted(inserts.len() - 1));
     }
     if !conflicts.is_empty() {
@@ -340,7 +329,7 @@ pub(super) async fn fetch_identity_history(
     external_ids: &[String],
 ) -> sqlx::Result<Vec<HistoryGroup>> {
     let query = format!(
-        "WITH scoped AS (SELECT id, \"externalId\", \"organizationId\", \"projectId\", \"datasetVersion\", \"validTo\", \"isDeleted\", input, \"groundTruth\", \"expectedTrajectory\", \"toolMocks\", \"unmockedToolPolicy\", \"scorerIds\", \"requestContext\", metadata, source FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"externalId\"=ANY($2::text[])), ranked_all AS (SELECT s.*, row_number() OVER (PARTITION BY s.\"externalId\" ORDER BY s.\"datasetVersion\" ASC, s.id ASC) AS first_rn FROM scoped s), open_ranked AS (SELECT r.id, r.\"externalId\", r.\"datasetVersion\", row_number() OVER (PARTITION BY r.\"externalId\" ORDER BY r.\"datasetVersion\" DESC, r.id DESC) AS current_rn FROM ranked_all r WHERE r.\"validTo\" IS NULL AND NOT r.\"isDeleted\"), group_stats AS (SELECT \"externalId\", count(DISTINCT id) AS id_count, count(*) AS row_count FROM scoped GROUP BY \"externalId\"), firsts AS (SELECT r.\"externalId\" AS f_ext, r.id AS first_id, r.input, r.\"groundTruth\", r.\"expectedTrajectory\", r.\"toolMocks\", r.\"unmockedToolPolicy\", r.\"scorerIds\", r.\"requestContext\", r.metadata, r.source FROM ranked_all r WHERE r.first_rn=1), currents AS (SELECT o.\"externalId\" AS c_ext, o.id AS current_id, {ROW_PROJECTION} AS current_projection FROM open_ranked o JOIN scoped m ON m.id=o.id AND m.\"datasetVersion\"=o.\"datasetVersion\" WHERE o.current_rn=1) SELECT gs.\"externalId\" AS external_id, gs.id_count, gs.row_count, f.first_id, jsonb_build_object('input', f.input, 'groundTruth', f.\"groundTruth\", 'expectedTrajectory', f.\"expectedTrajectory\", 'toolMocks', f.\"toolMocks\", 'unmockedToolPolicy', f.\"unmockedToolPolicy\", 'scorerIds', f.\"scorerIds\", 'requestContext', f.\"requestContext\", 'metadata', f.metadata, 'source', f.source) AS first_payload, c.current_id, c.current_projection FROM group_stats gs JOIN firsts f ON f.f_ext=gs.\"externalId\" LEFT JOIN currents c ON c.c_ext=gs.\"externalId\""
+        "WITH scoped AS MATERIALIZED (SELECT id, \"datasetId\", \"externalId\", \"organizationId\", \"projectId\", \"datasetVersion\", \"validTo\", \"isDeleted\", input, \"groundTruth\", \"expectedTrajectory\", \"toolMocks\", \"unmockedToolPolicy\", \"scorerIds\", \"requestContext\", metadata, source, \"createdAt\", \"updatedAt\" FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"externalId\"=ANY($2::text[])), group_stats AS (SELECT \"externalId\", count(DISTINCT id) AS id_count FROM scoped GROUP BY \"externalId\"), firsts AS (SELECT DISTINCT ON (\"externalId\") id AS first_id, \"externalId\" AS f_ext, \"datasetVersion\" AS first_ver, jsonb_build_object('input', input, 'groundTruth', \"groundTruth\", 'expectedTrajectory', \"expectedTrajectory\", 'toolMocks', \"toolMocks\", 'unmockedToolPolicy', \"unmockedToolPolicy\", 'scorerIds', \"scorerIds\", 'requestContext', \"requestContext\", 'metadata', metadata, 'source', source) AS first_payload FROM scoped ORDER BY \"externalId\", \"datasetVersion\" ASC, id ASC), currents AS (SELECT DISTINCT ON (\"externalId\") id AS current_id, \"externalId\" AS c_ext, \"datasetVersion\" AS current_ver, \"isDeleted\" AS current_deleted, {ROW_PROJECTION} AS current_projection FROM scoped m WHERE m.\"validTo\" IS NULL ORDER BY \"externalId\", \"datasetVersion\" DESC, id DESC) SELECT gs.\"externalId\" AS external_id, gs.id_count, f.first_id, f.first_payload, c.current_id, c.current_deleted, c.current_projection FROM group_stats gs JOIN firsts f ON f.f_ext=gs.\"externalId\" LEFT JOIN currents c ON c.c_ext=gs.\"externalId\""
     );
     sqlx::query_as::<_, HistoryGroup>(&query)
         .bind(dataset_id)

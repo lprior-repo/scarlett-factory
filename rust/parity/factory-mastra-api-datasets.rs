@@ -19,6 +19,7 @@ use idempotency::*;
 const BODY_LIMIT: usize = 4_718_592;
 const DATASET_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, metadata JSONB, \"inputSchema\" JSONB, \"groundTruthSchema\" JSONB, \"requestContextSchema\" JSONB, tags JSONB, \"targetType\" TEXT, \"targetIds\" JSONB, \"scorerIds\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"candidateKey\" TEXT, \"candidateId\" TEXT, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL)";
 const ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_items (id TEXT NOT NULL, \"datasetId\" TEXT NOT NULL, \"datasetVersion\" INTEGER NOT NULL, \"externalId\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"validTo\" INTEGER, \"isDeleted\" BOOLEAN NOT NULL DEFAULT FALSE, input JSONB NOT NULL, \"groundTruth\" JSONB, \"requestContext\" JSONB, metadata JSONB, source JSONB, \"expectedTrajectory\" JSONB, \"toolMocks\" JSONB, \"unmockedToolPolicy\" TEXT, \"scorerIds\" JSONB, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL, PRIMARY KEY (id, \"datasetVersion\"))";
+const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_dataset_items_identity_idx ON mastra_dataset_items(\"datasetId\", \"externalId\")";
 const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
 const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
@@ -45,6 +46,7 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
     for ddl in [
         DATASET_DDL,
         ITEMS_DDL,
+        ITEMS_IDENTITY_INDEX_DDL,
         VERSIONS_DDL,
         EXPERIMENTS_DDL,
         EXPERIMENT_RESULTS_DDL,
@@ -318,7 +320,7 @@ pub(super) async fn handle(
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,
         (Method::POST, []) => create_dataset(&storage.pool, request).await,
         (Method::PATCH, [id]) => update_dataset(&storage.pool, request, id).await,
-        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id).await,
+        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id, query_value(&query, "organizationId").as_deref()).await,
         (Method::GET, [id, "items"]) => {
             dataset_items(&storage.pool, request.headers(), id, &query).await
         }
@@ -468,7 +470,7 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     }
 }
 
-async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
+async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organization_id: Option<&str>) -> Response {
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -479,13 +481,21 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Respons
             );
         }
     };
-    let deleted = match sqlx::query("DELETE FROM mastra_datasets WHERE id=$1 RETURNING id")
-        .bind(id)
-        .fetch_optional(&mut *transaction)
-        .await
+    let owner = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT \"organizationId\" FROM mastra_datasets WHERE id=$1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *transaction)
+    .await
     {
-        Ok(Some(_)) => true,
-        Ok(None) => false,
+        Ok(Some(owner)) => owner,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Dataset not found"}),
+                headers,
+            );
+        }
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -494,10 +504,20 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Respons
             );
         }
     };
-    if !deleted {
+    if let Some(requested) = organization_id
+        && owner.as_deref() != Some(requested)
+    {
+        return native_json(StatusCode::OK, json!({"success":true}), headers);
+    }
+    if sqlx::query("DELETE FROM mastra_datasets WHERE id=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
         return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Dataset not found"}),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
             headers,
         );
     }
@@ -514,6 +534,30 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Respons
         );
     }
     if sqlx::query("DELETE FROM mastra_dataset_versions WHERE \"datasetId\"=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("UPDATE mastra_experiments SET \"datasetId\"=NULL,\"datasetVersion\"=NULL WHERE \"datasetId\"=$1")
         .bind(id)
         .execute(&mut *transaction)
         .await
@@ -587,7 +631,6 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
     let plan = match plan_dataset_items(&[value.clone()], &groups, true) {
         Ok(plan) => plan,
         Err(PlanFailure::Corrupt(external_id)) => return corrupt_history_response(&external_id, &headers),
-        Err(PlanFailure::Overflow) => return history_overflow_response(dataset_id, &headers),
         Err(PlanFailure::Conflicts(_)) => return identity_conflict_response(&headers),
     };
     match plan.resolutions.first() {
@@ -985,7 +1028,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
         Err(error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!("Error batch inserting items [batch.begin]: {error}")}),
+                json!({"error":"Error batch inserting items"}),
                 &headers,
             );
         }
@@ -1002,7 +1045,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
         Err(error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!("Error batch inserting items [batch.lock]: {error}")}),
+                json!({"error":"Error batch inserting items"}),
                 &headers,
             );
         }
@@ -1021,7 +1064,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             Err(error) => {
                 return native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":format!("Error batch inserting items [batch.history]: {error}")}),
+                    json!({"error":"Error batch inserting items"}),
                     &headers,
                 );
             }
@@ -1030,7 +1073,6 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
     let plan = match plan_dataset_items(items, &groups, false) {
         Ok(plan) => plan,
         Err(PlanFailure::Corrupt(external_id)) => return corrupt_history_response(&external_id, &headers),
-        Err(PlanFailure::Overflow) => return history_overflow_response(dataset_id, &headers),
         Err(PlanFailure::Conflicts(_)) => return identity_conflict_response(&headers),
     };
     let mut inserted_projections: Vec<Option<Value>> = vec![None; plan.inserts.len()];
@@ -1038,7 +1080,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
         let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
             Ok(Some(version)) => version,
             Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
-            Err(error) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":format!("Error batch inserting items [batch.version_bump]: {error}")}), &headers),
+            Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
         };
         for (index, item) in plan.inserts.iter().enumerate() {
             let external_id = item_external_id(item);
@@ -1053,7 +1095,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                 Err(error) => {
                     return native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":format!("Error batch inserting items [batch.item_insert index={index} external_id={external_id:?}]: {error}")}),
+                        json!({"error":"Error batch inserting items"}),
                         &headers,
                     );
                 }
@@ -1061,13 +1103,16 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
         }
         match sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await {
             Ok(_) => {}
-            Err(error) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":format!("Error batch inserting items [batch.versions_insert]: {error}")}), &headers),
+            Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
         }
     }
-    let group_by_id: std::collections::HashMap<&str, &HistoryGroup> = groups
-        .iter()
-        .map(|group| (group.external_id.as_str(), group))
-        .collect();
+    let mut projection_cache: std::collections::HashMap<&str, Value> =
+        std::collections::HashMap::with_capacity(groups.len());
+    for group in &groups {
+        if let Some(projection) = &group.current_projection {
+            projection_cache.insert(group.external_id.as_str(), projection.clone());
+        }
+    }
     let mut added = Vec::with_capacity(plan.resolutions.len());
     for resolution in &plan.resolutions {
         match resolution {
@@ -1075,33 +1120,23 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                 match inserted_projections.get(*index).cloned().flatten() {
                     Some(projection) => added.push(projection),
                     None => {
-                        return native_json(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            json!({"error":format!("Error batch inserting items [batch.projection_slot index={index}]")}),
-                            &headers,
-                        );
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error batch inserting items"}),
+                        &headers,
+                    );
                     }
                 }
             }
             ItemResolution::Replayed { first_id, external_id } => {
-                let projection = match group_by_id
-                    .get(external_id.as_str())
-                    .and_then(|group| group.current_projection.clone())
-                {
-                    Some(projection) => projection,
+                let projection = match projection_cache.get(external_id.as_str()) {
+                    Some(projection) => projection.clone(),
                     None => match current_item_projection(&mut transaction, dataset_id, first_id).await {
                         Ok(Some(projection)) => projection,
-                        Ok(None) => {
+                        Ok(None) | Err(_) => {
                             return native_json(
                                 StatusCode::INTERNAL_SERVER_ERROR,
-                                json!({"error":format!("Error batch inserting items [batch.replay_projection external_id={external_id} first_id={first_id}]: current row missing")}),
-                                &headers,
-                            );
-                        }
-                        Err(error) => {
-                            return native_json(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                json!({"error":format!("Error batch inserting items [batch.replay_projection external_id={external_id} first_id={first_id}]: {error}")}),
+                                json!({"error":"Error batch inserting items"}),
                                 &headers,
                             );
                         }
@@ -1111,10 +1146,10 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             }
         }
     }
-    if let Err(error) = transaction.commit().await {
+    if transaction.commit().await.is_err() {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":format!("Error batch inserting items [batch.commit]: {error}")}),
+            json!({"error":"Error batch inserting items"}),
             &headers,
         );
     }
