@@ -347,6 +347,8 @@ mod factory_oauth_refresh;
 mod factory_oauth_routes;
 #[path = "factory-oauth-sessions.rs"]
 mod factory_oauth_sessions;
+#[path = "factory-om-observe-attachments.rs"]
+mod factory_om_observe_attachments;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
