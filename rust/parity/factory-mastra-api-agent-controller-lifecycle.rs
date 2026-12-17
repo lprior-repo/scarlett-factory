@@ -21,6 +21,7 @@ use super::{controller_not_found, json_kind, native_json};
 use crate::units::{
     ProjectReads, factory_session_model_policy as model_context,
     factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    factory_source_control_session_create::{DraftBinding, bind_draft},
     hono_decode_component,
 };
 
@@ -465,6 +466,7 @@ struct Create<'a> {
     id: &'a str,
     resource: Option<&'a str>,
     thread: Option<&'a str>,
+    factory_project: Option<&'a str>,
     tags: Map<String, Value>,
 }
 
@@ -494,6 +496,7 @@ impl<'a> Create<'a> {
             None => {}
         }
         let thread = optional_string(body, "threadId", &mut issues).filter(|id| !id.is_empty());
+        let factory_project = optional_string(body, "factoryProjectId", &mut issues);
         if !issues.is_empty() {
             return Err(issues);
         }
@@ -506,6 +509,7 @@ impl<'a> Create<'a> {
             id,
             resource,
             thread,
+            factory_project,
             tags,
         })
     }
@@ -539,6 +543,14 @@ pub(super) enum CreateError {
     ForeignThread(String),
     #[error("Session {0} belongs to another resource")]
     ResourceChanged(String),
+    #[error("Factory not found")]
+    ProjectNotFound,
+    #[error("Factory project has no source-control repository")]
+    ProjectRepositoryMissing,
+    #[error("Session ID conflict")]
+    Conflict,
+    #[error("Invalid sessionId for a project draft")]
+    InvalidDraftSessionId,
     #[error(transparent)]
     Policy(#[from] model_context::PolicyDenial),
     #[error(transparent)]
@@ -587,7 +599,11 @@ pub(super) enum BindOutcome {
 
 fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
     let status = match &error {
-        CreateError::Denied => StatusCode::NOT_FOUND,
+        CreateError::Denied
+        | CreateError::ProjectNotFound
+        | CreateError::ProjectRepositoryMissing => StatusCode::NOT_FOUND,
+        CreateError::Conflict => StatusCode::CONFLICT,
+        CreateError::InvalidDraftSessionId => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let message = match error {
@@ -751,24 +767,81 @@ async fn attach(
     if let Some(session) = live {
         session_attach::check_session_resource(&session.resource, create.id, create.resource)?;
     }
-    let tags = live.map_or(&create.tags, |session| &session.tags);
     let mut tx = pool.begin().await?;
-    let lookup = create
+    let thread = attach_thread(&mut tx, create, live, resource, model).await?;
+    if let Some(project) = create.factory_project {
+        match bind_draft(&mut tx, project, create.id, integrations).await? {
+            DraftBinding::Bound => {}
+            DraftBinding::ProjectNotFound => return Err(CreateError::ProjectNotFound),
+            DraftBinding::RepositoryMissing => return Err(CreateError::ProjectRepositoryMissing),
+            DraftBinding::Conflict => return Err(CreateError::Conflict),
+            DraftBinding::InvalidSessionId => return Err(CreateError::InvalidDraftSessionId),
+        }
+    }
+    if create.factory_project.is_some()
+        || (live.is_none() && !create.id.is_empty() && !resource.is_empty())
+    {
+        model_context::check_authority_on(
+            &mut tx,
+            LOCAL,
+            model_context::Address {
+                session: create.id,
+                resource,
+                thread: &thread,
+            },
+            integrations,
+        )
+        .await??;
+    }
+    tx.commit().await?;
+    Ok(thread)
+}
+
+async fn attach_thread(
+    conn: &mut PgConnection,
+    create: &Create<'_>,
+    live: Option<&Session>,
+    resource: &str,
+    model: &str,
+) -> Result<String, CreateError> {
+    let tags = live.map_or(&create.tags, |session| &session.tags);
+    let requested = create
         .thread
-        .or_else(|| live.map(|session| session.thread.as_str()));
+        .or_else(|| (live.is_none() && create.factory_project.is_some()).then_some(create.id));
+    let lookup = requested.or_else(|| live.map(|session| session.thread.as_str()));
     let candidate = match lookup {
-        Some(thread) => lookup_thread(&mut tx, thread, resource).await?,
-        None => latest_thread(&mut tx, resource, tags).await?,
+        Some(thread) => lookup_thread(conn, thread, resource).await?,
+        None => latest_thread(conn, resource, tags).await?,
     };
+    let (thread, create_thread) = plan_thread(candidate, requested, live, resource)?;
+    if !create_thread {
+        return thread.ok_or(CreateError::Denied);
+    }
+    let mut metadata = thread_metadata(tags.clone(), "mastra-code", model);
+    if live.is_some()
+        || create.factory_project.is_some()
+        || (resource != create.id && super::super::factory_projects::is_uuid(resource))
+    {
+        metadata.insert("factorySessionId".to_owned(), json!(create.id));
+    }
+    insert_thread(conn, thread.as_deref(), resource, metadata).await
+}
+
+fn plan_thread(
+    candidate: Option<ThreadRow>,
+    requested: Option<&str>,
+    live: Option<&Session>,
+    resource: &str,
+) -> Result<(Option<String>, bool), CreateError> {
     let candidates = candidate.as_slice();
-    let (thread, create_thread) = match live {
+    let request = AttachRequest {
+        thread_id: requested,
+        create_initial_thread: true,
+        resume_only: false,
+        scope: &[],
+    };
+    Ok(match live {
         Some(session) => {
-            let request = AttachRequest {
-                thread_id: create.thread,
-                create_initial_thread: true,
-                resume_only: false,
-                scope: &[],
-            };
             match session_attach::plan_existing(
                 candidates,
                 resource,
@@ -788,46 +861,12 @@ async fn attach(
                 Adjust::Create { thread_id } => (thread_id, true),
             }
         }
-        None => {
-            let request = AttachRequest {
-                thread_id: create.thread,
-                create_initial_thread: true,
-                resume_only: false,
-                scope: &[],
-            };
-            match session_attach::plan_fresh(candidates, resource, request)? {
-                Attach::Bind { thread_id } => (Some(thread_id), false),
-                Attach::Create { thread_id } => (thread_id, true),
-                Attach::Unbound => return Err(CreateError::Denied),
-            }
-        }
-    };
-    let thread = if create_thread {
-        let mut metadata = thread_metadata(tags.clone(), "mastra-code", model);
-        if live.is_some()
-            || (resource != create.id && super::super::factory_projects::is_uuid(resource))
-        {
-            metadata.insert("factorySessionId".to_owned(), json!(create.id));
-        }
-        insert_thread(&mut tx, thread.as_deref(), resource, metadata).await?
-    } else {
-        thread.ok_or(CreateError::Denied)?
-    };
-    tx.commit().await?;
-    if live.is_none() && !create.id.is_empty() && !resource.is_empty() {
-        model_context::check_authority(
-            pool,
-            LOCAL,
-            model_context::Address {
-                session: create.id,
-                resource,
-                thread: &thread,
-            },
-            integrations,
-        )
-        .await??;
-    }
-    Ok(thread)
+        None => match session_attach::plan_fresh(candidates, resource, request)? {
+            Attach::Bind { thread_id } => (Some(thread_id), false),
+            Attach::Create { thread_id } => (thread_id, true),
+            Attach::Unbound => return Err(CreateError::Denied),
+        },
+    })
 }
 
 #[derive(sqlx::FromRow)]
@@ -957,6 +996,10 @@ async fn insert_thread(
         _ => Err(CreateError::ForeignThread(id.to_owned())),
     }
 }
+#[cfg(test)]
+#[path = "factory-controller-draft-project-tests.rs"]
+mod draft_project_tests;
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{registry, storage_at};

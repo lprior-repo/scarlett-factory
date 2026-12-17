@@ -5,7 +5,7 @@ use mastra_contracts::model_selection::{
     parse_stored_model_selection, resolve_model_selection,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::factory_personal_models;
 use super::factory_projects::{PackSet, column_thinking_level, default_model, is_uuid, pack_set};
@@ -135,7 +135,17 @@ pub(super) async fn check_authority(
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
-    Ok(authority(pool, principal, principal, address, integrations)
+    let mut conn = pool.acquire().await?;
+    check_authority_on(&mut conn, principal, address, integrations).await
+}
+
+pub(super) async fn check_authority_on(
+    conn: &mut PgConnection,
+    principal: &str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
+    Ok(authority(conn, principal, principal, address, integrations)
         .await?
         .map(|_| ()))
 }
@@ -156,7 +166,11 @@ pub(super) async fn resolve_for<'a>(
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Option<Policy<'a>>, sqlx::Error> {
-    let Ok(authority) = authority(pool, org, principal, address, integrations).await? else {
+    let resolved = {
+        let mut conn = pool.acquire().await?;
+        authority(&mut conn, org, principal, address, integrations).await?
+    };
+    let Ok(authority) = resolved else {
         return Ok(None);
     };
     let (owner, scope, packs, default_model, personal_thinking) = match authority {
@@ -189,7 +203,7 @@ pub(super) async fn resolve_for<'a>(
 }
 
 async fn authority<'a>(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     org: &str,
     principal: &'a str,
     address: Address<'_>,
@@ -204,7 +218,7 @@ async fn authority<'a>(
     )
     .bind(address.session)
     .bind(integrations)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?;
     let bindings: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT factory_project_id FROM factory_run_bindings \
@@ -214,7 +228,7 @@ async fn authority<'a>(
     .bind(address.resource)
     .bind(address.session)
     .bind(address.thread)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     let binding = match bindings.as_slice() {
         [] => None,
@@ -253,7 +267,7 @@ async fn authority<'a>(
                 .bind(project)
                 .bind(address.session)
                 .bind(address.resource)
-                .fetch_one(pool)
+                .fetch_one(&mut *conn)
                 .await?
             {
                 return Ok(Err(PolicyDenial::OwnershipUnavailable));
@@ -277,7 +291,7 @@ async fn authority<'a>(
     )
     .bind(org)
     .bind(selected_id)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     let Some(project) = project else {
         return Ok(Err(if source.is_some() {

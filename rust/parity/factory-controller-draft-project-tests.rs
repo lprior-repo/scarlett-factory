@@ -1,0 +1,375 @@
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::sync::{Notify, watch};
+use tower::ServiceExt;
+
+use super::super::test_support::storage_at;
+use super::Registry;
+use crate::units::{DispatchRuntime, Original, router};
+
+const FIRST: &str = "5c000000-0000-4000-8000-0000000000c1";
+const BARE: &str = "5c000000-0000-4000-8000-0000000000c2";
+const FOREIGN: &str = "5c000000-0000-4000-8000-0000000000c3";
+const SECOND: &str = "5c000000-0000-4000-8000-0000000000c4";
+const FIRST_REPO: &str = "5c000000-0000-4000-8000-0000000000e1";
+const SECOND_REPO: &str = "5c000000-0000-4000-8000-0000000000e3";
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
+struct Association {
+    factory_project_id: String,
+    project_repository_id: String,
+    org_id: String,
+    user_id: String,
+    branch: String,
+    base_branch: String,
+}
+
+struct Mounted {
+    app: Router,
+    pool: PgPool,
+    registry: Arc<Registry>,
+    _stop: watch::Sender<bool>,
+    _db: ReplayDb,
+}
+
+impl Mounted {
+    async fn start() -> TestResult<Self> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let mut storage = storage_at(&db.url());
+        storage.integrations = &["github"];
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply(include_str!("sql/controller-draft-project-fixtures.sql"))
+            .await?;
+        let pool = storage.pool.clone();
+        let (stop, shutdown) = watch::channel(false);
+        let runtime = DispatchRuntime::new(pool.clone(), shutdown);
+        let registry = runtime.registry.clone();
+        let app = router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            Original::Disabled,
+            runtime,
+        );
+        Ok(Self {
+            app,
+            pool,
+            registry,
+            _stop: stop,
+            _db: db,
+        })
+    }
+
+    async fn request(&self, method: Method, path: &str, body: Body) -> TestResult<(StatusCode, Value)> {
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body)?,
+            )
+            .await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn create(
+        &self,
+        session: &str,
+        thread: &str,
+        project: Option<Value>,
+    ) -> TestResult<(StatusCode, Value)> {
+        let mut body = json!({"sessionId":session,"threadId":thread,"resourceId":"local"});
+        if let Some(project) = project {
+            body["factoryProjectId"] = project;
+        }
+        self.request(
+            Method::POST,
+            "/api/agent-controller/code/sessions",
+            Body::from(body.to_string()),
+        )
+        .await
+    }
+
+    async fn thread_resource(&self, thread: &str) -> sqlx::Result<Option<String>> {
+        sqlx::query_scalar(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#)
+            .bind(thread)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    async fn association(&self, session: &str) -> sqlx::Result<Option<Association>> {
+        sqlx::query_as(
+            "SELECT factory_project_id, project_repository_id, org_id, user_id, branch, base_branch
+             FROM source_control_sessions WHERE session_id = $1",
+        )
+        .bind(session)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    async fn assert_rejected(
+        &self,
+        session: &str,
+        thread: &str,
+        project: Value,
+        expected: StatusCode,
+    ) -> TestResult {
+        assert_eq!(self.thread_resource(thread).await?, None);
+        let before = self.association(session).await?;
+        let association_count = self.association_count().await?;
+        let thread_count = self.thread_count().await?;
+        let live_resource = self.registry.resource_for(session).await;
+        let live_thread = self.registry.thread_for(session).await;
+        let (status, body) = self.create(session, thread, Some(project)).await?;
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(self.thread_resource(thread).await?, None);
+        assert_eq!(self.association(session).await?, before);
+        assert_eq!(self.association_count().await?, association_count);
+        assert_eq!(self.thread_count().await?, thread_count);
+        assert_eq!(self.registry.resource_for(session).await, live_resource);
+        assert_eq!(self.registry.thread_for(session).await, live_thread);
+        Ok(())
+    }
+
+    async fn association_count(&self) -> sqlx::Result<i64> {
+        sqlx::query_scalar("SELECT count(*) FROM source_control_sessions")
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    async fn thread_count(&self) -> sqlx::Result<i64> {
+        sqlx::query_scalar("SELECT count(*) FROM mastra_threads")
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    async fn project_rows(&self, project: &str) -> TestResult<Value> {
+        let path = format!("/web/factory/projects/{project}/session-rows");
+        let (status, rows) = self.request(Method::GET, &path, Body::empty()).await?;
+        assert_eq!(status, StatusCode::OK, "{rows}");
+        Ok(rows)
+    }
+}
+
+fn repository_in_rows<'a>(snapshot: &'a Value, session: &str) -> Option<&'a str> {
+    snapshot["groups"]
+        .as_array()?
+        .iter()
+        .filter_map(|group| group["rows"].as_array())
+        .flatten()
+        .map(|row| &row["session"])
+        .find(|row| row["sessionId"] == session)?["projectRepositoryId"]
+        .as_str()
+}
+
+#[tokio::test]
+async fn creates_new_threads_with_account_resource_and_per_project_repositories() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let count = mounted.association_count().await?;
+    let thread_count = mounted.thread_count().await?;
+    for (session, project, repo, base_branch) in [
+        ("draft-project-first", FIRST, FIRST_REPO, "release/stable"),
+        ("draft-project-second", SECOND, SECOND_REPO, "develop"),
+    ] {
+        assert_eq!(mounted.thread_resource(session).await?, None);
+        assert_eq!(mounted.association(session).await?, None);
+        let expected = json!({"controllerId":"code","sessionId":session,"threadId":session,"resourceId":"local"});
+        for _ in 0..2 {
+            let (status, body) = mounted.create(session, session, Some(json!(project))).await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body, expected);
+        }
+        assert_eq!(
+            mounted.thread_resource(session).await?.as_deref(),
+            Some("local")
+        );
+        assert_eq!(
+            mounted.registry.resource_for(session).await.as_deref(),
+            Some("local")
+        );
+        assert_eq!(
+            mounted.association(session).await?,
+            Some(Association {
+                factory_project_id: project.to_owned(),
+                project_repository_id: repo.to_owned(),
+                org_id: "local".to_owned(),
+                user_id: "local".to_owned(),
+                branch: format!("user/session-{session}"),
+                base_branch: base_branch.to_owned(),
+            })
+        );
+    }
+    assert_eq!(mounted.association_count().await?, count + 2);
+    assert_eq!(mounted.thread_count().await?, thread_count + 2);
+    let first = mounted.project_rows(FIRST).await?;
+    let second = mounted.project_rows(SECOND).await?;
+    assert_eq!(repository_in_rows(&first, "draft-project-first"), Some(FIRST_REPO));
+    assert_eq!(repository_in_rows(&first, "draft-project-second"), None);
+    assert_eq!(repository_in_rows(&second, "draft-project-first"), None);
+    assert_eq!(repository_in_rows(&second, "draft-project-second"), Some(SECOND_REPO));
+    Ok(())
+}
+
+#[tokio::test]
+async fn omitted_project_creates_only_the_thread() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let session = "draft-project-omitted";
+    assert_eq!(mounted.thread_resource(session).await?, None);
+    let count = mounted.association_count().await?;
+    let (status, body) = mounted.create(session, session, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        mounted.thread_resource(session).await?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(mounted.association_count().await?, count);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_unavailable_projects_without_committing_either_row() -> TestResult {
+    let mounted = Mounted::start().await?;
+    for (session, project) in [
+        ("draft-project-bare", BARE),
+        ("draft-project-foreign", FOREIGN),
+        (
+            "draft-project-unknown",
+            "5c000000-0000-4000-8000-0000000000c5",
+        ),
+        ("draft-project-malformed", "not-a-uuid"),
+    ] {
+        mounted
+            .assert_rejected(session, session, json!(project), StatusCode::NOT_FOUND)
+            .await?;
+    }
+    sqlx::query("UPDATE factory_project_repositories SET in_environment = false WHERE id::text = $1")
+        .bind(SECOND_REPO)
+        .execute(&mounted.pool)
+        .await?;
+    let excluded = "draft-project-excluded";
+    mounted
+        .assert_rejected(excluded, excluded, json!(SECOND), StatusCode::NOT_FOUND)
+        .await?;
+    let bad_type = "draft-project-bad-type";
+    mounted
+        .assert_rejected(bad_type, bad_type, json!(42), StatusCode::BAD_REQUEST)
+        .await?;
+    let bad_session = "invalid draft branch";
+    mounted
+        .assert_rejected(
+            bad_session,
+            bad_session,
+            json!(FIRST),
+            StatusCode::BAD_REQUEST,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn rejects_session_and_branch_conflicts_without_committing_a_thread() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let existing = "existing-project-session";
+    mounted
+        .assert_rejected(
+            existing,
+            "draft-new-for-conflict",
+            json!(SECOND),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+
+    let (status, body) = mounted.create(existing, "live-workspace-thread", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        mounted.registry.thread_for(existing).await.as_deref(),
+        Some("live-workspace-thread")
+    );
+    mounted
+        .assert_rejected(
+            existing,
+            "draft-no-live-rebind",
+            json!(SECOND),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+
+    let conflicting = "draft-conflicting-branch";
+    sqlx::query("UPDATE source_control_sessions SET branch = $1 WHERE session_id = $2")
+        .bind("user/session-draft-conflicting-branch")
+        .bind(existing)
+        .execute(&mounted.pool)
+        .await?;
+    let existing_association = mounted.association(existing).await?;
+    mounted
+        .assert_rejected(conflicting, conflicting, json!(FIRST), StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(
+        mounted.association(existing).await?,
+        existing_association
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn policy_denial_rolls_back_both_staged_rows() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let session = "draft-ambiguous-policy";
+    sqlx::query(
+        "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+             thread_id, resource_id, session_id, branch, status, created_at)
+         SELECT gen_random_uuid(), 'local', project, 'work-item', 'primary', $1, 'local', $1, 'main', 'active', now()
+         FROM unnest($2::text[]) AS project",
+    )
+    .bind(session)
+    .bind([FIRST, SECOND].as_slice())
+    .execute(&mounted.pool)
+    .await?;
+    mounted
+        .assert_rejected(
+            session,
+            session,
+            json!(FIRST),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn commit_failure_does_not_publish_a_draft() -> TestResult {
+    let mounted = Mounted::start().await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_draft_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'test deferred draft rejection'; END;
+         $$;
+         CREATE CONSTRAINT TRIGGER reject_draft_commit AFTER INSERT ON source_control_sessions
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_draft_commit();",
+    )
+    .execute(&mounted.pool)
+    .await?;
+    let session = "draft-commit-failure";
+    mounted
+        .assert_rejected(
+            session,
+            session,
+            json!(FIRST),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        )
+        .await
+}
