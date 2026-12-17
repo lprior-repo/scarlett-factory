@@ -1,6 +1,6 @@
 use mastra_contracts::factory_dispatch_policy::DecisionLane;
 use serde_json::Value;
-use sqlx::{PgPool, Row, postgres::PgRow};
+use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseIdentity<'a> {
@@ -178,7 +178,7 @@ fn pending_start_claim_sql(org_scoped: bool) -> String {
             FOR UPDATE SKIP LOCKED
         ), updated AS (
             UPDATE factory_pending_starts AS p
-            SET status = 'leased', attempts = p.attempts + 1, lease_owner = $3,
+            SET status = 'leased', attempts = {attempts}, lease_owner = {lease_owner},
                 lease_expires_at = to_timestamp($4::float8 / 1000::float8),
                 updated_at = to_timestamp($1::float8 / 1000::float8)
             FROM picked
@@ -186,6 +186,8 @@ fn pending_start_claim_sql(org_scoped: bool) -> String {
             RETURNING p.*
         )
         SELECT {PENDING_START_COLUMNS} FROM updated ORDER BY created_at ASC",
+        lease_owner = if org_scoped { "$3::text || ':' || gen_random_uuid()::text" } else { "$3" },
+        attempts = if org_scoped { "CASE WHEN p.status = 'leased' THEN p.attempts ELSE p.attempts + 1 END" } else { "p.attempts + 1" },
         org_filter = if org_scoped {
             "AND org_id = $5 AND message IS NOT NULL"
         } else {
@@ -512,6 +514,64 @@ pub async fn complete_pending_start(
         .as_ref()
         .map(pending_start_from_row)
         .transpose()
+}
+
+#[derive(Clone, Copy)]
+pub enum PendingClaimUpdate {
+    Renew { until_ms: i64 },
+    Defer { until_ms: i64 },
+    Complete,
+    Fail { terminal: bool, retry_at_ms: i64, run_attempt: i64 },
+}
+
+pub async fn begin_claim_transaction(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('lock_timeout', '1s', true),
+                        set_config('statement_timeout', '3s', true),
+                        set_config('idle_in_transaction_session_timeout', '5s', true)")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+pub async fn update_pending_claim(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: LeaseIdentity<'_>,
+    binding_id: &str,
+    attempt: i64,
+    update: PendingClaimUpdate,
+) -> Result<bool, sqlx::Error> {
+    let (status, next_attempt, until_ms) = match update {
+        PendingClaimUpdate::Renew { until_ms } => ("leased", attempt, Some(until_ms)),
+        PendingClaimUpdate::Defer { until_ms } => ("pending", attempt.saturating_sub(1).max(0), Some(until_ms)),
+        PendingClaimUpdate::Complete => ("sent", attempt, None),
+        PendingClaimUpdate::Fail { terminal, retry_at_ms, run_attempt } => {
+            (if terminal { "failed" } else { "retry" }, run_attempt, Some(retry_at_ms))
+        }
+    };
+    let result = sqlx::query(
+        "UPDATE factory_pending_starts
+         SET status = $7::text, attempts = $8::bigint::integer, updated_at = clock_timestamp(),
+             lease_owner = CASE WHEN $7 = 'leased' THEN lease_owner END,
+             lease_expires_at = CASE WHEN $7 = 'leased' THEN to_timestamp($9::float8 / 1000.0) END,
+             available_at = CASE WHEN $7 IN ('pending', 'retry', 'failed')
+                             THEN to_timestamp($9::float8 / 1000.0) ELSE available_at END
+         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+           AND lease_owner = $4 AND binding_id = $5 AND attempts::bigint = $6
+           AND status = 'leased' AND lease_expires_at > clock_timestamp()",
+    )
+    .bind(lease.id)
+    .bind(lease.org_id)
+    .bind(lease.factory_project_id)
+    .bind(lease.owner_id)
+    .bind(binding_id)
+    .bind(attempt)
+    .bind(status)
+    .bind(next_attempt)
+    .bind(until_ms.map(|ms| ms as f64))
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn fail_pending_start(

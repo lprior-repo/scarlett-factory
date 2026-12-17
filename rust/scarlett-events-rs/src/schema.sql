@@ -1,5 +1,46 @@
 CREATE SCHEMA IF NOT EXISTS scarlett;
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion (
+    run_id text PRIMARY KEY,
+    owner_id text NOT NULL,
+    at_ms bigint NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted')),
+    model text,
+    failure_class text,
+    tokens bigint,
+    cost_usd double precision
+);
+
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
+    run_id text PRIMARY KEY REFERENCES scarlett.kickoff_completion(run_id)
+        DEFERRABLE INITIALLY DEFERRED,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192)
+);
+
+-- Settlement-only code deletes the parent receipt without touching the sidecar, so
+-- the deferred check must cascade instead of rejecting every commit. NOT VALID keeps
+-- an upgraded database with orphaned sidecar rows installable.
+ALTER TABLE scarlett.kickoff_completion_telemetry DROP CONSTRAINT IF EXISTS kickoff_completion_telemetry_run_id_fkey;
+ALTER TABLE scarlett.kickoff_completion_telemetry ADD CONSTRAINT kickoff_completion_telemetry_run_id_fkey
+    FOREIGN KEY (run_id) REFERENCES scarlett.kickoff_completion(run_id)
+    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED NOT VALID;
+
+-- Staged evidence preserved independently of kickoff acknowledgement: emitted by the
+-- drain consumer whenever observability is enabled, regardless of run settlement state.
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_telemetry_drain (
+    run_id text PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted'))
+);
+
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,

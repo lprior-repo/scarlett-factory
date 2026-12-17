@@ -86,6 +86,13 @@ pub trait DecisionStore {
 }
 
 pub trait DecisionEffects {
+    fn has_registered_child(
+        &self,
+        _row: &DeferredDecisionRow,
+    ) -> impl Future<Output = Result<bool, AttemptError>> + Send {
+        std::future::ready(Ok(false))
+    }
+
     fn admit(
         &self,
         row: &DeferredDecisionRow,
@@ -125,7 +132,7 @@ async fn needs_approval<E: DecisionEffects>(
     effects: &E,
     row: &DeferredDecisionRow,
 ) -> Result<bool, AttemptError> {
-    if row.approved_at_ms.is_some() {
+    if row.approved_at_ms.is_some() || effects.has_registered_child(row).await? {
         return Ok(false);
     }
     if untrusted_pull_request_event(row) {
