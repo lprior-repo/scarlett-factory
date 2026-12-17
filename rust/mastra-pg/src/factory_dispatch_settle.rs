@@ -153,10 +153,15 @@ async fn execute_leased<S: DecisionStore, E: DecisionEffects>(
     match with_lease(attempt.lease_ms, renew, run).await {
         Ok(()) => Ok(()),
         Err(LeaseError::Effect(error)) => Err(error),
-        Err(LeaseError::Lease(LeaseFailure::Lost)) => Err(AttemptError::plain(
-            "Factory dispatch lease was lost during execution.",
-        )),
-        Err(LeaseError::Lease(LeaseFailure::Renewal(error))) => Err(plain(error)),
+        Err(LeaseError::Lease(failure)) => {
+            match failure {
+                LeaseFailure::Lost => log::warn!("Factory dispatch lease lost: {}", row.id),
+                LeaseFailure::Renewal(_) => {
+                    log::warn!("Factory dispatch lease renewal failed: {}", row.id);
+                }
+            }
+            Err(AttemptError::Postponed { available_at_ms: None })
+        }
     }
 }
 

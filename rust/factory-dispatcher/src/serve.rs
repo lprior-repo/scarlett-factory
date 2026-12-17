@@ -107,7 +107,6 @@ fn spawn_settlements<DE, H>(
     H: PendingHandler,
 {
     let pool = dispatcher.pool().clone();
-    let owner = dispatcher.owner().to_owned();
     let cycle_now_ms = SystemClock::now_ms();
     for claimed in claims.decisions {
         let handler = pending_handler.clone();
@@ -115,11 +114,15 @@ fn spawn_settlements<DE, H>(
         let ledger = ledger.clone();
         let pool = pool.clone();
         let wake = wake.clone();
-        let owner = owner.clone();
         in_flight.spawn(async move {
+            let Some(owner_id) = claimed.row.lease_owner.as_deref() else {
+                ledger.release(claimed.slot);
+                wake.notify_one();
+                return false;
+            };
             let store = PgDecisionStore { pool: &pool };
             let attempt = DispatchAttempt {
-                owner_id: &owner,
+                owner_id,
                 cycle_now_ms,
                 clock: &SystemClock,
                 lease_ms: LEASE_MS,
