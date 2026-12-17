@@ -8,7 +8,7 @@ mod delta;
 
 #[cfg(test)]
 #[path = "factory-observability-trace-delta-tests.rs"]
-mod delta_tests;
+pub(super) mod delta_tests;
 
 pub(super) async fn read_delta(
     pool: &PgPool,

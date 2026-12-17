@@ -59,6 +59,55 @@ struct Issue {
 }
 
 #[derive(Debug)]
+pub(super) enum AggregateWhere {
+    Root(Planned),
+    Related,
+}
+
+pub(super) fn plan_aggregate_where(predicate: &Value) -> Result<AggregateWhere, Vec<Value>> {
+    let mut issues = Vec::new();
+    let mut path = vec!["where".into()];
+    // The aggregate schema already checked shape; enforce the additional
+    // relation/literal complexity ceilings without executing either lane.
+    validate_predicate(predicate, &mut issues);
+    if issues.is_empty() {
+        let mut nodes = 0;
+        let plan = plan_predicate(
+            predicate,
+            &mut path,
+            &mut issues,
+            "trace",
+            false,
+            1,
+            &mut nodes,
+        );
+        if issues.is_empty()
+            && let Some(plan) = plan
+        {
+            return Ok(if plan.has_relation() {
+                AggregateWhere::Related
+            } else {
+                AggregateWhere::Root(plan)
+            });
+        }
+    }
+    if issues.is_empty() {
+        issues.push(Issue {
+            path,
+            code: "invalid_request",
+            message: "Invalid trace predicate".into(),
+        });
+    }
+    Err(issues
+        .into_iter()
+        .map(|i| json!({"path":i.path,"code":i.code,"message":i.message}))
+        .collect())
+}
+
+pub(super) use predicate::normalize_path;
+pub(super) use predicate::valid_leaf as valid_predicate_leaf;
+
+#[derive(Debug)]
 enum Rejection {
     Validation(Vec<Issue>),
     CursorMalformed,
@@ -78,7 +127,7 @@ struct Plan {
 }
 
 #[derive(Debug)]
-enum Planned {
+pub(super) enum Planned {
     Comparison {
         field: String,
         operator: String,
@@ -164,6 +213,15 @@ fn span_child_executable(planned: &Planned) -> bool {
 }
 
 impl Planned {
+    fn has_relation(&self) -> bool {
+        match self {
+            Self::Relation { .. } => true,
+            Self::Boolean { args, .. } => args.iter().any(Self::has_relation),
+            Self::Not(inner) => inner.has_relation(),
+            _ => false,
+        }
+    }
+
     fn to_value(&self) -> Value {
         match self {
             Planned::Comparison {

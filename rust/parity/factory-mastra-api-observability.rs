@@ -32,7 +32,11 @@ pub(super) async fn handle(
             Err(_) => {
                 return native_json(
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    json!({"error":"Invalid request body"}),
+                    json!({"error": if path == "/api/observability/traces/aggregate" {
+                        "Request body too large"
+                    } else {
+                        "Invalid request body"
+                    }}),
                     &headers,
                 );
             }
@@ -135,6 +139,33 @@ pub(super) async fn handle(
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         json!({"error": message}),
+                        &headers,
+                    )
+                }
+            };
+        }
+        if path == "/api/observability/traces/aggregate" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            use super::observability_trace_query::Reply;
+            return match super::factory_observability_trace_aggregate::handle(
+                &storage.pool,
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok(Reply::Json(status, payload)) => native_json(status, payload, &headers),
+                Ok(Reply::Encoded(payload)) => {
+                    super::native_raw_json(StatusCode::OK, payload, &headers)
+                }
+                Err(message) => {
+                    tracing::warn!(%message, "Trace aggregate failed");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error aggregating traces"}),
                         &headers,
                     )
                 }
@@ -431,10 +462,6 @@ fn query_error(path: &str, is_empty_object: bool) -> (StatusCode, Value) {
                 "The trace query is invalid",
             )
         }
-        "/api/observability/traces/aggregate" => trace_query_error(
-            "The value does not match the trace-aggregate request contract",
-            "The trace aggregate query is invalid",
-        ),
         "/api/observability/spans/aggregate" => trace_query_error(
             "The value does not match the span-aggregate request contract",
             "The span aggregate query is invalid",

@@ -258,6 +258,8 @@ mod observability_score_percentiles_tests;
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
+#[path = "factory-observability-trace-aggregate.rs"]
+mod factory_observability_trace_aggregate;
 #[path = "factory-observability-trace-delete.rs"]
 mod observability_trace_delete;
 #[path = "factory-observability-trace-query.rs"]

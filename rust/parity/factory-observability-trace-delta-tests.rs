@@ -64,13 +64,13 @@ async fn get_json(router: &Router, path: &str) -> Result<(StatusCode, Value), Bo
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
-struct Fixture {
-    pool: PgPool,
+pub(in crate::units) struct Fixture {
+    pub(in crate::units) pool: PgPool,
     url: String,
     _db: ReplayDb,
 }
 
-async fn fixture() -> Result<Fixture, Box<dyn Error>> {
+pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
     let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&url);
@@ -80,7 +80,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     Ok(Fixture { _db: db, pool, url })
 }
 
-async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
+pub(in crate::units) async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
     let pool = storage.pool.clone();

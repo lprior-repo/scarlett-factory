@@ -203,7 +203,7 @@ struct ValidateState {
     literal_units: u32,
 }
 
-fn valid_leaf(op: &str, object: &serde_json::Map<String, Value>) -> bool {
+pub(in crate::units) fn valid_leaf(op: &str, object: &serde_json::Map<String, Value>) -> bool {
     let member = |name| object.get(name).and_then(Value::as_str);
     let reference = |name| {
         object
@@ -227,7 +227,7 @@ fn valid_leaf(op: &str, object: &serde_json::Map<String, Value>) -> bool {
         "includes" | "notIncludes" => {
             object.len() == 3
                 && member("path").is_some_and(valid_path)
-                && member("value").is_some_and(|v| !v.trim().is_empty() && v.len() <= 4096)
+                && member("value").is_some_and(|v| !js_trim(v).is_empty() && v.len() <= 4096)
         }
         "in" | "notIn" => {
             object.len() == 3
@@ -262,7 +262,7 @@ fn valid_leaf(op: &str, object: &serde_json::Map<String, Value>) -> bool {
                 })
                 && literal("right")
                     .and_then(Value::as_str)
-                    .is_some_and(|v| (1..=256).contains(&v.trim().chars().take(257).count()))
+                    .is_some_and(|v| (1..=256).contains(&js_trim(v).chars().take(257).count()))
         }
         _ => false,
     }
@@ -793,14 +793,20 @@ pub(super) fn coerce_int(value: &Value) -> Option<i64> {
     }
 }
 
-fn normalize_path(raw: &str) -> String {
-    let trimmed = js_trim(raw);
-    let stripped = trimmed
+pub(in crate::units) fn normalize_path(raw: &str) -> String {
+    let unwrapped = js_trim(raw)
         .strip_prefix("${")
         .and_then(|rest| rest.strip_suffix('}'))
-        .map(str::trim)
-        .unwrap_or(trimmed);
-    stripped.to_owned()
+        .filter(|inner| !inner.is_empty() && !inner.contains('}'))
+        .unwrap_or(raw);
+    let normalized = js_trim(unwrapped);
+    if normalized.starts_with("metadata.") {
+        unwrapped
+            .trim_start_matches(super::is_whitespace)
+            .to_owned()
+    } else {
+        normalized.to_owned()
+    }
 }
 
 #[cfg(test)]
