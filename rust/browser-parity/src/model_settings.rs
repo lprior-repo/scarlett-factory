@@ -84,7 +84,7 @@ pub(super) fn verify_model_packs(
     {
         return Err(format!("pack model order or thinking level not saved: {first}").into());
     }
-    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/models"))?;
     s.click("//button[@aria-label='Edit Fixture first']")?;
     check_thinking(s, 1, "high")?;
     check_thinking(s, 2, "medium")?;
@@ -112,7 +112,7 @@ fn verify_model_pack_removal(
     s.click("//label[strong[normalize-space(.)='Renamed pack']]")?;
     s.click(&button("Save default pack"))?;
     s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
-    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/models"))?;
     s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
     s.click("//button[@aria-label='Remove Renamed pack']")?;
     s.click("//section[@aria-label='Confirm removing Renamed pack']//button[normalize-space(.)='Cancel']")?;
@@ -183,7 +183,7 @@ pub(super) fn verify_personal_packs(
         return Err(format!("Wrong personal default after switching packs: {saved}").into());
     }
 
-    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/models"))?;
     s.click(&button("Personal defaults"))?;
     s.find(default)?;
     for name in ["My deep pack", "My fast pack"] {

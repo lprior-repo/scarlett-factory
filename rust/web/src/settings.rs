@@ -11,6 +11,7 @@ use crate::{
 mod connections;
 mod environment_build_history;
 mod factory_details;
+mod memory;
 mod repository_inventory;
 mod sandbox_envs;
 mod skills;
@@ -30,6 +31,7 @@ enum Section {
     Preferences,
     Repositories,
     Models,
+    Memory,
     Connections,
     Skills,
     NewSkill,
@@ -37,11 +39,12 @@ enum Section {
     Verification,
 }
 
-const SECTIONS: [Section; 8] = [
+const SECTIONS: [Section; 9] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
     Section::Models,
+    Section::Memory,
     Section::Connections,
     Section::Skills,
     Section::FactoryDetails,
@@ -62,6 +65,7 @@ impl Section {
             Self::Preferences => "preferences",
             Self::Repositories => "repositories",
             Self::Models => "models",
+            Self::Memory => "memory",
             Self::Connections => "connections",
             Self::Skills => "skills",
             Self::NewSkill => "new-skill",
@@ -76,6 +80,7 @@ impl Section {
             Self::Preferences => "Preferences",
             Self::Repositories => "Repositories",
             Self::Models => "Models",
+            Self::Memory => "Memory",
             Self::Connections => "Connections",
             Self::Skills => "Skills",
             Self::NewSkill => "New skill",
@@ -357,6 +362,7 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Preferences) => rsx! { PreferenceSettings {} },
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
+                Some(Section::Memory) => rsx! { memory::MemorySettings { project_id: project_id.clone() } },
                 Some(Section::Connections) => rsx! { connections::Connections {} },
                 Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
                 Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
