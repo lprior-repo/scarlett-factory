@@ -1801,6 +1801,7 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     }
     model_settings::verify_personal_packs(http, s, base, project)?;
     model_settings::verify_model_packs(http, s, base, project)?;
+    verify_memory_settings(s)?;
     verify_factory_details(http, s, base, project)?;
     let errors = s.browser_errors()?;
     if !errors.is_empty() {
@@ -1816,6 +1817,19 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     println!(
         "PASS: release Wasm, theme reload, separate Factory and personal model packs, and persisted Factory details"
     );
+    Ok(())
+}
+
+fn verify_memory_settings(s: &Session<'_>) -> Res<()> {
+    s.click("//a[normalize-space(.)='Memory']")?;
+    s.find("//h1[@id='settings-memory']")?;
+    let not_found = s.exec("return document.body.innerText.includes('Settings section not found');")?;
+    if not_found.as_bool() == Some(true) {
+        return Err("memory settings section did not resolve".into());
+    }
+    s.find("//div[@class='memory-card']//span[normalize-space(.)='Observe attachments']")?;
+    s.find("//button[normalize-space(.)='Auto' and @disabled]")?;
+    s.wait_text("Editing unavailable")?;
     Ok(())
 }
 
