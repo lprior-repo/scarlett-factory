@@ -79,6 +79,123 @@ async fn assert_rolled_back(pool: &PgPool) -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn mounted_create_selects_ordered_board_and_rule_for_overlapping_routes()
+-> Result<(), Box<dyn Error>> {
+    let (router, pool, _db, project) = mounted("create-intake-order-overlap").await?;
+    crate::units::factory_intake_bootstrap::ensure(&pool, "local", &project).await?;
+
+    sqlx::query(
+        r#"INSERT INTO factory_boards
+           (id, org_id, factory_project_id, board_key, name, description, position, revision,
+            created_by, created_at, updated_by, updated_at)
+         VALUES (gen_random_uuid(), 'local', $1, 'alpha', 'Alpha', NULL, 1, 1,
+            'local', now(), 'local', now())"#,
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO factory_board_phases
+           (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, next_phases)
+         VALUES (gen_random_uuid(), 'local', $1, 'alpha', 'intake', 0, 'Intake', 'resting', '[]'::jsonb),
+                (gen_random_uuid(), 'local', $1, 'alpha', 'done', 1, 'Done', 'terminal', '[]'::jsonb)"#,
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "DELETE FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO factory_intake_routes
+           (id, org_id, factory_project_id, name, enabled, position, when_condition, board_key,
+            phase_key, on_events, join_closed_issue, opened_files_pull_requests,
+            outsider_pull_requests_gated, move_to_board_key, revision, created_by, created_at,
+            updated_by, updated_at)
+         VALUES ('11111111-1111-4111-8111-111111111111', 'local', $1, 'Work route', TRUE, 0, NULL,
+            'work', 'intake', '["work_item.created"]'::jsonb, FALSE, TRUE, FALSE, NULL, 1,
+            'local', now(), 'local', now()),
+                ('22222222-2222-4222-8222-222222222222', 'local', $1, 'Alpha route', TRUE, 1, NULL,
+            'alpha', 'intake', '["work_item.created"]'::jsonb, FALSE, TRUE, FALSE, NULL, 1,
+            'local', now(), 'local', now())"#,
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"UPDATE factory_intake_route_locks SET intake_order = '["alpha","work"]'::jsonb,
+             intake_order_origin = 'explicit', intake_evaluator = 'intake-order'
+         WHERE org_id = 'local' AND factory_project_id = $1"#,
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+
+    let response = post(
+        &router,
+        &format!("/web/factory/projects/{project}/work-items"),
+        json!({"title": "Overlapping issue"}),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let placement: (String, Option<String>) = sqlx::query_as(
+        r#"SELECT board.board, board.metadata->>'intakeRouteId'
+         FROM factory_board_items board JOIN factory_work_items item
+           ON item.id::text = board.work_item_id AND item.org_id = board.org_id
+          AND item.factory_project_id = board.factory_project_id
+         WHERE board.org_id = 'local' AND board.factory_project_id = $1
+           AND item.title = 'Overlapping issue'"#,
+    )
+    .bind(&project)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        placement,
+        (
+            "alpha".to_owned(),
+            Some("22222222-2222-4222-8222-222222222222".to_owned())
+        )
+    );
+
+    sqlx::query(
+        r#"UPDATE factory_intake_route_locks SET intake_evaluator = 'route-list'
+         WHERE org_id = 'local' AND factory_project_id = $1"#,
+    )
+    .bind(&project)
+    .execute(&pool)
+    .await?;
+    let response = post(
+        &router,
+        &format!("/web/factory/projects/{project}/work-items"),
+        json!({"title": "Overlapping issue via route list"}),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let placement: (String, Option<String>) = sqlx::query_as(
+        r#"SELECT board.board, board.metadata->>'intakeRouteId'
+         FROM factory_board_items board JOIN factory_work_items item
+           ON item.id::text = board.work_item_id AND item.org_id = board.org_id
+          AND item.factory_project_id = board.factory_project_id
+         WHERE board.org_id = 'local' AND board.factory_project_id = $1
+           AND item.title = 'Overlapping issue via route list'"#,
+    )
+    .bind(&project)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        placement,
+        (
+            "work".to_owned(),
+            Some("11111111-1111-4111-8111-111111111111".to_owned())
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_create_rolls_back_filing_when_board_version_bump_fails()
 -> Result<(), Box<dyn Error>> {
     // Given: a mounted factory whose board-version write fails after the card is filed.

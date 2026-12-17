@@ -424,6 +424,41 @@ async fn filters_scope_percentiles_to_tags_metadata_scorer_source_and_bounds() -
 }
 
 #[tokio::test]
+async fn parent_entity_filter_keeps_percentiles_within_the_related_scores() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    for (id, parent, value) in [
+        ("related-a", "job-17", 2.0),
+        ("related-b", "job-17", 4.0),
+        ("unrelated", "job-18", 100.0),
+    ] {
+        let mut payload = score(value);
+        payload["parentEntityName"] = json!(parent);
+        f.event(
+            "score",
+            id,
+            "2026-02-10T10:00:00Z",
+            payload,
+        )
+        .await?;
+    }
+
+    let result = percentiles(
+        &router,
+        json!({"scorerId":"judge","percentiles":[0.5,1],"interval":"1h","filters":{"parentEntityName":"job-17"}}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[
+            {"percentile":0.5,"points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":3}]},
+            {"percentile":1,"points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":4}]}
+        ]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn multipart_percentile_uses_last_field_and_decodes_json_filters() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);

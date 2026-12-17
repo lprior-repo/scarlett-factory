@@ -225,6 +225,43 @@ async fn background_task_reads_filters_order_dates_and_zero_based_pages_in_stora
 }
 
 #[tokio::test]
+async fn background_task_reads_select_run_and_scope_from_task_rows_only() -> TestResult {
+    let (db, reader, _serial) = fixture(TASK_ROWS).await?;
+    db.apply(r#"
+        INSERT INTO public.mastra_workflow_snapshot
+            (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+        VALUES ('flow-a', 'run-a', 'legacy-resource', '{"status":"running"}', now(), now());
+        INSERT INTO public.mastra_workflow_runs
+            (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+             "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
+             "runToken", "createdAt", "updatedAt")
+        VALUES
+            ('flow-a', 'run-a', 'resource-b', 'thread-a', 'running', '{}',
+             0, 0, false, 0, 0, 0, 'token-a', now(), now()),
+            ('flow-b', 'run-a', 'resource-a', 'thread-b', 'running', '{}',
+             0, 0, false, 0, 0, 0, 'token-b', now(), now());
+        GRANT SELECT ON public.mastra_workflow_snapshot, public.mastra_workflow_runs TO task_http_reader;
+    "#).await?;
+    let (_, router) = mounted_router(&reader, Some("yes"));
+    for (query, ids, total) in [
+        ("?runId=run-a&perPage=1&page=1", &["cancelled"][..], 2),
+        ("?runId=run-a&resourceId=resource-a&threadId=thread-a", &["archived/task"], 1),
+        ("?runId=run-a&resourceId=resource-b&threadId=thread-b", &["cancelled"], 1),
+        ("?runId=run-a&resourceId=resource-b&threadId=thread-a", &[], 0),
+        ("?runId=run-a&resourceId=legacy-resource", &[], 0),
+        ("?runId=run-b", &["failed", "unscoped"], 2),
+        ("?runId=run-b&resourceId=resource-a&threadId=thread-a", &["failed"], 1),
+    ] {
+        assert_list(&router, query, ids, total).await?;
+    }
+    let task = get(&router, "/api/background-tasks/archived%2Ftask", StatusCode::OK).await?;
+    assert_eq!(task["runId"], "run-a");
+    assert_eq!(task["resourceId"], "resource-a");
+    assert_eq!(task["threadId"], "thread-a");
+    Ok(())
+}
+
+#[tokio::test]
 async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume() -> TestResult {
     let (_db, reader, _serial) = fixture(TASK_ROWS).await?;
     let (_, router) = mounted_router(&reader, Some("yes"));
