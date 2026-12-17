@@ -235,7 +235,7 @@ async fn mounted_workspace_search_and_index_validate_before_lookup() -> TestResu
         .header("host", "localhost").header("content-type", "application/json")
         .body(Body::from(vec![b' '; 4_718_593]))?;
     assert_eq!(request_json(&router, oversized).await?,
-        (StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"Invalid request body"})));
+        (StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"Request body too large"})));
     Ok(())
 }
 
