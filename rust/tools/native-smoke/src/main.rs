@@ -8,9 +8,10 @@ mod native_api;
 mod observability;
 mod provider_registry;
 mod review_telemetry;
+mod run_queue_ui;
 mod verification_ui;
 
-const USAGE: &str = "Usage: native-smoke <check-native-reads|native-api|observability|provider-registry|review-telemetry|verification-ui> [options]";
+const USAGE: &str = "Usage: native-smoke <check-native-reads|native-api|observability|provider-registry|review-telemetry|run-queue-ui|verification-ui> [options]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +38,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "observability" => observability::run(args),
         "provider-registry" => provider_registry::run(args),
         "review-telemetry" => review_telemetry::run(args),
+        "run-queue-ui" => run_queue_ui::run(args),
         "verification-ui" => verification_ui::run(args),
         _ => Err(format!("unknown command {command:?}\n{USAGE}")),
     }

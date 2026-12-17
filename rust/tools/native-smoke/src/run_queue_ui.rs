@@ -1,0 +1,504 @@
+//! Browser regression for the mounted board run-queue popover against the real
+//! server serving the Dioxus bundle. Mirrors `verification_ui.rs`: owned
+//! ChromeDriver on a loopback port, headless Chromium session, W3C WebDriver
+//! polling. Mutations are restricted to an opted-in disposable DB behind the
+//! `SCARLETT_DISPOSABLE_DB=1` gate.
+//!
+//! Lab prerequisites: the server's database must carry
+//! `rust/parity/project-storage-fixtures.sql` followed by
+//! `rust/parity/sql/factory-run-queue-fixtures.sql`, which seed project
+//! `a1000000-0000-4000-8000-000000000001` with one claimed leased
+//! `signalActivity` run (no work item), one interactive waiting reply, and
+//! three automated waiting runs including one expired-lease row and one
+//! missing-card row.
+//!
+//! Checks, on the `/work` route:
+//! - the queue trigger renders even though the popover must also carry the
+//!   claimed run, with the queued count, per-lane breakdown, and claimed count
+//!   in its accessible name;
+//! - clicking the trigger opens the popover with the original section order:
+//!   waiting runs with positions, then the claimed run under "Running now"
+//!   with the no-card title fallback and its type label;
+//! - the scoped card refresh (metadata save / move settlement) restarts the
+//!   run-queue resource: a move submitted on the card detail page produces a
+//!   second `/run-queue` fetch captured by a `window.fetch` hook.
+
+use std::net::TcpListener;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use url::{Host, Url};
+
+use crate::client::{Client, require_disposable};
+
+const CHROMEDRIVER: &str = "/usr/bin/chromedriver";
+const CHROMIUM: &str = "/usr/bin/chromium";
+const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
+const DEFAULT_UI_BASE: &str = "http://127.0.0.1:3000/dioxus";
+const UI_BASE_ENV: &str = "SCARLETT_UI_BASE_URL";
+const UI_LOOPBACK_ERROR: &str =
+    "Refusing non-loopback URL; UI must use localhost/127.0.0.1.";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// 30 seconds at the poll interval.
+const SHORT_ATTEMPTS: usize = 300;
+const DRIVER_START_ATTEMPTS: usize = 100;
+
+const QUEUE_PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
+const QUEUE_CARD: &str = "72000000-0000-4000-8000-000000000002";
+
+const TRIGGER_TEXT_SCRIPT: &str =
+    "const el = document.querySelector('.run-queue-trigger'); return el ? el.innerText.trim() : null;";
+const TRIGGER_ARIA_SCRIPT: &str =
+    "const el = document.querySelector('.run-queue-trigger'); return el ? el.getAttribute('aria-label') : null;";
+const TRIGGER_PRESENT_SCRIPT: &str =
+    "return !!document.querySelector('.run-queue-trigger');";
+const MENU_STATE_SCRIPT: &str = r"
+const menu = document.getElementById('board-run-queue-menu');
+if (!menu || !menu.matches(':popover-open')) return null;
+const text = menu.innerText;
+return {
+    text: text,
+    replies_heading: text.includes('Replies waiting'),
+    waiting_heading: text.includes('Waiting for a run slot, oldest first'),
+    running_heading: text.includes('Running now'),
+    fallback_titles: (text.match(/Card no longer on the board/g) || []).length,
+    pull_activity: text.includes('Pull request activity'),
+    reopened_card: text.includes('Reopened issue card'),
+    positions_one_to_three: [1, 2, 3].every(n => text.includes('#' + n)),
+    no_position_four: !text.includes('#4'),
+};
+";
+const CARD_DETAIL_PRESENT_SCRIPT: &str =
+    "return !!document.querySelector('[data-testid=\"card-detail\"]');";
+const MOVE_FORM_PRESENT_SCRIPT: &str = "return !!document.querySelector('.move-form');";
+const QUEUE_HOOK_SCRIPT: &str = r"
+window.__queueResponses = [];
+const originalFetch = window.fetch;
+window.fetch = function(input, init) {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname.endsWith('/run-queue')) {
+        window.__queueResponses.push(url.pathname);
+    }
+    return originalFetch.call(this, input, init);
+};
+return true;
+";
+const MOVE_SUBMIT_SCRIPT: &str = r"
+const form = document.querySelector('.move-form');
+if (!form) return 'no-form';
+const select = form.querySelector('#move-phase');
+if (!select) return 'no-select';
+const option = Array.from(select.options).find(o => o.value);
+if (!option) return 'no-option';
+select.value = option.value;
+select.dispatchEvent(new Event('change', { bubbles: true }));
+form.requestSubmit();
+return option.value;
+";
+const QUEUE_COUNT_SCRIPT: &str = "return (window.__queueResponses || []).length;";
+
+struct Options {
+    ui_port: Option<u16>,
+}
+
+struct ChromeDriver {
+    child: Child,
+    url: String,
+}
+
+impl Drop for ChromeDriver {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    let options = parse_args(args)?;
+    require_disposable()?;
+    let ui_base = resolve_ui_base(&options)?;
+    let (driver, driver_client, session_id) = browser_session()?;
+    queue_flow(&driver_client, &session_id, &ui_base)?;
+    drop(driver);
+    println!("PASS run-queue popover backlog/leased browser regression");
+    Ok(())
+}
+
+fn parse_args(args: &[String]) -> Result<Options, String> {
+    let mut options = Options { ui_port: None };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if let Some(value) = arg.strip_prefix("--ui-port=") {
+            options.ui_port = Some(parse_port(value)?);
+        } else if arg == "--ui-port" {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--ui-port requires a value".to_owned())?;
+            options.ui_port = Some(parse_port(value)?);
+        } else {
+            return Err(format!("unrecognized argument: {arg}"));
+        }
+    }
+    Ok(options)
+}
+
+fn parse_port(text: &str) -> Result<u16, String> {
+    text.parse::<u16>()
+        .map_err(|_| format!("invalid port: {text}"))
+}
+
+fn resolve_ui_base(options: &Options) -> Result<String, String> {
+    let base = match std::env::var(UI_BASE_ENV) {
+        Ok(value) => value,
+        Err(_) => match options.ui_port {
+            Some(port) => format!("http://127.0.0.1:{port}/dioxus"),
+            None => DEFAULT_UI_BASE.to_owned(),
+        },
+    };
+    let base = base.trim_end_matches('/').to_owned();
+    validate_ui_loopback(&base)?;
+    Ok(base)
+}
+
+fn validate_ui_loopback(base: &str) -> Result<(), String> {
+    let url = Url::parse(base).map_err(|_| UI_LOOPBACK_ERROR.to_owned())?;
+    let loopback = match url.host() {
+        Some(Host::Domain("localhost")) => true,
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    if url.scheme() != "http"
+        || !loopback
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(UI_LOOPBACK_ERROR.to_owned());
+    }
+    Ok(())
+}
+
+fn browser_session() -> Result<(ChromeDriver, Client, String), String> {
+    let driver = start_chromedriver()?;
+    let driver_client = Client::from_base(&driver.url, REQUEST_TIMEOUT)?;
+    let session_id = create_session(&driver_client)?;
+    Ok((driver, driver_client, session_id))
+}
+
+fn start_chromedriver() -> Result<ChromeDriver, String> {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .map_err(|error| format!("could not reserve a loopback driver port: {error}"))?
+        .local_addr()
+        .map_err(|error| format!("could not resolve the driver port: {error}"))?
+        .port();
+    let child = Command::new(CHROMEDRIVER)
+        .arg(format!("--port={port}"))
+        .arg("--allowed-ips=127.0.0.1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("could not start {CHROMEDRIVER}: {error}"))?;
+    let mut driver = ChromeDriver {
+        child,
+        url: format!("http://127.0.0.1:{port}"),
+    };
+    let probe = Client::from_base(&driver.url, POLL_INTERVAL)?;
+    for _ in 0..DRIVER_START_ATTEMPTS {
+        if let Some(status) = driver.child.try_wait().map_err(|error| error.to_string())? {
+            return Err(format!(
+                "{CHROMEDRIVER} exited before accepting a session: {status}"
+            ));
+        }
+        if probe
+            .request("GET", "/status", None)
+            .ok()
+            .is_some_and(|response| {
+                response.status == 200
+                    && response
+                        .json()
+                        .is_ok_and(|body: Value| body["value"]["ready"] == true)
+            })
+        {
+            return Ok(driver);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    Err(format!(
+        "{CHROMEDRIVER} did not accept loopback connections on port {port}"
+    ))
+}
+
+fn create_session(driver_client: &Client) -> Result<String, String> {
+    let capabilities = json!({
+        "capabilities": {
+            "alwaysMatch": {
+                "browserName": "chrome",
+                "pageLoadStrategy": "eager",
+                "acceptInsecureCerts": true,
+                "goog:chromeOptions": {
+                    "binary": CHROMIUM,
+                    "args": [
+                        "--headless=new",
+                        "--no-sandbox",
+                        "--disable-gpu",
+                        "--window-size=1280,720",
+                        "--disable-dev-shm-usage"
+                    ]
+                }
+            }
+        }
+    });
+    let value = driver_call(driver_client, "/session", Some(&capabilities))?;
+    value
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "driver session response had no sessionId".to_owned())
+}
+
+fn driver_call(driver_client: &Client, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    let response = driver_client.request("POST", path, body)?;
+    let parsed: Value = serde_json::from_slice(&response.body)
+        .map_err(|error| format!("driver {path} returned invalid JSON: {error}"))?;
+    if response.status < 200 || response.status >= 300 {
+        return Err(format!(
+            "driver {path} returned HTTP {}: {parsed}",
+            response.status
+        ));
+    }
+    if let Some(error) = parsed.get("value").and_then(|value| value.get("error")) {
+        return Err(format!("driver {path} failed: {error}"));
+    }
+    parsed
+        .get("value")
+        .cloned()
+        .ok_or_else(|| format!("driver {path} response had no value"))
+}
+
+fn queue_flow(
+    driver_client: &Client,
+    session_id: &str,
+    ui_base: &str,
+) -> Result<(), String> {
+    let work_url = format!("{ui_base}/factories/{QUEUE_PROJECT}/work");
+    navigate(driver_client, session_id, &work_url)?;
+    watch_for_script(
+        driver_client,
+        session_id,
+        TRIGGER_PRESENT_SCRIPT,
+        &json!([]),
+        |value| value.as_bool() == Some(true),
+        SHORT_ATTEMPTS,
+        "the run-queue trigger did not render for a project with claimed and waiting runs",
+    )?;
+
+    let trigger_text = watch_for_script(
+        driver_client,
+        session_id,
+        TRIGGER_TEXT_SCRIPT,
+        &json!([]),
+        |value| value.is_string(),
+        SHORT_ATTEMPTS,
+        "the run-queue trigger text did not render",
+    )?;
+    let trigger_text = trigger_text
+        .as_str()
+        .ok_or_else(|| "trigger text was not a string".to_owned())?;
+    if !trigger_text.contains("4 queued") {
+        return Err(format!(
+            "trigger text did not report the four queued runs: {trigger_text:?}"
+        ));
+    }
+
+    let trigger_aria = watch_for_script(
+        driver_client,
+        session_id,
+        TRIGGER_ARIA_SCRIPT,
+        &json!([]),
+        |value| value.is_string(),
+        SHORT_ATTEMPTS,
+        "the run-queue trigger aria-label did not render",
+    )?;
+    let trigger_aria = trigger_aria
+        .as_str()
+        .ok_or_else(|| "trigger aria-label was not a string".to_owned())?;
+    for expected in [
+        "4 queued",
+        "(3 automated, 1 replies)",
+        "1 claimed running",
+    ] {
+        if !trigger_aria.contains(expected) {
+            return Err(format!(
+                "trigger aria-label did not contain {expected:?}: {trigger_aria:?}"
+            ));
+        }
+    }
+
+    let trigger_id = find_element(
+        driver_client,
+        session_id,
+        "xpath",
+        "//button[contains(@class,'run-queue-trigger')]",
+    )?
+    .ok_or_else(|| "the run-queue trigger element was not found".to_owned())?;
+    driver_call(
+        driver_client,
+        &format!("/session/{session_id}/element/{trigger_id}/click"),
+        Some(&json!({})),
+    )?;
+
+    let menu_state = watch_for_script(
+        driver_client,
+        session_id,
+        MENU_STATE_SCRIPT,
+        &json!([]),
+        |value| !value.is_null(),
+        SHORT_ATTEMPTS,
+        "the run-queue popover did not open after clicking the trigger",
+    )?;
+    check_menu_state(&menu_state)?;
+
+    let card_url = format!("{ui_base}/factories/{QUEUE_PROJECT}/work?item={QUEUE_CARD}");
+    navigate(driver_client, session_id, &card_url)?;
+    watch_for_script(
+        driver_client,
+        session_id,
+        CARD_DETAIL_PRESENT_SCRIPT,
+        &json!([]),
+        |value| value.as_bool() == Some(true),
+        SHORT_ATTEMPTS,
+        "the card detail view did not render for the queued card",
+    )?;
+    watch_for_script(
+        driver_client,
+        session_id,
+        MOVE_FORM_PRESENT_SCRIPT,
+        &json!([]),
+        |value| value.as_bool() == Some(true),
+        SHORT_ATTEMPTS,
+        "the move form did not render for a single-stage card",
+    )?;
+    driver_call(
+        driver_client,
+        &format!("/session/{session_id}/execute/sync"),
+        Some(&json!({"script": QUEUE_HOOK_SCRIPT, "args": []})),
+    )?;
+    let move_result = watch_for_script(
+        driver_client,
+        session_id,
+        MOVE_SUBMIT_SCRIPT,
+        &json!([]),
+        |value| value.as_str().is_some_and(|status| !status.starts_with("no-")),
+        SHORT_ATTEMPTS,
+        "the move form could not be submitted",
+    )?;
+    let _move_phase = move_result
+        .as_str()
+        .ok_or_else(|| "move submit result was not a string".to_owned())?;
+    watch_for_script(
+        driver_client,
+        session_id,
+        QUEUE_COUNT_SCRIPT,
+        &json!([]),
+        |value| value.as_u64().is_some_and(|count| count >= 1),
+        SHORT_ATTEMPTS,
+        "the scoped card refresh did not restart the run-queue resource (no second /run-queue fetch captured)",
+    )?;
+    Ok(())
+}
+
+fn navigate(driver_client: &Client, session_id: &str, url: &str) -> Result<(), String> {
+    driver_call(
+        driver_client,
+        &format!("/session/{session_id}/url"),
+        Some(&json!({"url": url})),
+    )
+    .map(|_| ())
+}
+
+fn check_menu_state(menu_state: &Value) -> Result<(), String> {
+    let text = menu_state
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "popover state carried no text".to_owned())?;
+    for (field, expected) in [
+        ("replies_heading", true),
+        ("waiting_heading", true),
+        ("running_heading", true),
+        ("pull_activity", true),
+        ("reopened_card", true),
+        ("positions_one_to_three", true),
+        ("no_position_four", true),
+    ] {
+        if menu_state.get(field).and_then(Value::as_bool) != Some(expected) {
+            return Err(format!(
+                "popover missing {field:?}; text was: {text:?}"
+            ));
+        }
+    }
+    if menu_state.get("fallback_titles").and_then(Value::as_u64) != Some(2) {
+        return Err(format!(
+            "the claimed run and the missing-card waiting run must render exactly two fallback titles; text was: {text:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn watch_for_script(
+    driver_client: &Client,
+    session_id: &str,
+    script: &str,
+    script_args: &Value,
+    ready: impl Fn(&Value) -> bool,
+    attempts: usize,
+    failure: &str,
+) -> Result<Value, String> {
+    let endpoint = format!("/session/{session_id}/execute/sync");
+    for _ in 0..attempts {
+        let value = driver_call(
+            driver_client,
+            &endpoint,
+            Some(&json!({"script": script, "args": script_args})),
+        )?;
+        if ready(&value) {
+            return Ok(value);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    Err(failure.to_owned())
+}
+
+fn find_element(
+    driver_client: &Client,
+    session_id: &str,
+    using: &str,
+    value: &str,
+) -> Result<Option<String>, String> {
+    let endpoint = format!("/session/{session_id}/element");
+    let response = driver_client.request(
+        "POST",
+        &endpoint,
+        Some(&json!({"using": using, "value": value})),
+    )?;
+    match response.status {
+        200 => {
+            let parsed: Value = serde_json::from_slice(&response.body)
+                .map_err(|error| format!("element lookup returned invalid JSON: {error}"))?;
+            parsed
+                .get("value")
+                .and_then(|value| value.get(ELEMENT_KEY).or_else(|| value.get("ELEMENT")))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .map(Some)
+                .ok_or_else(|| "element lookup response had no element id".to_owned())
+        }
+        404 => Ok(None),
+        status => Err(format!("element lookup returned HTTP {status}")),
+    }
+}

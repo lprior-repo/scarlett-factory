@@ -74,14 +74,17 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
     });
     let mut queue_expanded = use_signal(|| false);
     use_effect(move || {
-        if !matches!(&*queue.read(), Some(Ok(queue)) if queue.has_waiters())
+        if !matches!(&*queue.read(), Some(Ok(queue)) if queue.has_content())
             && *queue_expanded.peek()
         {
             queue_expanded.set(false);
         }
     });
     let shell = use_context::<FactoryShellData>();
-    let refresh = move |_| view.restart();
+    let refresh = move |_| {
+        view.restart();
+        queue.restart();
+    };
     let loaded = definition.read();
     let board = match &*loaded {
         Some(Ok(board)) => board,
