@@ -307,3 +307,62 @@ fn failure_status(code: &str, kind: &str) -> u16 {
     })
     .unwrap_or(500)
 }
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    fn body(usage: Value) -> Value {
+        generate_body(
+            "gpt-4o",
+            &json!({}),
+            &[],
+            &json!({
+                "id":"resp_1",
+                "output":[{"id":"msg_1","content":[{"type":"output_text","text":"hi"}]}],
+                "usage":usage
+            }),
+            &HeaderMap::new(),
+            "run_1",
+        )
+    }
+
+    #[test]
+    fn missing_usage_stays_unreported() {
+        let body = body(Value::Null);
+        assert_eq!(body["usage"], json!({}));
+        assert_eq!(body["totalUsage"], json!({}));
+    }
+
+    #[test]
+    fn measured_zero_usage_stays_reported() {
+        let body = body(json!({"input_tokens":0,"output_tokens":0,"total_tokens":0}));
+        assert_eq!(body["usage"]["inputTokens"], json!(0));
+        assert_eq!(body["usage"]["outputTokens"], json!(0));
+        assert_eq!(body["usage"]["totalTokens"], json!(0));
+    }
+
+    #[test]
+    fn partial_counters_keep_measured_input_and_derived_total() {
+        let body = body(json!({"input_tokens":12}));
+        assert_eq!(body["usage"]["inputTokens"], json!(12));
+        assert_eq!(body["usage"]["outputTokens"], json!(0));
+        assert_eq!(body["usage"]["totalTokens"], json!(12));
+    }
+
+    #[test]
+    fn provider_total_and_raw_details_survive_normalization() {
+        let body = body(json!({
+            "input_tokens":3,
+            "output_tokens":4,
+            "total_tokens":100,
+            "input_tokens_details":{"cached_tokens":2},
+            "output_tokens_details":{"reasoning_tokens":1}
+        }));
+        let usage = &body["usage"];
+        assert_eq!(usage["totalTokens"], json!(100));
+        assert_eq!(usage["cachedInputTokens"], json!(2));
+        assert_eq!(usage["reasoningTokens"], json!(1));
+        assert_eq!(usage["raw"]["raw"]["total_tokens"], json!(100));
+    }
+}

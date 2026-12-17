@@ -2,7 +2,15 @@ use serde_json::{Value, json};
 
 pub(super) fn anthropic_usage(response: &Value) -> Value {
     let raw = &response["usage"];
-    if raw.is_null() {
+    if !has_counts(
+        raw,
+        &[
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ],
+    ) {
         return json!({});
     }
     let no_cache = js_count(&raw["input_tokens"]);
@@ -25,23 +33,33 @@ pub(super) fn anthropic_usage(response: &Value) -> Value {
 }
 
 pub(super) fn usage(response: &Value) -> Value {
-    let input = js_count(&response["usage"]["input_tokens"]);
-    let output = js_count(&response["usage"]["output_tokens"]);
-    let total = response["usage"]["total_tokens"]
+    let raw = &response["usage"];
+    if !has_counts(raw, &["input_tokens", "output_tokens", "total_tokens"]) {
+        return json!({});
+    }
+    let input = js_count(&raw["input_tokens"]);
+    let output = js_count(&raw["output_tokens"]);
+    let total = raw["total_tokens"]
         .as_f64()
         .unwrap_or(input + output);
+    let cached = js_count(&raw["input_tokens_details"]["cached_tokens"]);
+    let reasoning = js_count(&raw["output_tokens_details"]["reasoning_tokens"]);
     json!({
         "inputTokens":js_number(input),
         "outputTokens":js_number(output),
         "totalTokens":js_number(total),
-        "reasoningTokens":0,
-        "cachedInputTokens":0,
+        "reasoningTokens":js_number(reasoning),
+        "cachedInputTokens":js_number(cached),
         "raw":{
-            "inputTokens":{"total":js_number(input),"noCache":js_number(input),"cacheRead":0},
-            "outputTokens":{"total":js_number(output),"text":js_number(output),"reasoning":0},
-            "raw":{"input_tokens":js_number(input),"output_tokens":js_number(output),"total_tokens":js_number(total)}
+            "inputTokens":{"total":js_number(input),"noCache":js_number(input - cached),"cacheRead":js_number(cached)},
+            "outputTokens":{"total":js_number(output),"text":js_number(output - reasoning),"reasoning":js_number(reasoning)},
+            "raw":raw
         }
     })
+}
+
+pub(super) fn has_counts(raw: &Value, keys: &[&str]) -> bool {
+    keys.iter().any(|key| raw[key].is_number())
 }
 
 pub(in crate::units) fn sum_usage(previous: &Value, current: &Value) -> Value {

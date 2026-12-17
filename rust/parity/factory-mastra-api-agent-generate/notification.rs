@@ -231,7 +231,12 @@ fn thread_usage(mut usage: Value) -> Value {
                 fields.insert(to.into(), value);
             }
         }
-        fields.entry("cacheCreationInputTokens").or_insert(json!(0));
+        let measured = ["promptTokens", "completionTokens", "totalTokens"]
+            .iter()
+            .any(|key| fields.contains_key(*key));
+        if measured {
+            fields.entry("cacheCreationInputTokens").or_insert(json!(0));
+        }
     }
     usage
 }
