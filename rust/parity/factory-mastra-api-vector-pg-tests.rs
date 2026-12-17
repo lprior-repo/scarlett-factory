@@ -19,8 +19,9 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
 
 fn staged_prefix() -> Result<PathBuf, Box<dyn Error>> {
-    let home = std::env::var("HOME").map_err(|_| "HOME not set for staged pgvector prefix")?;
-    let prefix = PathBuf::from(home).join(".cache/scarlett-pgvector-pg18");
+    let prefix = std::env::var_os("SCARLETT_PGVECTOR_TEST_PREFIX")
+        .map(PathBuf::from)
+        .ok_or("SCARLETT_PGVECTOR_TEST_PREFIX must name a disposable PostgreSQL/pgvector prefix")?;
     for required in [
         "bin/initdb",
         "bin/pg_ctl",
@@ -78,16 +79,17 @@ fn vector_config() -> VectorPgConfig {
 }
 
 async fn build_router(with_store: bool) -> Result<(Router, ReplayDb), Box<dyn Error>> {
-    let prefix = staged_prefix()?;
-    let db = ReplayDb::start(ToolPaths::new(
-        prefix.join("bin/initdb"),
-        prefix.join("bin/pg_ctl"),
-    ))
-    .await?;
+    let tools = if with_store {
+        let prefix = staged_prefix()?;
+        ToolPaths::new(prefix.join("bin/initdb"), prefix.join("bin/pg_ctl"))
+    } else {
+        ToolPaths::from_path()?
+    };
+    let db = ReplayDb::start(tools).await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
-    sqlx::query("CREATE EXTENSION IF NOT EXISTS vector")
-        .execute(&pool)
-        .await?;
+    if with_store {
+        sqlx::query("CREATE EXTENSION vector").execute(&pool).await?;
+    }
     let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     if with_store {
@@ -107,6 +109,7 @@ async fn build_router(with_store: bool) -> Result<(Router, ReplayDb), Box<dyn Er
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
 async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(true).await?;
     let base = format!("/api/vector/{STORE_NAME}");
@@ -273,6 +276,7 @@ async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> 
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
 async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(true).await?;
     let base = format!("/api/vector/{STORE_NAME}");
@@ -300,48 +304,5 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
         json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
         json!({"error":"Unknown error"})
     );
-    Ok(())
-}
-#[tokio::test]
-async fn create_index_direct_call() -> Result<(), Box<dyn Error>> {
-    let prefix = staged_prefix()?;
-    let db = ReplayDb::start(ToolPaths::new(
-        prefix.join("bin/initdb"),
-        prefix.join("bin/pg_ctl"),
-    ))
-    .await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    sqlx::query("CREATE EXTENSION IF NOT EXISTS vector")
-        .execute(&pool)
-        .await?;
-    let store = crate::units::factory_mastra_api_vector_pg::VectorPgStore::new(
-        pool,
-        vector_config(),
-    );
-    let result = store
-        .create_index(&json!({"indexName":"embeddings","dimension":4,"metric":"cosine"}))
-        .await;
-    match result {
-        Ok(value) => eprintln!("CREATE_INDEX_OK {value}"),
-        Err(error) => eprintln!("CREATE_INDEX_ERR {} {}", error.status, error.message),
-    }
-    match store.list_indexes().await {
-        Ok(value) => eprintln!("LIST_INDEXES_OK {value}"),
-        Err(error) => eprintln!("LIST_INDEXES_ERR {} {}", error.status, error.message),
-    }
-    match store.describe_index("embeddings").await {
-        Ok(value) => eprintln!("DESCRIBE_OK {value}"),
-        Err(error) => eprintln!("DESCRIBE_ERR {} {}", error.status, error.message),
-    }
-    let upsert_body = json!({"indexName":"embeddings","vectors":[[0.1,0.2,0.3,0.4],[0.9,0.1,0.0,0.2]],"ids":["v1","v2"]});
-    match store.upsert(&upsert_body).await {
-        Ok(value) => eprintln!("UPSERT_OK {value}"),
-        Err(error) => eprintln!("UPSERT_ERR {} {}", error.status, error.message),
-    }
-    let query_body = json!({"indexName":"embeddings","queryVector":[0.1,0.2,0.3,0.4],"topK":3});
-    match store.query(&query_body).await {
-        Ok(value) => eprintln!("QUERY_OK {value}"),
-        Err(error) => eprintln!("QUERY_ERR {} {}", error.status, error.message),
-    }
     Ok(())
 }
