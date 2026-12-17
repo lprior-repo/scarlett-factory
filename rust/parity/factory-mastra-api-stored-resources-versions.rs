@@ -50,7 +50,7 @@ pub(super) async fn versions(
         };
         let active = parent.get("activeVersionId").and_then(Value::as_str);
         let current = if let Some(active_id) = active {
-            match get_version(pool, kind, active_id).await {
+            match get_version(pool, kind, id, active_id).await {
                 Ok(value) => value,
                 Err(_) => {
                     return error(
@@ -136,8 +136,8 @@ pub(super) async fn versions(
         }
         let (from, to) = (from.unwrap_or_default(), to.unwrap_or_default());
         let (from, to) = match (
-            get_version(pool, kind, from).await,
-            get_version(pool, kind, to).await,
+            get_version(pool, kind, id, from).await,
+            get_version(pool, kind, id, to).await,
         ) {
             (Ok(Some(from)), Ok(Some(to))) => (from, to),
             (Ok(None), _) | (_, Ok(None)) => {
@@ -189,7 +189,7 @@ pub(super) async fn versions(
     } else {
         version_selector.to_owned()
     };
-    let version = match get_version(pool, kind, &version_id).await {
+    let version = match get_version(pool, kind, id, &version_id).await {
         Ok(Some(version)) => version,
         Ok(None) => {
             return error(
@@ -301,8 +301,10 @@ pub(super) async fn versions(
             }
             Ok(None) => (),
         }
-        return match sqlx::query(&format!("DELETE FROM {} WHERE id=$1", kind.versions()))
+        let sql = format!("DELETE FROM {} WHERE id=$1 AND \"{}\"=$2", kind.versions(), kind.parent_column());
+        return match sqlx::query(&sql)
             .bind(&version_id)
+            .bind(id)
             .execute(pool)
             .await
         {
