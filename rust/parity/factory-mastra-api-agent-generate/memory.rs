@@ -97,6 +97,7 @@ pub(super) async fn prepare(
     pool: &PgPool,
     auth: &RequestAuth,
     input: &Value,
+    thread_target: Option<&Value>,
     call: &Call<'_>,
     turns: &[Turn<'_>],
     headers: &HeaderMap,
@@ -125,7 +126,7 @@ pub(super) async fn prepare(
             headers,
         ));
     }
-    let thread = match memory.get("thread") {
+    let thread = match thread_target {
         Some(Value::String(thread)) if thread.is_empty() => {
             return Err(native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
