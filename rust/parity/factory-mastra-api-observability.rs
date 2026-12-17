@@ -109,6 +109,41 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/scores/breakdown" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_score_breakdown::handle(
+                &storage.pool,
+                parts.uri.query(),
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    // Pinned handleError preserves the resolveGroupBy message
+                    // verbatim in the 500 body; date-domain errors surface their
+                    // specific PostgreSQL message while infrastructure failures
+                    // use the fixed text, mirroring the aggregate dispatch.
+                    tracing::warn!(%error, "Score breakdown failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Score breakdown failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
