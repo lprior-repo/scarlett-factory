@@ -290,6 +290,47 @@ async fn check_json_object(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
+    const PUBLISHED: &str = "prompt-block-active";
+    const PUBLISHED_VERSION: &str = "prompt-block-active-v1";
+    const DRAFT_VERSION: &str = "prompt-block-active-v2";
+    const PRIVATE: &str = "prompt-block-private";
+    const DRAFT: &str = "prompt-block-draft";
+    sqlx::query("INSERT INTO mastra_prompt_blocks (id,status,\"activeVersionId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,jsonb_build_object('mastra.resourceId',$5),now(),now()),($3,'published','private-v1',jsonb_build_object('mastra.resourceId','another-owner'),now(),now()),($4,'draft',NULL,jsonb_build_object('mastra.resourceId',$5),now(),now())")
+        .bind(PUBLISHED).bind(PUBLISHED_VERSION).bind(PRIVATE).bind(DRAFT).bind(OWNER)
+        .execute(&fixture.pool).await?;
+    sqlx::query("INSERT INTO mastra_prompt_block_versions (id,\"blockId\",\"versionNumber\",name,content,\"createdAt\") VALUES ($1,$2,1,'Published','published {{name}}',now()),($3,$2,2,'Draft','draft {{name}}',now()),('private-v1',$4,1,'Private','private',now()),('draft-v1',$5,1,'Draft','draft',now())")
+        .bind(PUBLISHED_VERSION).bind(PUBLISHED).bind(DRAFT_VERSION).bind(PRIVATE).bind(DRAFT)
+        .execute(&fixture.pool).await?;
+    let (_, active_contents): (String, String) = sqlx::query_as("SELECT active.id,active.content FROM mastra_prompt_blocks p JOIN mastra_prompt_block_versions active ON active.id=p.\"activeVersionId\" WHERE p.id=$1")
+        .bind(PUBLISHED).fetch_one(&fixture.pool).await?;
+    assert_eq!(active_contents, "published {{name}}");
+    assert_ne!(active_contents, "draft {{name}}");
+    let mut agent = config("prompt-block-agent");
+    agent["instructions"] = json!([
+        {"type":"text","content":"before {{name}}"},
+        {"type":"prompt_block_ref","id":PUBLISHED},
+        {"type":"prompt_block","content":"inline {{name}}"},
+        {"type":"text","content":"after"}
+    ]);
+    fixture.seed(agent).await?;
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":"prompt-block-agent","input":"Compose these blocks."
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    for id in [PRIVATE, DRAFT, "missing-prompt-block"] {
+        let agent_id = format!("prompt-agent-{id}");
+        let mut missing = config(&agent_id);
+        missing["instructions"] = json!([{"type":"prompt_block_ref","id":id}]);
+        fixture.seed(missing).await?;
+        let (status, result) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+            "agent_id":agent_id,"input":"Must not call provider."
+        }))).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {result}");
+    }
+    Ok(())
+}
+
 async fn check_access_race(fixture: &Fixture) -> TestResult {
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
@@ -305,6 +346,7 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
+    check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await
 }
@@ -355,13 +397,14 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 10, "invalid or unsupported requests must not call the provider");
+    assert_eq!(requests.len(), 11, "invalid or unsupported requests must not call the provider");
     for ((headers, body), (model, instructions, prompt, json_object)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false),
+        (MODEL, "before {{name}}\n\npublished \n\ninline \n\nafter", "Compose these blocks.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true),

@@ -104,7 +104,7 @@ async fn create(request: Request) -> Response {
 }
 
 async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers: &HeaderMap) -> Result<Record, Response> {
-    let agent = agent::resolve(pool, input.agent_id, caller.author(), input.model, input.store, headers).await?;
+    let agent = agent::resolve(pool, input.agent_id, caller.author(), input.model, input.store, headers, caller.resource.as_deref().unwrap_or(caller.author())).await?;
     storage::check_agent(pool, input.agent_id, &agent.version, caller.author())
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
