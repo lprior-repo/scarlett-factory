@@ -212,8 +212,6 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
     Ok(())
 }
 
-/// Parent-first delete: locks the thread row, then removes messages, vectors,
-/// and the parent in one transaction. `Ok(false)` means no thread existed.
 pub async fn delete_thread_locked(
     pool: &PgPool,
     thread_id: &str,

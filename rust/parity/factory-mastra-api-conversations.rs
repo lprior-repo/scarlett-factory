@@ -104,17 +104,33 @@ async fn create(request: Request) -> Response {
             &headers,
         );
     }
-    let thread_id = object
+    let conversation_id = object
         .get("conversation_id")
         .and_then(Value::as_str)
-        .filter(|conversation_id| !conversation_id.is_empty())
+        .filter(|conversation_id| !conversation_id.is_empty());
+    if let Some(conversation_id) = conversation_id {
+        let existing = match get_thread_by_id(&pool, conversation_id, None).await {
+            Ok(existing) => existing,
+            Err(error) => return internal_error_message(&headers, &error.to_string()),
+        };
+        if let Some(existing) = existing {
+            if let Some(context_resource) = context_resource(&headers).as_deref() {
+                if !existing.resource_id.is_empty() && existing.resource_id != context_resource {
+                    return ownership_denied(&headers);
+                }
+            }
+        }
+    }
+    let thread_id = conversation_id
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let resource_id = object
-        .get("resource_id")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| thread_id.clone());
+    let resource_id = context_resource(&headers).or_else(|| {
+        object
+            .get("resource_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let resource_id = resource_id.unwrap_or_else(|| thread_id.clone());
     let title = object.get("title").and_then(Value::as_str).unwrap_or("");
     let metadata = object.get("metadata");
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -166,8 +182,11 @@ async fn fetch_thread(request: Request, conversation_id: &str) -> Response {
         }
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
-    // Canonical requests carry no trusted mastra__resourceId, so the original
-    // validateThreadOwnership 403 path cannot fire here.
+    if let Some(context_resource) = context_resource(&headers).as_deref() {
+        if !thread.resource_id.is_empty() && thread.resource_id != context_resource {
+            return ownership_denied(&headers);
+        }
+    }
     let body = thread_json(&thread, true);
     native_json(
         StatusCode::OK,
@@ -182,13 +201,14 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         return internal_error(&headers);
     };
     let rows = match sqlx::query(
-        r#"SELECT s.thread_exists,
+        r#"SELECT t."resourceId" AS resource_id,
                   m.id, m.content, m.role,
                   to_char(COALESCE(m."createdAtZ" AT TIME ZONE 'UTC', m."createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
-          FROM (SELECT EXISTS(SELECT 1 FROM public.mastra_threads t WHERE t.id = $1) AS thread_exists) AS s
-           LEFT JOIN public.mastra_messages m ON m.thread_id = $1
-           ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
-           LIMIT $2"#,
+          FROM public.mastra_threads t
+           LEFT JOIN public.mastra_messages m ON m.thread_id = t.id
+          WHERE t.id = $1
+          ORDER BY m."createdAt" ASC NULLS LAST, m.id ASC NULLS LAST
+          LIMIT $2"#,
     )
     .bind(conversation_id)
     .bind(ITEMS_LIMIT)
@@ -198,11 +218,11 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         Ok(rows) => rows,
         Err(error) => return internal_error_message(&headers, &error.to_string()),
     };
-    let mut thread_exists = false;
+    let mut resource_id: Option<String> = None;
     let mut messages: Vec<StoredMessage> = Vec::new();
     for row in rows {
-        thread_exists |= match row.try_get::<bool, _>("thread_exists") {
-            Ok(exists) => exists,
+        resource_id = match row.try_get::<Option<String>, _>("resource_id") {
+            Ok(resource_id) => resource_id,
             Err(error) => return internal_error_message(&headers, &error.to_string()),
         };
         let id: Option<String> = match row.try_get("id") {
@@ -226,12 +246,17 @@ async fn list_items(request: Request, conversation_id: &str) -> Response {
         };
         messages.push(StoredMessage { id, content, role, created_at });
     }
-    if !thread_exists {
+    let Some(resource_id) = resource_id else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": format!("Conversation {conversation_id} was not found")}),
             &headers,
         );
+    };
+    if let Some(context_resource) = context_resource(&headers).as_deref() {
+        if !resource_id.is_empty() && resource_id != context_resource {
+            return ownership_denied(&headers);
+        }
     }
     let collator = match id_collator() {
         Ok(collator) => collator,
@@ -280,6 +305,17 @@ async fn remove_thread(request: Request, conversation_id: &str) -> Response {
     };
     if let Err(response) = parse_json_body(&headers, &bytes) {
         return response;
+    }
+    let existing = match get_thread_by_id(&pool, conversation_id, None).await {
+        Ok(existing) => existing,
+        Err(error) => return internal_error_message(&headers, &error.to_string()),
+    };
+    if let Some(existing) = existing {
+        if let Some(context_resource) = context_resource(&headers).as_deref() {
+            if !existing.resource_id.is_empty() && existing.resource_id != context_resource {
+                return ownership_denied(&headers);
+            }
+        }
     }
     match delete_thread_locked(&pool, conversation_id).await {
         Ok(true) => native_json(
@@ -453,8 +489,6 @@ fn project_items(messages: &[StoredMessage]) -> Vec<Value> {
     items
 }
 
-/// Mirrors mastra-pg `listed()`: format-2 documents keep their parts; anything
-/// else becomes a single text part (parsed string content or the raw text).
 fn content_parts(content: &str) -> Vec<JsValue> {
     match json_value(content.as_bytes()) {
         Ok(value @ JsValue::Object(_)) => {
@@ -529,6 +563,23 @@ fn stringify_tool_payload(value: &JsValue) -> String {
         JsValue::Null => "null".to_owned(),
         other => json_stringify(other),
     }
+}
+
+fn context_resource(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-resource-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|resource_id| !resource_id.is_empty())
+        .map(str::to_owned)
+}
+
+fn ownership_denied(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::FORBIDDEN,
+        json!({"error": "Access denied: thread belongs to a different resource"}),
+        headers,
+    )
 }
 
 fn internal_error(headers: &HeaderMap) -> Response {
