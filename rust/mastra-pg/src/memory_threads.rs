@@ -199,6 +199,8 @@ fn merge_metadata(existing: Option<&Value>, patch: &Value) -> Value {
 
 pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryThreadError> {
     let mut tx = pool.begin().await?;
+    let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
+    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     for table in vector_tables(&mut tx).await? {
@@ -208,8 +210,6 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
         );
         sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     }
-    let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
-    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
