@@ -276,6 +276,36 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/feedback/breakdown" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_feedback_breakdown::handle(
+                &storage.pool,
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    tracing::warn!(%error, "Feedback breakdown failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Feedback breakdown failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
+                        &headers,
+                    )
+                }
+            };
+        }
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }

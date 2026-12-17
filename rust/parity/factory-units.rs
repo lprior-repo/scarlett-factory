@@ -249,6 +249,11 @@ mod observability_date_input;
 mod observability_discovery;
 #[path = "factory-observability-events.rs"]
 mod observability_events;
+#[path = "factory-observability-feedback-breakdown.rs"]
+mod observability_feedback_breakdown;
+#[cfg(test)]
+#[path = "factory-observability-feedback-breakdown-tests.rs"]
+mod observability_feedback_breakdown_tests;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
 #[path = "factory-observability-numeric-aggregate.rs"]
