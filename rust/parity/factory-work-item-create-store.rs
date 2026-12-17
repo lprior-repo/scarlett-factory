@@ -4,11 +4,9 @@ use sqlx::{PgExecutor, PgPool, Postgres, Transaction, types::Json};
 use thiserror::Error;
 use tokio::sync::OwnedMutexGuard;
 
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_split_migration::copy_legacy_card_on;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 #[cfg(test)]
@@ -115,19 +113,18 @@ pub(super) struct BoardEntry<'a> {
 
 pub(super) async fn file_work_card(
     pool: &PgPool,
-    window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
     entry: BoardEntry<'_>,
     mut input: Map<String, Value>,
 ) -> Result<Opened, Error> {
-    match file_once(pool, window, org, user, project, entry, &mut input).await {
+    match file_once(pool, org, user, project, entry, &mut input).await {
         Err(Error::Database(ref error))
             if error.as_database_error().and_then(|db| db.constraint())
                 == Some(IDENTITY_CONSTRAINT) =>
         {
-            file_once(pool, window, org, user, project, entry, &mut input).await
+            file_once(pool, org, user, project, entry, &mut input).await
         }
         result => result,
     }
@@ -135,7 +132,6 @@ pub(super) async fn file_work_card(
 
 async fn file_once(
     pool: &PgPool,
-    window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
@@ -189,25 +185,6 @@ async fn file_once(
     if let Some(parent) = parent {
         match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
             Relation::Valid => {}
-            Relation::Legacy => {
-                copy_legacy_card_on(&mut tx, window, org, Some(project), parent).await?;
-                match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await?
-                {
-                    Relation::Valid => {}
-                    Relation::Legacy => {
-                        return Ok(opened(
-                            Placement::InvalidParent(
-                                "Related work item not found in this project.",
-                            ),
-                            guard,
-                            tx,
-                        ));
-                    }
-                    Relation::Invalid(message) => {
-                        return Ok(opened(Placement::InvalidParent(message), guard, tx));
-                    }
-                }
-            }
             Relation::Invalid(message) => {
                 return Ok(opened(Placement::InvalidParent(message), guard, tx));
             }
@@ -348,7 +325,6 @@ mod tests {
     async fn filed_sessions(pool: &PgPool, input: Value) -> Result<Value, Box<dyn Error>> {
         let Opened::Filing(Filing::New(id), filing) = file_work_card(
             pool,
-            &SplitWindow::default(),
             "local",
             "lewis",
             PROJECT,
@@ -462,7 +438,6 @@ mod tests {
         };
         let result = file_work_card(
             &lab.pool,
-            &SplitWindow::default(),
             "local",
             "lewis",
             PROJECT,

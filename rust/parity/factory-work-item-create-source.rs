@@ -131,7 +131,6 @@ impl<'a> Issue<'a> {
         if let Some(parent) = parent {
             match factory_work_item_parent::validate(tx, org, project, &card, parent).await? {
                 Relation::Valid => {}
-                Relation::Legacy => return Ok(Some(Placement::OutsideContract)),
                 Relation::Invalid(message) => return Ok(Some(Placement::InvalidParent(message))),
             }
         }

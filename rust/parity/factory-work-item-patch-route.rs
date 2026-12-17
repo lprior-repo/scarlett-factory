@@ -70,7 +70,6 @@ pub(super) async fn handle(
     };
     match patch(
         &storage.pool,
-        &storage.split_window,
         LOCAL,
         LOCAL,
         &id,

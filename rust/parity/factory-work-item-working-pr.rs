@@ -5,7 +5,6 @@ use axum::body::to_bytes;
 use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use chrono::{SecondsFormat, Utc};
 use factory_integration_core::pull_request_contract::{
     is_open_pull_request_source, pull_request_source_number,
 };
@@ -14,12 +13,8 @@ use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_registry::{RegistryError, review_placements_kept};
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_parent;
 use super::factory_work_item_patch_source::json_changed;
-use super::factory_work_item_patch_store::{legacy_card_wire, legacy_review_in_use};
-use super::factory_work_item_split_migration::copy_legacy_card;
 use super::factory_work_item_wire::{CardWireError, card_wire, retained_review_card_wire};
 use super::{ProjectReads, native_json};
 
@@ -121,15 +116,7 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    match select_working_pr(
-        &storage.pool,
-        &storage.split_window,
-        &project,
-        &work_item,
-        selection,
-    )
-    .await
-    {
+    match select_working_pr(&storage.pool, &project, &work_item, selection).await {
         Ok(Decision::Updated { item, changed }) => {
             if changed {
                 feed.touch(&project);
@@ -198,119 +185,6 @@ fn parse_selection(value: &Value) -> Option<Selection> {
         })
 }
 
-async fn select_legacy(
-    pool: &PgPool,
-    project: &str,
-    work_item: &str,
-    selection: Selection,
-) -> Result<Option<Decision>, WriteError> {
-    let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-        .fetch_one(pool)
-        .await?;
-    if !table_exists {
-        return Ok(None);
-    }
-    let row: Option<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(w) FROM work_items w \
-         WHERE w.org_id = $1 AND w.id = $2::uuid \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)",
-    )
-    .bind(LOCAL)
-    .bind(work_item)
-    .fetch_optional(pool)
-    .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    if row["factory_project_id"].as_str() != Some(project) {
-        return Ok(Some(Decision::NotFound));
-    }
-    match legacy_pull_request(&row, selection.number) {
-        None => Ok(Some(Decision::NotLinked)),
-        Some(false) => Ok(Some(Decision::NotOpen)),
-        Some(true) => update_legacy(pool, project, work_item, selection)
-            .await
-            .map(Some),
-    }
-}
-
-fn legacy_pull_request(row: &Value, number: i64) -> Option<bool> {
-    let source = row["external_source"].as_object()?;
-    if source.get("type").and_then(Value::as_str) != Some("pull-request") {
-        return None;
-    }
-    if matches!(
-        source.get("integrationId").and_then(Value::as_str),
-        Some("github" | "gitlab")
-    ) {
-        return None;
-    }
-    let metadata = &row["metadata"];
-    if metadata["number"].as_i64() != Some(number) {
-        return None;
-    }
-    Some(!matches!(
-        metadata["state"].as_str(),
-        Some("closed" | "merged")
-    ))
-}
-
-async fn update_legacy(
-    pool: &PgPool,
-    project: &str,
-    work_item: &str,
-    selection: Selection,
-) -> Result<Decision, WriteError> {
-    let (_guard, mut tx) = factory_work_item_parent::begin(pool, LOCAL, project).await?;
-    let Some(row): Option<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(w) FROM work_items w \
-         WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id) \
-         FOR UPDATE OF w",
-    )
-    .bind(LOCAL)
-    .bind(project)
-    .bind(work_item)
-    .fetch_optional(&mut *tx)
-    .await?
-    else {
-        return Ok(Decision::NotFound);
-    };
-    if row["revision"].as_i64() != Some(selection.expected_revision) {
-        return Ok(Decision::Stale);
-    }
-    match legacy_pull_request(&row, selection.number) {
-        None => return Ok(Decision::NotLinked),
-        Some(false) => return Ok(Decision::NotOpen),
-        Some(true) => {}
-    }
-    let review_in_use = legacy_review_in_use(&mut tx, LOCAL, project).await?;
-    let metadata = with_working_pr(&row["metadata"], selection.number);
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-    let updated: Value = sqlx::query_scalar(
-        "UPDATE work_items SET metadata = $4::jsonb, revision = revision + 1, \
-           updated_at = $5::timestamptz \
-         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid \
-         RETURNING to_jsonb(work_items)",
-    )
-    .bind(LOCAL)
-    .bind(project)
-    .bind(work_item)
-    .bind(metadata)
-    .bind(&now)
-    .fetch_one(&mut *tx)
-    .await?;
-    let item = legacy_card_wire(&updated, review_in_use)?;
-    tx.commit().await?;
-    bump_board_version(pool, LOCAL, project).await?;
-    Ok(Decision::Updated {
-        item,
-        changed: true,
-    })
-}
-
 fn with_working_pr(metadata: &Value, number: i64) -> Value {
     let mut metadata = metadata.as_object().cloned().unwrap_or_default();
     metadata.insert("openPullRequestNumber".into(), json!(number));
@@ -322,18 +196,10 @@ fn with_working_pr(metadata: &Value, number: i64) -> Value {
 
 async fn select_working_pr(
     pool: &PgPool,
-    window: &SplitWindow,
     project: &str,
     work_item: &str,
     selection: Selection,
 ) -> Result<Decision, WriteError> {
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        if let Some(decision) = select_legacy(pool, project, work_item, selection).await? {
-            return Ok(decision);
-        }
-    } else {
-        copy_legacy_card(pool, window, LOCAL, Some(project), work_item).await?;
-    }
     let mut conn = pool.acquire().await?;
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
         return Ok(Decision::NotFound);
@@ -383,16 +249,17 @@ async fn select_working_pr(
     let metadata = with_working_pr(&current.board["metadata"], selection.number);
     let changed = json_changed(current.board.get("metadata"), Some(&metadata));
     if changed {
-        let board_kind = current.board["board"].as_str().map(str::to_owned);
-        let stages = current.board["stages"].clone();
-        let stage_history = current.board["stage_history"].clone();
+        let board_kind = current.board["board"].as_str();
+        let stages = &current.board["stages"];
+        let stage_history = &current.board["stage_history"];
         current.board = sqlx::query_scalar(
             "UPDATE factory_board_items b SET metadata = $3, board = $4, stages = $5, \
              stage_history = $6, revision = revision + 1, \
              updated_at = date_trunc('milliseconds', statement_timestamp()), \
              changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
                date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-             WHERE org_id = $1 AND id = $2::uuid RETURNING to_jsonb(b)",
+             WHERE org_id = $1 AND id = $2::uuid AND factory_project_id = $7
+             RETURNING to_jsonb(b)",
         )
         .bind(LOCAL)
         .bind(work_item)
@@ -400,6 +267,7 @@ async fn select_working_pr(
         .bind(board_kind)
         .bind(stages)
         .bind(stage_history)
+        .bind(project)
         .fetch_one(&mut *tx)
         .await?;
     }
@@ -498,7 +366,9 @@ mod working_pr_pg_regression {
     use sqlx::PgPool;
     use std::error::Error;
     use std::sync::Arc;
+    use std::time::Duration;
     use tokio::sync::{Notify, watch};
+    use tokio::time::timeout;
     use tower::ServiceExt;
 
     const PROJECT: &str = "0a000000-0000-4000-8000-000000000001";
@@ -506,6 +376,7 @@ mod working_pr_pg_regression {
     const MISSING_PROJECT: &str = "0a000000-0000-4000-8000-000000000099";
     const CARD: &str = "0c000000-0000-4000-8000-000000000001";
     const WORK_ITEM: &str = "0e000000-0000-4000-8000-000000000001";
+    const LEGACY_ONLY: &str = "0c000000-0000-4000-8000-000000000099";
     const INSTALLATION: &str = "0b000000-0000-4000-8000-000000000001";
     const CONNECTION: &str = "0d000000-0000-4000-8000-000000000001";
     const PROJECT_REPOSITORY: &str = "0f000000-0000-4000-8000-000000000001";
@@ -806,6 +677,150 @@ mod working_pr_pg_regression {
         .await
         .expect("audit count");
         assert_eq!(audits, 1);
+    }
+
+    async fn select(
+        router: &Router,
+        project: &str,
+        card: &str,
+        number: i64,
+        revision: i64,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        send(
+            router,
+            Method::PUT,
+            &working_pr_uri(project, card),
+            json!({"pullRequest": number, "expectedRevision": revision}),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn working_pr_ignores_legacy_rows_and_keeps_preflight_error_order()
+    -> Result<(), Box<dyn Error>> {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await?;
+        db.apply(
+            "CREATE TABLE work_items (id uuid PRIMARY KEY, org_id text, factory_project_id text,
+                board text, stages jsonb, external_source jsonb, metadata jsonb, updated_at timestamptz);
+             INSERT INTO work_items VALUES ('0c000000-0000-4000-8000-000000000099', 'local',
+                '0a000000-0000-4000-8000-000000000001', 'review', '[\"review\"]',
+                '{\"type\":\"pull-request\",\"integrationId\":\"other\"}', '{\"number\":7,\"state\":\"open\"}', now());
+             UPDATE factory_board_items SET board = 'review', stages = '[\"done\"]',
+                stage_history = '[{\"stage\":\"review\"}]';",
+        )
+        .await?;
+        let mut guard = pool.begin().await?;
+        sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *guard)
+            .await?;
+
+        for (project, card, number, status, error) in [
+            (
+                MISSING_PROJECT,
+                LEGACY_ONLY,
+                OPEN_PULL_REQUEST,
+                StatusCode::NOT_FOUND,
+                "Project not found",
+            ),
+            (
+                OTHER_PROJECT,
+                CARD,
+                OPEN_PULL_REQUEST,
+                StatusCode::NOT_FOUND,
+                "Work item not found",
+            ),
+            (
+                PROJECT,
+                WORK_ITEM,
+                OPEN_PULL_REQUEST,
+                StatusCode::NOT_FOUND,
+                "Work item not found",
+            ),
+            (
+                PROJECT,
+                LEGACY_ONLY,
+                OPEN_PULL_REQUEST,
+                StatusCode::NOT_FOUND,
+                "Work item not found",
+            ),
+            (
+                PROJECT,
+                CARD,
+                UNLINKED_PULL_REQUEST,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pull_request_not_linked",
+            ),
+            (
+                PROJECT,
+                CARD,
+                CLOSED_PULL_REQUEST,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pull_request_not_open",
+            ),
+            (
+                PROJECT,
+                CARD,
+                OPEN_PULL_REQUEST,
+                StatusCode::CONFLICT,
+                "stale",
+            ),
+        ] {
+            let (actual, payload) =
+                timeout(Duration::from_secs(5), select(&router, project, card, number, 0)).await??;
+            assert_eq!((actual, payload["error"].as_str()), (status, Some(error)));
+        }
+        assert_eq!(board_row(&pool).await?, (None, 1));
+        let (status, payload) = timeout(
+            Duration::from_secs(5),
+            select(&router, PROJECT, CARD, OPEN_PULL_REQUEST, 1),
+        )
+        .await??;
+        assert_eq!(status, StatusCode::OK);
+        let card = &payload["workItem"];
+        assert_eq!(card["id"], CARD);
+        assert_eq!(card["workItem"]["id"], WORK_ITEM);
+        assert_eq!(card["board"], "work");
+        assert_eq!(card["stages"], json!(["done"]));
+        assert_eq!(card["stageHistory"][0]["stage"], "pr-review");
+        assert_eq!(board_row(&pool).await?, (Some(OPEN_PULL_REQUEST), 2));
+        let stored: (String, Value) = sqlx::query_as(
+            "SELECT board, stage_history FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(stored, ("work".to_owned(), json!([{"stage":"pr-review"}])));
+        guard.rollback().await?;
+        let legacy: Value =
+            sqlx::query_scalar("SELECT metadata FROM work_items WHERE id = $1::uuid")
+                .bind(LEGACY_ONLY)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(legacy, json!({"number": 7, "state": "open"}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn working_pr_keeps_a_native_open_review_placement() -> Result<(), Box<dyn Error>> {
+        let db = replay_db().await;
+        let (router, pool) = working_pr_fixture(&db).await?;
+        sqlx::query("UPDATE factory_board_items SET board = 'review', stages = '[\"review\"]'")
+            .execute(&pool)
+            .await?;
+        let (status, payload) = select(&router, PROJECT, CARD, OPEN_PULL_REQUEST, 1).await?;
+        assert_eq!(status, StatusCode::OK);
+        let card = &payload["workItem"];
+        assert_eq!(card["board"], "review");
+        assert_eq!(card["stages"], json!(["review"]));
+        assert_eq!(board_row(&pool).await?, (Some(OPEN_PULL_REQUEST), 2));
+        let stored: String =
+            sqlx::query_scalar("SELECT board FROM factory_board_items WHERE id = $1::uuid")
+                .bind(CARD)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(stored, "review");
+        Ok(())
     }
 
     #[tokio::test]
