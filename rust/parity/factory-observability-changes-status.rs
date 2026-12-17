@@ -122,6 +122,8 @@ SELECT base IS NOT NULL AS base, outbox IS NOT NULL AS outbox,
                  AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = 'false') AS valid_removed,
        NULL::int AS version_type,
        ARRAY[]::bigint[] AS versions,
+       objects.outbox::oid::int AS outbox_oid,
+       objects.ledger::oid::int AS ledger_oid,
        EXISTS (SELECT 1 FROM pg_locks pl
                JOIN pg_class lc ON lc.oid = pl.relation
                WHERE pl.pid = pg_backend_pid() AND pl.locktype = 'relation' AND pl.granted
@@ -172,6 +174,8 @@ SELECT base IS NOT NULL AS base, outbox IS NOT NULL AS outbox,
                  AND a.atttypid = 'pg_catalog.bool'::regtype AND a.attisdropped = false
                  AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = 'false') AS valid_removed,
        shape.version_type AS version_type,
+       objects.outbox::oid::int AS outbox_oid,
+       objects.ledger::oid::int AS ledger_oid,
        CASE WHEN shape.version_type IN (20, 21, 23) THEN
         (SELECT COALESCE(array_agg(r.version ORDER BY r.version), ARRAY[]::bigint[])
          FROM (SELECT ((row_to_json(l.*)->>'version'))::bigint AS version
@@ -211,9 +215,11 @@ struct Catalog {
     versions: Vec<Option<i64>>,
     identity_drift: bool,
     non_plain: bool,
+    outbox_oid: Option<i32>,
+    ledger_oid: Option<i32>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Pristine,
     Legacy,
@@ -417,36 +423,62 @@ async fn classify_state(
     feed: Feed,
     spec: &Spec,
 ) -> Result<(State, Catalog), sqlx::Error> {
-    let catalog = classify(connection, spec).await?;
+    // classify #1 uses run_core only (no ledger relation lock) so a restore
+    // holding the outbox ACCESS EXCLUSIVE can rename the ledger out without
+    // deadlocking against the installer's ledger ACCESS SHARE. classify #2
+    // (after mutation locks) uses full classify with the ledger lock.
+    let catalog = run_core(connection, spec).await?;
     let state = if let Some(state) = before_versions(&catalog, spec)? {
         state
+    } else if catalog.version_type.is_none() {
+        // run_core only: no version column info available; treat as Pristine
+        // so the mutation phase runs the idempotent install script.
+        State::Pristine
     } else {
         installed_state(feed, spec, &catalog)?
     };
     Ok((state, catalog))
 }
 
-// Lock the change tables for mutation; the base writer fence is already held.
+// Resolve a relation OID to its current quoted identifier. Locking by the
+// identifier resolved from the pre-lock OID pins the relation that was
+// classified, even if a same-name swap renamed it in the meantime, so the
+// post-lock classification re-resolving the original name trips the identity
+// fence.
+async fn lock_by_oid(
+    connection: &mut sqlx::PgConnection,
+    oid: i32,
+    mode: &str,
+) -> Result<(), sqlx::Error> {
+    let relname: String =
+        sqlx::query_scalar("SELECT quote_ident(relname) FROM pg_class WHERE oid = $1")
+            .bind(oid)
+            .fetch_one(&mut *connection)
+            .await?;
+    sqlx::query(&format!("LOCK TABLE {relname} IN {mode} MODE"))
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
+// Lock the change tables for mutation by the relation OIDs resolved before the
+// lock, not by name, so a same-name swap committed between classification and
+// the lock pins the old relation and the post-lock classification re-resolving
+// the name trips the identity fence. The base writer fence is already held.
 // Returns the failing stage alongside the raw error.
 async fn lock_change_tables(
     connection: &mut sqlx::PgConnection,
-    spec: &Spec,
     catalog: &Catalog,
 ) -> Result<(), (String, sqlx::Error)> {
-    if catalog.outbox {
-        sqlx::query(&format!("LOCK TABLE {} IN ACCESS SHARE MODE", spec.outbox))
-            .execute(&mut *connection)
+    if let Some(outbox_oid) = catalog.outbox_oid {
+        lock_by_oid(connection, outbox_oid, "ACCESS SHARE")
             .await
             .map_err(|error| ("outbox lock".to_owned(), error))?;
     }
-    if catalog.ledger {
-        sqlx::query(&format!(
-            "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE",
-            spec.ledger
-        ))
-        .execute(&mut *connection)
-        .await
-        .map_err(|error| ("ledger lock".to_owned(), error))?;
+    if let Some(ledger_oid) = catalog.ledger_oid {
+        lock_by_oid(connection, ledger_oid, "ACCESS EXCLUSIVE")
+            .await
+            .map_err(|error| ("ledger lock".to_owned(), error))?;
     }
     Ok(())
 }
@@ -535,7 +567,7 @@ pub(super) async fn install(pool: &PgPool, feed: Feed) -> Result<(), sqlx::Error
         sqlx::query("SAVEPOINT readiness_locks")
             .execute(&mut *tx)
             .await?;
-        match lock_change_tables(&mut *tx, &spec, &catalog).await {
+        match lock_change_tables(&mut *tx, &catalog).await {
             Ok(()) => {
                 sqlx::query("RELEASE SAVEPOINT readiness_locks")
                     .execute(&mut *tx)

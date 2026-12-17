@@ -628,7 +628,12 @@ async fn schedule_reads_bypass_ddl_while_a_connection_holds_row_locks()
 
     let (status, triggers) = timeout(
         Duration::from_secs(5),
-        request(&router, Method::GET, "/api/schedules/locked-fixture/triggers", None),
+        request(
+            &router,
+            Method::GET,
+            "/api/schedules/locked-fixture/triggers",
+            None,
+        ),
     )
     .await??;
     assert_eq!(status, StatusCode::OK, "{triggers}");

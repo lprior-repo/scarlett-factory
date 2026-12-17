@@ -575,3 +575,117 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
     pool.close().await;
     Ok(())
 }
+
+/// Given a Legacy trace feed whose ledger is locked by a restore in an open
+/// transaction, and a same-name replacement (rename the ledger out, create a
+/// fresh ledger under the original name) committed behind that lock,
+/// when install()'s first classification resolves the ledger name to the
+/// replacement while still holding the classified relation's lock, then the
+/// OID identity fence trips and startup refuses without seeding or migrating.
+#[tokio::test]
+async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult<()> {
+    let (db, pool) = trace_fixture().await?;
+    sqlx::query(ROOTS_SEED).execute(&pool).await?;
+
+    // Manual v1 install leaves the feed Legacy [1] with a valid trigger.
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
+    tx.commit().await?;
+    assert_eq!(
+        ledger_versions(&pool, "scarlett_span_changes_schema").await?,
+        vec![1]
+    );
+    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+        .fetch_one(&pool)
+        .await?;
+
+    let install_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&db.url())
+        .await?;
+    let installer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&install_pool)
+        .await?;
+    let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
+    let mut restore = restore_conn.begin().await?;
+    // Hold the outbox ACCESS EXCLUSIVE so the installer blocks at the
+    // mutation-phase outbox lock. classify #1 uses run_core only (no ledger
+    // relation lock), so the restore can rename the classified ledger out and
+    // create a fresh one under the same name behind that fence. The installer's
+    // mutation-phase lock (by the pre-swap OID resolved in classify #1) pins
+    // the stale relation while classify #2 re-resolves the name to the
+    // replacement, tripping the OID identity fence.
+    sqlx::query("LOCK TABLE public.scarlett_span_changes IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *restore)
+        .await?;
+    let restore_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *restore)
+        .await?;
+
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(
+            async { Ok::<_, Box<dyn Error>>(trace_changes::install(&install_pool).await) },
+            async {
+                wait_for_blocker(&pool, installer_pid, restore_pid).await?;
+                // Same-name replacement: rename the classified ledger out and
+                // create a fresh one under its name, then commit.
+                sqlx::query("ALTER TABLE public.scarlett_span_changes_schema RENAME TO scarlett_span_changes_schema_old")
+                    .execute(&mut *restore)
+                    .await?;
+                sqlx::query(
+                    "CREATE TABLE public.scarlett_span_changes_schema (
+                        version      integer PRIMARY KEY,
+                        installed_at timestamptz NOT NULL DEFAULT now()
+                    )",
+                )
+                .execute(&mut *restore)
+                .await?;
+                sqlx::query("INSERT INTO public.scarlett_span_changes_schema (version) VALUES (1)")
+                    .execute(&mut *restore)
+                    .await?;
+                restore.commit().await?;
+                Ok(())
+            }
+        )
+    })
+    .await??;
+    let result = result.expect_err("same-name ledger replacement must refuse via identity fence");
+    assert_eq!(
+        protocol_message(result).await?,
+        "trace feed relation identity changed under the held locks (a same-name replacement re-resolved to a different relation than the one locked); refuse startup"
+    );
+    install_pool.close().await;
+
+    // The replacement committed: original name resolves to the new ledger [1],
+    // the classified ledger survives renamed, nothing was seeded or migrated.
+    assert_eq!(
+        ledger_versions(&pool, "scarlett_span_changes_schema").await?,
+        vec![1]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT to_regclass('public.scarlett_span_changes_schema_old')::text"
+        )
+        .fetch_one(&pool)
+        .await?,
+        Some("scarlett_span_changes_schema_old".to_owned())
+    );
+    assert_eq!(
+        trigger_enabled_count(
+            &pool,
+            "public.mastra_ai_spans",
+            "scarlett_span_changes_root_audit"
+        )
+        .await?,
+        1
+    );
+    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(roots_after, roots_before, "no reseed may run");
+    pool.close().await;
+    Ok(())
+}
