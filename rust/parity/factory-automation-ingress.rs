@@ -24,14 +24,10 @@ pub(super) async fn enqueue(
         return Ok(Enqueue::Replayed(prior));
     }
 
-    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
-    let revision: Option<i64> = sqlx::query_scalar(if legacy {
-        "SELECT revision::bigint FROM work_items WHERE id = $1::uuid \
-         AND org_id = $2 AND factory_project_id = $3 FOR SHARE"
-    } else {
+    let revision: Option<i64> = sqlx::query_scalar(
         "SELECT revision::bigint FROM factory_board_items WHERE id = $1::uuid \
-         AND org_id = $2 AND factory_project_id = $3 FOR SHARE"
-    })
+         AND org_id = $2 AND factory_project_id = $3 FOR SHARE",
+    )
     .bind(card)
     .bind(org)
     .bind(project)

@@ -204,7 +204,7 @@
       "id": "automation-runs-legacy",
       "retired_script": "rust/parity/replay-automation-runs-legacy.sh",
       "kind": "http_recorder",
-      "summary": "%s legacy dry-run automation-run responses, native-only with Node off PATH.",
+      "summary": "%s legacy work-item automation-run responses served through startup split normalization, native-only with Node off PATH.",
       "cli_args": [
         "LAB",
         "CANDIDATE"
@@ -224,7 +224,9 @@
       "input_files": [
         "automation-runs-legacy-replay-inputs.jsonl"
       ],
-      "sql_files": [],
+      "sql_files": [
+        "sql/automation-run-legacy-fixtures.sql"
+      ],
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {

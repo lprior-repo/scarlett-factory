@@ -11,7 +11,6 @@ use super::factory_automation_ingress::{self, Enqueue};
 use super::factory_decision_list::{ReadError, work_board_ready, work_roles};
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
-use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
 
@@ -20,8 +19,6 @@ const ORCHESTRATOR: &str = "factory-external-orchestrator";
 const BODY_LIMIT: usize = 4_718_592;
 const NOT_FOUND: &str = "Work item not found";
 const INVALID: &str = "invalid_automation_run_request";
-const LEGACY_CARD: &str = "SELECT id::text, title, COALESCE(board, 'work') FROM work_items \
-    WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid";
 const STORED_CONTEXTS: &str = "SELECT COALESCE(runner->>'context', 'work') \
     FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 \
     AND board_key = $3 AND kind = 'working'";
@@ -91,9 +88,6 @@ async fn prepare(
     card: &str,
     role: &str,
 ) -> Result<Prepared, ReadError> {
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return prepare_legacy(pool, project, card, role).await;
-    }
     let mut connection = pool.acquire().await?;
     let card_row = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
@@ -102,11 +96,7 @@ async fn prepare(
         .fetch_optional(&mut *connection)
         .await?;
     let Some(card_row) = card_row else {
-        return Ok(if needs_legacy_card(&mut connection, LOCAL, card).await? {
-            Prepared::Unavailable
-        } else {
-            Prepared::Missing
-        });
+        return Ok(Prepared::Missing);
     };
     let Some(title) = card_row.title else {
         return Ok(Prepared::Orphan {
@@ -135,34 +125,6 @@ async fn prepare(
     Ok(Prepared::Ready {
         id: card_row.id,
         title: Some(title),
-    })
-}
-
-async fn prepare_legacy(
-    pool: &PgPool,
-    project: &str,
-    card: &str,
-    role: &str,
-) -> Result<Prepared, ReadError> {
-    let mut connection = pool.acquire().await?;
-    let row = sqlx::query_as::<_, (String, Option<String>, String)>(LEGACY_CARD)
-        .bind(LOCAL)
-        .bind(project)
-        .bind(card)
-        .fetch_optional(&mut *connection)
-        .await?;
-    let Some((id, title, board)) = row else {
-        return Ok(Prepared::Missing);
-    };
-    let seated = (board == "work" && matches!(role, "triage" | "plan" | "work" | "review"))
-        || stored_contexts(&mut connection, project, &board)
-            .await?
-            .iter()
-            .any(|context| context == role);
-    Ok(if seated {
-        Prepared::Ready { id, title }
-    } else {
-        Prepared::InvalidRole
     })
 }
 
