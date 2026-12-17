@@ -2062,6 +2062,9 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(
+            factory_mastra_api_providers::ProviderRegistryConfig::from_launch_environment(),
+        ))
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))
