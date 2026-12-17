@@ -982,10 +982,10 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
     }
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
-        Err(_) => {
+        Err(error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error batch inserting items"}),
+                json!({"error":format!("Error batch inserting items [batch.begin]: {error}")}),
                 &headers,
             );
         }
@@ -999,10 +999,10 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                 &headers,
             );
         }
-        Err(_) => {
+        Err(error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error batch inserting items"}),
+                json!({"error":format!("Error batch inserting items [batch.lock]: {error}")}),
                 &headers,
             );
         }
@@ -1018,10 +1018,10 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
     } else {
         match fetch_identity_history(&mut transaction, dataset_id, &external_ids).await {
             Ok(groups) => groups,
-            Err(_) => {
+            Err(error) => {
                 return native_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error batch inserting items"}),
+                    json!({"error":format!("Error batch inserting items [batch.history]: {error}")}),
                     &headers,
                 );
             }
@@ -1038,7 +1038,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
         let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
             Ok(Some(version)) => version,
             Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
-            Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
+            Err(error) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":format!("Error batch inserting items [batch.version_bump]: {error}")}), &headers),
         };
         for (index, item) in plan.inserts.iter().enumerate() {
             let external_id = item_external_id(item);
@@ -1050,17 +1050,18 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                         *slot = Some(projection);
                     }
                 }
-                Err(_) => {
+                Err(error) => {
                     return native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Error batch inserting items"}),
+                        json!({"error":format!("Error batch inserting items [batch.item_insert index={index} external_id={external_id:?}]: {error}")}),
                         &headers,
                     );
                 }
             }
         }
-        if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() {
-            return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers);
+        match sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await {
+            Ok(_) => {}
+            Err(error) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":format!("Error batch inserting items [batch.versions_insert]: {error}")}), &headers),
         }
     }
     let group_by_id: std::collections::HashMap<&str, &HistoryGroup> = groups
@@ -1076,7 +1077,7 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                     None => {
                         return native_json(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            json!({"error":"Error batch inserting items"}),
+                            json!({"error":format!("Error batch inserting items [batch.projection_slot index={index}]")}),
                             &headers,
                         );
                     }
@@ -1090,10 +1091,17 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
                     Some(projection) => projection,
                     None => match current_item_projection(&mut transaction, dataset_id, first_id).await {
                         Ok(Some(projection)) => projection,
-                        Ok(None) | Err(_) => {
+                        Ok(None) => {
                             return native_json(
                                 StatusCode::INTERNAL_SERVER_ERROR,
-                                json!({"error":"Error batch inserting items"}),
+                                json!({"error":format!("Error batch inserting items [batch.replay_projection external_id={external_id} first_id={first_id}]: current row missing")}),
+                                &headers,
+                            );
+                        }
+                        Err(error) => {
+                            return native_json(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                json!({"error":format!("Error batch inserting items [batch.replay_projection external_id={external_id} first_id={first_id}]: {error}")}),
                                 &headers,
                             );
                         }
@@ -1103,10 +1111,10 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             }
         }
     }
-    if transaction.commit().await.is_err() {
+    if let Err(error) = transaction.commit().await {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error batch inserting items"}),
+            json!({"error":format!("Error batch inserting items [batch.commit]: {error}")}),
             &headers,
         );
     }
