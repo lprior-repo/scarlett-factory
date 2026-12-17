@@ -279,6 +279,37 @@ async fn signal_delta_bootstrap_covers_all_four_resources_with_empty_page_zero_c
 }
 
 #[tokio::test]
+async fn signal_delta_delivers_verification_metrics_from_the_native_writer()
+-> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let baseline = bootstrap_cursor(&router, "metrics").await?;
+    let started = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
+    crate::units::observability_store::record_review(
+        &fx.pool,
+        started,
+        &json!({"approved": false, "findings": ["fixture-private-finding"]}),
+    )
+    .await?;
+
+    let response = get_delta(&router, "metrics", &format!("mode=delta&after={baseline}")).await?;
+    let rows = response["metrics"].as_array().ok_or("metrics missing")?;
+    let [metric] = rows.as_slice() else {
+        return Err(format!("expected one verification metric, got {}", rows.len()).into());
+    };
+    assert_eq!(metric["name"], "verification.duration_ms");
+    assert_eq!(metric["labels"], json!({"verdict": "rejected"}));
+    assert_eq!(metric["entityId"], "verified-factory");
+    assert!(metric["value"].as_i64().is_some_and(|value| value >= 0));
+    assert!(metric.get("findings").is_none());
+    let cursor = response["deltaCursor"].as_str().ok_or("cursor missing")?;
+    assert_ne!(cursor, baseline);
+    let replay = get_delta(&router, "metrics", &format!("mode=delta&after={cursor}")).await?;
+    assert_eq!(replay["metrics"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn signal_delta_delivers_payload_verbatim_and_isolates_kinds_by_resource()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
