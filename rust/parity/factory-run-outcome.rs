@@ -1,9 +1,11 @@
 use chrono::{SecondsFormat, Utc};
-use factory_run_start::session::RunBinding;
+use factory_run_start::{kickoff::kickoff_run_id, pending_start::PendingStart, session::RunBinding};
 use mastra_contracts::factory_phase_outcomes::{pending_phase_outcome, phase_outcomes};
+use mastra_pg::factory_dispatch_leases::{LeaseIdentity, begin_claim_transaction};
+use mastra_pg::factory_open_runs::lock_kickoff_lease;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::FromRow;
+use sqlx::{FromRow, Postgres, Transaction};
 
 use super::ProjectReads;
 use super::factory_feed_events::{Feed, bump_board_version};
@@ -15,6 +17,47 @@ use super::factory_work_item_transition_store::{
 };
 
 const LOCAL: &str = "local";
+
+pub(super) struct OutcomeClaim {
+    pending_id: String,
+    owner: String,
+    attempt: i64,
+}
+
+impl OutcomeClaim {
+    pub(super) fn new(record: &PendingStart, owner: &str) -> Self {
+        Self {
+            pending_id: record.id.clone(),
+            owner: owner.to_owned(),
+            attempt: record.attempts,
+        }
+    }
+
+    pub(super) fn run_id(&self) -> String {
+        kickoff_run_id(&self.pending_id, self.attempt)
+    }
+
+    async fn verify(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        project: &str,
+        binding_id: &str,
+    ) -> Result<(), String> {
+        let lease = LeaseIdentity {
+            id: &self.pending_id,
+            org_id: LOCAL,
+            factory_project_id: project,
+            owner_id: &self.owner,
+        };
+        if !lock_kickoff_lease(tx, lease, binding_id, self.attempt)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            return Err("Factory pending-start claim lost".to_owned());
+        }
+        Ok(())
+    }
+}
 
 #[derive(FromRow)]
 struct Card {
@@ -131,6 +174,7 @@ impl OutcomeTool {
         &mut self,
         storage: &ProjectReads,
         feed: &Feed,
+        claim: &OutcomeClaim,
         args: &Value,
     ) -> Result<Value, String> {
         let report = Report::deserialize(args).map_err(|error| error.to_string())?;
@@ -149,12 +193,30 @@ impl OutcomeTool {
         let stamp = json!({"phase":self.current,"outcome":choice.key,"to":choice.to,"reason":reason,
             "source":"reported","at":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),
             "bindingId":self.binding.id,"runId":self.run_id,"boardRevision":self.board_revision});
-        let card = &mut self.card;
-        let mut tx = storage
-            .pool
-            .begin()
+        self.card.revision = self.persist(storage, claim, stamp).await?;
+        feed.touch(&self.card.project);
+        let target = self
+            .phases
+            .get(choice.to)
+            .and_then(|phase| phase["name"].as_str())
+            .unwrap_or(choice.to);
+        Ok(
+            json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
+            "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
+        )
+    }
+
+    async fn persist(
+        &self,
+        storage: &ProjectReads,
+        claim: &OutcomeClaim,
+        stamp: Value,
+    ) -> Result<i32, String> {
+        let card = &self.card;
+        let mut tx = begin_claim_transaction(&storage.pool)
             .await
             .map_err(|error| error.to_string())?;
+        claim.verify(&mut tx, &card.project, &self.binding.id).await?;
         let updated = sqlx::query_scalar::<_, i32>(
             "WITH scope AS (
                 SELECT r.work_item_id FROM factory_run_bindings r JOIN factory_boards d
@@ -175,11 +237,9 @@ impl OutcomeTool {
         .bind(&card.id)
         .bind(&self.binding.id)
         .bind(&card.role)
-
         .bind(&self.binding.thread_id)
         .bind(&self.binding.session_id)
         .bind(&self.binding.resource_id)
-
         .bind(&self.board_id)
         .bind(self.board_revision)
         .bind(stamp)
@@ -193,18 +253,9 @@ impl OutcomeTool {
         bump_board_version(&mut *tx, LOCAL, &card.project)
             .await
             .map_err(|error| error.to_string())?;
+        claim.verify(&mut tx, &card.project, &self.binding.id).await?;
         tx.commit().await.map_err(|error| error.to_string())?;
-        card.revision = updated;
-        feed.touch(&card.project);
-        let target = self
-            .phases
-            .get(choice.to)
-            .and_then(|phase| phase["name"].as_str())
-            .unwrap_or(choice.to);
-        Ok(
-            json!({"status":"reported","outcome":choice.key,"label":choice.label,"to":target,
-            "note":"Factory moves the card once this run ends. Finish your reply, then stop."}),
-        )
+        Ok(updated)
     }
 }
 

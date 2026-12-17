@@ -42,6 +42,7 @@ struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
     project: &'a str,
     binding: &'a factory_run_start::session::RunBinding,
+    claim: factory_run_outcome::OutcomeClaim,
     meter: Arc<Mutex<TurnMeter>>,
 }
 
@@ -356,14 +357,16 @@ impl TurnRuntime {
         storage: &ProjectReads,
         feed: (&Arc<Feed>, &str),
         binding: &factory_run_start::session::RunBinding,
-        run_id: &str,
+        claim: factory_run_outcome::OutcomeClaim,
         text: &str,
     ) -> (TurnMeter, TurnDisposition) {
+        let run_id = claim.run_id();
         let meter = Arc::new(Mutex::new(TurnMeter::default()));
         let dispatch = Dispatch {
             feed: feed.0,
             project: feed.1,
             binding,
+            claim,
             meter: Arc::clone(&meter),
         };
         let result = match self
@@ -373,7 +376,7 @@ impl TurnRuntime {
                 &binding.session_id,
                 Some(binding.thread_id.as_str()),
                 Some(dispatch),
-                run_id,
+                &run_id,
                 text,
             )
             .await
@@ -590,12 +593,20 @@ impl TurnRuntime {
             .as_ref()
             .map(|checkout| &checkout.roots)
             .or(trusted);
-        let outcome = match &dispatch {
-            Some(job) => factory_run_outcome::prepare(storage, job.binding, run_id)
-                .await
-                .map_err(TurnStartError::Failed)?
-                .map(|tool| (tool, storage.clone(), job.feed.clone())),
-            None => None,
+        let (outcome, feed) = match dispatch {
+            Some(job) => {
+                let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
+                    .await
+                    .map_err(TurnStartError::Failed)?
+                    .map(|tool| ReportOutcome {
+                        tool,
+                        storage: storage.clone(),
+                        feed: Arc::clone(job.feed),
+                        claim: job.claim,
+                    });
+                (outcome, Some((Arc::clone(job.feed), job.project.to_owned())))
+            }
+            None => (None, None),
         };
         let mut schemas = Vec::new();
         let sandbox = if let Some(roots) = roots {
@@ -611,8 +622,8 @@ impl TurnRuntime {
         } else {
             None
         };
-        if let Some((tool, _, _)) = &outcome {
-            schemas.push(tool.schema());
+        if let Some(report) = &outcome {
+            schemas.push(report.tool.schema());
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let repository = checkout.map(|checkout| {
@@ -655,8 +666,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
-        let durable = dispatch.is_some();
-        let feed = dispatch.map(|job| (Arc::clone(job.feed), job.project.to_owned()));
+        let durable = feed.is_some();
         let turn_meter = meter.clone();
         Ok(async move {
             let terminal = Arc::new(TurnTerminal::default());
@@ -1095,19 +1105,28 @@ impl Clock for WallClock {
     }
 }
 
+struct ReportOutcome {
+    tool: factory_run_outcome::OutcomeTool,
+    storage: ProjectReads,
+    feed: Arc<Feed>,
+    claim: factory_run_outcome::OutcomeClaim,
+}
+
 struct TurnTools {
     sandbox: Option<SandboxToolRunner>,
-    outcome: Option<(factory_run_outcome::OutcomeTool, ProjectReads, Arc<Feed>)>,
+    outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
 }
 
 impl ToolRunner for TurnTools {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
         if name == "factory_report_outcome"
-            && let Some((tool, storage, feed)) = &mut self.outcome
+            && let Some(report) = &mut self.outcome
         {
             return Handle::current()
-                .block_on(tool.execute(storage, feed, args))
+                .block_on(
+                    report.tool.execute(&report.storage, &report.feed, &report.claim, args),
+                )
                 .map_err(FactoryError::new);
         }
         if matches!(
