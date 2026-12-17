@@ -6,11 +6,18 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_workflow_stream::{frame, respond};
-use super::factory_mastra_api_workflows::processor_output;
 use super::native_json;
 
+#[path = "factory-mastra-api-workflow-resume-graph.rs"]
+mod graph;
+#[path = "factory-mastra-api-workflow-resume-local.rs"]
+mod local;
+
+#[cfg(test)]
+pub(super) use graph::fixture;
+pub(super) use local::{Route, handle};
+
 const TASK_STATE: &str = "processor:task-state";
-const GOAL_STATE: &str = "processor:goal-state";
 const OTHER_STEPS: [&str; 8] = [
     "processor:goal-state",
     "processor:factory-environment",
@@ -25,9 +32,7 @@ const OTHER_STEPS: [&str; 8] = [
 pub(super) fn handles(route: &str, snapshot: &Value) -> bool {
     let status = snapshot["status"].as_str();
     match route {
-        "resume-async" | "resume-stream" | "time-travel-async" | "time-travel-stream" => {
-            status == Some("suspended")
-        }
+        "time-travel-async" | "time-travel-stream" => status == Some("suspended"),
         "restart-async" => status == Some("running"),
         _ => false,
     }
@@ -37,18 +42,7 @@ struct Replay<'a> {
     run_id: &'a str,
     workflow_id: &'a str,
     input: Value,
-    task_started_at: Value,
-    resume_data: Option<Value>,
     now: i64,
-}
-
-impl Replay<'_> {
-    fn resume_fields(&self, record: &mut Map<String, Value>) {
-        if let Some(data) = &self.resume_data {
-            record.insert("resumePayload".to_owned(), data.clone());
-            record.insert("resumedAt".to_owned(), json!(self.now));
-        }
-    }
 }
 
 pub(super) fn native_response(
@@ -56,7 +50,6 @@ pub(super) fn native_response(
     workflow_id: &str,
     run_id: &str,
     snapshot: &Value,
-    body: Option<&Value>,
     now: i64,
     headers: &HeaderMap,
 ) -> Response {
@@ -64,45 +57,12 @@ pub(super) fn native_response(
         run_id,
         workflow_id,
         input: snapshot["context"]["input"].clone(),
-        task_started_at: snapshot["context"][TASK_STATE]["startedAt"].clone(),
-        resume_data: body.and_then(|body| body.get("resumeData")).cloned(),
         now,
     };
     match route {
-        "resume-stream" | "time-travel-stream" => stream_response(route, &replay, headers),
-        "resume-async" => native_json(StatusCode::OK, resume_async(&replay), headers),
+        "time-travel-stream" => stream_response(&replay, headers),
         _ => native_json(StatusCode::OK, replay_async(&replay), headers),
     }
-}
-
-fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
-    let mut run = dev::workflow::engine::run_steps(
-        &OTHER_STEPS,
-        Some(replay.input.clone()),
-        || replay.now,
-        |step_id, input| processor_output(replay.workflow_id, step_id, input),
-    );
-    if let Some(Value::Object(goal)) = run.steps.get_mut(GOAL_STATE) {
-        goal.insert("payload".to_owned(), json!({}));
-    }
-    run.steps
-        .insert(TASK_STATE.to_owned(), task_state_record(replay));
-    run
-}
-
-fn resume_async(replay: &Replay<'_>) -> Value {
-    dev::workflow::engine::response(replay.run_id, resume_run(replay))
-}
-
-fn task_state_record(replay: &Replay<'_>) -> Value {
-    let mut task = Map::new();
-    task.insert("endedAt".to_owned(), json!(replay.now));
-    task.insert("output".to_owned(), json!({}));
-    task.insert("payload".to_owned(), json!({}));
-    replay.resume_fields(&mut task);
-    task.insert("startedAt".to_owned(), replay.task_started_at.clone());
-    task.insert("status".to_owned(), json!("success"));
-    Value::Object(task)
 }
 
 fn replay_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
@@ -157,9 +117,7 @@ fn step_fields(id: &str, call_id: &str, fields: Map<String, Value>) -> Value {
 }
 
 fn step_record(
-    replay: &Replay<'_>,
     stored: bool,
-    resumed: bool,
     status: &str,
     started_at: &Value,
     payload: &Value,
@@ -174,9 +132,6 @@ fn step_record(
     if !stored {
         record.insert("status".to_owned(), json!(status));
     }
-    if resumed {
-        replay.resume_fields(&mut record);
-    }
     for (key, value) in tail {
         record.insert(key.to_owned(), value);
     }
@@ -186,8 +141,6 @@ fn step_record(
 fn step_events(
     run: &dev::workflow::engine::StepRun<'_>,
     replay: &Replay<'_>,
-    resume: bool,
-    payload: &Value,
     finish: Value,
 ) -> Vec<String> {
     let mut events = vec![start_event(replay)];
@@ -195,24 +148,13 @@ fn step_events(
         let call_id = uuid::Uuid::new_v4().to_string();
         let record = run.steps.get(id).unwrap_or(&Value::Null);
         let stored = id == TASK_STATE;
-        let resumed = resume && stored;
         let started_at = &record["startedAt"];
-        let start = step_record(
-            replay,
-            stored,
-            resumed,
-            "running",
-            started_at,
-            payload,
-            vec![],
-        );
+        let start = step_record(stored, "running", started_at, &replay.input, vec![]);
         let result = step_record(
-            replay,
             stored,
-            resumed,
             "success",
             started_at,
-            payload,
+            &replay.input,
             vec![
                 ("output", record["output"].clone()),
                 ("endedAt", record["endedAt"].clone()),
@@ -233,18 +175,9 @@ fn step_events(
     events
 }
 
-fn stream_response(route: &str, replay: &Replay<'_>, headers: &HeaderMap) -> Response {
-    let events = match route {
-        "resume-stream" => {
-            let run = resume_run(replay);
-            let finish = run.outcome.clone().unwrap_or_else(|error| error);
-            step_events(&run, replay, true, &json!({}), finish)
-        }
-        _ => {
-            let run = replay_run(replay);
-            let finish = run.outcome.clone().unwrap_or_else(|error| error);
-            step_events(&run, replay, false, &replay.input, finish)
-        }
-    };
+fn stream_response(replay: &Replay<'_>, headers: &HeaderMap) -> Response {
+    let run = replay_run(replay);
+    let finish = run.outcome.clone().unwrap_or_else(|error| error);
+    let events = step_events(&run, replay, finish);
     respond(Body::from(frame(&events)), headers)
 }

@@ -19,7 +19,7 @@ fn ephemeral_runs() -> &'static Mutex<BTreeSet<(String, String)>> {
     &EPHEMERAL_RUNS
 }
 
-fn ephemeral_run_exists(workflow_id: &str, run_id: &str) -> bool {
+pub(super) fn ephemeral_run_exists(workflow_id: &str, run_id: &str) -> bool {
     ephemeral_runs()
         .lock()
         .is_ok_and(|runs| runs.contains(&(workflow_id.to_owned(), run_id.to_owned())))
@@ -507,42 +507,6 @@ async fn cancel_workflow_run(
         }
     }
 }
-async fn resume_async_conflict(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let status = sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await;
-    match status {
-        Ok(Some(status)) if status == "suspended" => None,
-        Ok(Some(_)) => Some(native_json(
-            StatusCode::CONFLICT,
-            json!({
-                "code":"WORKFLOW_RUN_NOT_SUSPENDED",
-                "error":"This workflow run was not suspended"
-            }),
-            headers,
-        )),
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
-        Err(_) => Some(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error getting workflow run",
-            headers,
-        )),
-    }
-}
-
 async fn restart_async_terminal_result(
     pool: &PgPool,
     workflow_id: &str,
@@ -1045,6 +1009,16 @@ pub(super) async fn handle(
             );
         }
     };
+    #[cfg(test)]
+    let workflows = if request
+        .extensions()
+        .get::<factory_mastra_api_workflow_resume::fixture::Registration>()
+        .is_some()
+    {
+        factory_mastra_api_workflow_resume::fixture::register(workflows)
+    } else {
+        workflows
+    };
     let path = match request.uri().path().strip_prefix("/api/workflows") {
         Some(path) => path.to_owned(),
         None => return error(StatusCode::NOT_FOUND, "Not Found", headers),
@@ -1091,6 +1065,36 @@ pub(super) async fn handle(
             })
             .collect::<Map<_, _>>();
         return native_json(StatusCode::OK, Value::Object(body), headers);
+    }
+    if request.method() == Method::POST
+        && let [workflow_id, route] = segments.as_slice()
+        && let Some(route) = factory_mastra_api_workflow_resume::Route::from_path(route)
+    {
+        let Some(run_id) = params.run_id.as_deref() else {
+            return invalid_query(
+                "runId",
+                "Invalid input: expected string, received undefined",
+                headers,
+            );
+        };
+        let bytes = match to_bytes(request.into_body(), 1_048_576).await {
+            Ok(bytes) => bytes,
+            Err(_) => return invalid_body("root", "Invalid input", headers),
+        };
+        let info = match workflows {
+            Value::Object(mut workflows) => workflows.remove(*workflow_id),
+            _ => None,
+        };
+        return factory_mastra_api_workflow_resume::handle(
+            route,
+            &storage.pool,
+            workflow_id,
+            run_id,
+            info,
+            &bytes,
+            headers,
+        )
+        .await;
     }
     if request.method() != Method::GET {
         if let Some(workflow_id) = segments.first() {
@@ -1172,9 +1176,6 @@ pub(super) async fn handle(
             }
             let run_requirement = match segments.get(1).copied() {
                 Some("stream" | "stream-legacy") => Some("runId required to stream workflow"),
-                Some("resume-stream" | "resume-async" | "resume-no-wait" | "resume") => {
-                    Some("runId required to resume workflow")
-                }
                 Some("start" | "start-async") => Some("runId required to start run"),
                 Some("observe" | "observe-stream-legacy") => {
                     Some("runId required to observe workflow stream")
@@ -1220,16 +1221,6 @@ pub(super) async fn handle(
                         {
                             return response;
                         }
-                        if segments.get(1) == Some(&"resume-no-wait") {
-                            return native_json(StatusCode::OK, json!({"runId":run_id}), headers);
-                        }
-                        if segments.get(1) == Some(&"resume-async")
-                            && let Some(response) =
-                                resume_async_conflict(&storage.pool, workflow_id, run_id, headers)
-                                    .await
-                        {
-                            return response;
-                        }
                         if segments.get(1) == Some(&"restart-async")
                             && let Some(response) = restart_async_terminal_result(
                                 &storage.pool,
@@ -1253,8 +1244,7 @@ pub(super) async fn handle(
                             return response;
                         }
                         if let Some(
-                            route @ ("resume-async" | "resume-stream" | "time-travel-async"
-                            | "time-travel-stream" | "restart-async"),
+                            route @ ("time-travel-async" | "time-travel-stream" | "restart-async"),
                         ) = segments.get(1).copied()
                             && let Some(snapshot) =
                                 snapshot_for(&storage.pool, workflow_id, run_id).await
@@ -1269,27 +1259,16 @@ pub(super) async fn handle(
                                 Ok(bytes) => bytes,
                                 Err(_) => return invalid_body("root", "Invalid input", headers),
                             };
-                            let body = match route {
-                                "time-travel-async" | "time-travel-stream" => {
-                                    match time_travel_body(&bytes, is_json, headers) {
-                                        Ok(body) => Some(body),
-                                        Err(response) => return response,
-                                    }
-                                }
-                                "resume-async" | "resume-stream" if !bytes.is_empty() => {
-                                    match serde_json::from_slice::<Value>(&bytes) {
-                                        Ok(body) if body.is_object() => Some(body),
-                                        _ => return invalid_body("root", "Invalid input", headers),
-                                    }
-                                }
-                                _ => None,
-                            };
+                            if matches!(route, "time-travel-async" | "time-travel-stream")
+                                && let Err(response) = time_travel_body(&bytes, is_json, headers)
+                            {
+                                return response;
+                            }
                             return factory_mastra_api_workflow_resume::native_response(
                                 route,
                                 workflow_id,
                                 run_id,
                                 &snapshot,
-                                body.as_ref(),
                                 Utc::now().timestamp_millis(),
                                 headers,
                             );
@@ -1340,12 +1319,27 @@ pub(super) async fn handle(
                                 ),
                             };
                         }
-                        if let Some("observe" | "observe-stream-legacy") = segments.get(1).copied()
+                        if let Some(route @ ("observe" | "observe-stream-legacy")) =
+                            segments.get(1).copied()
                         {
+                            let offset = match (route, params.offset.as_deref()) {
+                                ("observe", Some(offset)) => match offset.parse::<usize>() {
+                                    Ok(offset) => offset,
+                                    Err(_) => {
+                                        return invalid_query(
+                                            "offset",
+                                            "Invalid input: expected a nonnegative event index",
+                                            headers,
+                                        );
+                                    }
+                                },
+                                _ => 0,
+                            };
                             return factory_mastra_api_workflow_stream::observe(
                                 workflow_id,
                                 run_id,
-                                segments.get(1) == Some(&"observe-stream-legacy"),
+                                offset,
+                                route == "observe-stream-legacy",
                                 headers,
                             );
                         }
@@ -1365,7 +1359,6 @@ pub(super) async fn handle(
             if request.method() == Method::POST {
                 let message = match segments.get(1).copied() {
                     Some("start") => Some("Workflow run started"),
-                    Some("resume") => Some("Workflow run resumed"),
                     Some("restart") => Some("Workflow run restarted"),
                     Some("time-travel") => Some("Workflow run time travel started"),
                     _ => None,
@@ -1411,13 +1404,7 @@ pub(super) async fn handle(
             && segments.len() == 2
             && matches!(
                 segments.get(1).copied(),
-                Some(
-                    "resume-stream"
-                        | "resume-async"
-                        | "restart-async"
-                        | "time-travel-async"
-                        | "time-travel-stream"
-                )
+                Some("restart-async" | "time-travel-async" | "time-travel-stream")
             )
         {
             return native_json(
