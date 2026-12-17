@@ -251,6 +251,11 @@ mod observability_discovery;
 mod observability_events;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
+#[path = "factory-observability-feedback-timeseries.rs"]
+mod observability_feedback_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-feedback-timeseries-tests.rs"]
+mod observability_feedback_timeseries_tests;
 #[path = "factory-observability-numeric-aggregate.rs"]
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
