@@ -829,6 +829,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nested_file_is_listed_and_read_through_mounted_routes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = artifact_fixture()?;
+        let router = mounted_fs_router();
+        let workspace = canonical_workspace(&fixture)?;
+        let nested_dir = fixture.workspace.join(APPROVED_RENDERED_ROOT).join("nested");
+        fs::create_dir(&nested_dir)?;
+        let nested_text = "Nested workspace note.\n";
+        fs::write(nested_dir.join("note.txt"), nested_text)?;
+        let nested_path = format!("{APPROVED_RENDERED_ROOT}/nested/note.txt");
+
+        let (list_status, listing) = get_mounted(
+            &router,
+            "/web/workspace/rendered/list",
+            &[("workspacePath", &workspace), ("root", APPROVED_RENDERED_ROOT)],
+        )
+        .await?;
+
+        assert_eq!(list_status, StatusCode::OK);
+        let entries = listing["entries"].as_array().ok_or("rendered entries missing")?;
+        let nested_entry = entries
+            .iter()
+            .find(|entry| entry["path"] == json!("nested/note.txt"))
+            .ok_or("nested file missing from rendered listing")?;
+        assert_eq!(nested_entry["name"], json!("note.txt"));
+        assert_eq!(nested_entry["type"], json!("file"));
+        assert_eq!(nested_entry["size"], json!(nested_text.len() as u64));
+
+        let (read_status, file) = get_mounted(
+            &router,
+            "/web/workspace/file",
+            &[("workspacePath", &workspace), ("path", &nested_path)],
+        )
+        .await?;
+
+        assert_eq!(read_status, StatusCode::OK);
+        assert_eq!(file["workspacePath"], json!(workspace));
+        assert_eq!(file["path"], json!(nested_path));
+        assert_eq!(file["name"], json!("note.txt"));
+        assert_eq!(file["size"], json!(nested_text.len() as u64));
+        assert_eq!(file["contentType"], json!("text"));
+        assert_eq!(file["content"], json!(nested_text));
+        assert_eq!(file["truncated"], json!(false));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn rendered_list_mounted_refuses_unapproved_root_without_inspecting_files()
     -> Result<(), Box<dyn std::error::Error>> {
         // Given: an approved artifact plus a populated unapproved root, so a
