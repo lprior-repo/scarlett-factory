@@ -187,3 +187,13 @@
 {"name":"execute-unknown-no-data","method":"POST","path":"/api/tools/unknown-tool/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"execute-missing-body","method":"POST","path":"/api/tools/unknown-tool/execute"}
 {"name":"execute-negative-overflow","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"-1e400"}
+{"name":"agent-tool-execute-workflows","method":"POST","path":"/api/agents/workflow-builder/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"agent-tool-execute-workflows-null-data","method":"POST","path":"/api/agents/workflow-builder/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"agent-tool-execute-workflows-missing-data","method":"POST","path":"/api/agents/workflow-builder/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"agent-tool-execute-missing-agent","method":"POST","path":"/api/agents/no-such-agent/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"agent-tool-execute-missing-tool","method":"POST","path":"/api/agents/code-agent/tools/no-such-tool/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"agent-tool-execute-unassigned-tool","method":"POST","path":"/api/agents/workflow-builder/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task-1\"}}"}
+{"name":"agent-tool-execute-unassigned-listing","method":"POST","path":"/api/agents/code-agent/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"agent-tool-execute-method-get","method":"GET","path":"/api/agents/workflow-builder/tools/list-available-workflows/execute"}
+{"name":"agent-tool-execute-request-context-invalid","method":"POST","path":"/api/agents/workflow-builder/tools/list-available-workflows/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{},\"requestContext\":5}"}
+{"name":"agent-tool-execute-task-check","method":"POST","path":"/api/agents/code-agent/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task-1\"}}"}
