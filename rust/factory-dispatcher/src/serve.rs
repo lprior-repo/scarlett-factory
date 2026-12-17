@@ -66,6 +66,31 @@ fn in_flight_busy(slots: SlotsInUse) -> bool {
     slots.run > 0 || slots.interactive > 0 || slots.bookkeeping > 0
 }
 
+async fn while_pending<T, F, R>(
+    task: impl Future<Output = T>,
+    cadence: Duration,
+    mut renew: F,
+) -> Option<T>
+where
+    F: FnMut() -> R,
+    R: Future<Output = bool>,
+{
+    let heartbeat = async {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + cadence, cadence);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            if !renew().await {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        result = task => Some(result),
+        _ = heartbeat => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_settlements<DE, H>(
     in_flight: &mut JoinSet<bool>,
@@ -131,20 +156,17 @@ fn spawn_settlements<DE, H>(
                 wake.notify_one();
                 return completed;
             }
-            let mut task = Box::pin(handler.run(record.clone()));
-            let mut heartbeat = tokio::time::interval(Duration::from_millis((LEASE_MS / 3) as u64));
-            heartbeat.tick().await;
-            let outcome = loop {
-                tokio::select! {
-                    result = &mut task => break Some(result),
-                    _ = heartbeat.tick() => {
-                        match pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await {
-                            Ok(true) => {}
-                            Ok(false) | Err(_) => break None,
-                        }
-                    }
-                }
-            };
+            let outcome = while_pending(
+                handler.run(record.clone()),
+                Duration::from_millis((LEASE_MS / 3) as u64),
+                || async {
+                    matches!(
+                        pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await,
+                        Ok(true)
+                    )
+                },
+            )
+            .await;
             let worked = match outcome {
                 Some(Ok(PendingStartDisposition::Complete)) => {
                     if pending_store.complete(&record).await.unwrap_or(false) {
@@ -280,3 +302,6 @@ where
     }
     settled
 }
+
+#[cfg(test)]
+mod tests;

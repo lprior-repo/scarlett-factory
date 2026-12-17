@@ -1,6 +1,6 @@
 use crate::FailureClass;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EventError {
@@ -10,8 +10,18 @@ pub enum EventError {
     FailureWithoutError,
     #[error("usage must not be negative")]
     NegativeUsage,
+    #[error("conflicting audit identity for {0}")]
+    AuditConflict(String),
+    #[error("invalid completion receipt for {0}")]
+    InvalidReceipt(String),
     #[error("event store write failed: {0}")]
     Store(#[from] sqlx::Error),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEndWrite {
+    Fresh,
+    PreserveExisting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +143,15 @@ pub async fn record_run_end(
     at_ms: i64,
     end: &RunEnd<'_>,
 ) -> Result<bool, EventError> {
+    record_run_end_on(pool, run, at_ms, end).await
+}
+
+async fn record_run_end_on<'e>(
+    executor: impl PgExecutor<'e>,
+    run: &Run<'_>,
+    at_ms: i64,
+    end: &RunEnd<'_>,
+) -> Result<bool, EventError> {
     end.check()?;
     let at = timestamp(at_ms)?;
     let failure: Option<&'static str> = end.failure.map(FailureClass::code);
@@ -151,7 +170,162 @@ pub async fn record_run_end(
         .bind(end.model)
         .bind(end.usage.and_then(|usage| usage.tokens))
         .bind(end.usage.and_then(|usage| usage.cost_usd))
-        .execute(pool)
+        .execute(executor)
         .await?;
     Ok(done.rows_affected() == 1)
+}
+
+pub async fn audit_run_end(
+    transaction: &mut Transaction<'_, Postgres>,
+    run: &Run<'_>,
+    at_ms: i64,
+    end: &RunEnd<'_>,
+    mode: RunEndWrite,
+) -> Result<(), EventError> {
+    let preserve_existing = mode == RunEndWrite::PreserveExisting;
+    if preserve_existing && has_run_end(transaction, run).await? {
+        return Ok(());
+    }
+    if record_run_end_on(&mut **transaction, run, at_ms, end).await?
+        || (preserve_existing && has_run_end(transaction, run).await?)
+    {
+        return Ok(());
+    }
+    Err(EventError::AuditConflict(run.run_id.to_owned()))
+}
+
+async fn has_run_end(connection: &mut PgConnection, run: &Run<'_>) -> Result<bool, EventError> {
+    let matched = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM scarlett.event WHERE idem_key = $1 AND kind = 'run_end'
+          AND org_id = $2 AND factory_project_id = $3 AND work_item_id = $4
+          AND run_id = $5 AND role = $6 AND attempt = $7)",
+    )
+    .bind(end_key(run.run_id))
+    .bind(run.org_id)
+    .bind(run.factory_project_id)
+    .bind(run.work_item_id)
+    .bind(run.run_id)
+    .bind(run.role)
+    .bind(run.attempt)
+    .fetch_one(connection)
+    .await?;
+    Ok(matched)
+}
+
+#[derive(Debug)]
+pub struct RunCompletion {
+    pub owner_id: String,
+    pub at_ms: i64,
+    outcome: RunOutcome,
+    model: Option<String>,
+    failure: Option<FailureClass>,
+    usage: Option<Usage>,
+}
+
+impl RunCompletion {
+    pub fn end(&self) -> RunEnd<'_> {
+        RunEnd {
+            outcome: self.outcome,
+            model: self.model.as_deref(),
+            failure: self.failure,
+            usage: self.usage,
+        }
+    }
+}
+
+pub async fn save_run_completion(
+    transaction: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    owner_id: &str,
+    at_ms: i64,
+    end: &RunEnd<'_>,
+) -> Result<(), EventError> {
+    end.check()?;
+    timestamp(at_ms)?;
+    let inserted = sqlx::query(
+        "INSERT INTO scarlett.kickoff_completion
+         (run_id, owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (run_id) DO NOTHING",
+    )
+    .bind(run_id)
+    .bind(owner_id)
+    .bind(at_ms)
+    .bind(end.outcome.code())
+    .bind(end.model)
+    .bind(end.failure.map(FailureClass::code))
+    .bind(end.usage.and_then(|usage| usage.tokens))
+    .bind(end.usage.and_then(|usage| usage.cost_usd))
+    .execute(&mut **transaction)
+    .await?;
+    if inserted.rows_affected() == 1
+        || same_receipt(transaction, run_id, owner_id, at_ms, end).await?
+    {
+        return Ok(());
+    }
+    Err(EventError::InvalidReceipt(run_id.to_owned()))
+}
+
+async fn same_receipt(
+    connection: &mut PgConnection,
+    run_id: &str,
+    owner_id: &str,
+    at_ms: i64,
+    end: &RunEnd<'_>,
+) -> Result<bool, EventError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM scarlett.kickoff_completion
+         WHERE run_id = $1 AND owner_id = $2 AND at_ms = $3 AND outcome = $4
+           AND model IS NOT DISTINCT FROM $5 AND failure_class IS NOT DISTINCT FROM $6
+           AND tokens IS NOT DISTINCT FROM $7 AND cost_usd IS NOT DISTINCT FROM $8)",
+    )
+    .bind(run_id)
+    .bind(owner_id)
+    .bind(at_ms)
+    .bind(end.outcome.code())
+    .bind(end.model)
+    .bind(end.failure.map(FailureClass::code))
+    .bind(end.usage.and_then(|usage| usage.tokens))
+    .bind(end.usage.and_then(|usage| usage.cost_usd))
+    .fetch_one(connection)
+    .await?)
+}
+
+type CompletionRow = (
+    String,
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<f64>,
+);
+
+pub async fn take_run_completion(
+    transaction: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+) -> Result<Option<RunCompletion>, EventError> {
+    let row = sqlx::query_as::<_, CompletionRow>(
+        "DELETE FROM scarlett.kickoff_completion WHERE run_id = $1
+         RETURNING owner_id, at_ms, outcome, model, failure_class, tokens, cost_usd",
+    )
+    .bind(run_id)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some((owner_id, at_ms, outcome, model, failure, tokens, cost_usd)) = row else {
+        return Ok(None);
+    };
+    let invalid = || EventError::InvalidReceipt(run_id.to_owned());
+    let outcome = RunOutcome::from_reason(&outcome).ok_or_else(invalid)?;
+    let failure = failure
+        .as_deref()
+        .map(|code| FailureClass::from_code(code).ok_or_else(invalid))
+        .transpose()?;
+    Ok(Some(RunCompletion {
+        owner_id,
+        at_ms,
+        outcome,
+        model,
+        failure,
+        usage: (tokens.is_some() || cost_usd.is_some()).then_some(Usage { tokens, cost_usd }),
+    }))
 }
