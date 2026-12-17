@@ -1,7 +1,9 @@
 use axum::{http::{HeaderMap, StatusCode}, response::Response};
-use factory_decisions::js_date::{parse_js_date, to_iso_string};
+use factory_decisions::js_date::{
+    MAX_TIME_CLIP, instant_from_local_wall_time, local_wall_time, parse_js_date, to_iso_string,
+};
 use mastra_pg::workflow_summary_list::{
-    PublicWorkflowRunFilter, WorkflowRunListError, list_public_workflow_runs,
+    PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListTime, list_public_workflow_runs,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -182,7 +184,8 @@ pub(in super::super) async fn read(
     pool: &PgPool, workflow: &str, params: RunList, page: Option<(i64, i64)>, headers: &HeaderMap,
 ) -> Response {
     let filter = PublicWorkflowRunFilter {
-        workflow_name: workflow, from_ms: params.from_date, to_ms: params.to_date,
+        workflow_name: workflow, from_ms: params.from_date.map(local_wall_time),
+        to_ms: params.to_date.map(local_wall_time),
         resource_id: params.resource_id.as_deref(), status: params.status.as_deref(),
         summary: params.summary, pagination: page,
     };
@@ -190,7 +193,8 @@ pub(in super::super) async fn read(
         Ok(page) => {
             let runs = page.runs.into_iter().map(|run| ListRun {
                 workflow_name: run.workflow_name, run_id: run.run_id, snapshot: run.snapshot,
-                created_at: run.created_at.map(to_iso_string), updated_at: run.updated_at.map(to_iso_string),
+                created_at: run.created_at.and_then(display_date),
+                updated_at: run.updated_at.and_then(display_date),
                 resource_id: run.resource_id, storage_version: run.storage_version,
             }).collect();
             let mut bytes = ResponseBytes(Vec::new());
@@ -203,6 +207,15 @@ pub(in super::super) async fn read(
         Err(WorkflowRunListError::Budget) => budget_error(headers),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Error getting workflow runs", headers),
     }
+}
+
+fn display_date(time: WorkflowRunListTime) -> Option<String> {
+    let ms = if time.zoned {
+        (-MAX_TIME_CLIP..=MAX_TIME_CLIP).contains(&time.ms).then_some(time.ms)?
+    } else {
+        instant_from_local_wall_time(time.ms)?
+    };
+    Some(to_iso_string(ms))
 }
 
 fn budget_error(headers: &HeaderMap) -> Response {

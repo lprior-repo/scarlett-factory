@@ -30,9 +30,21 @@ pub struct WorkflowRunListRow {
     pub run_id: String,
     pub snapshot: Value,
     pub resource_id: Option<String>,
-    pub created_at: Option<i64>,
-    pub updated_at: Option<i64>,
+    pub created_at: Option<WorkflowRunListTime>,
+    pub updated_at: Option<WorkflowRunListTime>,
     pub storage_version: Option<u8>,
+}
+
+pub struct WorkflowRunListTime {
+    pub ms: i64,
+    pub zoned: bool,
+}
+
+impl WorkflowRunListTime {
+    fn from_row(row: &sqlx::postgres::PgRow, ms: &str, zoned: &str) -> Result<Option<Self>, sqlx::Error> {
+        let Some(ms) = row.try_get::<Option<i64>, _>(ms)? else { return Ok(None) };
+        Ok(Some(Self { ms, zoned: row.try_get(zoned)? }))
+    }
 }
 
 pub struct WorkflowRunListPage {
@@ -82,7 +94,7 @@ impl V1Columns {
 
 fn date_bound(i: usize) -> String {
     let ms = format!("${i}::text::bigint");
-    format!("(CASE WHEN {ms} < -210866803200000 THEN '-infinity'::timestamp ELSE TIMESTAMP 'epoch' + make_interval(days => ({ms} / 86400000)::int) + ({ms} % 86400000)::int * INTERVAL '1 millisecond' END)")
+    format!("(TIMESTAMP 'epoch' + make_interval(days => ({ms} / 86400000)::int) + ({ms} % 86400000)::int * INTERVAL '1 millisecond')")
 }
 
 fn summary(state: &str) -> String {
@@ -90,8 +102,8 @@ fn summary(state: &str) -> String {
 }
 
 fn date_output(zoned: &str, naive: &str) -> String {
-    let epoch = format!("extract(epoch FROM COALESCE({zoned}, {naive} AT TIME ZONE 'UTC')) * 1000");
-    format!("CASE WHEN floor({epoch}) BETWEEN -8640000000000000 AND 8640000000000000 THEN floor({epoch})::bigint END")
+    let epoch = format!("floor(COALESCE(extract(epoch FROM {zoned}), extract(epoch FROM {naive})) * 1000)");
+    format!("CASE WHEN COALESCE(isfinite({zoned}), isfinite({naive})) THEN {epoch}::bigint END")
 }
 
 fn page_sql(clauses: &WhereClauses<'_>, columns: &V1Columns, is_summary: bool) -> String {
@@ -105,11 +117,32 @@ fn page_sql(clauses: &WhereClauses<'_>, columns: &V1Columns, is_summary: bool) -
     };
     let v1 = if is_summary { summary(state) } else { "s.snapshot::text".to_owned() };
     let v2 = if is_summary { summary("r.header") } else { "r.header::text".to_owned() };
-    let created = date_output("created_z", "created");
-    let updated = date_output("updated_z", "updated");
+    let payload = format!("CASE WHEN p.journal THEN {v2} ELSE {v1} END");
+    let resource = format!("CASE WHEN p.journal THEN r.\"resourceId\" ELSE {resource} END");
+    let created_z = format!("(CASE WHEN p.journal THEN r.\"createdAtZ\" ELSE {created_z} END)");
+    let updated_z = format!("(CASE WHEN p.journal THEN r.\"updatedAtZ\" ELSE {updated_z} END)");
+    let created = date_output(&created_z, "p.\"createdAt\"");
+    let updated = date_output(&updated_z, "(CASE WHEN p.journal THEN r.\"updatedAt\" ELSE s.\"updatedAt\" END)");
     let limit = clauses.binds.len() + 1;
     let offset = limit + 1;
-    let bytes = offset + 1;
+    let max_rows = offset + 1;
+    let max_bytes = max_rows + 1;
+    let (payload_bytes, wire_payload) = if is_summary {
+        (format!("COALESCE(octet_length({payload}), 0)::bigint"), payload)
+    } else {
+        let stored = "COALESCE(pg_column_size(s.snapshot), pg_column_size(r.header), 0)";
+        let token_bytes = r#"COALESCE(octet_length(r."runToken"), 0)"#;
+        (
+            format!("CASE WHEN {stored} > ${max_bytes}::bigint THEN {stored}::bigint ELSE COALESCE(octet_length({payload}), 0)::bigint END + {token_bytes}"),
+            "s.snapshot::text".to_owned(),
+        )
+    };
+    let join_storage = r#"
+        LEFT JOIN public.mastra_workflow_snapshot s
+          ON NOT p.journal AND (s.workflow_name, s.run_id) = (p.workflow_name, p.run_id)
+        LEFT JOIN public.mastra_workflow_runs r
+          ON p.journal AND (r.workflow_name, r.run_id) = (p.workflow_name, p.run_id)
+    "#;
     format!(r#"
         WITH page AS MATERIALIZED (
             SELECT workflow_name, run_id, "createdAt", false AS journal
@@ -118,30 +151,23 @@ fn page_sql(clauses: &WhereClauses<'_>, columns: &V1Columns, is_summary: bool) -
             SELECT workflow_name, run_id, "createdAt", true AS journal
               FROM public.mastra_workflow_runs {v2_filter}
             ORDER BY "createdAt" DESC, workflow_name, run_id, journal LIMIT ${limit} OFFSET ${offset}
-        ), contents AS MATERIALIZED (
-            SELECT p.*, CASE WHEN p.journal THEN r."resourceId" ELSE {resource} END AS resource_id,
-                   CASE WHEN p.journal THEN {v2} ELSE {v1} END AS payload,
-                   CASE WHEN p.journal THEN r."createdAtZ" ELSE {created_z} END AS created_z,
-                   CASE WHEN p.journal THEN r."updatedAtZ" ELSE {updated_z} END AS updated_z,
-                   p."createdAt" AS created,
-                   CASE WHEN p.journal THEN r."updatedAt" ELSE s."updatedAt" END AS updated
-            FROM page p
-            LEFT JOIN public.mastra_workflow_snapshot s
-              ON NOT p.journal AND (s.workflow_name, s.run_id) = (p.workflow_name, p.run_id)
-            LEFT JOIN public.mastra_workflow_runs r
-              ON p.journal AND (r.workflow_name, r.run_id) = (p.workflow_name, p.run_id)
-        ), measured AS (
-            SELECT *, sum(COALESCE(octet_length(payload), 0)::bigint
-                + octet_length(workflow_name) + octet_length(run_id)
-                + COALESCE(octet_length(resource_id), 0)) OVER ()::bigint AS scanned_bytes
-            FROM contents
+        ), page_count AS MATERIALIZED (
+            SELECT count(*) AS run_count FROM page
+        ), measurable AS MATERIALIZED (
+            SELECT * FROM page WHERE (SELECT run_count FROM page_count) <= ${max_rows}
+        ), page_bytes AS MATERIALIZED (
+            SELECT COALESCE(sum({payload_bytes} + octet_length(p.workflow_name) + octet_length(p.run_id)
+                + COALESCE(octet_length({resource}), 0)), 0)::bigint AS scanned_bytes
+            FROM measurable p {join_storage}
+        ), admitted AS MATERIALIZED (
+            SELECT * FROM measurable WHERE (SELECT scanned_bytes FROM page_bytes) <= ${max_bytes}
         )
-        SELECT CASE WHEN scanned_bytes <= ${bytes} THEN workflow_name END AS workflow_name,
-            CASE WHEN scanned_bytes <= ${bytes} THEN run_id END AS run_id, journal, scanned_bytes,
-            CASE WHEN scanned_bytes <= ${bytes} THEN payload END AS payload,
-            CASE WHEN scanned_bytes <= ${bytes} THEN resource_id END AS resource_id,
-            {created} AS created_ms, {updated} AS updated_ms
-        FROM measured m ORDER BY m."createdAt" DESC, m.workflow_name, m.run_id, m.journal
+        SELECT p.workflow_name, p.run_id, p.journal, c.run_count, b.scanned_bytes,
+            {wire_payload} AS payload, {resource} AS resource_id,
+            {created} AS created_ms, {updated} AS updated_ms,
+            {created_z} IS NOT NULL AS created_zoned, {updated_z} IS NOT NULL AS updated_zoned
+        FROM page_count c CROSS JOIN page_bytes b LEFT JOIN admitted p ON true {join_storage}
+        ORDER BY p."createdAt" DESC, p.workflow_name, p.run_id, p.journal
     "#, v1_filter = clauses.v1, v2_filter = clauses.v2)
 }
 
@@ -190,7 +216,8 @@ async fn materialize_page(
         };
         runs.push(WorkflowRunListRow {
             workflow_name, run_id, snapshot, resource_id: row.try_get("resource_id")?,
-            created_at: row.try_get("created_ms")?, updated_at: row.try_get("updated_ms")?,
+            created_at: WorkflowRunListTime::from_row(&row, "created_ms", "created_zoned")?,
+            updated_at: WorkflowRunListTime::from_row(&row, "updated_ms", "updated_zoned")?,
             storage_version: journal.then_some(2),
         });
     }
@@ -213,10 +240,11 @@ async fn read_page(
     let sql = page_sql(&clauses, &columns, filter.summary);
     let (limit, offset) = filter.pagination.unwrap_or((MAX_ROWS + 1, 0));
     let rows = clauses.binds.iter().fold(sqlx::query(&sql), |query, arg| query.bind(*arg))
-        .bind(limit.min(MAX_ROWS + 1)).bind(offset).bind(MAX_BYTES)
+        .bind(limit.min(MAX_ROWS + 1)).bind(offset).bind(MAX_ROWS).bind(MAX_BYTES)
         .fetch_all(&mut **tx).await?;
-    let len = i64::try_from(rows.len()).map_err(|_| WorkflowRunListError::Budget)?;
-    let bytes: i64 = rows.first().map(|row| row.try_get("scanned_bytes")).transpose()?.unwrap_or(0);
+    let admission = rows.first().ok_or(sqlx::Error::RowNotFound)?;
+    let len: i64 = admission.try_get("run_count")?;
+    let bytes: i64 = admission.try_get("scanned_bytes")?;
     if len > MAX_ROWS || bytes > MAX_BYTES {
         return Err(WorkflowRunListError::Budget);
     }
@@ -225,7 +253,11 @@ async fn read_page(
     } else {
         offset + len
     };
-    let runs = materialize_page(tx, rows, &columns, filter.summary, MAX_BYTES - bytes).await?;
+    let runs = if len == 0 {
+        Vec::new()
+    } else {
+        materialize_page(tx, rows, &columns, filter.summary, MAX_BYTES - bytes).await?
+    };
     Ok(WorkflowRunListPage { runs, total })
 }
 

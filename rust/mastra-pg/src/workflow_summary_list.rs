@@ -6,7 +6,7 @@ use thiserror::Error;
 mod run_list;
 pub use run_list::{
     PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListPage, WorkflowRunListRow,
-    list_public_workflow_runs,
+    WorkflowRunListTime, list_public_workflow_runs,
 };
 
 const SNAPSHOTS: &str = "mastra_workflow_snapshot";

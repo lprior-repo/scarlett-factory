@@ -253,16 +253,24 @@ impl JournalReadBudget {
         }
         self.reads -= 1;
         let (entries, bytes) = sqlx::query_as::<_, (i64, i64)>(r#"
-            SELECT count(*), COALESCE(sum(COALESCE(octet_length(payload::text), 0)::bigint
-                + COALESCE(octet_length(step_id), 0)), 0)::bigint
-            FROM (
-                SELECT payload, step_id FROM public.mastra_workflow_run_entries
+            WITH version_entries AS MATERIALIZED (
+                SELECT seq FROM public.mastra_workflow_run_entries
                 WHERE workflow_name = $1 AND run_id = $2
                   AND ($3::int IS NULL OR (seq <= $3 AND kind NOT IN ('step', 'step-patch')))
-                LIMIT $4
-            ) admitted
+                LIMIT ($4::bigint + 1)
+            ), entry_count AS MATERIALIZED (
+                SELECT count(*) AS entries FROM version_entries
+            )
+            SELECT entries, CASE WHEN entries > $4 THEN 0 ELSE (
+                SELECT COALESCE(sum(CASE WHEN pg_column_size(e.payload) > $5::bigint THEN pg_column_size(e.payload)::bigint
+                    ELSE COALESCE(octet_length(e.payload::text), 0)::bigint END
+                    + COALESCE(octet_length(e.step_id), 0)), 0)::bigint
+                FROM version_entries v JOIN public.mastra_workflow_run_entries e
+                  ON e.workflow_name = $1 AND e.run_id = $2 AND e.seq = v.seq
+            ) END
+            FROM entry_count
         "#)
-        .bind(workflow).bind(run).bind(cutoff).bind(self.entries + 1)
+        .bind(workflow).bind(run).bind(cutoff).bind(self.entries).bind(self.bytes)
         .fetch_one(&mut **tx).await?;
         if entries > self.entries || bytes > self.bytes {
             return Err(WorkflowStateReadError::Budget);
