@@ -102,3 +102,4 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Provider not found"}));
 }
+
