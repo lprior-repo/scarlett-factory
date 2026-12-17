@@ -182,11 +182,113 @@ impl TransitionFixture {
         id: uuid::Uuid,
         status: StatusCode,
     ) -> Result<Value, Box<dyn Error>> {
-        let response = request(&self.router, Method::POST, &self.path, Some(json!({
+        self.move_at(&self.path, stage, revision, id, status).await
+    }
+
+    async fn move_at(
+        &self,
+        path: &str,
+        stage: &str,
+        revision: i32,
+        id: uuid::Uuid,
+        status: StatusCode,
+    ) -> Result<Value, Box<dyn Error>> {
+        let response = request(&self.router, Method::POST, path, Some(json!({
             "board":"move-test","stage":stage,"expectedRevision":revision,"requestId":id.to_string(),"cause":"Move from mounted fixture"
         }))).await?;
         Ok(response_json(response, status).await?["result"].clone())
     }
+}
+
+const LEGACY_WORK_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS work_items (
+    id uuid NOT NULL PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    board text,
+    external_source jsonb,
+    source_key text,
+    claim_key text,
+    parent_work_item_id text,
+    title text NOT NULL,
+    description text,
+    stages jsonb NOT NULL,
+    stage_history jsonb NOT NULL,
+    sessions jsonb NOT NULL,
+    metadata jsonb,
+    triage_type text,
+    autonomy_armed_at timestamp with time zone,
+    plans_preapproved_at timestamp with time zone,
+    accepted_at timestamp with time zone,
+    comment_count integer DEFAULT 0 NOT NULL,
+    feed_activity_at timestamp with time zone,
+    revision integer DEFAULT 1 NOT NULL,
+    created_by text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+)";
+
+#[tokio::test]
+async fn mounted_transition_normalizes_a_legacy_card_without_touching_work_items()
+    -> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let legacy_id = uuid::Uuid::new_v4();
+    let id = uuid::Uuid::new_v4();
+    sqlx::raw_sql(LEGACY_WORK_ITEMS_DDL).execute(&f.pool).await?;
+    sqlx::query(
+        "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
+             stage_history, sessions, revision, created_by, created_at, updated_by, updated_at)
+         VALUES ($1::uuid, 'local', $2, 'move-test', 'Legacy card', '[\"queued\"]'::jsonb,
+             '[]'::jsonb, '{}'::jsonb, 1, 'local', now(), 'local', now())",
+    )
+    .bind(legacy_id.to_string())
+    .bind(&f.project)
+    .execute(&f.pool)
+    .await?;
+    let path = format!(
+        "/web/factory/projects/{}/work-items/{}/transition",
+        f.project, legacy_id
+    );
+    let moved = f
+        .move_at(&path, "held", 1, id, StatusCode::OK)
+        .await?;
+    assert_eq!(moved["status"], json!("accepted"));
+    assert_eq!(moved["stage"], json!("held"));
+    assert_eq!(moved["revision"], json!(2));
+    assert_eq!(moved["itemId"], json!(legacy_id.to_string()));
+    let card: (Value, i32) = sqlx::query_as(
+        "SELECT stages, revision FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(legacy_id.to_string())
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(card.0, json!(["held"]));
+    assert_eq!(card.1, 2);
+    let legacy: (Value, i32) =
+        sqlx::query_as("SELECT stages, revision FROM work_items WHERE id = $1::uuid")
+            .bind(legacy_id.to_string())
+            .fetch_one(&f.pool)
+            .await?;
+    assert_eq!(legacy.0, json!(["queued"]));
+    assert_eq!(legacy.1, 1);
+    let mirrored: (String, i32) = sqlx::query_as(
+        "SELECT w.id::text, w.revision FROM factory_work_items w
+         JOIN factory_board_items b ON b.work_item_id = w.id::text
+         WHERE b.id = $1::uuid",
+    )
+    .bind(legacy_id.to_string())
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(mirrored.1, 1);
+    let board_link: String = sqlx::query_scalar(
+        "SELECT work_item_id::text FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(legacy_id.to_string())
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(board_link, mirrored.0);
+    assert_eq!(f.effects(id).await?, (1, 1, 1));
+    Ok(())
 }
 
 #[tokio::test]
