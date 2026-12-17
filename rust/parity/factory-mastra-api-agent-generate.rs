@@ -42,6 +42,8 @@ use factory_turn::provider_endpoint as provider;
 mod request;
 #[path = "factory-mastra-api-agent-generate/scoring.rs"]
 pub(super) mod scoring;
+#[path = "factory-mastra-api-agent-generate/stored.rs"]
+mod stored;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
 #[path = "factory-mastra-api-agent-generate/stream_events.rs"]
@@ -182,13 +184,7 @@ pub(super) async fn handle(
     if bytes.is_empty() {
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
-    let Some(agent) = super::factory_mastra_api_agents::rendered_agent("agents", agent_id) else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {agent_id} not found")}),
-            &headers,
-        );
-    };
+    let rendered = super::factory_mastra_api_agents::rendered_agent("agents", agent_id);
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
         Err(error) => {
@@ -197,6 +193,24 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
+    let stored = if rendered.is_some() {
+        None
+    } else {
+        match stored::resolve(
+            &storage.pool,
+            agent_id,
+            &auth.user_id,
+            input.get("model").and_then(Value::as_str),
+        )
+        .await
+        {
+            Ok(stored) => Some(stored),
+            Err(error) => return stored::error_response(error, agent_id, &headers),
+        }
+    };
+    let agent = stored
+        .as_ref()
+        .map_or_else(|| rendered.unwrap_or_default(), |stored| stored.config.clone());
     // Reserve the whole namespace, including malformed incarnation IDs, before any direct start.
     let thread_target = input
         .get("memory")
@@ -248,8 +262,11 @@ pub(super) async fn handle(
     let Some(tools) = active_tool_definitions(&input, &agent) else {
         return unavailable(&headers);
     };
+    let stored_model = stored
+        .as_ref()
+        .map(|stored| format!("openai/{}", stored.model));
     let model = match input.get("model") {
-        None => "",
+        None => stored_model.as_deref().unwrap_or(""),
         Some(model) => match model.as_str() {
             Some(model) => model,
             None => {
@@ -984,3 +1001,7 @@ mod run_id_tests;
 #[cfg(test)]
 #[path = "factory-mastra-api-agent-generate/run_id_front_door_tests.rs"]
 mod run_id_front_door_tests;
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-generate/stored_agent_tests.rs"]
+mod stored_agent_tests;
