@@ -131,18 +131,12 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if split_requires_original() && board_key == REVIEW_BOARD_KEY {
-        return Err(BoardCatalogError::Unsupported(
-            "split migration pending for review board".to_owned(),
-        ));
-    }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
     if !snapshot.prepared && board_key == REVIEW_BOARD_KEY {
         return Err(BoardCatalogError::Unsupported(
             "board registry not ready".to_owned(),
         ));
     }
-    let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
         .stored
         .into_iter()
@@ -151,6 +145,7 @@ async fn custom_detail(
         if board_key == REVIEW_BOARD_KEY
             && let Some(hidden) = hidden_review_board(pool, org_id, project_id).await?
         {
+            let review_in_use = review_board_in_use(pool, org_id, project_id).await?;
             return hidden_review_detail(hidden, review_in_use);
         }
         return Ok(BoardRead::BoardNotFound(json!({
@@ -373,6 +368,15 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         ));
     }
     let mut problems = Vec::new();
+    let own_review = snapshot
+        .stored
+        .iter()
+        .any(|board| board.key == REVIEW_BOARD_KEY);
+    let review_in_use = if own_review {
+        false
+    } else {
+        review_board_in_use(pool, org, project).await?
+    };
     let work = match snapshot
         .work
         .as_ref()
@@ -404,9 +408,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     let exists = |name: &str| skills.local_skill_exists(name);
     let skill_env = skills.env(&exists);
     let mut body = Map::new();
-    let retired = snapshot
-        .retired_review_in_use
-        .then(BoardDefinition::retired_review);
+    let retired = review_in_use.then(BoardDefinition::retired_review);
     let boards = work
         .iter()
         .map(|board| (board, CatalogSource::Work))
@@ -862,4 +864,191 @@ fn transitions(next: &[&str]) -> Value {
             .map(|to| json!({ "outcome": null, "to": to }))
             .collect(),
     )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fresh_schema::ensure_public_schema;
+    use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
+    use replay_db_rs::{ReplayDb, ToolPaths};
+
+    const R_LEGACY: &str = "a2000000-0000-4000-8000-000000000001";
+    const R_CANONICAL: &str = "a2000000-0000-4000-8000-000000000002";
+    const R_OWN: &str = "a2000000-0000-4000-8000-000000000003";
+    const R_WORK: &str = "a2000000-0000-4000-8000-000000000004";
+
+    const FIXTURE: &str = "
+        CREATE TABLE work_items (
+            id uuid PRIMARY KEY,
+            org_id text NOT NULL,
+            factory_project_id text NOT NULL,
+            board text,
+            stages jsonb NOT NULL DEFAULT '[]'::jsonb,
+            stage_history jsonb NOT NULL DEFAULT '[]'::jsonb,
+            sessions jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_by text NOT NULL DEFAULT 'owner',
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+            ('a2000000-0000-4000-8000-000000000001', 'local', 'owner', 'Legacy review', '2026-02-01', '2026-02-01'),
+            ('a2000000-0000-4000-8000-000000000002', 'local', 'owner', 'Canonical review', '2026-02-01', '2026-02-01'),
+            ('a2000000-0000-4000-8000-000000000003', 'local', 'owner', 'Own review', '2026-02-01', '2026-02-01'),
+            ('a2000000-0000-4000-8000-000000000004', 'local', 'owner', 'Work project', '2026-02-01', '2026-02-01');
+        INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, description, position, revision, created_by, created_at, updated_by, updated_at) VALUES
+            ('91000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', 'Review', NULL, 1, 1, 'factory', '2026-02-01', 'factory', '2026-02-01'),
+            ('91000000-0000-4000-8000-000000000002', 'local', 'a2000000-0000-4000-8000-000000000002', 'review', 'Review', NULL, 1, 1, 'factory', '2026-02-01', 'factory', '2026-02-01'),
+            ('91000000-0000-4000-8000-000000000003', 'local', 'a2000000-0000-4000-8000-000000000003', 'review', 'My Review', NULL, 1, 1, 'owner', '2026-02-01', 'owner', '2026-02-01'),
+            ('91000000-0000-4000-8000-000000000011', 'local', 'a2000000-0000-4000-8000-000000000001', 'work', 'Work', NULL, 0, 1, 'factory', '2026-02-01', 'factory', '2026-02-01'),
+            ('91000000-0000-4000-8000-000000000012', 'local', 'a2000000-0000-4000-8000-000000000002', 'work', 'Work', NULL, 0, 1, 'factory', '2026-02-01', 'factory', '2026-02-01'),
+            ('91000000-0000-4000-8000-000000000013', 'local', 'a2000000-0000-4000-8000-000000000003', 'work', 'Work', NULL, 0, 1, 'factory', '2026-02-01', 'factory', '2026-02-01');
+        INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, description, kind, runner, next_phases, auto_start, auto_start_when, exit_tool, tools, outcomes) VALUES
+            ('92000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000002', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', 'review', 1, 'Reviewing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000003', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000004', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000005', 'local', 'a2000000-0000-4000-8000-000000000002', 'review', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000006', 'local', 'a2000000-0000-4000-8000-000000000002', 'review', 'review', 1, 'Reviewing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000007', 'local', 'a2000000-0000-4000-8000-000000000002', 'review', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000008', 'local', 'a2000000-0000-4000-8000-000000000002', 'review', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000009', 'local', 'a2000000-0000-4000-8000-000000000003', 'review', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000010', 'local', 'a2000000-0000-4000-8000-000000000003', 'review', 'review', 1, 'Reviewing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000011', 'local', 'a2000000-0000-4000-8000-000000000003', 'review', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000012', 'local', 'a2000000-0000-4000-8000-000000000003', 'review', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000013', 'local', 'a2000000-0000-4000-8000-000000000001', 'work', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000014', 'local', 'a2000000-0000-4000-8000-000000000001', 'work', 'doing', 1, 'Doing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000015', 'local', 'a2000000-0000-4000-8000-000000000001', 'work', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000016', 'local', 'a2000000-0000-4000-8000-000000000001', 'work', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000017', 'local', 'a2000000-0000-4000-8000-000000000002', 'work', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000018', 'local', 'a2000000-0000-4000-8000-000000000002', 'work', 'doing', 1, 'Doing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000019', 'local', 'a2000000-0000-4000-8000-000000000002', 'work', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000020', 'local', 'a2000000-0000-4000-8000-000000000002', 'work', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000021', 'local', 'a2000000-0000-4000-8000-000000000003', 'work', 'intake', 0, 'Intake', NULL, 'resting', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000022', 'local', 'a2000000-0000-4000-8000-000000000003', 'work', 'doing', 1, 'Doing', NULL, 'working', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000023', 'local', 'a2000000-0000-4000-8000-000000000003', 'work', 'done', 2, 'Done', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL),
+            ('92000000-0000-4000-8000-000000000024', 'local', 'a2000000-0000-4000-8000-000000000003', 'work', 'canceled', 3, 'Canceled', NULL, 'terminal', NULL, NULL, false, NULL, NULL, NULL, NULL);
+        INSERT INTO work_items (id, org_id, factory_project_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES
+            ('93000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000001', 'review', '[\"review\"]', '[]', '{}', 'owner', '2026-02-01', '2026-02-01');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES
+            ('94000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000002', '95000000-0000-4000-8000-000000000001', 'review', '[\"review\"]', '[]', '{}', 'owner', '2026-02-01', '2026-02-01');
+        INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES
+            ('95000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000002', 'Canonical review card', '2026-02-01', '2026-02-01');
+        INSERT INTO factory_board_definition_versions (id, org_id, factory_project_id, version, seeded_boards, applied_migrations, updated_at) VALUES
+            ('96000000-0000-4000-8000-000000000001', 'local', 'a2000000-0000-4000-8000-000000000001', 'fixture', '[\"work\",\"review\"]', '[\"work-phase-runners-v1\",\"self-review-switch-v1\",\"auto-run-switch-v1\",\"work-phase-outcomes-v1\"]', '2026-02-01'),
+            ('96000000-0000-4000-8000-000000000002', 'local', 'a2000000-0000-4000-8000-000000000002', 'fixture', '[\"work\",\"review\"]', '[\"work-phase-runners-v1\",\"self-review-switch-v1\",\"auto-run-switch-v1\",\"work-phase-outcomes-v1\"]', '2026-02-01'),
+            ('96000000-0000-4000-8000-000000000003', 'local', 'a2000000-0000-4000-8000-000000000003', 'fixture', '[\"work\",\"review\"]', '[\"work-phase-runners-v1\",\"self-review-switch-v1\",\"auto-run-switch-v1\",\"work-phase-outcomes-v1\"]', '2026-02-01');
+    ";
+
+    static DB: tokio::sync::OnceCell<ReplayDb> = tokio::sync::OnceCell::const_new();
+
+    async fn fixture() -> &'static ReplayDb {
+        DB.get_or_init(|| async {
+            let tools = match ToolPaths::from_path() {
+                Ok(tools) => tools,
+                Err(error) => unreachable!("tool paths failed: {error:?}"),
+            };
+            let db = match ReplayDb::start(tools).await {
+                Ok(db) => db,
+                Err(error) => unreachable!("replay database failed to start: {error:?}"),
+            };
+            let pool = storage_at(&db.url()).pool;
+            let mut conn = match pool.acquire().await {
+                Ok(conn) => conn,
+                Err(error) => unreachable!("pool acquire failed: {error:?}"),
+            };
+            if let Err(error) = ensure_public_schema(&mut *conn).await {
+                unreachable!("schema initialization failed: {error:?}");
+            }
+            if let Err(error) = db.apply(FIXTURE).await {
+                unreachable!("fixture apply failed: {error:?}");
+            }
+            db
+        })
+        .await
+    }
+
+    async fn detail(project: &str, key: &str) -> Value {
+        let db = fixture().await;
+        let pool = storage_at(&db.url()).pool;
+        match super::get(&pool, "local", project, Some(key)).await {
+            Ok(BoardRead::Native(body)) => body,
+            Ok(other) => unreachable!("unexpected board read: {other:?}"),
+            Err(error) => unreachable!("board detail failed: {error:?}"),
+        }
+    }
+
+    async fn catalog(project: &str) -> Value {
+        let db = fixture().await;
+        let pool = storage_at(&db.url()).pool;
+        match super::get(&pool, "local", project, None).await {
+            Ok(BoardRead::Native(body)) => body,
+            Ok(other) => unreachable!("unexpected catalog read: {other:?}"),
+            Err(error) => unreachable!("board catalog failed: {error:?}"),
+        }
+    }
+
+    fn boards(catalog: &Value) -> Vec<&Value> {
+        match catalog["boards"].as_array() {
+            Some(boards) => boards.iter().collect(),
+            None => unreachable!("catalog missing boards"),
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_review_placement_stays_stored_and_unretired() {
+        let body = detail(R_LEGACY, "review").await;
+        assert_eq!(body["board"]["source"], json!("stored"));
+        assert_eq!(body["board"]["key"], json!("review"));
+        assert_eq!(body["canEdit"], json!(true));
+
+        let catalog = catalog(R_LEGACY).await;
+        let boards = boards(&catalog);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0]["id"], json!("work"));
+        assert!(boards.iter().all(|board| board["id"] != json!("review")));
+    }
+
+    #[tokio::test]
+    async fn canonical_review_placement_retires_review_board() {
+        let body = detail(R_CANONICAL, "review").await;
+        assert_eq!(body["board"]["source"], json!("builtin"));
+
+        let catalog = catalog(R_CANONICAL).await;
+        let boards = boards(&catalog);
+        assert_eq!(boards.len(), 2);
+        let review = boards
+            .iter()
+            .find(|board| board["id"] == json!("review"))
+            .copied()
+            .unwrap_or(&boards[0]);
+        assert_eq!(review["source"], json!("builtin"));
+        assert_eq!(review["editable"], json!(false));
+        assert_eq!(review["name"], json!("Review"));
+    }
+
+    #[tokio::test]
+    async fn own_review_board_wins_over_retirement() {
+        let body = detail(R_OWN, "review").await;
+        assert_eq!(body["board"]["source"], json!("stored"));
+        assert_eq!(body["board"]["name"], json!("My Review"));
+
+        let catalog = catalog(R_OWN).await;
+        let boards = boards(&catalog);
+        assert_eq!(boards.len(), 2);
+        let review = boards
+            .iter()
+            .filter(|board| board["id"] == json!("review"))
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(review.len(), 1);
+        assert_eq!(review[0]["source"], json!("stored"));
+        assert_eq!(review[0]["editable"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn work_board_detail_stays_builtin() {
+        let body = detail(R_WORK, "work").await;
+        assert_eq!(body["board"]["source"], json!("builtin"));
+        assert_eq!(body["canEdit"], json!(true));
+    }
 }
