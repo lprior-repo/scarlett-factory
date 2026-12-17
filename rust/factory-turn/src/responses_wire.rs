@@ -18,6 +18,13 @@ pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
     let items = body["output"]
         .as_array()
         .ok_or_else(|| FactoryError::new("provider body has no output array"))?;
+    let incomplete = (body["status"] == "incomplete").then(|| {
+        match body.pointer("/incomplete_details/reason").and_then(Value::as_str) {
+            Some("max_output_tokens") => StopReason::Length,
+            Some("content_filter") => StopReason::ContentFilter,
+            _ => StopReason::Other,
+        }
+    });
     let mut parts = Vec::with_capacity(items.len());
     for item in items {
         match item["type"].as_str() {
@@ -34,7 +41,7 @@ pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
                     }
                 }
             }
-            Some("function_call") => {
+            Some("function_call") if incomplete.is_none() => {
                 let arguments = item["arguments"]
                     .as_str()
                     .ok_or_else(|| FactoryError::new("function_call has no arguments"))?;
@@ -50,14 +57,13 @@ pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
             _ => {}
         }
     }
-    let stop = if parts
-        .iter()
-        .any(|part| matches!(part, Part::ToolCall { .. }))
-    {
-        StopReason::ToolUse
-    } else {
-        StopReason::EndTurn
-    };
+    let stop = incomplete.unwrap_or_else(|| {
+        if parts.iter().any(|part| matches!(part, Part::ToolCall { .. })) {
+            StopReason::ToolUse
+        } else {
+            StopReason::EndTurn
+        }
+    });
     Ok(ModelStep { parts, stop })
 }
 
@@ -104,6 +110,28 @@ mod tests {
         let step = parse_responses_step(&body)?;
         assert_eq!(step.parts, vec![Part::Text("Done.".into())]);
         assert_eq!(step.stop, StopReason::EndTurn);
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_steps_keep_text_and_do_not_offer_tool_calls() -> Result<(), FactoryError> {
+        for (reason, expected) in [
+            ("max_output_tokens", StopReason::Length),
+            ("content_filter", StopReason::ContentFilter),
+            ("unknown", StopReason::Other),
+        ] {
+            let body = json!({
+                "status": "incomplete",
+                "incomplete_details": {"reason": reason},
+                "output": [
+                    {"type":"message","content":[{"type":"output_text","text":"partial"}]},
+                    {"type":"function_call","name":"not_started","call_id":"c","arguments":"{"}
+                ]
+            });
+            let step = parse_responses_step(&body)?;
+            assert_eq!(step.stop, expected);
+            assert_eq!(step.parts, [Part::Text("partial".into())]);
+        }
         Ok(())
     }
 

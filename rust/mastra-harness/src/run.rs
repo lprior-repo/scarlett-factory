@@ -239,7 +239,11 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 if output.parked.is_some() {
                     guard.agent_end(true);
                 } else {
-                    events.push(json!({"type": "agent_end", "reason": "complete"}));
+                    let reason = match output.finish_reason {
+                        "length" | "content-filter" | "other" => output.finish_reason,
+                        _ => "complete",
+                    };
+                    events.push(json!({"type": "agent_end", "reason": reason}));
                     guard.agent_end(false);
                 }
             }

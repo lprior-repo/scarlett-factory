@@ -279,6 +279,9 @@ fn order_top_level(body: Value) -> Value {
 pub enum StopReason {
     EndTurn,
     ToolUse,
+    Length,
+    ContentFilter,
+    Other,
 }
 
 impl StopReason {
@@ -286,6 +289,9 @@ impl StopReason {
         match self {
             StopReason::EndTurn => "stop",
             StopReason::ToolUse => "tool-calls",
+            StopReason::Length => "length",
+            StopReason::ContentFilter => "content-filter",
+            StopReason::Other => "other",
         }
     }
 }

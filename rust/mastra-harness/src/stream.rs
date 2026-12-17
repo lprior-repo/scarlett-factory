@@ -189,6 +189,10 @@ impl<'a, E: Env> Recorder<'a, E> {
             "response.completed" if !self.parked.get() => {
                 self.close_text(Some(&ev["response"]["usage"]), None);
             }
+            "response.incomplete" => {
+                let usage = ev.pointer("/response/usage").filter(|usage| usage.is_object());
+                self.close_text(usage, None);
+            }
             "stream.ended" if self.payload_error.borrow().is_none() => self.close_text(None, None),
             _ => {}
         }
