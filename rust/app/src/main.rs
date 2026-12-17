@@ -444,6 +444,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    mastra_pg::responses_lineage::ensure_schema(&mut *pool.acquire().await?).await?;
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let split_dry_run =
