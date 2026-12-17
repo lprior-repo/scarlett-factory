@@ -146,6 +146,8 @@ pub(super) enum AggregateError {
     TimestampSyntax(String),
     #[error("JSON keys collide after PostgreSQL normalization: {0}")]
     LabelKeyCollision(String),
+    #[error("{0}")]
+    PinnedStorage(String),
     #[error("Missing validated metric dimension")]
     MissingDimension,
     #[error("{signal} aggregate failed: {source}")]
@@ -155,6 +157,8 @@ pub(super) enum AggregateError {
     },
     #[error("{0} aggregate deadline elapsed")]
     Deadline(&'static str),
+    #[error("{0}")]
+    Readiness(String),
 }
 
 impl AggregateError {
@@ -164,7 +168,9 @@ impl AggregateError {
             | Self::TimeZoneDisplacement(_)
             | Self::DateFieldOutOfRange(_)
             | Self::TimestampSyntax(_)
-            | Self::LabelKeyCollision(_) => self.to_string(),
+            | Self::LabelKeyCollision(_)
+            | Self::PinnedStorage(_)
+            | Self::Readiness(_) => self.to_string(),
             Self::MissingDimension | Self::Database { .. } | Self::Deadline(_) => {
                 "Observability aggregate failed".to_owned()
             }

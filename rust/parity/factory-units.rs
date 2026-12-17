@@ -241,6 +241,8 @@ mod factory_mastra_api_observability;
 mod factory_mastra_api_providers;
 #[path = "factory-mastra-api-schedules.rs"]
 mod factory_mastra_api_schedules;
+#[path = "factory-observability-trace-aggregate.rs"]
+mod factory_observability_trace_aggregate;
 #[path = "factory-observability-date-input.rs"]
 mod observability_date_input;
 #[path = "factory-observability-discovery.rs"]
@@ -260,17 +262,22 @@ mod observability_score_aggregate;
 #[cfg(test)]
 #[path = "factory-observability-score-aggregate-tests.rs"]
 mod observability_score_aggregate_tests;
+#[path = "factory-observability-score-filters.rs"]
+mod observability_score_filters;
 #[path = "factory-observability-score-percentiles.rs"]
 mod observability_score_percentiles;
 #[cfg(test)]
 #[path = "factory-observability-score-percentiles-tests.rs"]
 mod observability_score_percentiles_tests;
+#[path = "factory-observability-score-timeseries.rs"]
+mod observability_score_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-score-timeseries-tests.rs"]
+mod observability_score_timeseries_tests;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
-#[path = "factory-observability-trace-aggregate.rs"]
-mod factory_observability_trace_aggregate;
 #[path = "factory-observability-trace-delete.rs"]
 mod observability_trace_delete;
 #[path = "factory-observability-trace-field-discovery.rs"]

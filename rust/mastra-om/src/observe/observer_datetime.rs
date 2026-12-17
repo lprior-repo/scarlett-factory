@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::str::FromStr;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use chrono::{DateTime, NaiveDateTime, Offset, TimeZone};
-use chrono_tz::{TZ_VARIANTS, Tz};
+use chrono_tz::{OffsetComponents, TZ_VARIANTS, Tz};
 
 use super::civil::{DAY_MS, civil_from_days};
 use super::zone_footer;
@@ -14,10 +15,79 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+
+const DOMAIN_MIN_YEAR: i64 = -262143;
+const DOMAIN_MAX_YEAR: i64 = 262142;
+
+static ICU_NAMES: [(&str, &str, &str); 25] = [
+    ("UTC", "Coordinated Universal Time", "Coordinated Universal Time"),
+    ("Etc/UTC", "Coordinated Universal Time", "Coordinated Universal Time"),
+    ("Zulu", "Coordinated Universal Time", "Coordinated Universal Time"),
+    ("Etc/Zulu", "Coordinated Universal Time", "Coordinated Universal Time"),
+    ("GMT", "Greenwich Mean Time", "Greenwich Mean Time"),
+    ("America/Chicago", "Central Standard Time", "Central Daylight Time"),
+    ("US/Central", "Central Standard Time", "Central Daylight Time"),
+    (
+        "America/New_York",
+        "Eastern Standard Time",
+        "Eastern Daylight Time",
+    ),
+    ("US/Eastern", "Eastern Standard Time", "Eastern Daylight Time"),
+    ("America/Denver", "Mountain Standard Time", "Mountain Daylight Time"),
+    ("US/Mountain", "Mountain Standard Time", "Mountain Daylight Time"),
+    (
+        "America/Los_Angeles",
+        "Pacific Standard Time",
+        "Pacific Daylight Time",
+    ),
+    ("US/Pacific", "Pacific Standard Time", "Pacific Daylight Time"),
+    ("America/Phoenix", "Mountain Standard Time", "Mountain Standard Time"),
+    ("US/Arizona", "Mountain Standard Time", "Mountain Standard Time"),
+    (
+        "Europe/London",
+        "Greenwich Mean Time",
+        "British Summer Time",
+    ),
+    (
+        "Europe/Paris",
+        "Central European Standard Time",
+        "Central European Summer Time",
+    ),
+    (
+        "Europe/Berlin",
+        "Central European Standard Time",
+        "Central European Summer Time",
+    ),
+    ("Asia/Kathmandu", "Nepal Time", "Nepal Time"),
+    ("Asia/Shanghai", "China Standard Time", "China Standard Time"),
+    ("Asia/Tokyo", "Japan Standard Time", "Japan Standard Time"),
+    ("Asia/Kolkata", "India Standard Time", "India Standard Time"),
+    (
+        "Australia/Sydney",
+        "Australian Eastern Standard Time",
+        "Australian Eastern Daylight Time",
+    ),
+    (
+        "Pacific/Auckland",
+        "New Zealand Standard Time",
+        "New Zealand Daylight Time",
+    ),
+    ("America/Sao_Paulo", "Brasilia Standard Time", "Brasilia Standard Time"),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObserverZone {
     Named(Tz),
     Fixed(i32),
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ObserverDateError {
+    #[error("epoch milliseconds {0} is outside the representable date range")]
+    Domain(i64),
+    #[error("timezone {0} has no ICU display name")]
+    Zone(&'static str),
 }
 
 pub fn parse_zone(name: &str) -> Option<ObserverZone> {
@@ -252,6 +322,113 @@ fn digits(pair: &[u8; 2]) -> Option<i32> {
     })
 }
 
+fn icu_lookup(name: &str) -> Option<(&'static str, &'static str)> {
+    ICU_NAMES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == name)
+        .map(|(_, standard, daylight)| (*standard, *daylight))
+}
+
+fn is_etc_gmt(name: &str) -> bool {
+    name.starts_with("Etc/GMT")
+}
+
+fn numeric_name(offset_seconds: i64) -> Cow<'static, str> {
+    let sign = if offset_seconds < 0 { '-' } else { '+' };
+    let abs = offset_seconds.unsigned_abs();
+    let hours = abs / 3600;
+    let minutes = (abs % 3600) / 60;
+    Cow::Owned(format!("GMT{sign}{hours:02}:{minutes:02}"))
+}
+
+fn offset_label(offset_seconds: i64) -> String {
+    let sign = if offset_seconds < 0 { '-' } else { '+' };
+    let abs = offset_seconds.unsigned_abs();
+    let hours = abs / 3600;
+    let minutes = (abs % 3600) / 60;
+    format!("GMT{sign}{hours:02}{minutes:02}")
+}
+
+fn format_year(year: i64) -> String {
+    let abs = year.unsigned_abs();
+    if abs <= 9999 {
+        if year < 0 {
+            format!("-{abs:04}")
+        } else {
+            format!("{abs:04}")
+        }
+    } else {
+        format!("{year}")
+    }
+}
+
+fn dst_offset_seconds(tz: Tz, ms: i64) -> i64 {
+    DateTime::from_timestamp_millis(ms).map_or(0, |utc| {
+        tz.offset_from_utc_datetime(&utc.naive_utc())
+            .dst_offset()
+            .num_seconds()
+    })
+}
+
+fn icu_name(zone: ObserverZone, ms: i64) -> Result<Cow<'static, str>, ObserverDateError> {
+    match zone {
+        ObserverZone::Fixed(seconds) => Ok(numeric_name(i64::from(seconds))),
+        ObserverZone::Named(tz) => {
+            let name = tz.name();
+            if let Some((standard, daylight)) = icu_lookup(name) {
+                let dst = dst_offset_seconds(tz, ms);
+                Ok(Cow::Borrowed(if dst != 0 { daylight } else { standard }))
+            } else if is_etc_gmt(name) {
+                let offset = named_offset_seconds(tz, ms);
+                if offset == 0 {
+                    Ok(Cow::Borrowed("Greenwich Mean Time"))
+                } else {
+                    Ok(numeric_name(offset))
+                }
+            } else {
+                Err(ObserverDateError::Zone(name))
+            }
+        }
+    }
+}
+
+pub fn js_date_zone(process_tz: Option<&str>) -> ObserverZone {
+    process_zone_from(process_tz, process_zone)
+}
+
+pub fn format_js_date_string(
+    epoch_ms: i64,
+    process_tz: Option<&str>,
+) -> Result<String, ObserverDateError> {
+    format_js_date_string_in_zone(epoch_ms, js_date_zone(process_tz))
+}
+
+pub fn format_js_date_string_in_zone(
+    epoch_ms: i64,
+    zone: ObserverZone,
+) -> Result<String, ObserverDateError> {
+    let utc_year = civil_from_days(epoch_ms.div_euclid(DAY_MS)).0;
+    if utc_year < DOMAIN_MIN_YEAR || utc_year > DOMAIN_MAX_YEAR {
+        return Err(ObserverDateError::Domain(epoch_ms));
+    }
+    let offset = zone.offset_seconds(epoch_ms);
+    let local = epoch_ms + offset * 1000;
+    let local_days = local.div_euclid(DAY_MS);
+    let (year, month, day) = civil_from_days(local_days);
+    let ms_of_day = local.rem_euclid(DAY_MS);
+    let name = icu_name(zone, epoch_ms)?;
+    let weekday = WEEKDAYS[usize::try_from(local_days.rem_euclid(7)).unwrap_or(0)];
+    let month_name = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+    let hour = ms_of_day / 3_600_000;
+    let minute = (ms_of_day / 60_000) % 60;
+    let second = (ms_of_day / 1000) % 60;
+    Ok(format!(
+        "{weekday} {month_name} {day:02} {} {hour:02}:{minute:02}:{second:02} {} ({name})",
+        format_year(year),
+        offset_label(offset),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +456,153 @@ mod tests {
         let kolkata = process_zone_from(Some("Asia/Kolkata"), host);
         assert_ne!(kolkata, process_zone_from(Some("EST5"), host));
         assert_ne!(kolkata, process_zone_from(None, host));
+    }
+
+    #[test]
+    fn js_date_zone_resolves_named_and_fixed() {
+        assert!(matches!(
+            js_date_zone(Some("America/Chicago")),
+            ObserverZone::Named(_)
+        ));
+        assert!(matches!(
+            js_date_zone(Some("EST5")),
+            ObserverZone::Fixed(_)
+        ));
+    }
+
+    #[test]
+    fn format_js_date_string_named_winter() {
+        let ms = 1_673_784_000_000;
+        assert_eq!(
+            format_js_date_string(ms, Some("UTC")).ok().as_deref(),
+            Some("Sun Jan 15 2023 12:00:00 GMT+0000 (Coordinated Universal Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("America/Chicago")).ok().as_deref(),
+            Some("Sun Jan 15 2023 06:00:00 GMT-0600 (Central Standard Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("America/New_York"))
+                .ok()
+                .as_deref(),
+            Some("Sun Jan 15 2023 07:00:00 GMT-0500 (Eastern Standard Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Europe/London")).ok().as_deref(),
+            Some("Sun Jan 15 2023 12:00:00 GMT+0000 (Greenwich Mean Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Asia/Kathmandu")).ok().as_deref(),
+            Some("Sun Jan 15 2023 17:45:00 GMT+0545 (Nepal Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Australia/Sydney"))
+                .ok()
+                .as_deref(),
+            Some("Sun Jan 15 2023 23:00:00 GMT+1100 (Australian Eastern Daylight Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Pacific/Auckland"))
+                .ok()
+                .as_deref(),
+            Some("Mon Jan 16 2023 01:00:00 GMT+1300 (New Zealand Daylight Time)")
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_dst_summer() {
+        let summer = 1_689_422_400_000;
+        assert_eq!(
+            format_js_date_string(summer, Some("America/Chicago"))
+                .ok()
+                .as_deref(),
+            Some("Sat Jul 15 2023 07:00:00 GMT-0500 (Central Daylight Time)")
+        );
+        assert_eq!(
+            format_js_date_string(summer, Some("Europe/London")).ok().as_deref(),
+            Some("Sat Jul 15 2023 13:00:00 GMT+0100 (British Summer Time)")
+        );
+        assert_eq!(
+            format_js_date_string(summer, Some("Australia/Sydney"))
+                .ok()
+                .as_deref(),
+            Some("Sat Jul 15 2023 22:00:00 GMT+1000 (Australian Eastern Standard Time)")
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_etc_gmt() {
+        let ms = 1_673_784_000_000;
+        assert_eq!(
+            format_js_date_string(ms, Some("Etc/GMT+5")).ok().as_deref(),
+            Some("Sun Jan 15 2023 07:00:00 GMT-0500 (GMT-05:00)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Etc/GMT+0")).ok().as_deref(),
+            Some("Sun Jan 15 2023 12:00:00 GMT+0000 (Greenwich Mean Time)")
+        );
+        assert_eq!(
+            format_js_date_string(ms, Some("Etc/GMT-0")).ok().as_deref(),
+            Some("Sun Jan 15 2023 12:00:00 GMT+0000 (Greenwich Mean Time)")
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_fixed_zone() {
+        let ms = 1_673_784_000_000;
+        assert_eq!(
+            format_js_date_string_in_zone(ms, ObserverZone::Fixed(0))
+                .ok()
+                .as_deref(),
+            Some("Sun Jan 15 2023 12:00:00 GMT+0000 (GMT+00:00)")
+        );
+        assert_eq!(
+            format_js_date_string_in_zone(ms, ObserverZone::Fixed(-21_600))
+                .ok()
+                .as_deref(),
+            Some("Sun Jan 15 2023 06:00:00 GMT-0600 (GMT-06:00)")
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_year_formatting() {
+        assert_eq!(
+            format_js_date_string(-62_167_219_200_000, Some("UTC"))
+                .ok()
+                .as_deref(),
+            Some("Sat Jan 01 0000 00:00:00 GMT+0000 (Coordinated Universal Time)")
+        );
+        assert_eq!(
+            format_js_date_string(253_402_300_800_000, Some("UTC"))
+                .ok()
+                .as_deref(),
+            Some("Sat Jan 01 10000 00:00:00 GMT+0000 (Coordinated Universal Time)")
+        );
+        assert_eq!(
+            format_js_date_string(-62_198_755_200_000, Some("UTC"))
+                .ok()
+                .as_deref(),
+            Some("Fri Jan 01 -0001 00:00:00 GMT+0000 (Coordinated Universal Time)")
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_domain_error() {
+        assert_eq!(
+            format_js_date_string(i64::MAX, Some("UTC")),
+            Err(ObserverDateError::Domain(i64::MAX))
+        );
+        assert_eq!(
+            format_js_date_string(i64::MIN, Some("UTC")),
+            Err(ObserverDateError::Domain(i64::MIN))
+        );
+    }
+
+    #[test]
+    fn format_js_date_string_zone_error() {
+        assert_eq!(
+            format_js_date_string(1_673_784_000_000, Some("Asia/Dubai")),
+            Err(ObserverDateError::Zone("Asia/Dubai"))
+        );
     }
 }
