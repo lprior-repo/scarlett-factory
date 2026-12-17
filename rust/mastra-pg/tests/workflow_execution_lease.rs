@@ -2,14 +2,14 @@ use std::{error::Error, time::Duration};
 
 use mastra_pg::{
     workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
-    workflow_legacy_snapshot::{
-        PersistWorkflowSnapshot, WorkflowLegacySnapshotError, load_workflow_snapshot_v1,
-        persist_workflow_snapshot,
-    },
     workflow_owner_leases::{claim_run_ownership, get_run_ownership},
+    workflow_run_checkpoints::{
+        WorkflowRunCheckpointError, WorkflowRunCheckpointRequest, write_workflow_run_checkpoint,
+    },
+    workflow_snapshot_compat::read_v2_workflow_run_detail,
     workflow_write_fence::WorkflowWriteFenceError,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, json};
 use tokio::time::{sleep, timeout};
 
 mod support;
@@ -23,18 +23,6 @@ fn request<'a>(run_id: &'a str, owner_id: &'a str) -> WorkflowLeaseRequest<'a> {
         lease_ttl_ms: Some(1000.0),
         force: false,
         back_off: false,
-    }
-}
-
-fn snapshot<'a>(run_id: &'a str, value: &'a Value) -> PersistWorkflowSnapshot<'a> {
-    PersistWorkflowSnapshot {
-        workflow_name: WORKFLOW,
-        run_id,
-        resource_id: None,
-        snapshot: value,
-        created_at: None,
-        updated_at: None,
-        expected_status: None,
     }
 }
 
@@ -60,7 +48,24 @@ async fn a_workflow_renews_while_work_is_pending_then_releases_without_losing_it
                 sleep(Duration::from_millis(25)).await;
             }
         }).await??;
-        Ok(persist_workflow_snapshot(&pool, "public", snapshot(&id, &value), Some(fence)).await?)
+        let mut steps = Map::new();
+        steps.insert("result".to_owned(), json!({"output": 42}));
+        Ok(write_workflow_run_checkpoint(
+            &pool,
+            WorkflowRunCheckpointRequest {
+                workflow_name: WORKFLOW,
+                run_id: &id,
+                resource_id: None,
+                thread_id: None,
+                header: &value,
+                steps: &steps,
+                state: None,
+                state_base: None,
+                state_patch: None,
+                expected_status: None,
+                fence: Some(fence),
+            },
+        ).await?.is_some())
     }).await?;
     let LeasedWorkflowRun::Settled(written) = settled else {
         return Err("workflow lease not acquired".into());
@@ -71,8 +76,10 @@ async fn a_workflow_renews_while_work_is_pending_then_releases_without_losing_it
         .ok_or("release retains the generation")?;
     assert_eq!(released.lease_expires_at, None);
     assert_eq!(
-        load_workflow_snapshot_v1(&pool, "public", WORKFLOW, &id).await?,
-        Some(value)
+        read_v2_workflow_run_detail(&pool, WORKFLOW, &id)
+            .await?
+            .map(|detail| detail.snapshot),
+        Some(json!({"status": "success", "context": {"result": {"output": 42}}, "value": {}}))
     );
     Ok(())
 }
@@ -99,16 +106,49 @@ async fn a_replaced_driver_cannot_overwrite_the_next_driver_or_release_its_lease
                 generation: record.generation,
                 owner_id: "new",
             };
+            let mut current_steps = Map::new();
+            current_steps.insert("step".to_owned(), json!({"payload": "winner"}));
             assert!(
-                persist_workflow_snapshot(&pool, "public", snapshot(&id, &current), Some(next))
-                    .await?
+                write_workflow_run_checkpoint(
+                    &pool,
+                    WorkflowRunCheckpointRequest {
+                        workflow_name: WORKFLOW,
+                        run_id: &id,
+                        resource_id: None,
+                        thread_id: None,
+                        header: &current,
+                        steps: &current_steps,
+                        state: None,
+                        state_base: None,
+                        state_patch: None,
+                        expected_status: None,
+                        fence: Some(next),
+                    },
+                )
+                .await?
+                .is_some()
             );
-            let rejected =
-                persist_workflow_snapshot(&pool, "public", snapshot(&id, &obsolete), Some(fence))
-                    .await;
+            let obsolete_steps = Map::new();
+            let rejected = write_workflow_run_checkpoint(
+                &pool,
+                WorkflowRunCheckpointRequest {
+                    workflow_name: WORKFLOW,
+                    run_id: &id,
+                    resource_id: None,
+                    thread_id: None,
+                    header: &obsolete,
+                    steps: &obsolete_steps,
+                    state: None,
+                    state_base: None,
+                    state_patch: None,
+                    expected_status: None,
+                    fence: Some(fence),
+                },
+            )
+            .await;
             assert!(matches!(
                 rejected,
-                Err(WorkflowLegacySnapshotError::Fence(
+                Err(WorkflowRunCheckpointError::Fence(
                     WorkflowWriteFenceError::Conflict { .. }
                 ))
             ));
@@ -126,8 +166,14 @@ async fn a_replaced_driver_cannot_overwrite_the_next_driver_or_release_its_lease
     assert_eq!(owner.generation, generation?);
     assert_eq!(owner.owner_id, "new");
     assert_eq!(
-        load_workflow_snapshot_v1(&pool, "public", WORKFLOW, &id).await?,
-        Some(current)
+        read_v2_workflow_run_detail(&pool, WORKFLOW, &id)
+            .await?
+            .map(|detail| detail.snapshot),
+        Some(json!({
+            "status": "suspended",
+            "context": {"step": {"payload": "winner"}},
+            "value": {}
+        }))
     );
     Ok(())
 }

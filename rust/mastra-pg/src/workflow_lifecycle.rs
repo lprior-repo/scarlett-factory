@@ -151,7 +151,7 @@ pub async fn delete_v2_workflow_run(
     Ok(deleted)
 }
 
-pub(crate) async fn delete_claimed_v2_workflow_run(
+pub async fn delete_claimed_v2_workflow_run(
     pool: &PgPool,
     workflow_name: &str,
     fence: RunWriteFence<'_>,

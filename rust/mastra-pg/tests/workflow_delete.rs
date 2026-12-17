@@ -1,13 +1,15 @@
 use std::error::Error;
 
 use mastra_pg::{
-    WorkflowStorageVersion,
-    workflow_delete::{delete_workflow_run_by_id, prune_workflow_runs_batch},
+    workflow_lifecycle::{
+        WorkflowLifecycleError, WorkflowRunResourceScope, delete_claimed_v2_workflow_run,
+        delete_v2_workflow_run,
+    },
     workflow_owner_leases::claim_run_ownership,
     workflow_state_reads::load_workflow_run_state,
-    workflow_write_fence::RunWriteFence,
+    workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 
 mod support;
@@ -72,32 +74,28 @@ async fn cleanup(pool: &PgPool, workflows: &[&str]) -> Result<(), sqlx::Error> {
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
-async fn deletes_by_composite_key_version_fence_nested_state_and_aged_batch()
--> Result<(), Box<dyn Error>> {
+async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<(), Box<dyn Error>>
+{
     let pool = support::pool().await?;
     let prefix = format!("workflow-delete-{}", std::process::id());
     let workflows = [
         format!("{prefix}-v2-a"),
         format!("{prefix}-v2-b"),
-        format!("{prefix}-v1"),
         format!("{prefix}-v2-child"),
         format!("{prefix}-v2-draft-child"),
         format!("{prefix}-unspecified"),
         format!("{prefix}-fenced"),
-        format!("{prefix}-aged"),
     ];
     let names = workflows.iter().map(String::as_str).collect::<Vec<_>>();
     cleanup(&pool, &names).await?;
 
-    let (v2_a, v2_b, v1, child, draft_child, unspecified, fenced, aged) = (
+    let (v2_a, v2_b, child, draft_child, unspecified, fenced) = (
         &workflows[0],
         &workflows[1],
         &workflows[2],
         &workflows[3],
         &workflows[4],
         &workflows[5],
-        &workflows[6],
-        &workflows[7],
     );
     insert_run(&pool, v2_a, "same-id", "2026-01-01T00:00:00Z", true).await?;
     insert_run(&pool, v2_b, "same-id", "2026-01-01T00:00:00Z", false).await?;
@@ -112,13 +110,8 @@ async fn deletes_by_composite_key_version_fence_nested_state_and_aged_batch()
     .await?;
     insert_run(&pool, unspecified, "all-id", "2026-01-01T00:00:00Z", false).await?;
     insert_run(&pool, fenced, "fenced-id", "2026-01-01T00:00:00Z", false).await?;
-    insert_run(&pool, aged, "aged-oldest", "2020-01-01T00:00:00Z", false).await?;
-    insert_run(&pool, aged, "aged-next", "2021-01-01T00:00:00Z", false).await?;
-    insert_run(&pool, aged, "aged-new", "2030-01-01T00:00:00Z", false).await?;
     insert_snapshot(&pool, v2_a, "same-id").await?;
     insert_snapshot(&pool, v2_b, "same-id").await?;
-    insert_snapshot(&pool, v1, "same-id").await?;
-    insert_snapshot(&pool, unspecified, "all-id").await?;
 
     sqlx::query(
         r#"INSERT INTO public.mastra_workflow_run_entries
@@ -136,24 +129,19 @@ async fn deletes_by_composite_key_version_fence_nested_state_and_aged_batch()
     .bind(draft_child)
     .execute(&pool)
     .await?;
-    claim_run_ownership(&pool, "same-id", "retained-owner", 60_000, false, None).await?;
+    claim_run_ownership(&pool, "same-id", "retained-owner", 0, false, None).await?;
 
-    delete_workflow_run_by_id(
-        &pool,
-        v2_a,
-        "same-id",
-        Some(WorkflowStorageVersion::V2),
-        None,
-    )
-    .await?;
-    assert!(!run_exists(&pool, v2_a, "same-id").await?);
-    assert!(run_exists(&pool, v2_b, "same-id").await?);
-    assert!(ownership_exists(&pool, "same-id").await?);
+    assert!(matches!(
+        delete_v2_workflow_run(&pool, v2_a, "same-id", WorkflowRunResourceScope::Unscoped).await,
+        Err(WorkflowLifecycleError::SharedLineage { .. })
+    ));
+    assert!(
+        delete_v2_workflow_run(&pool, v2_b, "same-id", WorkflowRunResourceScope::Unscoped).await?
+    );
+    assert!(run_exists(&pool, v2_a, "same-id").await?);
+    assert!(!run_exists(&pool, v2_b, "same-id").await?);
     assert!(snapshot_exists(&pool, v2_a, "same-id").await?);
-    let committed: Value = entry_payload(&pool, child, "child-id").await?;
-    let draft: Value = entry_payload(&pool, draft_child, "draft-child-id").await?;
-    assert_eq!(committed, json!({"origin":"committed"}));
-    assert_eq!(draft, json!({"origin":"committed","draft":true}));
+    assert!(snapshot_exists(&pool, v2_b, "same-id").await?);
     assert_eq!(
         load_workflow_run_state(&pool, child, "child-id", None, None).await?,
         Some(json!({"origin":"committed"}))
@@ -163,15 +151,16 @@ async fn deletes_by_composite_key_version_fence_nested_state_and_aged_batch()
         Some(json!({"origin":"committed","draft":true}))
     );
 
-    delete_workflow_run_by_id(&pool, v1, "same-id", Some(WorkflowStorageVersion::V1), None).await?;
-    assert!(!snapshot_exists(&pool, v1, "same-id").await?);
-    assert!(run_exists(&pool, v2_b, "same-id").await?);
-    assert!(snapshot_exists(&pool, v2_b, "same-id").await?);
-
-    delete_workflow_run_by_id(&pool, unspecified, "all-id", None, None).await?;
+    assert!(
+        delete_v2_workflow_run(
+            &pool,
+            unspecified,
+            "all-id",
+            WorkflowRunResourceScope::Unscoped
+        )
+        .await?
+    );
     assert!(!run_exists(&pool, unspecified, "all-id").await?);
-    assert!(!snapshot_exists(&pool, unspecified, "all-id").await?);
-
     let claim =
         claim_run_ownership(&pool, "fenced-id", "delete-owner", 60_000, false, None).await?;
     let claim = claim.record.ok_or("ownership claim missing")?;
@@ -180,37 +169,17 @@ async fn deletes_by_composite_key_version_fence_nested_state_and_aged_batch()
         generation: claim.generation - 1,
         owner_id: "delete-owner",
     };
-    assert!(
-        delete_workflow_run_by_id(
-            &pool,
-            fenced,
-            "fenced-id",
-            Some(WorkflowStorageVersion::V2),
-            Some(stale_fence),
-        )
-        .await
-        .is_err()
-    );
+    assert!(matches!(
+        delete_claimed_v2_workflow_run(&pool, fenced, stale_fence).await,
+        Err(WorkflowLifecycleError::Fence(
+            WorkflowWriteFenceError::Conflict { .. }
+        ))
+    ));
     assert!(run_exists(&pool, fenced, "fenced-id").await?);
     assert!(ownership_exists(&pool, "fenced-id").await?);
 
-    assert_eq!(
-        prune_workflow_runs_batch(&pool, "2025-01-01T00:00:00Z", 1).await?,
-        1
-    );
-    assert!(!run_exists(&pool, aged, "aged-oldest").await?);
-    assert!(run_exists(&pool, aged, "aged-next").await?);
-    assert!(run_exists(&pool, aged, "aged-new").await?);
     cleanup(&pool, &names).await?;
     Ok(())
-}
-
-async fn run_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2)")
-        .bind(workflow)
-        .bind(run)
-        .fetch_one(pool)
-        .await
 }
 
 async fn snapshot_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sqlx::Error> {
@@ -221,8 +190,8 @@ async fn snapshot_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<boo
         .await
 }
 
-async fn entry_payload(pool: &PgPool, workflow: &str, run: &str) -> Result<Value, sqlx::Error> {
-    sqlx::query_scalar("SELECT payload FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND seq=1")
+async fn run_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2)")
         .bind(workflow)
         .bind(run)
         .fetch_one(pool)

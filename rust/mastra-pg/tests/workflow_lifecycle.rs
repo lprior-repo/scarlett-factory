@@ -160,8 +160,7 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
     assert!(claim.record.is_some());
     let fenced = format!("{owned_run}-fenced");
     seed_run(&pool, &workflow, &fenced, "running", None, false).await?;
-    let fence_claim =
-        claim_run_ownership(&pool, &fenced, "old-driver", 60_000, false, None).await?;
+    let fence_claim = claim_run_ownership(&pool, &fenced, "old-driver", 0, false, None).await?;
     let fence_claim = fence_claim.record.ok_or("fence owner missing")?;
     let started = std::time::Instant::now();
     assert!(matches!(

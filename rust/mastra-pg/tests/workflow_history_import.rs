@@ -2,21 +2,18 @@ use std::{error::Error, num::NonZeroU32};
 
 use mastra_pg::{
     thread_session_store::suspended_runs_for_thread,
-    workflow_step_reads::{
-        SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,
-        load_suspended_workflow_metadata,
-    },
-    WorkflowStorageVersion,
-    workflow_delete::{WorkflowDeleteError, delete_workflow_run_by_id},
     workflow_history_import::{
         WorkflowHistoryImportError, WorkflowHistoryImportOutcome, WorkflowHistoryImportPage,
         import_workflow_history_v1, import_workflow_history_v1_page,
     },
-    workflow_legacy_snapshot::{
-        PersistWorkflowSnapshot, WorkflowLegacySnapshotError, persist_workflow_snapshot,
-    },
+    workflow_lifecycle::{WorkflowLifecycleError, delete_claimed_v2_workflow_run},
     workflow_owner_leases::{claim_run_ownership, get_run_ownership, renew_run_ownership},
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
     workflow_schema::initialize_public_workflow_schema,
+    workflow_step_reads::{
+        SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,
+        load_suspended_workflow_metadata,
+    },
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError},
 };
 use serde_json::{Value, json};
@@ -119,7 +116,7 @@ async fn run_expired_owner_lock_order_case(
     pool: &PgPool,
     workflow: &'static str,
     run_id: &'static str,
-    legacy_snapshot_writer: bool,
+    checkpoint_writer: bool,
 ) -> Result<(), Box<dyn Error>> {
     insert_legacy(
         pool,
@@ -163,39 +160,36 @@ async fn run_expired_owner_lock_order_case(
 
     let writer_pool = pool.clone();
     let writer = tokio::spawn(async move {
-        if legacy_snapshot_writer {
-            let snapshot = json!({"status":"writer"});
+        if checkpoint_writer {
+            let steps = serde_json::Map::new();
             matches!(
-                persist_workflow_snapshot(
+                write_workflow_run_checkpoint(
                     &writer_pool,
-                    "legacy",
-                    PersistWorkflowSnapshot {
+                    WorkflowRunCheckpointRequest {
                         workflow_name: workflow,
                         run_id,
                         resource_id: None,
-                        snapshot: &snapshot,
-                        created_at: None,
-                        updated_at: None,
+                        thread_id: None,
+                        header: &json!({"status":"writer"}),
+                        steps: &steps,
+                        state: None,
+                        state_base: None,
+                        state_patch: None,
                         expected_status: None,
+                        fence: Some(fence),
                     },
-                    Some(fence),
                 )
                 .await,
-                Err(WorkflowLegacySnapshotError::Fence(
-                    WorkflowWriteFenceError::Conflict { .. }
-                ))
+                Err(
+                    mastra_pg::workflow_run_checkpoints::WorkflowRunCheckpointError::Fence(
+                        WorkflowWriteFenceError::Conflict { .. }
+                    )
+                )
             )
         } else {
             matches!(
-                delete_workflow_run_by_id(
-                    &writer_pool,
-                    workflow,
-                    run_id,
-                    Some(WorkflowStorageVersion::V2),
-                    Some(fence),
-                )
-                .await,
-                Err(WorkflowDeleteError::Fence(
+                delete_claimed_v2_workflow_run(&writer_pool, workflow, fence).await,
+                Err(WorkflowLifecycleError::Fence(
                     WorkflowWriteFenceError::Conflict { .. }
                 ))
             )
@@ -614,15 +608,15 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
 async fn expired_owner_fenced_writers_follow_import_lock_order() -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         setup(&pool).await?;
-        run_expired_owner_lock_order_case(&pool, "fenced-delete-order", "fenced-delete-run", false)
-            .await?;
         run_expired_owner_lock_order_case(
             &pool,
-            "fenced-snapshot-order",
-            "fenced-snapshot-run",
+            "fenced-checkpoint-order",
+            "fenced-checkpoint-run",
             true,
         )
         .await?;
+        run_expired_owner_lock_order_case(&pool, "fenced-delete-order", "fenced-delete-run", false)
+            .await?;
         Ok(())
     })
     .await
@@ -818,8 +812,13 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
         .execute(&pool)
         .await?;
         assert!(matches!(
-            import_workflow_history_v1(&pool, "legacy", "threadless-budget", "budget-threadless-imported")
-                .await?,
+            import_workflow_history_v1(
+                &pool,
+                "legacy",
+                "threadless-budget",
+                "budget-threadless-imported"
+            )
+            .await?,
             WorkflowHistoryImportOutcome::Imported { .. },
         ));
 

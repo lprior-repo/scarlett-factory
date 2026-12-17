@@ -41,17 +41,17 @@ pub mod thread_session_store;
 pub mod thread_state;
 pub mod thread_store;
 pub mod workflow_append;
-pub mod workflow_delete;
 pub mod workflow_execution_lease;
 pub mod workflow_full_run;
 pub mod workflow_guarded_append;
 pub mod workflow_header_status;
 pub mod workflow_header_writes;
 pub mod workflow_history_import;
+mod workflow_legacy_snapshot;
+
 mod workflow_json;
 pub use workflow_json::WorkflowJsonError;
 pub mod thread_transfer;
-pub mod workflow_legacy_snapshot;
 pub mod workflow_lifecycle;
 pub mod workflow_nested_recovery;
 pub mod workflow_owner_leases;
@@ -66,9 +66,3 @@ pub mod workflow_step_merge;
 pub mod workflow_step_reads;
 pub mod workflow_summary_list;
 pub mod workflow_write_fence;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkflowStorageVersion {
-    V1,
-    V2,
-}
