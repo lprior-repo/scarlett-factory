@@ -122,8 +122,8 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"temperature":0})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","previous_response_id":"msg_old"})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
+        (StatusCode::NOT_FOUND, json!({"input":"hi","previous_response_id":"msg_old"})),
     ] {
         let (actual, result) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone())).await?;
         assert_eq!(actual, status, "request {body}: {result}");
@@ -185,15 +185,19 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, stored) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stored, response);
+    let original: String = sqlx::query_scalar("SELECT content FROM public.mastra_messages WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await?;
+    let edited = json!({"format":2,"parts":[{"type":"text","text":"Edited stored answer"}]}).to_string();
+    sqlx::query("UPDATE public.mastra_messages SET content=$2 WHERE id=$1")
+        .bind(id).bind(edited).execute(&fixture.pool).await?;
+    let frozen_result = fixture.send(Method::GET, &path, Some(OWNER), None).await;
+    sqlx::query("UPDATE public.mastra_messages SET content=$2 WHERE id=$1")
+        .bind(id).bind(original).execute(&fixture.pool).await?;
+    let (status, frozen) = frozen_result?;
+    assert_eq!(status, StatusCode::OK, "{frozen}");
+    assert_eq!(frozen, response);
     for method in [Method::GET, Method::DELETE] {
         assert_eq!(fixture.send(method, &path, Some("other-resource"), None).await?.0, StatusCode::FORBIDDEN);
-    }
-    for body in [
-        json!({"input":"Continue.","agent_id":AGENT,"conversation_id":thread,"store":true}),
-        json!({"input":"Continue.","previous_response_id":id,"store":true}),
-    ] {
-        assert_eq!(fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body)).await?.0,
-            StatusCode::NOT_IMPLEMENTED);
     }
     assert_eq!(fixture.counts().await?, (1, 2));
     assert_eq!(fixture.send(Method::DELETE, &path, Some(OWNER), None).await?,
@@ -212,9 +216,156 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+async fn check_response_lineage(fixture: &Fixture) -> TestResult {
+    fixture.seed(config("lineage-mismatch-agent")).await?;
+    let agent = AGENT;
+    let (status, root) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":agent,"input":"Lineage root.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{root}");
+    let root_id = root["id"].as_str().ok_or("missing root response id")?;
+    let conversation = root["conversation_id"].as_str().ok_or("missing root conversation id")?;
+    let owner: String = sqlx::query_scalar("SELECT \"resourceId\" FROM public.mastra_threads WHERE id=$1")
+        .bind(conversation).fetch_one(&fixture.pool).await?;
+    assert_eq!(owner, "local");
+    let message_owner: String = sqlx::query_scalar(
+        "SELECT \"resourceId\" FROM public.mastra_messages WHERE id=$1",
+    ).bind(root_id).fetch_one(&fixture.pool).await?;
+    assert_eq!(message_owner, "local");
+
+    let child_body = json!({"input":"Lineage child.","previous_response_id":root_id,
+        "conversation_id":conversation,"store":true});
+    let (status, child) = fixture.send(Method::POST, RESPONSES, None, Some(child_body)).await?;
+    assert_eq!(status, StatusCode::OK, "{child}");
+    let inferred_agent: String = sqlx::query_scalar("SELECT agent_id FROM public.mastra_responses WHERE response_id=$1")
+        .bind(child["id"].as_str().ok_or("child response id missing")?)
+        .fetch_one(&fixture.pool).await?;
+    assert_eq!(inferred_agent, agent);
+    assert_eq!(child["previous_response_id"], root_id);
+    assert_eq!(child["conversation_id"], conversation);
+    let child_id = child["id"].as_str().ok_or("missing child response id")?;
+
+    let (status, branch) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":agent,"input":"Lineage branch.","previous_response_id":root_id,
+        "conversation_id":conversation,"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{branch}");
+    assert_eq!(branch["previous_response_id"], root_id);
+    assert_eq!(branch["conversation_id"], conversation);
+
+    let before_rejections = fixture.counts().await?;
+    let responses_before_rejections = response_count(fixture).await?;
+    for (body, expected) in [
+        (json!({"agent_id":AGENT,"input":"Conversation without parent.",
+            "conversation_id":conversation,"store":true}), StatusCode::BAD_REQUEST),
+        (json!({"input":"Wrong conversation.","previous_response_id":root_id,
+            "conversation_id":"different-conversation","store":true}), StatusCode::BAD_REQUEST),
+        (json!({"input":"Wrong agent.","agent_id":"lineage-mismatch-agent",
+            "previous_response_id":root_id,"conversation_id":conversation,"store":true}), StatusCode::BAD_REQUEST),
+        (json!({"input":"Missing previous.","previous_response_id":"msg_missing_lineage",
+            "conversation_id":conversation,"store":true}), StatusCode::NOT_FOUND),
+    ] {
+        let (status, body) = fixture.send(Method::POST, RESPONSES, None, Some(body)).await?;
+        assert_eq!(status, expected, "{body}");
+    }
+    let (status, denied) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "input":"Foreign continuation.","previous_response_id":root_id,
+        "conversation_id":conversation,"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(fixture.counts().await?, before_rejections);
+    assert_eq!(response_count(fixture).await?, responses_before_rejections);
+
+    let (status, private_root) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":"private-agent","input":"Private lineage root.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{private_root}");
+    let (status, invisible) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "input":"Invisible continuation.","previous_response_id":private_root["id"],
+        "conversation_id":private_root["conversation_id"],"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{invisible}");
+    let private_path = format!("{RESPONSES}/{}", private_root["id"].as_str().ok_or("private response id missing")?);
+    let (status, invisible_get) = fixture.send(Method::GET, &private_path, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{invisible_get}");
+
+    let path = format!("{RESPONSES}/{root_id}");
+    assert_eq!(fixture.send(Method::GET, &path, Some(OWNER), None).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(fixture.send(Method::GET, &path, Some("other-resource"), None).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(fixture.send(Method::DELETE, &path, None, None).await?.0, StatusCode::OK);
+    assert_eq!(fixture.send(Method::GET, &path, None, None).await?.0, StatusCode::NOT_FOUND);
+    let (status, missing_parent) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "input":"Deleted parent.","previous_response_id":root_id,
+        "conversation_id":conversation,"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_parent}");
+    let child_path = format!("{RESPONSES}/{child_id}");
+    let (status, fetched_child) = fixture.send(Method::GET, &child_path, None, None).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched_child}");
+    assert_eq!(fetched_child, child);
+    let before_invalid_replay = fixture.counts().await?;
+    let responses_before_invalid_replay = response_count(fixture).await?;
+    let (status, invalidated) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "input":"Descendant cannot replay.","previous_response_id":child_id,
+        "conversation_id":conversation,"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{invalidated}");
+    assert_eq!(fixture.counts().await?, before_invalid_replay);
+    assert_eq!(response_count(fixture).await?, responses_before_invalid_replay);
+
+    let (status, inflight_root) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":AGENT,"input":"In-flight root.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{inflight_root}");
+    let inflight_id = inflight_root["id"].as_str().ok_or("missing in-flight root id")?;
+    let before = fixture.counts().await?;
+    let responses_before = response_count(fixture).await?;
+    let (status, invalidated) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "input":"Delete during provider call.","previous_response_id":inflight_id,
+        "conversation_id":inflight_root["conversation_id"],"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{invalidated}");
+    assert_eq!(fixture.counts().await?, (before.0, before.1 - 1));
+    assert_eq!(response_count(fixture).await?, responses_before - 1);
+    let (status, deleted_parent) = fixture.send(
+        Method::GET, &format!("{RESPONSES}/{inflight_id}"), None, None,
+    ).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{deleted_parent}");
+    Ok(())
+}
+
+async fn response_count(fixture: &Fixture) -> TestResult<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM public.mastra_responses")
+        .fetch_one(&fixture.pool).await?)
+}
+
+fn assert_wire_message(message: &Value, role: &str, expected_text: &str) {
+    assert_eq!(message["role"], role, "{message}");
+    match &message["content"] {
+        Value::String(text) => assert_eq!(text, expected_text, "{message}"),
+        Value::Array(parts) => {
+            assert_eq!(parts.len(), 1, "{message}");
+            assert!(matches!(parts[0]["type"].as_str(), Some("input_text" | "output_text" | "text")), "{message}");
+            assert_eq!(parts[0]["text"], expected_text, "{message}");
+        }
+        other => panic!("unexpected provider content: {other}"),
+    }
+}
+
+fn assert_wire_history(request: &Value, expected: &[(&str, &str)]) {
+    let input = request["input"].as_array().expect("provider input array");
+    assert_eq!(input.len(), expected.len() + 1, "{request}");
+    assert_eq!(input[0], json!({"role":"system","content":CONFIGURED_INSTRUCTIONS}));
+    for (message, (role, text)) in input.iter().skip(1).zip(expected) {
+        assert_wire_message(message, role, text);
+    }
+}
+
 async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
+    let before = fixture.counts().await?;
+    let persisted_before = response_count(fixture).await?;
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":"memoryless-agent","model":"openai/gpt-4.1-mini","instructions":"Override tone.","input":"Second prompt."
+        "agent_id":AGENT,"model":"openai/gpt-4.1-mini","instructions":"Override tone.","input":"Second prompt."
     }))).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["model"], "openai/gpt-4.1-mini");
@@ -226,6 +377,20 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     assert!(response["conversation_id"].is_null());
     let path = format!("{RESPONSES}/{}", response["id"].as_str().ok_or("no response id")?);
     assert_eq!(fixture.send(Method::GET, &path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    let before = fixture.counts().await?;
+    let persisted_before = response_count(fixture).await?;
+    let (status, unstored) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Explicit no-store prompt.","store":false
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{unstored}");
+    assert_eq!(unstored["store"], false);
+    assert!(unstored["conversation_id"].is_null());
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    let unstored_path = format!("{RESPONSES}/{}", unstored["id"].as_str().ok_or("no unstored response id")?);
+    assert_eq!(fixture.send(Method::GET, &unstored_path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
     sqlx::query("ALTER TABLE public.mastra_messages ADD CONSTRAINT reject_assistant CHECK (role <> 'assistant')")
         .execute(&fixture.pool).await?;
     let (status, _) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
@@ -244,6 +409,8 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(error, json!({"error":"Invalid or unsupported text response from model provider"}));
     assert_eq!(fixture.counts().await?, (1, 1));
+    sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT reject_assistant")
+        .execute(&fixture.pool).await?;
     Ok(())
 }
 
@@ -579,11 +746,14 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
 }
 
 async fn check_access_race(fixture: &Fixture) -> TestResult {
+    let before = fixture.counts().await?;
+    let responses_before = response_count(fixture).await?;
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
     }))).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(fixture.counts().await?, (1, 1));
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, responses_before);
     Ok(())
 }
 
@@ -593,6 +763,7 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
+    check_response_lineage(&fixture).await?;
     check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await?;
@@ -728,6 +899,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 _ => None,
             };
             let revoke_access = prompt == Some("Publication race.");
+            let delete_inflight_parent = prompt == Some("Delete during provider call.");
             let content = match prompt {
                 Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
@@ -741,6 +913,21 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
             captured.lock().expect("capture lock").push((headers, body));
+            if delete_inflight_parent {
+                let parent: String = sqlx::query_scalar(
+                    r#"SELECT response.response_id FROM public.mastra_responses response
+                       JOIN public.mastra_messages prompt ON prompt.thread_id=response.conversation_id
+                         AND prompt.role='user'
+                       WHERE response.agent_id=$1
+                         AND prompt.content::jsonb #>> '{parts,0,text}'=$2
+                       LIMIT 1"#,
+                ).bind(AGENT).bind("In-flight root.").fetch_one(&pool).await
+                    .expect("in-flight parent is present before provider response");
+                let deleted = sqlx::query("DELETE FROM public.mastra_messages WHERE id=$1")
+                    .bind(parent).execute(&pool).await
+                    .expect("provider removes parent response during request");
+                assert_eq!(deleted.rows_affected(), 1);
+            }
             if fail {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
@@ -750,7 +937,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 }]})).into_response();
             }
             if revoke_access {
-                sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT reject_assistant")
+                sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT IF EXISTS reject_assistant")
                     .execute(&pool).await.expect("remove test-only constraint");
                 sqlx::query("UPDATE public.mastra_agents SET visibility='private' WHERE id=$1")
                     .bind(AGENT).execute(&pool).await.expect("make agent private mid-run");
@@ -764,13 +951,20 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 21, "no tool continuations or injected calls");
+    assert_eq!(requests.len(), 28, "all requests that reach a provider use the real loopback fixture");
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Explicit no-store prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage child.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage branch.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Private lineage root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "In-flight root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Delete during provider call.", false, None),
         (MODEL, "Owned by scope-b", "Scoped prompt.", false, None),
         (MODEL, "Owned by scope-b", "Compose via generate.", false, None),
         (MODEL, COMPOSED_INSTRUCTIONS, "Compose via Responses.", false, None),
@@ -814,6 +1008,27 @@ fn assert_provider_calls(captured: &Captured) {
         assert_eq!(turns.last(), Some(&json!({"role":"user","content":[{"type":"input_text","text":prompt}]})));
         if prompt == "First prompt." {
             assert_eq!(turns[1], json!({"role":"system","content":"Context."}));
+        }
+        if prompt == "Explicit no-store prompt." {
+            assert_eq!(body["store"], false);
+        }
+        if prompt == "First prompt." {
+            assert_wire_message(&turns[2], "user", prompt);
+        }
+        match prompt {
+            "Lineage root." => assert_wire_history(body, &[("user", "Lineage root.")]),
+            "Private lineage root." => assert_wire_history(body, &[("user", "Private lineage root.")]),
+            "In-flight root." => assert_wire_history(body, &[("user", "In-flight root.")]),
+            "Lineage child." => assert_wire_history(body, &[
+                ("user", "Lineage root."), ("assistant", TEST_REPLY), ("user", "Lineage child.")
+            ]),
+            "Lineage branch." => assert_wire_history(body, &[
+                ("user", "Lineage root."), ("assistant", TEST_REPLY), ("user", "Lineage branch.")
+            ]),
+            "Delete during provider call." => assert_wire_history(body, &[
+                ("user", "In-flight root."), ("assistant", TEST_REPLY), ("user", "Delete during provider call.")
+            ]),
+            _ => {}
         }
     }
 }
