@@ -1,11 +1,23 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
-use sqlx::{Acquire, PgConnection, PgPool, Row};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
 
 #[path = "factory-mastra-api-vector-pg-filter.rs"]
-pub mod filter;
-use filter::{FilterBind, build_filter_query, translate_filter};
+mod filter;
+use filter::{FilterBind, FilterPlan, build_filter_query, translate_filter};
+
+const MAX_RESULT_BYTES: usize = 2 * 1024 * 1024;
+const RESULT_ITEM_OVERHEAD_BYTES: usize = 128;
+const DATABASE_BUDGET: Duration = Duration::from_secs(8);
+const MAX_BATCH_ROWS: usize = 4096;
+const MAX_ID_BYTES: usize = 1024;
+const WRITE_CHUNK_ROWS: usize = 256;
+const INDEX_PREFIX: &str = "_scarlett_vec_";
+const TABLE_MARKER: &str = "scarlett:vector-index:v1";
+const SCORE_FLOOR: f64 = -1.0;
 
 #[derive(Clone, Debug)]
 pub struct VectorPgError {
@@ -14,8 +26,23 @@ pub struct VectorPgError {
 }
 
 impl VectorPgError {
-    pub fn new(status: u16, message: impl Into<String>) -> Self {
+    fn new(status: u16, message: impl Into<String>) -> Self {
         Self { status, message: message.into() }
+    }
+}
+
+impl From<sqlx::Error> for VectorPgError {
+    fn from(error: sqlx::Error) -> Self {
+        let code = error.as_database_error().and_then(|db| db.code());
+        match code.as_deref() {
+            Some("57014" | "55P03" | "25P03" | "25P04") => {
+                Self::new(504, "Vector database deadline exceeded")
+            }
+            _ => {
+                tracing::warn!(%error, "Vector database operation failed");
+                Self::new(500, "Vector database operation failed")
+            }
+        }
     }
 }
 
@@ -27,938 +54,749 @@ pub struct VectorPgConfig {
     pub max_dimension: i64,
     pub max_rows: i64,
     pub max_top_k: i64,
-    pub max_metadata_bytes: usize,
-}
-
-fn env_var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-fn is_identifier(name: &str) -> bool {
-    let mut characters = name.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return false;
-    }
-    characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
-}
-
-fn parse_identifier(name: &str, label: &str) -> Result<String, VectorPgError> {
-    if name.len() > 63 {
-        return Err(VectorPgError::new(
-            500,
-            format!("Invalid {label}: {name}. Must start with a letter or underscore, contain only letters, numbers, or underscores, and be at most 63 characters long."),
-        ));
-    }
-    if !is_identifier(name) {
-        return Err(VectorPgError::new(500, format!("Invalid {label} format")));
-    }
-    Ok(name.to_owned())
-}
-
-fn parse_positive_cap(name: &str, default: i64) -> Result<i64, VectorPgError> {
-    let Some(raw) = env_var(name) else {
-        return Ok(default);
-    };
-    let parsed: i64 = raw.trim().parse().map_err(|_| {
-        VectorPgError::new(500, format!("Environment variable {name} must be a positive integer, got '{raw}'."))
-    })?;
-    if parsed <= 0 {
-        return Err(VectorPgError::new(
-            500,
-            format!("Environment variable {name} must be a positive integer, got '{raw}'."),
-        ));
-    }
-    Ok(parsed)
-}
-
-fn parse_metadata_cap(name: &str, default: usize) -> Result<usize, VectorPgError> {
-    let Some(raw) = env_var(name) else {
-        return Ok(default);
-    };
-    let parsed: usize = raw.trim().parse().map_err(|_| {
-        VectorPgError::new(500, format!("Environment variable {name} must be a positive integer, got '{raw}'."))
-    })?;
-    if parsed == 0 {
-        return Err(VectorPgError::new(
-            500,
-            format!("Environment variable {name} must be a positive integer, got '{raw}'."),
-        ));
-    }
-    Ok(parsed)
+    pub max_metadata_bytes: i64,
 }
 
 impl VectorPgConfig {
-    pub fn from_env() -> Result<Option<Self>, VectorPgError> {
-        let Some(store_name_raw) = env_var("SCARLETT_VECTOR_STORE_NAME") else {
+    pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, VectorPgError> {
+        let read = |name: &str| var(name).filter(|value| !value.is_empty());
+        let Some(store_name) = read("SCARLETT_VECTOR_STORE_NAME") else {
             return Ok(None);
         };
-        let store_name = parse_identifier(&store_name_raw, "vector store name")?;
-        let namespace = match env_var("SCARLETT_VECTOR_NAMESPACE") {
-            Some(namespace) => {
-                if namespace.len() > 255 || namespace.contains('"') || namespace.chars().any(|c| c.is_control()) {
-                    return Err(VectorPgError::new(
-                        500,
-                        format!("Invalid vector namespace: {namespace}. Must be at most 255 bytes without quotes or control characters."),
-                    ));
-                }
-                namespace
-            }
-            None => "default".to_owned(),
-        };
-        let schema = match env_var("SCARLETT_VECTOR_SCHEMA") {
-            Some(schema) => parse_identifier(&schema, "vector schema")?,
-            None => "public".to_owned(),
-        };
-        let max_dimension = parse_positive_cap("SCARLETT_VECTOR_MAX_DIMENSION", 2000)?;
-        let max_rows = parse_positive_cap("SCARLETT_VECTOR_MAX_ROWS", 1_000_000)?;
-        let max_top_k = parse_positive_cap("SCARLETT_VECTOR_MAX_TOP_K", 1000)?;
-        let max_metadata_bytes = parse_metadata_cap("SCARLETT_VECTOR_MAX_METADATA_BYTES", 65_536)?;
-        Ok(Some(Self {
+        let schema = read("SCARLETT_VECTOR_SCHEMA").ok_or_else(|| {
+            VectorPgError::new(500, "SCARLETT_VECTOR_SCHEMA must name a dedicated schema for the named vector store; legacy schemas are not adopted")
+        })?;
+        let config = Self {
             store_name,
-            namespace,
+            namespace: read("SCARLETT_VECTOR_NAMESPACE").unwrap_or_else(|| "default".to_owned()),
             schema,
-            max_dimension,
-            max_rows,
-            max_top_k,
-            max_metadata_bytes,
-        }))
+            max_dimension: cap(&read, "SCARLETT_VECTOR_MAX_DIMENSION", 2000)?,
+            max_rows: cap(&read, "SCARLETT_VECTOR_MAX_ROWS", 1_000_000)?,
+            max_top_k: cap(&read, "SCARLETT_VECTOR_MAX_TOP_K", 1000)?,
+            max_metadata_bytes: cap(&read, "SCARLETT_VECTOR_MAX_METADATA_BYTES", 65_536)?,
+        };
+        config.validate()?;
+        Ok(Some(config))
     }
+
+    fn validate(&self) -> Result<(), VectorPgError> {
+        if self.store_name.is_empty() || self.store_name.len() > 63
+            || !self.store_name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(VectorPgError::new(500, "Invalid HTTP vector store name"));
+        }
+        let schema = self.schema.to_ascii_lowercase();
+        if !is_identifier(&self.schema) || matches!(schema.as_str(), "public" | "information_schema")
+            || schema.starts_with("pg_")
+        {
+            return Err(VectorPgError::new(500, "Vector storage requires a dedicated non-public schema; legacy schemas are not adopted"));
+        }
+        if self.namespace.is_empty() || self.namespace.len() > 255 || self.namespace.chars().any(char::is_control) {
+            return Err(VectorPgError::new(500, "Invalid vector namespace"));
+        }
+        if !(1..=2000).contains(&self.max_dimension) || self.max_rows < 1
+            || !(1..=1000).contains(&self.max_top_k) || !(1..=MAX_RESULT_BYTES as i64).contains(&self.max_metadata_bytes)
+        {
+            return Err(VectorPgError::new(500, "Invalid vector limits: dimension 1–2000, topK 1–1000, metadata 1–2097152 bytes, rows positive"));
+        }
+        Ok(())
+    }
+}
+
+fn cap(read: &impl Fn(&str) -> Option<String>, name: &str, default: i64) -> Result<i64, VectorPgError> {
+    match read(name) {
+        Some(raw) => raw.trim().parse().map_err(|_| {
+            VectorPgError::new(500, format!("Environment variable {name} must be a positive integer"))
+        }),
+        None => Ok(default),
+    }
+}
+
+fn is_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 63
+        && bytes.next().is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn quote_ident(name: &str) -> String {
-    format!("\"{name}\"")
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn qualified_table(schema: &str, table: &str) -> String {
-    format!("{}.{}", quote_ident(schema), quote_ident(table))
+fn qualified(schema: &str, name: &str) -> String {
+    format!("{}.{}", quote_ident(schema), quote_ident(name))
 }
 
-fn format_vector_value(value: f64) -> String {
-    serde_json::Number::from_f64(value)
-        .map(|number| number.to_string())
-        .unwrap_or_else(|| value.to_string())
+struct IndexName<'a> {
+    logical: &'a str,
+    table: String,
+    primary: String,
+    metric_index: String,
 }
 
-fn format_vector_literal(vector: &[f64]) -> String {
-    format!(
-        "[{}]",
-        vector
-            .iter()
-            .map(|value| format_vector_value(*value))
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
-
-fn opclass_for_metric(metric: &str) -> &'static str {
-    match metric {
-        "euclidean" => "vector_l2_ops",
-        "dotproduct" => "vector_ip_ops",
-        _ => "vector_cosine_ops",
+impl<'a> IndexName<'a> {
+    fn new(schema: &str, logical: &'a str) -> Result<Self, VectorPgError> {
+        if !is_identifier(logical) || logical.starts_with(INDEX_PREFIX) {
+            return Err(VectorPgError::new(500, "Invalid vector index name or reserved prefix"));
+        }
+        let digest = format!("{:x}", Sha256::digest(logical.as_bytes()));
+        let stem = format!("{INDEX_PREFIX}{}", &digest[..40]);
+        Ok(Self {
+            logical,
+            table: qualified(schema, logical),
+            primary: format!("{stem}_pk"),
+            metric_index: format!("{stem}_ivf"),
+        })
     }
 }
 
-fn metric_for_opclass(opclass: Option<&str>) -> &'static str {
-    let Some(opclass) = opclass else {
-        return "cosine";
-    };
-    if opclass.contains("hamming") || opclass.contains("jaccard") {
-        return "hamming";
-    }
-    if opclass.contains("l2") {
-        return "euclidean";
-    }
-    if opclass.contains("ip") {
-        return "dotproduct";
-    }
-    "cosine"
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Metric {
+    Cosine,
+    Euclidean,
+    DotProduct,
 }
 
-const EMBEDDING_DIM_SQL: &str = "SELECT a.atttypmod AS dim FROM pg_attribute a WHERE a.attrelid = to_regclass($1) AND a.attname = 'embedding' AND a.attnum > 0 AND NOT a.attisdropped LIMIT 1";
+impl Metric {
+    fn config(value: &Value) -> Self {
+        match value.as_str() {
+            Some("euclidean") => Self::Euclidean,
+            Some("dotproduct") => Self::DotProduct,
+            _ => Self::Cosine,
+        }
+    }
 
-const INDEX_CONFIG_SQL: &str = "SELECT am.amname AS index_type, op.opcname AS opclass FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am am ON am.oid = c.relam JOIN pg_opclass op ON op.oid = i.indclass[0] WHERE i.indrelid = to_regclass($1) AND c.relname = $2 LIMIT 1";
+    fn from_opclass(name: &str) -> Result<Self, VectorPgError> {
+        match name {
+            "vector_cosine_ops" => Ok(Self::Cosine),
+            "vector_l2_ops" => Ok(Self::Euclidean),
+            "vector_ip_ops" => Ok(Self::DotProduct),
+            _ => Err(unowned_index()),
+        }
+    }
 
-const NAMESPACE_STATE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'vector_id' AND attnum > 0 AND NOT attisdropped) AS has_vector_id, EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'namespace' AND attnum > 0 AND NOT attisdropped) AS has_namespace, EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid = to_regclass($1) AND i.indisunique AND (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)) = ARRAY['namespace','vector_id']) AS has_composite";
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cosine => "cosine",
+            Self::Euclidean => "euclidean",
+            Self::DotProduct => "dotproduct",
+        }
+    }
+
+    fn opclass(self) -> &'static str {
+        match self {
+            Self::Cosine => "vector_cosine_ops",
+            Self::Euclidean => "vector_l2_ops",
+            Self::DotProduct => "vector_ip_ops",
+        }
+    }
+
+    fn score(self, extension: &str, rhs: &str) -> String {
+        let schema = quote_ident(extension);
+        match self {
+            Self::Cosine => format!("1 - (embedding OPERATOR({schema}.<=>) {rhs})"),
+            Self::Euclidean => format!("1.0 / (1.0 + (embedding OPERATOR({schema}.<->) {rhs}))"),
+            Self::DotProduct => format!("- (embedding OPERATOR({schema}.<#>) {rhs})"),
+        }
+    }
+}
+
+async fn within_budget<T>(operation: impl Future<Output = Result<T, VectorPgError>>) -> Result<T, VectorPgError> {
+    tokio::time::timeout(DATABASE_BUDGET, operation)
+        .await
+        .map_err(|_| VectorPgError::new(504, "Vector database operation deadline exceeded"))?
+}
+
+struct Checkout {
+    conn: PoolConnection<Postgres>,
+    committed: bool,
+}
+
+impl Checkout {
+    async fn start(pool: &PgPool) -> Result<Self, VectorPgError> {
+        let conn = tokio::time::timeout(Duration::from_secs(2), pool.acquire())
+            .await
+            .map_err(|_| VectorPgError::new(504, "Vector database checkout deadline exceeded"))??;
+        Ok(Self { conn, committed: false })
+    }
+
+    async fn begin(&mut self) -> Result<Transaction<'_, Postgres>, VectorPgError> {
+        let mut tx = self.conn.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED").await?;
+        sqlx::query(
+            "SELECT pg_catalog.set_config('statement_timeout', '2500ms', true),
+                    pg_catalog.set_config('lock_timeout', '1000ms', true),
+                    pg_catalog.set_config('idle_in_transaction_session_timeout', '5000ms', true),
+                    pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true),
+                    CASE WHEN pg_catalog.current_setting('transaction_timeout', true) IS NOT NULL
+                         THEN pg_catalog.set_config('transaction_timeout', '7000ms', true) END",
+        ).execute(&mut *tx).await?;
+        Ok(tx)
+    }
+}
+
+impl Drop for Checkout {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.conn.close_on_drop();
+        }
+    }
+}
+
+const EXTENSION_SQL: &str = "
+SELECT n.nspname
+FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+JOIN pg_type v ON v.typnamespace = n.oid AND v.typname = 'vector' AND v.typtype = 'b'
+JOIN pg_am am ON am.amname = 'ivfflat' AND am.amtype = 'i'
+WHERE e.extname = 'vector' AND has_schema_privilege(n.oid, 'USAGE') AND has_type_privilege(v.oid, 'USAGE')
+  AND 8 = (
+    SELECT count(*) FROM pg_depend d
+    WHERE d.refclassid = 'pg_extension'::regclass AND d.refobjid = e.oid AND d.deptype = 'e'
+      AND ((d.classid = 'pg_type'::regclass AND d.objid = v.oid)
+        OR (d.classid = 'pg_am'::regclass AND d.objid = am.oid)
+        OR (d.classid = 'pg_opclass'::regclass AND d.objid IN (
+          SELECT oid FROM pg_opclass WHERE opcnamespace = n.oid AND opcmethod = am.oid
+            AND opcintype = v.oid AND opcname IN ('vector_cosine_ops','vector_l2_ops','vector_ip_ops')))
+        OR (d.classid = 'pg_operator'::regclass AND d.objid IN (
+          SELECT oid FROM pg_operator WHERE oprnamespace = n.oid AND oprleft = v.oid
+            AND oprright = v.oid AND oprname IN ('<=>','<->','<#>'))))
+  )";
+
+async fn verify_extension(conn: &mut PgConnection) -> Result<String, VectorPgError> {
+    let unavailable = || VectorPgError::new(503, "Install pgvector with the vector type, distance operators and ivfflat operator classes before enabling the vector store");
+    let extension: String = sqlx::query_scalar(EXTENSION_SQL)
+        .fetch_optional(&mut *conn).await?.ok_or_else(unavailable)?;
+    let ty = qualified(&extension, "vector");
+    let schema = quote_ident(&extension);
+    let probe = format!("SELECT ('[1]'::{ty} OPERATOR({schema}.<=>) '[1]'::{ty}) = 0
+                         AND ('[1]'::{ty} OPERATOR({schema}.<->) '[1]'::{ty}) = 0
+                         AND ('[1]'::{ty} OPERATOR({schema}.<#>) '[1]'::{ty}) = -1");
+    if !sqlx::query_scalar::<_, bool>(&probe).fetch_one(conn).await? {
+        return Err(unavailable());
+    }
+    Ok(extension)
+}
+
+const SCHEMA_SQL: &str = "
+SELECT COALESCE(n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+       AND obj_description(n.oid, 'pg_namespace') = $2
+       AND NOT EXISTS (SELECT 1 FROM pg_extension WHERE extnamespace = n.oid)
+       AND NOT EXISTS (
+           SELECT 1 FROM aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) acl
+           WHERE acl.grantee <> n.nspowner AND acl.privilege_type = 'CREATE'), false)
+FROM pg_namespace n WHERE n.nspname = $1";
+
+const TABLE_SQL: &str = "
+SELECT to_regclass($1)::oid::bigint, COALESCE(
+    c.relkind = 'r' AND c.relowner = n.nspowner AND obj_description(c.oid, 'pg_class') = $2, false)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = to_regclass($1)";
+
+const INDEX_SQL: &str = "
+SELECT a.atttypmod, op.opcname
+FROM pg_class t
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = 'embedding' AND NOT a.attisdropped
+JOIN pg_type v ON v.oid = a.atttypid AND v.typname = 'vector'
+JOIN pg_namespace n ON n.oid = v.typnamespace AND n.nspname = $3
+JOIN pg_class c ON c.relnamespace = t.relnamespace AND c.relname = $2
+JOIN pg_am am ON am.oid = c.relam AND am.amname = 'ivfflat'
+JOIN pg_index i ON i.indexrelid = c.oid AND i.indrelid = t.oid
+JOIN pg_opclass op ON op.oid = i.indclass[0] AND op.opcnamespace = n.oid
+WHERE t.oid::bigint = $1 AND i.indisvalid AND i.indisready
+  AND i.indnatts = 1 AND i.indkey[0] = a.attnum AND i.indpred IS NULL
+  AND EXISTS (
+    SELECT 1 FROM pg_index pk JOIN pg_class p ON p.oid = pk.indexrelid
+    JOIN pg_attribute ns ON ns.attrelid = t.oid AND ns.attname = 'namespace' AND NOT ns.attisdropped
+    JOIN pg_attribute id ON id.attrelid = t.oid AND id.attname = 'vector_id' AND NOT id.attisdropped
+    WHERE pk.indrelid = t.oid AND p.relnamespace = t.relnamespace AND p.relname = $4
+      AND pk.indisprimary AND pk.indimmediate AND pk.indisvalid AND pk.indisready AND pk.indpred IS NULL
+      AND pk.indnatts = 2 AND pk.indkey[0] = ns.attnum AND pk.indkey[1] = id.attnum)
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_index legacy JOIN pg_attribute id ON id.attrelid = t.oid
+        AND id.attname = 'vector_id' AND NOT id.attisdropped
+    WHERE legacy.indrelid = t.oid AND legacy.indisunique
+      AND legacy.indnkeyatts = 1 AND legacy.indkey[0] = id.attnum)";
+
+fn unowned_schema() -> VectorPgError {
+    VectorPgError::new(409, "Vector schema is not owned by this store; use a new dedicated schema. Legacy schema adoption and migration are not supported")
+}
+
+fn unowned_index() -> VectorPgError {
+    VectorPgError::new(409, "Index is not an intact store-owned vector index. Legacy index adoption and migration are not supported")
+}
 
 pub struct VectorPgStore {
     pool: PgPool,
     config: VectorPgConfig,
-    extension_installed: AtomicBool,
+    extension: String,
+    schema_marker: String,
 }
 
 impl VectorPgStore {
-    pub fn new(pool: PgPool, config: VectorPgConfig) -> Self {
-        Self {
-            pool,
-            config,
-            extension_installed: AtomicBool::new(false),
-        }
+    pub async fn open(pool: PgPool, config: VectorPgConfig) -> Result<Self, VectorPgError> {
+        config.validate()?;
+        within_budget(async {
+            let mut conn = Checkout::start(&pool).await?;
+            let mut tx = conn.begin().await?;
+            let extension = verify_extension(&mut tx).await?;
+            let schema_marker = format!("scarlett:vector-store:v1:{}", config.store_name);
+            let store = Self { pool, config, extension, schema_marker };
+            store.admit_schema(&mut tx).await?;
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(store)
+        }).await
     }
 
     pub fn config(&self) -> &VectorPgConfig {
         &self.config
     }
 
-    fn table_name(&self, index_name: &str) -> Result<String, VectorPgError> {
-        parse_identifier(index_name, "index name")
+    async fn schema_state(&self, conn: &mut PgConnection) -> Result<Option<bool>, VectorPgError> {
+        Ok(sqlx::query_scalar(SCHEMA_SQL).bind(&self.config.schema).bind(&self.schema_marker)
+            .fetch_optional(conn).await?)
     }
 
-    async fn table_exists(&self, table: &str) -> Result<bool, sqlx::Error> {
-        let qualified = qualified_table(&self.config.schema, table);
-        let row: Option<(Option<i32>,)> = sqlx::query_as("SELECT to_regclass($1)::oid::int4")
-            .bind(qualified)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(row.is_some_and(|(oid,)| oid.is_some()))
-    }
-
-    async fn ensure_schema_exists(&self) -> Result<(), VectorPgError> {
-        let schema = &self.config.schema;
-        let exists: Option<(i32,)> = sqlx::query_as(
-            "SELECT 1 FROM information_schema.schemata WHERE catalog_name = current_catalog AND schema_name = $1",
-        )
-        .bind(schema.clone())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        if exists.is_some() {
-            return Ok(());
+    async fn admit_schema(&self, conn: &mut PgConnection) -> Result<(), VectorPgError> {
+        if self.extension == self.config.schema {
+            return Err(unowned_schema());
         }
-        let sql = format!("CREATE SCHEMA IF NOT EXISTS {}", quote_ident(schema));
-        if sqlx::query(&sql).execute(&self.pool).await.is_err() {
-            return Err(VectorPgError::new(
-                500,
-                format!("Unable to create schema \"{schema}\". This requires CREATE privilege on the database. Either create the schema manually or grant CREATE privilege to the user."),
-            ));
+        let schema = quote_ident(&self.config.schema);
+        self.ddl_lock(conn, "schema").await?;
+        match self.schema_state(conn).await? {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(unowned_schema()),
+            None => (),
+        }
+        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&mut *conn).await?;
+        let comment = format!("COMMENT ON SCHEMA {schema} IS '{}'", self.schema_marker);
+        sqlx::query(&comment).execute(&mut *conn).await?;
+        self.require_schema(conn).await
+    }
+
+    async fn require_schema(&self, conn: &mut PgConnection) -> Result<(), VectorPgError> {
+        if self.schema_state(conn).await? != Some(true) {
+            return Err(unowned_schema());
         }
         Ok(())
     }
 
-    async fn ensure_extension(&self) {
-        if self.extension_installed.load(Ordering::Relaxed) {
-            return;
-        }
-        let exists: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
-            .fetch_optional(&self.pool)
-            .await
-            .unwrap_or(None);
-        if exists.is_some() {
-            self.extension_installed.store(true, Ordering::Relaxed);
-            return;
-        }
-        let sql = if self.config.schema == "public" {
-            "CREATE EXTENSION IF NOT EXISTS vector".to_owned()
-        } else {
-            format!(
-                "CREATE EXTENSION IF NOT EXISTS vector SCHEMA {}",
-                quote_ident(&self.config.schema)
-            )
-        };
-        if sqlx::query(&sql).execute(&self.pool).await.is_ok() {
-            self.extension_installed.store(true, Ordering::Relaxed);
-        }
-    }
-
-    async fn ensure_namespace_ready(&self, table: &str) -> Result<(), VectorPgError> {
-        let qualified = qualified_table(&self.config.schema, table);
-        let mut conn = self.pool.acquire().await.map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let lock_sql = format!(
-            "SELECT pg_advisory_xact_lock((1936876916::bigint << 32) | to_regclass('{}')::oid::bigint)",
-            qualified.replace('\'', "''")
-        );
-        let mut tx = conn
-            .begin()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        sqlx::query(&lock_sql)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let state: (bool, bool, bool) = sqlx::query_as(NAMESPACE_STATE_SQL)
-            .bind(qualified.clone())
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let (has_vector_id, has_namespace, has_composite) = state;
-        if !has_vector_id {
-            tx.rollback().await.ok();
-            return Ok(());
-        }
-        if !has_namespace || !has_composite {
-            let alter = format!(
-                "ALTER TABLE {} ADD COLUMN IF NOT EXISTS namespace VARCHAR(255) NOT NULL DEFAULT 'default'",
-                qualified_table(&self.config.schema, table)
-            );
-            sqlx::query(&alter)
-                .execute(&mut *tx)
-                .await
-                .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let stem = if table.len() > 51 { &table[..51] } else { table };
-            let namespace_index = format!("{stem}_ns_vec_uidx");
-            let create_index = format!(
-                "CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} (namespace, vector_id)",
-                quote_ident(&namespace_index),
-                qualified_table(&self.config.schema, table)
-            );
-            sqlx::query(&create_index)
-                .execute(&mut *tx)
-                .await
-                .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let drop_legacy = format!(
-                "DO $do$ DECLARE c record; BEGIN FOR c IN SELECT con.conname FROM pg_constraint con WHERE con.conrelid = to_regclass('{tbl}') AND con.contype = 'u' AND (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)) = ARRAY['vector_id'] LOOP EXECUTE format('ALTER TABLE {schema} DROP CONSTRAINT %I', c.conname); END LOOP; END $do$;",
-                tbl = qualified_table(&self.config.schema, table),
-                schema = quote_ident(&self.config.schema),
-            );
-            let _ = sqlx::query(&drop_legacy).execute(&mut *tx).await;
-        }
-        let recheck: (bool, bool, bool) = sqlx::query_as(NAMESPACE_STATE_SQL)
-            .bind(qualified)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        if !recheck.2 {
-            tx.rollback().await.ok();
-            return Err(VectorPgError::new(
-                500,
-                format!("Vector index \"{}\" requires a valid unique (namespace, vector_id) index. Resolve conflicting index names and retry the namespace migration.", table),
-            ));
-        }
-        tx.commit()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
+    async fn ddl_lock(&self, conn: &mut PgConnection, target: &str) -> Result<(), VectorPgError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1936876916))")
+            .bind(format!("scarlett:vector:{}:{target}", self.config.schema))
+            .execute(conn).await?;
         Ok(())
     }
 
-    async fn ensure_search_path(&self, conn: &mut PgConnection) -> Result<(), VectorPgError> {
-        let schema: Option<String> = sqlx::query_scalar(
-            "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector' LIMIT 1",
-        )
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let Some(ext_schema) = schema.filter(|schema| schema != "public" && schema != "pg_catalog") else {
-            return Ok(());
-        };
-        let mut parts: Vec<String> = vec![quote_ident(&ext_schema)];
-        if self.config.schema != ext_schema {
-            parts.push(quote_ident(&self.config.schema));
+    async fn table_oid(&self, conn: &mut PgConnection, name: &IndexName<'_>) -> Result<Option<i64>, VectorPgError> {
+        let table: Option<(i64, bool)> = sqlx::query_as(TABLE_SQL).bind(&name.table).bind(TABLE_MARKER)
+            .fetch_optional(conn).await?;
+        match table {
+            Some((oid, true)) => Ok(Some(oid)),
+            Some((_, false)) => Err(unowned_index()),
+            None => Ok(None),
         }
-        parts.push(quote_ident("public"));
-        let sql = format!("SET search_path TO {}", parts.join(", "));
-        sqlx::query(&sql)
-            .execute(&mut *conn)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        Ok(())
     }
 
-    async fn embedding_dim(&self, conn: &mut PgConnection, table: &str) -> Result<Option<i32>, VectorPgError> {
-        let qualified = qualified_table(&self.config.schema, table);
-        let row: Option<(i32,)> = sqlx::query_as(EMBEDDING_DIM_SQL)
-            .bind(qualified)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        Ok(row.map(|(dim,)| dim))
-    }
-
-    async fn index_config(
-        &self,
-        conn: &mut PgConnection,
-        table: &str,
-    ) -> Result<Option<(String, Option<String>)>, VectorPgError> {
-        let qualified = qualified_table(&self.config.schema, table);
-        let index_name = format!("{table}_vector_idx");
-        let row: Option<(String, Option<String>)> = sqlx::query_as(INDEX_CONFIG_SQL)
-            .bind(qualified)
-            .bind(index_name)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        Ok(row)
-    }
-
-    async fn count_rows(&self, conn: &mut PgConnection, table: &str) -> Result<i64, VectorPgError> {
-        let qualified = qualified_table(&self.config.schema, table);
-        let sql = format!("SELECT COUNT(*)::bigint AS total FROM {}", qualified);
-        let row: (i64,) = sqlx::query_as(&sql)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        Ok(row.0)
-    }
-
-    async fn require_table(&self, table: &str) -> Result<(), VectorPgError> {
-        if !self.table_exists(table).await.map_err(|error| VectorPgError::new(500, error.to_string()))? {
-            return Err(VectorPgError::new(
-                500,
-                format!(
-                    "Vector table \"{}\".\"{}\" does not exist",
-                    self.config.schema, table
-                ),
-            ));
+    async fn lock_index(&self, conn: &mut PgConnection, name: &IndexName<'_>, oid: i64, mode: LockMode) -> Result<IndexState, VectorPgError> {
+        let lock = format!("LOCK TABLE ONLY {} IN {} MODE", name.table, mode.sql());
+        sqlx::query(&lock).execute(&mut *conn).await?;
+        if self.table_oid(conn, name).await? != Some(oid) {
+            return Err(unowned_index());
         }
-        Ok(())
+        let (dimension, opclass): (i32, String) = sqlx::query_as(INDEX_SQL)
+            .bind(oid).bind(&name.metric_index).bind(&self.extension).bind(&name.primary)
+            .fetch_optional(conn).await?.ok_or_else(unowned_index)?;
+        Ok(IndexState { dimension: usize::try_from(dimension).ok().filter(|dim| *dim > 0).ok_or_else(unowned_index)?, metric: Metric::from_opclass(&opclass)? })
+    }
+
+    async fn require_index(&self, conn: &mut PgConnection, name: &IndexName<'_>, mode: LockMode) -> Result<IndexState, VectorPgError> {
+        self.require_schema(conn).await?;
+        let oid = self.table_oid(conn, name).await?.ok_or_else(|| {
+            VectorPgError::new(404, format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical))
+        })?;
+        self.lock_index(conn, name, oid, mode).await
     }
 
     pub async fn create_index(&self, body: &Value) -> Result<Value, VectorPgError> {
-        let index_name = body["indexName"]
-            .as_str()
-            .ok_or_else(|| VectorPgError::new(500, "Invalid index name: . Must start with a letter or underscore, contain only letters, numbers, or underscores, and be at most 63 characters long."))?;
-        let table = self.table_name(index_name)?;
-        let dimension = body["dimension"].as_f64().ok_or_else(|| {
-            VectorPgError::new(500, "Dimension must be a positive integer")
-        })?;
-        if dimension.fract() != 0.0 || dimension <= 0.0 {
-            return Err(VectorPgError::new(500, "Dimension must be a positive integer"));
-        }
-        let dimension = dimension as i64;
+        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let dimension = positive_integer(&body["dimension"], "Dimension")?;
         if dimension > self.config.max_dimension {
-            return Err(VectorPgError::new(
-                500,
-                format!(
-                    "Vector dimension {dimension} exceeds configured maximum {}.",
-                    self.config.max_dimension
-                ),
-            ));
+            return Err(VectorPgError::new(500, format!("Vector dimension {dimension} exceeds configured maximum {}.", self.config.max_dimension)));
         }
-        let metric = body["metric"].as_str().unwrap_or("cosine");
-        let metric = if ["cosine", "euclidean", "dotproduct"].contains(&metric) {
-            metric
-        } else {
-            "cosine"
-        };
-        self.ensure_schema_exists().await?;
-        self.ensure_extension().await;
-        let create_table = format!(
-            "CREATE TABLE IF NOT EXISTS {} (id SERIAL PRIMARY KEY, vector_id TEXT NOT NULL, embedding vector({dimension}), metadata JSONB DEFAULT '{{}}'::jsonb, namespace VARCHAR(255) NOT NULL DEFAULT 'default')",
-            qualified_table(&self.config.schema, &table)
-        );
-        sqlx::query(&create_table)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        self.ensure_namespace_ready(&table).await?;
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        self.ensure_search_path(&mut conn).await?;
-        let existing = self.index_config(&mut conn, &table).await?;
-        let expected_opclass = opclass_for_metric(metric);
-        let matches = existing.as_ref().is_some_and(|(index_type, opclass)| {
-            index_type == "ivfflat" && opclass.as_deref() == Some(expected_opclass)
-        });
-        if !matches {
-            if existing.is_some() {
-                let drop_sql = format!(
-                    "DROP INDEX IF EXISTS {}",
-                    quote_ident(&format!("{table}_vector_idx"))
-                );
-                sqlx::query(&drop_sql)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|error| VectorPgError::new(500, error.to_string()))?;
+        let metric = Metric::config(&body["metric"]);
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            self.require_schema(&mut tx).await?;
+            self.ddl_lock(&mut tx, &name.table).await?;
+            if let Some(oid) = self.table_oid(&mut tx, &name).await? {
+                let current = self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
+                if i64::try_from(current.dimension).ok() != Some(dimension) {
+                    return Err(VectorPgError::new(409, format!("Vector index {:?} already exists with dimension {}", name.logical, current.dimension)));
+                }
+                if current.metric != metric {
+                    let physical = qualified(&self.config.schema, &name.metric_index);
+                    sqlx::query(&format!("DROP INDEX {physical}")).execute(&mut *tx).await?;
+                    self.create_metric_index(&mut tx, &name, metric).await?;
+                }
+            } else {
+                self.create_table(&mut tx, &name, dimension, metric).await?;
             }
-            let count = self.count_rows(&mut conn, &table).await?;
-            let lists = (100.0_f64)
-                .max((4000.0_f64).min(((count as f64).sqrt() * 2.0).floor())) as i64;
-            let create_index_sql = format!(
-                "CREATE INDEX IF NOT EXISTS {} ON {} USING ivfflat (embedding {}) WITH (lists={})",
-                quote_ident(&format!("{table}_vector_idx")),
-                qualified_table(&self.config.schema, &table),
-                expected_opclass,
-                lists
-            );
-            sqlx::query(&create_index_sql)
-                .execute(&self.pool)
-                .await
-                .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        }
-        Ok(json!({"success": true}))
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(json!({"success": true}))
+        }).await
+    }
+
+    async fn create_table(&self, conn: &mut PgConnection, name: &IndexName<'_>, dimension: i64, metric: Metric) -> Result<(), VectorPgError> {
+        let ty = qualified(&self.extension, "vector");
+        let primary = quote_ident(&name.primary);
+        let table = &name.table;
+        let ddl = format!("CREATE TABLE {table} (
+            vector_id text COLLATE \"C\" NOT NULL CHECK (octet_length(vector_id) <= {MAX_ID_BYTES}),
+            embedding {ty}({dimension}) NOT NULL, metadata jsonb NOT NULL,
+            namespace varchar(255) COLLATE \"C\" NOT NULL,
+            CONSTRAINT {primary} PRIMARY KEY (namespace, vector_id))");
+        sqlx::query(&ddl).execute(&mut *conn).await?;
+        self.create_metric_index(conn, name, metric).await?;
+        let marker = format!("COMMENT ON TABLE {table} IS '{TABLE_MARKER}'");
+        sqlx::query(&marker).execute(conn).await?;
+        Ok(())
+    }
+
+    async fn create_metric_index(&self, conn: &mut PgConnection, name: &IndexName<'_>, metric: Metric) -> Result<(), VectorPgError> {
+        let physical = quote_ident(&name.metric_index);
+        let opclass = qualified(&self.extension, metric.opclass());
+        let table = &name.table;
+        let sql = format!("CREATE INDEX {physical} ON {table} USING ivfflat (embedding {opclass}) WITH (lists=100)");
+        sqlx::query(&sql).execute(conn).await?;
+        Ok(())
     }
 
     pub async fn upsert(&self, body: &Value) -> Result<Value, VectorPgError> {
-        let index_name = body["indexName"].as_str().unwrap_or_default();
-        let table = self.table_name(index_name)?;
-        let vectors_value = body["vectors"].as_array().ok_or_else(|| {
-            VectorPgError::new(500, "Unknown error")
-        })?;
-        if vectors_value.is_empty() {
-            return Err(VectorPgError::new(500, "Unknown error"));
-        }
-        let mut vectors: Vec<Vec<f64>> = Vec::with_capacity(vectors_value.len());
-        for vector in vectors_value {
-            let Some(array) = vector.as_array() else {
-                return Err(VectorPgError::new(500, "Unknown error"));
-            };
-            let mut row = Vec::with_capacity(array.len());
-            for value in array {
-                let Some(number) = value.as_f64() else {
-                    return Err(VectorPgError::new(500, "Unknown error"));
-                };
-                if !number.is_finite() {
-                    return Err(VectorPgError::new(500, "Unknown error"));
-                }
-                row.push(number);
+        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let batch = Upsert::parse(body, &self.config)?;
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            let state = self.require_index(&mut tx, &name, LockMode::Write).await?;
+            batch.check_dimensions(name.logical, state.dimension)?;
+            let mut unique = BTreeMap::new();
+            for (position, id) in batch.ids.iter().enumerate() {
+                unique.insert(id.as_str(), position);
             }
-            if row.is_empty() {
-                return Err(VectorPgError::new(500, "Unknown error"));
+            self.check_capacity(&mut tx, &name, unique.keys().copied().collect()).await?;
+            let entries: Vec<_> = unique.into_iter().collect();
+            for chunk in entries.chunks(WRITE_CHUNK_ROWS) {
+                self.write_chunk(&mut tx, &name, &batch, chunk).await?;
             }
-            if row.len() as i64 > self.config.max_dimension {
-                return Err(VectorPgError::new(
-                    500,
-                    format!(
-                        "Vector dimension {} exceeds configured maximum {} for index {}.",
-                        row.len(),
-                        self.config.max_dimension,
-                        index_name
-                    ),
-                ));
-            }
-            vectors.push(row);
-        }
-        let metadata_value = body["metadata"].as_array();
-        let metadata: Vec<Value> = match metadata_value {
-            Some(array) => {
-                if array.len() != vectors.len() {
-                    return Err(VectorPgError::new(500, "Unknown error"));
-                }
-                array.clone()
-            }
-            None => vec![json!({}); vectors.len()],
-        };
-        for (index, item) in metadata.iter().enumerate() {
-            if !item.is_object() {
-                return Err(VectorPgError::new(500, "Unknown error"));
-            }
-            let serialized = item.to_string();
-            if serialized.len() > self.config.max_metadata_bytes {
-                return Err(VectorPgError::new(
-                    500,
-                    format!(
-                        "Metadata payload for index {} at position {} exceeds configured maximum {} bytes.",
-                        index_name,
-                        index,
-                        self.config.max_metadata_bytes
-                    ),
-                ));
-            }
-        }
-        let ids: Vec<String> = match body["ids"].as_array() {
-            Some(array) => {
-                if array.len() != vectors.len() {
-                    return Err(VectorPgError::new(500, "Unknown error"));
-                }
-                let mut parsed = Vec::with_capacity(array.len());
-                for value in array {
-                    let Some(text) = value.as_str() else {
-                        return Err(VectorPgError::new(500, "Unknown error"));
-                    };
-                    parsed.push(text.to_owned());
-                }
-                parsed
-            }
-            None => (0..vectors.len())
-                .map(|_| uuid::Uuid::new_v4().to_string())
-                .collect(),
-        };
-        self.require_table(&table).await?;
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let dim = self
-            .embedding_dim(&mut conn, &table)
-            .await?
-            .ok_or_else(|| {
-                VectorPgError::new(
-                    500,
-                    format!(
-                        "Vector table \"{}\".\"{}\" does not exist",
-                        self.config.schema, table
-                    ),
-                )
-            })?;
-        let dim = dim as usize;
-        for vector in &vectors {
-            if vector.len() != dim {
-                return Err(VectorPgError::new(
-                    500,
-                    format!(
-                        "Vector dimension mismatch: Index \"{}\" expects {} dimensions but got {} dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension.",
-                        index_name, dim, vector.len()
-                    ),
-                ));
-            }
-        }
-        self.ensure_namespace_ready(&table).await?;
-        self.ensure_search_path(&mut conn).await?;
-        let count = self.count_rows(&mut conn, &table).await?;
-        if count + vectors.len() as i64 > self.config.max_rows {
-            return Err(VectorPgError::new(
-                500,
-                format!(
-                    "Upsert into index {} would exceed configured row maximum {}.",
-                    index_name, self.config.max_rows
-                ),
-            ));
-        }
-        let duplicates: Vec<usize> = {
-            let mut seen = std::collections::HashMap::new();
-            let mut duplicates = Vec::new();
-            for (index, id) in ids.iter().enumerate() {
-                if seen.insert(id.clone(), index).is_some() {
-                    duplicates.push(index);
-                }
-            }
-            duplicates
-        };
-        let table_sql = qualified_table(&self.config.schema, &table);
-        let namespace = &self.config.namespace;
-        let mut tx = conn
-            .begin()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        let result = if duplicates.is_empty() {
-            self.insert_chunked(&mut tx, &table_sql, index_name, &ids, &vectors, &metadata, namespace)
-                .await
-        } else {
-            let mut result = Ok(());
-            for index in 0..vectors.len() {
-                if let Err(error) = self
-                    .insert_row(&mut tx, &table_sql, index_name, &ids[index], &vectors[index], &metadata[index], namespace)
-                    .await
-                {
-                    result = Err(error);
-                    break;
-                }
-            }
-            result
-        };
-        match result {
-            Ok(()) => tx
-                .commit()
-                .await
-                .map_err(|error| VectorPgError::new(500, error.to_string()))?,
-            Err(error) => {
-                tx.rollback().await.ok();
-                return Err(error);
-            }
-        }
-        Ok(json!({"ids": ids}))
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(json!({"ids": batch.ids}))
+        }).await
     }
 
-    async fn insert_row(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        table_sql: &str,
-        index_name: &str,
-        vector_id: &str,
-        vector: &[f64],
-        metadata: &Value,
-        namespace: &str,
-    ) -> Result<(), VectorPgError> {
-        let sql = format!(
-            "INSERT INTO {table_sql} (vector_id, embedding, metadata, namespace) VALUES ($1, $2::vector, $3::jsonb, $4) ON CONFLICT (namespace, vector_id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata"
-        );
-        sqlx::query(&sql)
-            .bind(vector_id)
-            .bind(format_vector_literal(vector))
-            .bind(metadata_json(metadata))
-            .bind(namespace)
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| map_pg_error(error, index_name))?;
-        Ok(())
+    async fn check_capacity(&self, conn: &mut PgConnection, name: &IndexName<'_>, ids: Vec<&str>) -> Result<(), VectorPgError> {
+        let table = &name.table;
+        let sql = format!("SELECT count(*) FROM unnest($1::text[]) AS incoming(id)
+            WHERE NOT EXISTS (SELECT 1 FROM ONLY {table} WHERE namespace = $2 AND vector_id = incoming.id)");
+        let additions: i64 = sqlx::query_scalar(&sql).bind(ids).bind(&self.config.namespace)
+            .fetch_one(&mut *conn).await?;
+        if additions == 0 {
+            return Ok(());
+        }
+        let remaining = self.config.max_rows - additions;
+        if remaining >= 0 {
+            let sql = format!("SELECT count(*) FROM (SELECT 1 FROM ONLY {table} LIMIT $1) AS existing");
+            let count: i64 = sqlx::query_scalar(&sql).bind(remaining + 1).fetch_one(conn).await?;
+            if count <= remaining {
+                return Ok(());
+            }
+        }
+        Err(VectorPgError::new(500, format!("Upsert into index {} would exceed configured row maximum {}.", name.logical, self.config.max_rows)))
     }
 
-    async fn insert_chunked(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        table_sql: &str,
-        index_name: &str,
-        ids: &[String],
-        vectors: &[Vec<f64>],
-        metadata: &[Value],
-        namespace: &str,
-    ) -> Result<(), VectorPgError> {
-        const CHUNK: usize = 16_383;
-        for (chunk_index, chunk) in ids.chunks(CHUNK).enumerate() {
-            let base = chunk_index * CHUNK;
-            let mut tuples = Vec::with_capacity(chunk.len());
-            let mut param_index = 1usize;
-            for offset in 0..chunk.len() {
-                tuples.push(format!(
-                    "(${p}, ${vector}::vector, ${meta}::jsonb, ${ns})",
-                    p = param_index,
-                    vector = param_index + 1,
-                    meta = param_index + 2,
-                    ns = param_index + 3,
-                ));
-                param_index += 4;
-                let _ = base + offset;
-            }
-            let sql = format!(
-                "INSERT INTO {table_sql} (vector_id, embedding, metadata, namespace) VALUES {} ON CONFLICT (namespace, vector_id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata",
-                tuples.join(", ")
-            );
-            let mut query = sqlx::query(&sql);
-            for offset in 0..chunk.len() {
-                let row = base + offset;
-                query = query
-                    .bind(ids[row].clone())
-                    .bind(format_vector_literal(&vectors[row]))
-                    .bind(metadata_json(&metadata[row]))
-                    .bind(namespace);
-            }
-            query
-                .execute(&mut **tx)
-                .await
-                .map_err(|error| map_pg_error(error, index_name))?;
+    async fn write_chunk(&self, conn: &mut PgConnection, name: &IndexName<'_>, batch: &Upsert<'_>, chunk: &[(&str, usize)]) -> Result<(), VectorPgError> {
+        let ty = qualified(&self.extension, "vector");
+        let table = &name.table;
+        let sql = format!("WITH incoming AS MATERIALIZED (
+            SELECT id, vector, meta::jsonb AS metadata FROM unnest($1::text[], $2::text[], $3::text[]) AS i(id, vector, meta)
+        ) INSERT INTO {table} (vector_id, embedding, metadata, namespace)
+          SELECT id, vector::{ty}, metadata, $4 FROM incoming
+          WHERE NOT EXISTS (SELECT 1 FROM incoming WHERE octet_length(convert_to(metadata::text, 'UTF8')) > $5)
+          ON CONFLICT (namespace, vector_id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata");
+        let (ids, vectors, meta) = batch.chunk(chunk)?;
+        let result = sqlx::query(&sql).bind(ids).bind(vectors).bind(meta).bind(&self.config.namespace)
+            .bind(self.config.max_metadata_bytes).execute(conn).await?;
+        if usize::try_from(result.rows_affected()).ok() != Some(chunk.len()) {
+            return Err(VectorPgError::new(500, format!("Metadata payload exceeds configured maximum {} bytes.", self.config.max_metadata_bytes)));
         }
         Ok(())
     }
 
-    pub async fn query(&self, body: &Value) -> Result<Value, VectorPgError> {
-        let index_name = body["indexName"].as_str().unwrap_or_default();
-        let table = self.table_name(index_name)?;
-        let top_k: i64 = match body["topK"].as_i64() {
-            Some(top_k) => {
-                if top_k <= 0 {
-                    return Err(VectorPgError::new(500, "Unknown error"));
-                }
-                top_k
+    pub async fn query(&self, body: &Value) -> Result<String, VectorPgError> {
+        let name = IndexName::new(&self.config.schema, index_name(body)?)?;
+        let input = QueryInput::parse(body, &self.config)?;
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            let state = self.require_index(&mut tx, &name, LockMode::Read).await?;
+            if input.dimension != state.dimension {
+                return Err(VectorPgError::new(500, format!("expected {} dimensions, not {}", state.dimension, input.dimension)));
             }
-            None => 10,
-        };
-        if top_k > self.config.max_top_k {
-            return Err(VectorPgError::new(
-                500,
-                format!(
-                    "Query topK {top_k} exceeds configured maximum {}.",
-                    self.config.max_top_k
-                ),
-            ));
-        }
-        let query_vector_value = body["queryVector"].as_array().ok_or_else(|| {
-            VectorPgError::new(500, "Invalid query vector: every entry must be a finite number.")
-        })?;
-        let mut query_vector: Vec<f64> = Vec::with_capacity(query_vector_value.len());
-        for value in query_vector_value {
-            let Some(number) = value.as_f64() else {
-                return Err(VectorPgError::new(
-                    500,
-                    "Invalid query vector: every entry must be a finite number.",
-                ));
+            let response = self.run_query(&mut tx, &name, state.metric, input).await?;
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(response)
+        }).await
+    }
+
+    async fn run_query(&self, conn: &mut PgConnection, name: &IndexName<'_>, metric: Metric, input: QueryInput) -> Result<String, VectorPgError> {
+        let ty = qualified(&self.extension, "vector");
+        let sql = input.sql(&name.table, &self.extension, &ty, metric);
+        let mut query = sqlx::query_scalar::<_, Option<String>>(&sql).bind(SCORE_FLOOR).bind(input.top_k);
+        for value in input.filter.values.into_iter().skip(2) {
+            query = match value {
+                FilterBind::Text(value) | FilterBind::Json(value) => query.bind(value),
+                FilterBind::Number(value) => query.bind(value),
+                FilterBind::TextArray(values) | FilterBind::JsonArray(values) => query.bind(values),
             };
-            if !number.is_finite() {
-                return Err(VectorPgError::new(
-                    500,
-                    "Invalid query vector: every entry must be a finite number.",
-                ));
-            }
-            query_vector.push(number);
         }
-        if query_vector.is_empty() {
-            return Err(VectorPgError::new(
-                500,
-                "Invalid query vector: every entry must be a finite number.",
-            ));
-        }
-        self.require_table(&table).await?;
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        self.ensure_search_path(&mut conn).await?;
-        let dim = self
-            .embedding_dim(&mut conn, &table)
-            .await?
-            .ok_or_else(|| {
-                VectorPgError::new(
-                    500,
-                    format!(
-                        "Vector table \"{}\".\"{}\" does not exist",
-                        self.config.schema, table
-                    ),
-                )
-            })? as usize;
-        if query_vector.len() != dim {
-            return Err(VectorPgError::new(
-                500,
-                format!("expected {dim} dimensions, not {}", query_vector.len()),
-            ));
-        }
-        let config = self.index_config(&mut conn, &table).await?;
-        let metric = metric_for_opclass(config.as_ref().and_then(|(_, opclass)| opclass.as_deref()));
-        let score_expr = match metric {
-            "euclidean" => format!(
-                "1.0 / (1.0 + (embedding <-> '{}'::vector))",
-                format_vector_literal(&query_vector)
-            ),
-            "dotproduct" => format!(
-                "(embedding <#> '{}'::vector) * -1",
-                format_vector_literal(&query_vector)
-            ),
-            _ => format!(
-                "1 - (embedding <=> '{}'::vector)",
-                format_vector_literal(&query_vector)
-            ),
-        };
-        let filter_value = body.get("filter").cloned().unwrap_or(Value::Null);
-        let translated = translate_filter(&filter_value)?;
-        let mut plan = build_filter_query(&translated, -1.0, top_k)?;
-        let table_sql = qualified_table(&self.config.schema, &table);
-        let include_vector = body["includeVector"].as_bool().unwrap_or(false);
-        let namespace_param = plan.values.len() + 1;
-        let where_sql = if plan.sql.is_empty() {
-            format!("WHERE namespace = ${namespace_param}")
-        } else {
-            let filter_clause = plan.sql.trim_start_matches("WHERE ").to_owned();
-            format!("WHERE namespace = ${namespace_param} AND ({filter_clause})")
-        };
-        let select_columns = if include_vector {
-            "vector_id AS id, {score} AS score, metadata::text AS metadata, embedding::text AS embedding"
-        } else {
-            "vector_id AS id, {score} AS score, metadata::text AS metadata"
-        };
-        let sql = format!(
-            "WITH vector_scores AS (SELECT {} FROM {table_sql} {where_sql}) SELECT * FROM vector_scores WHERE score > $1 ORDER BY score DESC LIMIT $2",
-            select_columns.replace("{score}", &score_expr)
-        );
-        let mut final_values: Vec<FilterBind> = plan.values.split_off(2);
-        final_values.push(FilterBind::Text(self.config.namespace.clone()));
-        let mut query = sqlx::query(&sql).bind(-1.0_f64).bind(top_k);
-        for bound in &final_values {
-            match bound {
-                FilterBind::Text(text) => query = query.bind(text.clone()),
-                FilterBind::Number(number) => query = query.bind(number),
-                FilterBind::Json(text) => query = query.bind(text.clone()),
-                FilterBind::TextArray(values) => query = query.bind(values.clone()),
-                FilterBind::JsonArray(values) => query = query.bind(values.clone()),
-            }
-        }
-        let rows = query
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(|error| map_pg_query_error(error))?;
-        let mut results = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id: String = row.try_get("id").map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let score: f64 = row.try_get("score").map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let metadata_text: String = row.try_get("metadata").map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let metadata: Value = serde_json::from_str(&metadata_text)
-                .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-            let mut item = serde_json::Map::new();
-            item.insert("id".to_owned(), json!(id));
-            item.insert("score".to_owned(), json!(score));
-            item.insert("metadata".to_owned(), metadata);
-            if include_vector {
-                let embedding_text: String = row.try_get("embedding").map_err(|error| VectorPgError::new(500, error.to_string()))?;
-                let vector: Value = serde_json::from_str(&embedding_text)
-                    .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-                item.insert("vector".to_owned(), vector);
-            }
-            results.push(Value::Object(item));
-        }
-        Ok(Value::Array(results))
+        let response = query.bind(&self.config.namespace).bind(input.vector).bind(self.config.max_metadata_bytes)
+            .bind(MAX_RESULT_BYTES as i64).fetch_one(conn).await?;
+        response.filter(|body| body.len() <= MAX_RESULT_BYTES).ok_or_else(|| {
+            VectorPgError::new(413, "Vector query result exceeds the metadata or response byte budget")
+        })
     }
 
     pub async fn describe_index(&self, index_name: &str) -> Result<Value, VectorPgError> {
-        let table = self.table_name(index_name)?;
-        self.require_table(&table).await?;
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        self.ensure_search_path(&mut conn).await?;
-        let dim = self.embedding_dim(&mut conn, &table).await?;
-        let config = self.index_config(&mut conn, &table).await?;
-        let metric = metric_for_opclass(config.as_ref().and_then(|(_, opclass)| opclass.as_deref()));
-        let count = self.count_rows(&mut conn, &table).await?;
-        Ok(json!({
-            "dimension": dim,
-            "count": count,
-            "metric": metric.to_lowercase(),
-        }))
+        let name = IndexName::new(&self.config.schema, index_name)?;
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            let state = self.require_index(&mut tx, &name, LockMode::Read).await?;
+            let sql = format!("SELECT count(*) FROM ONLY {} WHERE namespace = $1", name.table);
+            let count: i64 = sqlx::query_scalar(&sql).bind(&self.config.namespace).fetch_one(&mut *tx).await?;
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(json!({"dimension":state.dimension,"count":count,"metric":state.metric.name()}))
+        }).await
     }
 
     pub async fn list_indexes(&self) -> Result<Value, VectorPgError> {
-        let sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND EXISTS(SELECT 1 FROM information_schema.columns c WHERE c.table_schema = information_schema.tables.table_schema AND c.table_name = information_schema.tables.table_name AND c.column_name = 'vector_id' AND c.data_type = 'text') AND EXISTS(SELECT 1 FROM information_schema.columns c WHERE c.table_schema = information_schema.tables.table_schema AND c.table_name = information_schema.tables.table_name AND c.column_name = 'embedding' AND c.udt_name IN ('vector','halfvec','bit','sparsevec')) AND EXISTS(SELECT 1 FROM information_schema.columns c WHERE c.table_schema = information_schema.tables.table_schema AND c.table_name = information_schema.tables.table_name AND c.column_name = 'metadata' AND c.data_type = 'jsonb') ORDER BY table_name";
-        let rows: Vec<(String,)> = sqlx::query_as(sql)
-            .bind(self.config.schema.clone())
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|error| VectorPgError::new(500, error.to_string()))?;
-        Ok(Value::Array(
-            rows.into_iter().map(|(name,)| json!(name)).collect(),
-        ))
+        const MAX_INDEXES: usize = 8192;
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            self.require_schema(&mut tx).await?;
+            let names: Vec<String> = sqlx::query_scalar(
+                "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relowner = n.nspowner
+                   AND obj_description(c.oid, 'pg_class') = $2 ORDER BY c.relname LIMIT $3",
+            ).bind(&self.config.schema).bind(TABLE_MARKER).bind(MAX_INDEXES as i64 + 1).fetch_all(&mut *tx).await?;
+            if names.len() > MAX_INDEXES {
+                return Err(VectorPgError::new(413, "Vector index listing exceeds its size budget"));
+            }
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(json!(names))
+        }).await
     }
 
     pub fn list_vectors(&self) -> Value {
-        json!({"vectors": [json!({
-            "name": self.config.store_name,
-            "id": self.config.store_name,
-            "type": "PgVector",
-        })]})
+        json!({"vectors":[{"name":self.config.store_name,"id":self.config.store_name,"type":"PgVector"}]})
     }
 }
 
-fn metadata_json(metadata: &Value) -> String {
-    if metadata.is_object() {
-        metadata.to_string()
-    } else {
-        json!({}).to_string()
-    }
+enum LockMode {
+    Read,
+    Write,
+    Exclusive,
 }
 
-fn map_pg_error(error: sqlx::Error, index_name: &str) -> VectorPgError {
-    let message = match &error {
-        sqlx::Error::Database(database) => database.message().to_owned(),
-        other => other.to_string(),
-    };
-    if message.contains("expected") && message.contains("dimensions") {
-        if let Some((expected, actual)) = parse_dimension_mismatch(&message) {
-            return VectorPgError::new(
-                500,
-                format!(
-                    "Vector dimension mismatch: Index \"{index_name}\" expects {expected} dimensions but got {actual} dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension."
-                ),
-            );
+impl LockMode {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Read => "ACCESS SHARE",
+            Self::Write => "SHARE ROW EXCLUSIVE",
+            Self::Exclusive => "ACCESS EXCLUSIVE",
         }
     }
-    VectorPgError::new(500, message)
 }
 
-fn map_pg_query_error(error: sqlx::Error) -> VectorPgError {
-    let message = match &error {
-        sqlx::Error::Database(database) => database.message().to_owned(),
-        other => other.to_string(),
-    };
-    if message.contains("expected") && message.contains("dimensions") {
-        if let Some((expected, actual)) = parse_dimension_mismatch(&message) {
-            return VectorPgError::new(500, format!("expected {expected} dimensions, not {actual}"));
+struct IndexState {
+    dimension: usize,
+    metric: Metric,
+}
+
+fn index_name(body: &Value) -> Result<&str, VectorPgError> {
+    body["indexName"].as_str().ok_or_else(|| VectorPgError::new(500, "Invalid vector index name"))
+}
+
+fn positive_integer(value: &Value, label: &str) -> Result<i64, VectorPgError> {
+    value.as_i64().filter(|value| *value > 0).or_else(|| {
+        let value = value.as_f64()?;
+        (value > 0.0 && value < i64::MAX as f64 && value.fract() == 0.0).then_some(value as i64)
+    }).ok_or_else(|| VectorPgError::new(500, format!("{label} must be a positive integer")))
+}
+
+fn vector_dimension(vector: &Value, max_dimension: i64) -> Option<usize> {
+    let entries = vector.as_array()?;
+    let dim = i64::try_from(entries.len()).ok()?;
+    (dim > 0 && dim <= max_dimension && entries.iter().all(|value| {
+        value.as_f64().is_some_and(|number| (number as f32).is_finite())
+    })).then_some(entries.len())
+}
+
+struct Upsert<'a> {
+    ids: Vec<String>,
+    vectors: &'a [Value],
+    metadata: Option<Vec<String>>,
+}
+
+type ChunkArgs<'ids, 'meta> = (Vec<&'ids str>, Vec<String>, Vec<&'meta str>);
+
+impl<'a> Upsert<'a> {
+    fn parse(body: &'a Value, config: &VectorPgConfig) -> Result<Self, VectorPgError> {
+        let unknown = || VectorPgError::new(500, "Unknown error");
+        let vectors = body["vectors"].as_array().filter(|items| !items.is_empty()).ok_or_else(unknown)?;
+        if vectors.len() > MAX_BATCH_ROWS {
+            return Err(VectorPgError::new(413, "Vector upsert exceeds the batch row budget"));
+        }
+        if vectors.iter().any(|vector| vector_dimension(vector, config.max_dimension).is_none()) {
+            return Err(VectorPgError::new(500, "Invalid upsert vector or configured maximum dimension exceeded"));
+        }
+        let metadata = body.get("metadata").map(|value| {
+            value.as_array().filter(|items| items.len() == vectors.len()).ok_or_else(unknown)?
+                .iter().map(|item| {
+                    if !item.is_object() {
+                        return Err(unknown());
+                    }
+                    let text = item.to_string();
+                    if i64::try_from(text.len()).map_or(true, |len| len > config.max_metadata_bytes) {
+                        return Err(VectorPgError::new(500, format!("Metadata payload exceeds configured maximum {} bytes.", config.max_metadata_bytes)));
+                    }
+                    Ok(text)
+                }).collect::<Result<Vec<_>, _>>()
+        }).transpose()?;
+        let ids = match body.get("ids") {
+            Some(value) => value.as_array().filter(|ids| ids.len() == vectors.len()).ok_or_else(unknown)?
+                .iter().map(|id| id.as_str().filter(|id| id.len() <= MAX_ID_BYTES && !id.contains('\0'))
+                    .map(str::to_owned).ok_or_else(|| VectorPgError::new(500, "Invalid or oversized vector ID")))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => (0..vectors.len()).map(|_| uuid::Uuid::new_v4().to_string()).collect(),
+        };
+        Ok(Self { ids, vectors, metadata })
+    }
+
+    fn check_dimensions(&self, index: &str, dim: usize) -> Result<(), VectorPgError> {
+        if let Some(actual) = self.vectors.iter().filter_map(Value::as_array).map(Vec::len).find(|len| *len != dim) {
+            return Err(VectorPgError::new(500, format!("Vector dimension mismatch: Index \"{index}\" expects {dim} dimensions but got {actual} dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension.")));
+        }
+        Ok(())
+    }
+
+    fn chunk<'ids>(&self, chunk: &[(&'ids str, usize)]) -> Result<ChunkArgs<'ids, '_>, VectorPgError> {
+        let invalid = || VectorPgError::new(500, "Invalid vector batch position");
+        let mut ids = Vec::with_capacity(chunk.len());
+        let mut vectors = Vec::with_capacity(chunk.len());
+        let mut meta = Vec::with_capacity(chunk.len());
+        for (id, position) in chunk.iter().copied() {
+            ids.push(id);
+            vectors.push(self.vectors.get(position).ok_or_else(invalid)?.to_string());
+            meta.push(match &self.metadata {
+                Some(items) => items.get(position).ok_or_else(invalid)?.as_str(),
+                None => "{}",
+            });
+        }
+        Ok((ids, vectors, meta))
+    }
+}
+
+struct QueryInput {
+    vector: String,
+    dimension: usize,
+    top_k: i64,
+    filter: FilterPlan,
+    include_vector: bool,
+}
+
+impl QueryInput {
+    fn parse(body: &Value, config: &VectorPgConfig) -> Result<Self, VectorPgError> {
+        let top_k = match body.get("topK") {
+            Some(value) => positive_integer(value, "topK")?,
+            None => 10,
+        };
+        if top_k > config.max_top_k {
+            return Err(VectorPgError::new(500, format!("Query topK {top_k} exceeds configured maximum {}.", config.max_top_k)));
+        }
+        let vector = &body["queryVector"];
+        let dimension = vector_dimension(vector, config.max_dimension).ok_or_else(|| {
+            VectorPgError::new(500, "Invalid query vector: expected finite numbers within the configured dimension limit")
+        })?;
+        let filter = &body["filter"];
+        bound_filter(filter)?;
+        let filter = build_filter_query(&translate_filter(filter)?, SCORE_FLOOR, top_k)?;
+        Ok(Self {
+            vector: vector.to_string(), dimension, top_k, filter,
+            include_vector: body["includeVector"].as_bool().unwrap_or(false),
+        })
+    }
+
+    fn sql(&self, table: &str, extension: &str, ty: &str, metric: Metric) -> String {
+        let ns = self.filter.values.len() + 1;
+        let vector = ns + 1;
+        let metadata_cap = ns + 2;
+        let response_cap = ns + 3;
+        let score = metric.score(extension, &format!("${vector}::text::{ty}"));
+        let condition = self.filter.sql.strip_prefix("WHERE ").map_or_else(String::new, |sql| format!(" AND ({sql})"));
+        let embedding = if self.include_vector { ", 'vector', v.embedding::text::json" } else { "" };
+        let embedding_bytes = if self.include_vector { " + octet_length(v.embedding::text)" } else { "" };
+        format!("WITH ranked AS MATERIALIZED (
+            SELECT vector_id, score FROM (SELECT vector_id, {score} AS score FROM ONLY {table}
+              WHERE namespace = ${ns}{condition}) s
+            WHERE score > $1 ORDER BY score DESC, vector_id LIMIT $2
+        ), sizes AS (
+            SELECT octet_length(convert_to(v.metadata::text, 'UTF8')) AS metadata_bytes,
+                   octet_length(convert_to(to_json(r.vector_id)::text, 'UTF8')) + {RESULT_ITEM_OVERHEAD_BYTES} {embedding_bytes} AS other_bytes
+            FROM ranked r JOIN ONLY {table} v ON v.namespace = ${ns} AND v.vector_id = r.vector_id
+        ), budget AS (
+            SELECT COALESCE(max(metadata_bytes), 0) <= ${metadata_cap}
+                AND 2 + COALESCE(sum(metadata_bytes::bigint + other_bytes), 0) <= ${response_cap} AS fits
+            FROM sizes
+        ), response AS MATERIALIZED (
+            SELECT CASE WHEN fits THEN '[' || COALESCE((
+                SELECT string_agg(json_build_object('id', r.vector_id,
+                    'score', CASE WHEN r.score < 'Infinity'::float8 AND r.score > '-Infinity'::float8 THEN r.score END,
+                    'metadata', v.metadata{embedding})::text, ',' ORDER BY r.score DESC, r.vector_id)
+                FROM ranked r JOIN ONLY {table} v ON v.namespace = ${ns} AND v.vector_id = r.vector_id
+            ), '') || ']' END AS body FROM budget
+        ) SELECT CASE WHEN octet_length(convert_to(body, 'UTF8')) <= ${response_cap} THEN body END FROM response")
+    }
+}
+
+fn bound_filter(filter: &Value) -> Result<(), VectorPgError> {
+    const MAX_NODES: usize = 1024;
+    const MAX_DEPTH: usize = 24;
+    const MAX_STRING: usize = 8192;
+    let too_large = || VectorPgError::new(413, "Vector filter exceeds its complexity budget");
+    let mut pending = vec![(filter, 0)];
+    let mut remaining = MAX_NODES;
+    while let Some((value, depth)) = pending.pop() {
+        if depth > MAX_DEPTH || remaining == 0 {
+            return Err(too_large());
+        }
+        remaining -= 1;
+        let available = remaining.saturating_sub(pending.len());
+        match value {
+            Value::Array(items) if items.len() <= available => pending.extend(items.iter().map(|value| (value, depth + 1))),
+            Value::Object(items) if items.len() <= available && items.keys().all(|key| key.len() <= MAX_STRING) => {
+                pending.extend(items.values().map(|value| (value, depth + 1)));
+            }
+            Value::Array(_) | Value::Object(_) => return Err(too_large()),
+            Value::String(text) if text.len() > MAX_STRING => return Err(too_large()),
+            _ => (),
         }
     }
-    VectorPgError::new(500, message)
-}
-
-fn parse_dimension_mismatch(message: &str) -> Option<(usize, usize)> {
-    let expected_start = message.find("expected ")? + "expected ".len();
-    let rest = &message[expected_start..];
-    let expected_end = rest.find(" dimensions, not ")?;
-    let expected: usize = rest[..expected_end].trim().parse().ok()?;
-    let actual_start = expected_end + " dimensions, not ".len();
-    let actual_rest = &rest[actual_start..];
-    let actual_end = actual_rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(actual_rest.len());
-    let actual: usize = actual_rest[..actual_end].trim().parse().ok()?;
-    Some((expected, actual))
+    Ok(())
 }

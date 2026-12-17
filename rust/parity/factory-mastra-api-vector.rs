@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, ProjectReads, native_json};
+use super::{Original, ProjectReads, native_json, native_raw_json};
 
 fn native_error(status: u16, message: String, headers: &HeaderMap) -> Response {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -16,8 +16,8 @@ fn native_error(status: u16, message: String, headers: &HeaderMap) -> Response {
 async fn dispatch_store(
     projects: &ProjectReads,
     vector_name: &str,
-    route: Option<BodyRoute>,
-    body: Option<&Value>,
+    route: BodyRoute,
+    body: &Value,
     headers: &HeaderMap,
 ) -> Response {
     let Some(store) = projects
@@ -27,16 +27,15 @@ async fn dispatch_store(
     else {
         return vector_missing(vector_name, headers);
     };
-    let Some(route) = route else {
-        return store_list(store, headers).await;
-    };
-    let Some(body) = body else {
-        return vector_missing(vector_name, headers);
-    };
     let result = match route {
         BodyRoute::CreateIndex => store.create_index(body).await,
         BodyRoute::Upsert => store.upsert(body).await,
-        BodyRoute::Query => store.query(body).await,
+        BodyRoute::Query => {
+            return match store.query(body).await {
+                Ok(body) => expose_vector_headers(native_raw_json(StatusCode::OK, body, headers)),
+                Err(error) => native_error(error.status, error.message, headers),
+            };
+        }
     };
     match result {
         Ok(value) => cors_json(StatusCode::OK, value, headers),
@@ -88,6 +87,21 @@ pub(super) async fn describe(
     vector_missing(&vector_name, request.headers())
 }
 
+pub(super) async fn reject_delete(
+    Extension(projects): Extension<ProjectReads>,
+    Path((vector_name, _index_name)): Path<(String, String)>,
+    request: Request,
+) -> Response {
+    if projects.vector_store.as_ref().is_some_and(|store| store.config().store_name == vector_name) {
+        return cors_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"Deleting a shared vector index is not supported"}),
+            request.headers(),
+        );
+    }
+    vector_missing(&vector_name, request.headers())
+}
+
 pub(super) async fn vectors(
     State(_original_state): State<Original>,
     Extension(projects): Extension<ProjectReads>,
@@ -109,7 +123,10 @@ fn vector_missing(name: &str, headers: &HeaderMap) -> Response {
 }
 
 fn cors_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
-    let mut response = native_json(status, body, headers);
+    expose_vector_headers(native_json(status, body, headers))
+}
+
+fn expose_vector_headers(mut response: Response) -> Response {
     response.headers_mut().insert(
         "access-control-expose-headers",
         HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate"),
@@ -282,7 +299,7 @@ fn body_issues(route: BodyRoute, body: Option<&Value>) -> Vec<Issue> {
     issues
 }
 
-pub(super) async fn no_vector_post(
+pub(super) async fn vector_post(
     State(_original_state): State<Original>,
     Extension(projects): Extension<ProjectReads>,
     Path(vector_name): Path<String>,
@@ -324,7 +341,7 @@ pub(super) async fn no_vector_post(
             &parts.headers,
         );
     }
-    dispatch_store(&projects, &vector_name, Some(route), Some(&body), &parts.headers).await
+    dispatch_store(&projects, &vector_name, route, &body, &parts.headers).await
 }
 
 fn invalid_json_body(headers: &HeaderMap) -> Response {

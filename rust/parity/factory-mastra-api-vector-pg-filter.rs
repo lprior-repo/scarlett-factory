@@ -219,7 +219,6 @@ fn present_guard(json_expr: &str) -> String {
 
 struct OperatorResult {
     sql: String,
-    needs_value: bool,
     binds: Vec<FilterBind>,
 }
 
@@ -238,7 +237,6 @@ fn basic_operator(symbol: &str, key: &str, param_index: usize, value: &Value) ->
     };
     Ok(OperatorResult {
         sql,
-        needs_value: predicate.bound.is_some(),
         binds: predicate.bound.into_iter().collect(),
     })
 }
@@ -259,7 +257,6 @@ fn numeric_operator(symbol: &str, key: &str, param_index: usize, value: &Value) 
             sql: format!(
                 "(CASE WHEN jsonb_typeof({json_expr}) = 'number' THEN ({text_expr})::numeric {symbol} ${param_index}::numeric ELSE NULL END)"
             ),
-            needs_value: true,
             binds: vec![bound],
         });
     }
@@ -270,7 +267,6 @@ fn numeric_operator(symbol: &str, key: &str, param_index: usize, value: &Value) 
     };
     Ok(OperatorResult {
         sql: format!("{text_expr} {symbol} ${param_index}::text"),
-        needs_value: true,
         binds: vec![bound],
     })
 }
@@ -349,7 +345,6 @@ fn membership_operator(
         };
         return Ok(OperatorResult {
             sql,
-            needs_value: false,
             binds: Vec::new(),
         });
     }
@@ -367,7 +362,6 @@ fn membership_operator(
     };
     Ok(OperatorResult {
         sql,
-        needs_value: !bound_values.is_empty(),
         binds: bound_values,
     })
 }
@@ -383,7 +377,6 @@ fn all_operator(key: &str, param_index: usize, value: &Value) -> Result<Operator
         sql: format!(
             "CASE WHEN array_length(${param_index}::text[], 1) IS NULL THEN false ELSE ({json_expr})::jsonb ?& ${param_index}::text[] END"
         ),
-        needs_value: true,
         binds: vec![FilterBind::TextArray(text_values)],
     })
 }
@@ -432,7 +425,6 @@ fn elem_match_operator(
             "(CASE WHEN jsonb_typeof({json_expr}) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements({json_expr}) as elem WHERE {}) ELSE FALSE END)",
             conditions.join(" AND ")
         ),
-        needs_value: true,
         binds: elem_values,
     })
 }
@@ -485,7 +477,6 @@ fn exists_operator(key: &str, value: &Value) -> Result<OperatorResult, VectorPgE
     };
     Ok(OperatorResult {
         sql,
-        needs_value: false,
         binds: Vec::new(),
     })
 }
@@ -494,7 +485,6 @@ fn regex_operator(key: &str, param_index: usize, value: &Value) -> Result<Operat
     let text_expr = text_extract_expr(key)?;
     Ok(OperatorResult {
         sql: format!("{text_expr} ~ ${param_index}"),
-        needs_value: true,
         binds: vec![FilterBind::Text(stringify_operand(value))],
     })
 }
@@ -506,14 +496,12 @@ fn contains_operator(key: &str, param_index: usize, value: &Value) -> Result<Ope
         let text_values: Vec<String> = items.iter().map(stringify_operand).collect();
         return Ok(OperatorResult {
             sql: format!("({json_expr}) ?& ${param_index}"),
-            needs_value: true,
             binds: vec![FilterBind::TextArray(text_values)],
         });
     }
     if let Value::String(text) = value {
         return Ok(OperatorResult {
             sql: format!("{text_expr} ILIKE '%' || ${param_index} || '%' ESCAPE '\\'"),
-            needs_value: true,
             binds: vec![FilterBind::Text(escape_like_pattern(text))],
         });
     }
@@ -523,7 +511,6 @@ fn contains_operator(key: &str, param_index: usize, value: &Value) -> Result<Ope
     };
     Ok(OperatorResult {
         sql: format!("{text_expr} = ${param_index}"),
-        needs_value: true,
         binds: vec![bound],
     })
 }
@@ -538,7 +525,6 @@ fn size_operator(key: &str, param_index: usize, value: &Value) -> Result<Operato
         sql: format!(
             "(CASE WHEN jsonb_typeof({json_expr}) = 'array' THEN jsonb_array_length({json_expr}) = ${param_index} ELSE FALSE END)"
         ),
-        needs_value: true,
         binds: vec![bound],
     })
 }
@@ -566,7 +552,6 @@ fn dispatch_operator(
         "$size" => size_operator(key, param_index, value),
         "$and" | "$or" | "$not" | "$nor" => Ok(OperatorResult {
             sql: "true".to_owned(),
-            needs_value: false,
             binds: Vec::new(),
         }),
         _ => Err(VectorPgError::new(

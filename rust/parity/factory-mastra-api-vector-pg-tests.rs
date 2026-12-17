@@ -5,15 +5,19 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
-use crate::units::{DispatchRuntime, Original, factory_mastra_api_vector_pg::VectorPgConfig};
+use crate::units::{
+    DispatchRuntime, Original,
+    factory_mastra_api_vector_pg::{VectorPgConfig, VectorPgStore},
+};
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
@@ -67,45 +71,62 @@ async fn json_body(response: Response, expected: StatusCode) -> Result<Value, Bo
 }
 
 fn vector_config() -> VectorPgConfig {
-    VectorPgConfig {
-        store_name: STORE_NAME.to_owned(),
-        namespace: "default".to_owned(),
-        schema: "public".to_owned(),
-        max_dimension: 2000,
-        max_rows: 1_000_000,
-        max_top_k: 1000,
-        max_metadata_bytes: 65_536,
-    }
+    VectorPgConfig::from_env(|key| match key {
+        "SCARLETT_VECTOR_STORE_NAME" => Some(STORE_NAME.to_owned()),
+        "SCARLETT_VECTOR_SCHEMA" => Some("owned_vectors".to_owned()),
+        _ => None,
+    })
+    .expect("valid named vector config")
+    .expect("configured vector store")
 }
 
-async fn build_router(with_store: bool) -> Result<(Router, ReplayDb), Box<dyn Error>> {
-    let tools = if with_store {
+async fn database(with_extension: bool) -> Result<(ReplayDb, PgPool), Box<dyn Error>> {
+    let tools = if with_extension {
         let prefix = staged_prefix()?;
         ToolPaths::new(prefix.join("bin/initdb"), prefix.join("bin/pg_ctl"))
     } else {
         ToolPaths::from_path()?
     };
     let db = ReplayDb::start(tools).await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    if with_store {
-        sqlx::query("CREATE EXTENSION vector").execute(&pool).await?;
+    let pool = PgPoolOptions::new().max_connections(1).connect(&db.url()).await?;
+    if with_extension {
+        sqlx::query("CREATE SCHEMA vector_ops").execute(&pool).await?;
+        sqlx::query("CREATE EXTENSION vector SCHEMA vector_ops").execute(&pool).await?;
     }
+    Ok((db, pool))
+}
+
+async fn mounted(db: &ReplayDb, pool: &PgPool, config: Option<VectorPgConfig>) -> Result<Router, Box<dyn Error>> {
     let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
-    if with_store {
-        storage.vector_store = Some(Arc::new(
-            crate::units::factory_mastra_api_vector_pg::VectorPgStore::new(pool.clone(), vector_config()),
-        ));
+    if let Some(config) = config {
+        storage.vector_store = Some(Arc::new(VectorPgStore::open(pool.clone(), config).await
+            .map_err(|error| error.message)?));
     }
     let (_shutdown, shutdown_rx) = watch::channel(false);
-    let router = crate::units::router(
+    Ok(crate::units::router(
         storage,
         Arc::default(),
         Arc::new(Notify::new()),
         Original::Disabled,
         DispatchRuntime::new(pool.clone(), shutdown_rx),
-    );
+    ))
+}
+
+async fn build_router(with_store: bool) -> Result<(Router, ReplayDb), Box<dyn Error>> {
+    let (db, pool) = database(with_store).await?;
+    let router = mounted(&db, &pool, with_store.then(vector_config)).await?;
     Ok((router, db))
+}
+
+async fn post(router: &Router, path: &str, body: Value, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+    let path = format!("/api/vector/{STORE_NAME}/{path}");
+    json_body(request(router, Method::POST, &path, Some(body)).await?, status).await
+}
+
+async fn describe(router: &Router, index: &str, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+    let path = format!("/api/vector/{STORE_NAME}/indexes/{index}");
+    json_body(request(router, Method::GET, &path, None).await?, status).await
 }
 
 #[tokio::test]
@@ -240,6 +261,214 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
         json_body(response, StatusCode::OK).await?,
         json!({"vectors":[{"name":STORE_NAME,"id":STORE_NAME,"type":"PgVector"}]})
     );
+    Ok(())
+}
+
+#[test]
+fn named_store_requires_dedicated_schema() {
+    assert_eq!(vector_config().store_name, "factory-vectors");
+    let with_schema = |schema: Option<&str>| {
+        VectorPgConfig::from_env(|name| match name {
+            "SCARLETT_VECTOR_STORE_NAME" => Some(STORE_NAME.to_owned()),
+            "SCARLETT_VECTOR_SCHEMA" => schema.map(str::to_owned),
+            _ => None,
+        })
+    };
+    assert!(with_schema(None).expect_err("missing schema").message.contains("dedicated schema"));
+    assert!(with_schema(Some("public")).expect_err("public schema").message.contains("non-public"));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    sqlx::raw_sql("CREATE SCHEMA legacy_vectors;
+        CREATE TABLE public.old_vectors (vector_id text UNIQUE, embedding vector_ops.vector(2), metadata jsonb);
+        CREATE TABLE legacy_vectors.old_vectors (LIKE public.old_vectors INCLUDING ALL)")
+        .execute(&pool).await?;
+    let mut config = vector_config();
+    config.schema = "legacy_vectors".into();
+    let Err(error) = VectorPgStore::open(pool.clone(), config).await else {
+        panic!("an existing legacy schema was admitted");
+    };
+    assert_eq!(error.status, 409);
+    assert!(error.message.contains("Legacy schema adoption and migration are not supported"));
+
+    let router = mounted(&db, &pool, Some(vector_config())).await?;
+    sqlx::query("CREATE TABLE owned_vectors.stray (LIKE public.old_vectors INCLUDING ALL)")
+        .execute(&pool).await?;
+    let response = request(&router, Method::GET, "/api/vector/factory-vectors/indexes", None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!([]));
+    assert!(describe(&router, "old_vectors", StatusCode::NOT_FOUND).await?["error"]
+        .as_str().is_some_and(|message| message.contains("legacy relations are not adopted")));
+    assert!(describe(&router, "stray", StatusCode::CONFLICT).await?["error"]
+        .as_str().is_some_and(|message| message.contains("Legacy index adoption")));
+    post(&router, "create-index", json!({"indexName":"stray","dimension":2}), StatusCode::CONFLICT).await?;
+    let modified: bool = sqlx::query_scalar("SELECT EXISTS (
+        SELECT FROM information_schema.columns WHERE table_name IN ('old_vectors','stray')
+          AND column_name = 'namespace')").fetch_one(&pool).await?;
+    assert!(!modified, "legacy relations must remain untouched");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn vector_caps_charge_distinct_new_keys_and_counts_are_namespace_local() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let mut config = vector_config();
+    config.max_rows = 2;
+    let a = mounted(&db, &pool, Some(config.clone())).await?;
+    config.namespace = "other".into();
+    let b = mounted(&db, &pool, Some(config)).await?;
+    post(&a, "create-index", json!({"indexName":"embeddings","dimension":2}), StatusCode::OK).await?;
+    let ids = post(&a, "upsert", json!({
+        "indexName":"embeddings","ids":["shared","shared","shared"],"vectors":[[1,0],[1,0],[0,1]],
+        "metadata":[{"version":"first"},{"version":"second"},{"version":"last"}]
+    }), StatusCode::OK).await?;
+    assert_eq!(ids, json!({"ids":["shared","shared","shared"]}));
+    let right_after = post(&a, "query", json!({"indexName":"embeddings","queryVector":[1,0]}), StatusCode::OK).await?;
+    assert_eq!(right_after, json!([{"id":"shared","score":0,"metadata":{"version":"last"}}]));
+    post(&b, "upsert", json!({
+        "indexName":"embeddings","ids":["shared"],"vectors":[[1,0]],"metadata":[{"version":"other"}]
+    }), StatusCode::OK).await?;
+    for router in [&a, &b] {
+        assert_eq!(describe(router, "embeddings", StatusCode::OK).await?,
+                   json!({"dimension":2,"count":1,"metric":"cosine"}));
+    }
+    post(&a, "upsert", json!({
+        "indexName":"embeddings","ids":["shared"],"vectors":[[0,1]],"metadata":[{"version":"updated"}]
+    }), StatusCode::OK).await?;
+    let rejection = post(&b, "upsert", json!({
+        "indexName":"embeddings","ids":["shared","overflow"],"vectors":[[0,1],[1,0]]
+    }), StatusCode::INTERNAL_SERVER_ERROR).await?;
+    assert!(rejection["error"].as_str().is_some_and(|message| message.contains("row maximum 2")));
+    let query = json!({"indexName":"embeddings","queryVector":[1,0],"topK":2,"includeVector":true});
+    assert_eq!(post(&a, "query", query.clone(), StatusCode::OK).await?,
+               json!([{"id":"shared","score":0,"metadata":{"version":"updated"},"vector":[0,1]}]));
+    assert_eq!(post(&b, "query", query, StatusCode::OK).await?,
+               json!([{"id":"shared","score":1,"metadata":{"version":"other"},"vector":[1,0]}]));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn held_write_lock_expires_without_leaking_a_checkout_or_writing() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let router = mounted(&db, &pool, Some(vector_config())).await?;
+    post(&router, "create-index", json!({"indexName":"locked","dimension":2}), StatusCode::OK).await?;
+    let control = PgPool::connect(&db.url()).await?;
+    let mut tx = control.begin().await?;
+    sqlx::query("LOCK TABLE owned_vectors.locked IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
+    let upsert = json!({"indexName":"locked","ids":["should-not-appear"],"vectors":[[1,0]]});
+    let error = post(&router, "upsert", upsert, StatusCode::GATEWAY_TIMEOUT).await?;
+    assert_eq!(error, json!({"error":"Vector database deadline exceeded"}));
+    tx.rollback().await?;
+    assert_eq!(describe(&router, "locked", StatusCode::OK).await?["count"], json!(0));
+    let upsert = json!({"indexName":"locked","ids":["written"],"vectors":[[1,0]]});
+    post(&router, "upsert", upsert, StatusCode::OK).await?;
+    assert_eq!(describe(&router, "locked", StatusCode::OK).await?["count"], json!(1));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn later_database_failure_rolls_back_a_vector_batch() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let router = mounted(&db, &pool, Some(vector_config())).await?;
+    post(&router, "create-index", json!({"indexName":"batch","dimension":2}), StatusCode::OK).await?;
+    post(&router, "upsert", json!({"indexName":"batch","ids":["id0000"],"vectors":[[1,0]],
+        "metadata":[{"version":"before"}]}), StatusCode::OK).await?;
+    sqlx::query("ALTER TABLE owned_vectors.batch ADD CHECK (vector_id <> 'id0256')").execute(&pool).await?;
+    let ids: Vec<_> = (0..257).map(|i| format!("id{i:04}")).collect();
+    post(&router, "upsert", json!({"indexName":"batch","ids":ids,"vectors":vec![[0,1];257]}),
+        StatusCode::INTERNAL_SERVER_ERROR).await?;
+    assert_eq!(describe(&router, "batch", StatusCode::OK).await?["count"], json!(1));
+    assert_eq!(post(&router, "query", json!({"indexName":"batch","queryVector":[1,0],"includeVector":true}),
+                    StatusCode::OK).await?,
+               json!([{"id":"id0000","score":1,"metadata":{"version":"before"},"vector":[1,0]}]));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn long_indexes_keep_their_metrics_and_delete_is_not_a_successful_describe() -> Result<(), Box<dyn Error>> {
+    let (router, _db) = build_router(true).await?;
+    let prefix = "x".repeat(62);
+    let dot = format!("{prefix}a");
+    let distance = format!("{prefix}b");
+    for (index, metric, expected) in [
+        (&dot, "dotproduct", json!(["long", "near"])),
+        (&distance, "euclidean", json!(["near", "far", "long"])),
+    ] {
+        let created = post(&router, "create-index", json!({"indexName":index,"dimension":2,"metric":metric}), StatusCode::OK).await?;
+        assert_eq!(created, json!({"success":true}));
+        post(&router, "upsert", json!({"indexName":index,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}), StatusCode::OK).await?;
+        let results = post(&router, "query", json!({"indexName":index,"queryVector":[1,0],"topK":3}), StatusCode::OK).await?;
+        let ids: Vec<_> = results.as_array().ok_or("array expected")?.iter().map(|item| &item["id"]).collect();
+        assert_eq!(json!(ids), expected);
+    }
+    post(&router, "query", json!({"indexName":dot,"queryVector":[1,0],"topK":1.5}), StatusCode::INTERNAL_SERVER_ERROR).await?;
+    post(&router, "create-index", json!({"indexName":dot,"dimension":3}), StatusCode::CONFLICT).await?;
+    let path = format!("/api/vector/{STORE_NAME}/indexes/{dot}");
+    let response = request(&router, Method::DELETE, &path, None).await?;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(describe(&router, &dot, StatusCode::OK).await?, json!({"dimension":2,"count":3,"metric":"dotproduct"}));
+    post(&router, "create-index", json!({"indexName":dot,"dimension":2,"metric":"euclidean"}), StatusCode::OK).await?;
+    let changed = post(&router, "query", json!({"indexName":dot,"queryVector":[1,0],"topK":1}), StatusCode::OK).await?;
+    assert_eq!(changed, json!([{"id":"near","score":1,"metadata":{}}]));
+    assert_eq!(describe(&router, &dot, StatusCode::OK).await?, json!({"dimension":2,"count":3,"metric":"euclidean"}));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn a_conflicting_physical_name_rolls_back_create_and_preserves_its_owner() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let router = mounted(&db, &pool, Some(vector_config())).await?;
+    let physical = "owned_vectors._scarlett_vec_8bbc81d323c650ada9b49611e3e372fc19a98bd1_ivf";
+    sqlx::raw_sql(&format!("CREATE TABLE {physical} (n integer); INSERT INTO {physical} VALUES (42)"))
+        .execute(&pool).await?;
+    let body = json!({"indexName":"blocked_create","dimension":2});
+    post(&router, "create-index", body.clone(), StatusCode::INTERNAL_SERVER_ERROR).await?;
+    let partial: bool = sqlx::query_scalar("SELECT to_regclass('owned_vectors.blocked_create') IS NOT NULL")
+        .fetch_one(&pool).await?;
+    assert!(!partial, "failed physical index DDL must roll back the table too");
+    let sentinel: i32 = sqlx::query_scalar(&format!("SELECT n FROM {physical}")).fetch_one(&pool).await?;
+    assert_eq!(sentinel, 42);
+    sqlx::query(&format!("DROP TABLE {physical}")).execute(&pool).await?;
+    assert_eq!(post(&router, "create-index", body, StatusCode::OK).await?, json!({"success":true}));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn oversized_vector_results_fail_without_partial_payloads() -> Result<(), Box<dyn Error>> {
+    let (router, _db) = build_router(true).await?;
+    post(&router, "create-index", json!({"indexName":"large","dimension":2}), StatusCode::OK).await?;
+    let ids: Vec<_> = (0..40).map(|i| format!("id{i:02}")).collect();
+    let large_metadata = json!({"text":"x".repeat(60_000)});
+    post(&router, "upsert", json!({"indexName":"large","ids":ids,"vectors":vec![[1,0];40],
+        "metadata":vec![large_metadata;40]}), StatusCode::OK).await?;
+    let single = post(&router, "query", json!({"indexName":"large","queryVector":[1,0],"topK":1}), StatusCode::OK).await?;
+    assert_eq!(single[0]["id"], "id00");
+    assert_eq!(single[0]["metadata"]["text"].as_str().map(str::len), Some(60_000));
+    assert_eq!(post(&router, "query", json!({"indexName":"large","queryVector":[1,0],"topK":40}),
+        StatusCode::PAYLOAD_TOO_LARGE).await?, json!({"error":"Vector query result exceeds the metadata or response byte budget"}));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn missing_extension_is_not_installed_by_vector_startup() -> Result<(), Box<dyn Error>> {
+    let (_db, pool) = database(true).await?;
+    sqlx::query("DROP EXTENSION vector").execute(&pool).await?;
+    let Err(error) = VectorPgStore::open(pool.clone(), vector_config()).await else {
+        panic!("a vector store was enabled without the extension");
+    };
+    assert_eq!(error.status, 503);
+    let changed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'vector')
+        OR EXISTS (SELECT FROM pg_namespace WHERE nspname = 'owned_vectors')").fetch_one(&pool).await?;
+    assert!(!changed, "startup must not install pgvector or create the store without it");
     Ok(())
 }
 
