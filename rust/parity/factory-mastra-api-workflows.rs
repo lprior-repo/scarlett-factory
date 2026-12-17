@@ -431,15 +431,21 @@ fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
             .collect();
         result.insert("steps".to_owned(), Value::Object(steps));
     }
-    ["activeStepsPath", "serializedStepGraph"]
-        .into_iter()
-        .for_each(|field| {
-            if include(field)
-                && let Some(value) = snapshot.get(field)
-            {
-                result.insert(field.to_owned(), value.clone());
-            }
-        });
+    [
+        "activeStepsPath",
+        "serializedStepGraph",
+        "suspendedPaths",
+        "resumeLabels",
+        "waitingPaths",
+    ]
+    .into_iter()
+    .for_each(|field| {
+        if include(field)
+            && let Some(value) = snapshot.get(field)
+        {
+            result.insert(field.to_owned(), value.clone());
+        }
+    });
     Value::Object(result)
 }
 

@@ -3,7 +3,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use chrono::Utc;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::{
     Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json,
@@ -11,9 +13,17 @@ use super::{
 };
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
+const CREATE_RUN_ERROR: &str = "Error creating workflow run";
+const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
+const BUILDER_GRAPHS: &str = include_str!("factory-mastra-builder-graphs.json");
 #[derive(serde::Deserialize)]
 struct BuilderRunQuery {
     fields: Option<String>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateRunQuery {
+    run_id: Option<String>,
 }
 
 fn invalid_query(field: &str) -> Value {
@@ -31,6 +41,16 @@ fn duplicate_fields_issue() -> Value {
         "error": "Invalid query parameters",
         "issues": [{
             "field": "fields",
+            "message": "Invalid input: expected string, received array"
+        }]
+    })
+}
+
+fn duplicate_run_id_issue() -> Value {
+    json!({
+        "error": "Invalid query parameters",
+        "issues": [{
+            "field": "runId",
             "message": "Invalid input: expected string, received array"
         }]
     })
@@ -55,10 +75,15 @@ pub(super) fn plain_not_found(headers: &HeaderMap) -> Response {
 }
 
 fn decode_segment(segment: &str) -> String {
-    let query = format!("v={segment}");
-    form_urlencoded::parse(query.as_bytes())
-        .next()
-        .map_or_else(|| segment.to_owned(), |(_, value)| value.into_owned())
+    crate::factory_spa::percent_decode(segment)
+        .map_or_else(|| segment.to_owned(), std::borrow::Cow::into_owned)
+}
+
+fn action_workflow(action: &str) -> &str {
+    match action {
+        "merge-template" => "agent-builder-template",
+        _ => action,
+    }
 }
 
 fn action_error(path: &str) -> Option<Value> {
@@ -176,6 +201,108 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
     }
 }
 
+async fn builder_create_run(
+    pool: &PgPool,
+    workflow_id: &str,
+    requested_run_id: Option<&str>,
+    resource_id: Option<&str>,
+    headers: &HeaderMap,
+) -> Response {
+    let run_id = requested_run_id
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+    let graph = serde_json::from_str::<Value>(BUILDER_GRAPHS)
+        .ok()
+        .and_then(|mut graphs| graphs.as_object_mut()?.remove(workflow_id));
+    let Some(graph) = graph else {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":CREATE_RUN_ERROR}),
+            headers,
+        );
+    };
+    let timestamp = Utc::now();
+    let snapshot = json!({
+        "runId": run_id,
+        "status": "pending",
+        "value": {},
+        "context": {},
+        "activePaths": [],
+        "serializedStepGraph": graph,
+        "activeStepsPath": {},
+        "suspendedPaths": {},
+        "resumeLabels": {},
+        "waitingPaths": {},
+        "timestamp": timestamp.timestamp_millis()
+    });
+    match sqlx::query(
+        r#"INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, $2, $3, $4, $5, $5, $6, $6)
+           ON CONFLICT (workflow_name, run_id) DO NOTHING"#,
+    )
+    .bind(workflow_id)
+    .bind(&run_id)
+    .bind(resource_id)
+    .bind(snapshot)
+    .bind(timestamp.naive_utc())
+    .bind(timestamp)
+    .execute(pool)
+    .await
+    {
+        Ok(_) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Err(_) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": CREATE_RUN_ERROR}),
+            headers,
+        ),
+    }
+}
+
+async fn builder_cancel_run(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let found = sqlx::query_scalar::<_, bool>(
+        r#"WITH target AS MATERIALIZED (
+               SELECT workflow_name, run_id, snapshot->>'status' AS status
+                 FROM mastra_workflow_snapshot
+                WHERE workflow_name = $1 AND run_id = $2
+                  FOR NO KEY UPDATE
+           ), canceled AS (
+               UPDATE mastra_workflow_snapshot AS run
+                  SET snapshot = jsonb_set(run.snapshot, '{status}', '"canceled"'::jsonb),
+                      "updatedAt" = now() AT TIME ZONE 'UTC', "updatedAtZ" = now()
+                 FROM target
+                WHERE run.workflow_name = target.workflow_name AND run.run_id = target.run_id
+                  AND coalesce(target.status, '') NOT IN ('success', 'failed', 'canceled', 'tripwire', 'bailed')
+           )
+           SELECT EXISTS(SELECT 1 FROM target)"#,
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await;
+    match found {
+        Ok(true) => native_json(
+            StatusCode::OK,
+            json!({"message": "Workflow run cancelled"}),
+            headers,
+        ),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Workflow run not found"}),
+            headers,
+        ),
+        Err(_) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": CANCEL_RUN_ERROR}),
+            headers,
+        ),
+    }
+}
+
 pub(crate) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -250,10 +377,7 @@ pub(crate) async fn handle(
                 return native_json(StatusCode::BAD_REQUEST, issue, &headers);
             }
         };
-        let workflow_id = match action.as_str() {
-            "merge-template" => "agent-builder-template",
-            _ => action.as_str(),
-        };
+        let workflow_id = action_workflow(&action);
         return match factory_mastra_api_workflows::run_result(
             &storage.pool,
             workflow_id,
@@ -275,6 +399,58 @@ pub(crate) async fn handle(
             ),
         };
     }
+    if method == "POST"
+        && let [_, "api", "agent-builder", action, "create-run"] = segments.as_slice()
+        && ACTIONS.contains(&decode_segment(action).as_str())
+    {
+        let action = decode_segment(action);
+        let headers = request.headers().clone();
+        if form_urlencoded::parse(query.as_bytes())
+            .filter(|(key, _)| key == "runId")
+            .take(2)
+            .count()
+            == 2
+        {
+            return native_json(StatusCode::BAD_REQUEST, duplicate_run_id_issue(), &headers);
+        }
+        let Ok(axum::extract::Query(params)) =
+            axum::extract::Query::<CreateRunQuery>::try_from_uri(request.uri())
+        else {
+            return native_json(StatusCode::BAD_REQUEST, invalid_query("runId"), &headers);
+        };
+        let parameters = if is_json && !body_bytes.trim_ascii().is_empty() {
+            match serde_json::from_slice::<Value>(&body_bytes) {
+                Ok(value) => value,
+                Err(_) => {
+                    return native_json(StatusCode::BAD_REQUEST, invalid_body(&["body"]), &headers);
+                }
+            }
+        } else {
+            Value::Null
+        };
+        let run_id = parameters
+            .get("runId")
+            .map_or(params.run_id.as_deref(), Value::as_str);
+        let resource_id = parameters.get("resourceId").and_then(Value::as_str);
+        return builder_create_run(
+            &storage.pool,
+            action_workflow(&action),
+            run_id,
+            resource_id,
+            &headers,
+        )
+        .await;
+    }
+    if method == "POST"
+        && let [_, "api", "agent-builder", action, "runs", run_id, "cancel"] = segments.as_slice()
+        && ACTIONS.contains(&decode_segment(action).as_str())
+    {
+        let action = decode_segment(action);
+        let workflow_id = action_workflow(&action);
+        let run_id = decode_segment(run_id);
+        let headers = request.headers().clone();
+        return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
+    }
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, request.headers()),
         None => not_found(),
@@ -283,3 +459,7 @@ pub(crate) async fn handle(
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-builder-run-tests.rs"]
+mod run_tests;
