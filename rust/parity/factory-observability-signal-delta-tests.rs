@@ -1001,3 +1001,5 @@ async fn local_observability_lists_records_without_advertising_unsupported_analy
 
 #[path = "factory-observability-signal-delta-tests-handoff.rs"]
 mod handoff;
+#[path = "factory-observability-signal-delta-tests-log-levels.rs"]
+mod log_levels;

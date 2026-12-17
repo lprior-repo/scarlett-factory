@@ -12,12 +12,12 @@ fn pairs(query: &str) -> Vec<(String, String)> {
 
 fn parsed_for(query: &str) -> ParsedQuery {
     let mut issues = Vec::new();
-    parse_query(&pairs(query), &mut issues)
+    parse_query(&pairs(query), &mut issues, "log")
 }
 
 fn issues_for(query: &str) -> Vec<(String, String)> {
     let mut issues = Vec::new();
-    parse_query(&pairs(query), &mut issues);
+    parse_query(&pairs(query), &mut issues, "log");
     issues
 }
 
@@ -213,11 +213,11 @@ fn repeated_scope_key_is_rejected() {
 
 #[test]
 fn eq_filters_parse_exact_and_repeats_rejected() {
-    let parsed = parsed_for("traceId=t1&environment=prod&level=ERROR");
+    let parsed = parsed_for("traceId=t1&environment=prod&level=error");
     assert_eq!(parsed.filters.len(), 3);
     assert_eq!(parsed.filters.get("traceId"), Some(&json!("t1")));
     assert_eq!(parsed.filters.get("environment"), Some(&json!("prod")));
-    assert_eq!(parsed.filters.get("level"), Some(&json!("ERROR")));
+    assert_eq!(parsed.filters.get("level"), Some(&json!("error")));
     assert_eq!(
         issues_for("traceId=a&traceId=b"),
         vec![("traceId".to_owned(), STRING_ARRAY.to_owned())]
