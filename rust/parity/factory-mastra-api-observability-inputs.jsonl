@@ -43,6 +43,9 @@
 {"name":"trace-values-post-invalid","method":"POST","path":"/api/observability/traces/query/values","body":"{}"}
 {"name":"scores-aggregate-post-invalid","method":"POST","path":"/api/observability/scores/aggregate","body":"{}"}
 {"name":"scores-breakdown-post-invalid","method":"POST","path":"/api/observability/scores/breakdown","body":"{}"}
+{"name":"scores-breakdown-groupby-empty","method":"POST","path":"/api/observability/scores/breakdown","body":"{\"scorerId\":\"judge\",\"groupBy\":[],\"aggregation\":\"sum\"}"}
+{"name":"scores-breakdown-aggregation-invalid","method":"POST","path":"/api/observability/scores/breakdown","body":"{\"scorerId\":\"judge\",\"groupBy\":[\"environment\"],\"aggregation\":\"median\"}"}
+{"name":"scores-breakdown-groupby-bad-item","method":"POST","path":"/api/observability/scores/breakdown","body":"{\"scorerId\":\"judge\",\"groupBy\":[\"environment\",7],\"aggregation\":\"sum\"}"}
 {"name":"scores-timeseries-post-invalid","method":"POST","path":"/api/observability/scores/timeseries","body":"{}"}
 {"name":"scores-percentiles-post-invalid","method":"POST","path":"/api/observability/scores/percentiles","body":"{}"}
 {"name":"feedback-aggregate-post-invalid","method":"POST","path":"/api/observability/feedback/aggregate","body":"{}"}

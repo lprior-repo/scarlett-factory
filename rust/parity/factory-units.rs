@@ -262,6 +262,11 @@ mod observability_score_aggregate;
 #[cfg(test)]
 #[path = "factory-observability-score-aggregate-tests.rs"]
 mod observability_score_aggregate_tests;
+#[path = "factory-observability-score-breakdown.rs"]
+mod observability_score_breakdown;
+#[cfg(test)]
+#[path = "factory-observability-score-breakdown-tests.rs"]
+mod observability_score_breakdown_tests;
 #[path = "factory-observability-score-filters.rs"]
 mod observability_score_filters;
 #[path = "factory-observability-score-percentiles.rs"]
