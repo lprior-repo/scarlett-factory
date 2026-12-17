@@ -184,6 +184,47 @@ pub(super) async fn handle(
                 }
             };
         }
+        if path == "/api/observability/metrics/timeseries" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            let process_time_zone = std::env::var_os("TZ");
+            let process_time_zone =
+                process_time_zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            #[cfg(test)]
+            let process_time_zone = parts
+                .extensions
+                .get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
+                .map(|zone| zone.0)
+                .or(process_time_zone);
+            return match super::observability_metric_timeseries::handle(
+                &storage.pool,
+                parts.uri.query(),
+                parsed,
+                local,
+                process_time_zone,
+            )
+            .await
+            {
+                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    tracing::warn!(%error, "Metric time series failed");
+                    let (status, message) = match error {
+                        AggregateError::Database { .. } => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Metric time series failed".to_owned(),
+                        ),
+                        AggregateError::Readiness(_) | AggregateError::Deadline(_) => {
+                            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
+                        }
+                        error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+                    };
+                    native_json(status, json!({"error": message}), &headers)
+                }
+            };
+        }
         if path == "/api/observability/traces/aggregate" {
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,

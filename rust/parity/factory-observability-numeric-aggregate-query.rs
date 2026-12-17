@@ -15,7 +15,7 @@ use sqlx::{Connection, PgPool, Row};
 /// equality and count_distinct must project through the same expression so a
 /// legacy row carrying only `source` counts under the same predicate that
 /// filters it.
-const EXECUTION_SOURCE_PROJECTION: &str =
+pub(super) const EXECUTION_SOURCE_PROJECTION: &str =
     "COALESCE(payload->>'executionSource', payload->>'source')";
 
 /// Exact ECMAScript `String.prototype.trim` character set (WhiteSpace union

@@ -279,6 +279,11 @@ mod observability_score_timeseries;
 #[cfg(test)]
 #[path = "factory-observability-score-timeseries-tests.rs"]
 mod observability_score_timeseries_tests;
+#[path = "factory-observability-metric-timeseries.rs"]
+mod observability_metric_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-metric-timeseries-tests.rs"]
+mod observability_metric_timeseries_tests;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]
