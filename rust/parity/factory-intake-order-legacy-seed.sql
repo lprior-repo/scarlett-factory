@@ -1,7 +1,3 @@
--- Legacy dry-run reroute apply scenario seed.
--- Runs via psql with ON_ERROR_STOP=1 after the whole-schema DDL files;
--- the app's ensure_public_schema then finds every expected table present.
-
 CREATE TABLE IF NOT EXISTS work_items (
     id uuid NOT NULL PRIMARY KEY,
     org_id text NOT NULL,
@@ -93,7 +89,7 @@ SET name = EXCLUDED.name,
 INSERT INTO work_items
     (id, org_id, factory_project_id, board, external_source, title, stages, stage_history, sessions, revision, created_by, created_at, updated_by, updated_at)
 VALUES ('33333333-3333-4333-8333-333333333333', 'local', 'a1000000-0000-4000-8000-000000000001', 'work',
-        '{"type":"issue","integrationId":"github","url":"https://github.com/acme/repo/issues/1"}',
+        '{"type":"issue","integrationId":"github","externalId":"1","url":"https://github.com/acme/repo/issues/1"}',
         'Reroute me to review', '["intake"]', '[]', '{}', 1, 'factory', now(), 'factory', now())
 ON CONFLICT (id) DO UPDATE
 SET board = 'work',

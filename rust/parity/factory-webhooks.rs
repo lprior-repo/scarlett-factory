@@ -16,7 +16,6 @@ use super::factory_intake_route_again::{
 };
 use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{history, resolve_source};
-use super::factory_metrics_storage::SplitWindow;
 use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json};
 use factory_github::classify::{Notification, classify};
@@ -159,7 +158,6 @@ pub(super) async fn github(
     match github_ingress(
         &projects.pool,
         projects.github_app.as_deref(),
-        &projects.split_window,
         &parsed,
     )
     .await
@@ -210,7 +208,6 @@ async fn linked_projects(
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
-    window: &SplitWindow,
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, sqlx::Error> {
     let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
@@ -233,7 +230,7 @@ async fn github_ingress(
     if parsed.event == "issues"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("opened")
     {
-        return issue_opened(pool, window, parsed, &repository_id, &linked).await;
+        return issue_opened(pool, parsed, &repository_id, &linked).await;
     }
     if parsed.event == "pull_request"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
@@ -255,7 +252,7 @@ async fn github_ingress(
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
         return Ok(GithubIngress::Proxy);
     };
-    if record_linked(pool, window, &linked, &ingest).await? {
+    if record_linked(pool, &linked, &ingest).await? {
         Ok(GithubIngress::Acknowledged(ignored))
     } else {
         Ok(GithubIngress::Proxy)
@@ -359,7 +356,6 @@ fn linked_ingest(
 
 async fn issue_opened(
     pool: &PgPool,
-    window: &SplitWindow,
     parsed: &ParsedWebhook,
     repository_id: &str,
     linked: &[(String, String)],
@@ -373,7 +369,7 @@ async fn issue_opened(
     ) else {
         return Ok(GithubIngress::Proxy);
     };
-    if window.pending() || ensure_intake_ready(pool).await.is_err() {
+    if ensure_intake_ready(pool).await.is_err() {
         return Ok(GithubIngress::Proxy);
     }
     for (org, _) in linked {
@@ -413,13 +409,9 @@ fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
 
 async fn routes_elsewhere(
     conn: &mut PgConnection,
-    window: &SplitWindow,
     linked: &[(String, String)],
     needles: &[String],
 ) -> Result<bool, sqlx::Error> {
-    if window.pending() {
-        return Ok(true);
-    }
     for (org, project) in linked {
         let boards: bool = sqlx::query_scalar(BOARDS_EXIST_SQL)
             .bind(org)
@@ -454,7 +446,6 @@ async fn related_work_item_exists(
 
 async fn record_linked(
     pool: &PgPool,
-    window: &SplitWindow,
     linked: &[(String, String)],
     ingest: &LinkedIngest,
 ) -> Result<bool, sqlx::Error> {
@@ -466,7 +457,7 @@ async fn record_linked(
     if provenance {
         return Ok(false);
     }
-    if routes_elsewhere(&mut tx, window, linked, &ingest.needles).await? {
+    if routes_elsewhere(&mut tx, linked, &ingest.needles).await? {
         return Ok(false);
     }
     let now = Utc::now().trunc_subsecs(3);
@@ -1129,9 +1120,6 @@ async fn gitlab_intake_requires_original(
     }
     if targets.is_empty() {
         return Ok(false);
-    }
-    if storage.split_window.pending() {
-        return Ok(true);
     }
     targets.sort_unstable();
     targets.dedup();

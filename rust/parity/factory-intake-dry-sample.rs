@@ -8,8 +8,7 @@ use sqlx::{PgPool, Row};
 
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 use super::factory_intake_sample::{
-    SOURCED_SQL, SOURCED_WITH_LEGACY_SQL, SampleError, card_rule_facts, card_wire_for_facts,
-    check_scope, legacy_card_wire, legacy_table_exists,
+    SOURCED_SQL, SampleError, card_rule_facts, card_wire_for_facts, check_scope,
 };
 
 const SAMPLE_LIMIT: usize = 200;
@@ -96,12 +95,7 @@ pub(super) async fn sample(
 }
 
 async fn cards(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candidate>, SampleError> {
-    let sql = if legacy_table_exists(pool).await? {
-        SOURCED_WITH_LEGACY_SQL
-    } else {
-        SOURCED_SQL
-    };
-    let mut rows = sqlx::query(sql).bind(org).bind(project).fetch(pool);
+    let mut rows = sqlx::query(SOURCED_SQL).bind(org).bind(project).fetch(pool);
     let mut seen = HashSet::with_capacity(SAMPLE_LIMIT);
     let mut cards = Vec::new();
     while cards.len() < SAMPLE_LIMIT {
@@ -109,14 +103,9 @@ async fn cards(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candidate>
             break;
         };
         let board: Value = row.try_get("board")?;
-        let is_legacy: bool = row.try_get("legacy")?;
-        let card = if is_legacy {
-            legacy_card_wire(&board)?
-        } else {
-            let work: Value = row.try_get("work")?;
-            let sources: Value = row.try_get("sources")?;
-            card_wire_for_facts(&board, &work, sources.as_array().ok_or(SampleError::Shape)?)?
-        };
+        let work: Value = row.try_get("work")?;
+        let sources: Value = row.try_get("sources")?;
+        let card = card_wire_for_facts(&board, &work, sources.as_array().ok_or(SampleError::Shape)?)?;
         let external = &card["externalSource"];
         let key = text(external, "externalId")?;
         if !seen.insert(key.to_owned()) {

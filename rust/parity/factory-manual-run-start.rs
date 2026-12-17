@@ -17,7 +17,7 @@ use super::factory_tenant_model_fallback::{
 };
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
-use super::factory_work_item_split_migration::{insert_split_card, unique_violation};
+use super::factory_work_item_split_migration::insert_split_card;
 
 const LOCAL: &str = "local";
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
@@ -462,7 +462,9 @@ async fn prepare_with_retry(
             Err(failure) => {
                 tx.rollback().await?;
                 attempt += 1;
-                if attempt == 3 || !unique_violation(&failure) {
+                if attempt == 3
+                    || !failure.as_database_error().is_some_and(|db| db.is_unique_violation())
+                {
                     return Err(failure.into());
                 }
             }

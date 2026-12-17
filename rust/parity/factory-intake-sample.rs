@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
 use thiserror::Error;
 
@@ -12,19 +12,10 @@ const INCOMPLETE_SCOPE_SQL: &str = "SELECT EXISTS (\
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL)";
-const INCOMPLETE_SCOPE_WITH_LEGACY_SQL: &str = "SELECT EXISTS (\
-    SELECT 1 FROM factory_board_items b \
-    LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    LEFT JOIN work_items legacy ON legacy.id = b.id \
-        AND legacy.org_id = b.org_id AND legacy.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND w.id IS NULL AND legacy.id IS NULL)";
 macro_rules! shared_cards_sql {
     ($filter:literal, $limit:literal) => {
         concat!(
             "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at, b.id::text AS id, \
-             FALSE AS legacy, \
              (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
               FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
              FROM factory_board_items b \
@@ -48,194 +39,6 @@ pub(super) const SOURCED_SQL: &str = shared_cards_sql!(
     "AND EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id)",
     ""
 );
-const SAMPLE_WITH_LEGACY_SQL: &str = "SELECT * FROM (\
-    SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at, b.id::text AS id, \
-        FALSE AS legacy, \
-        (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
-         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
-    FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-    UNION ALL \
-    SELECT to_jsonb(w), '{}'::jsonb, w.created_at, w.id::text, TRUE, '[]'::jsonb \
-    FROM work_items w WHERE w.org_id = $1 AND w.factory_project_id = $2 \
-        AND NOT EXISTS (SELECT FROM factory_board_item_tombstones t WHERE t.id = w.id) \
-        AND NOT EXISTS (SELECT FROM factory_board_items b \
-            JOIN factory_work_items native_work ON native_work.id::text = b.work_item_id \
-                AND native_work.org_id = b.org_id AND native_work.factory_project_id = b.factory_project_id \
-            WHERE b.id = w.id AND b.org_id = w.org_id AND b.factory_project_id = w.factory_project_id) \
-) AS cards ORDER BY created_at DESC, id DESC LIMIT 200";
-pub(super) const UNTOUCHED_WITH_LEGACY_SQL: &str = "SELECT * FROM (\
-    SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at, b.id::text AS id, \
-        FALSE AS legacy, \
-        (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
-         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
-    FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND jsonb_array_length(b.stages) = 1 AND b.sessions = '{}'::jsonb \
-    UNION ALL \
-    SELECT to_jsonb(w), '{}'::jsonb, w.created_at, w.id::text, TRUE, '[]'::jsonb \
-    FROM work_items w WHERE w.org_id = $1 AND w.factory_project_id = $2 \
-        AND jsonb_array_length(w.stages) = 1 AND w.sessions = '{}'::jsonb \
-        AND NOT EXISTS (SELECT FROM factory_board_item_tombstones t WHERE t.id = w.id) \
-        AND NOT EXISTS (SELECT FROM factory_board_items b \
-            JOIN factory_work_items native_work ON native_work.id::text = b.work_item_id \
-                AND native_work.org_id = b.org_id AND native_work.factory_project_id = b.factory_project_id \
-            WHERE b.id = w.id AND b.org_id = w.org_id AND b.factory_project_id = w.factory_project_id) \
-) AS cards ORDER BY created_at DESC, id DESC";
-pub(super) const SOURCED_WITH_LEGACY_SQL: &str = "SELECT * FROM (\
-    SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at, b.id::text AS id, \
-        FALSE AS legacy, \
-        (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
-         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
-    FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND EXISTS (SELECT FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) \
-    UNION ALL \
-    SELECT to_jsonb(w), '{}'::jsonb, w.created_at, w.id::text, TRUE, '[]'::jsonb \
-    FROM work_items w WHERE w.org_id = $1 AND w.factory_project_id = $2 \
-        AND w.external_source IS NOT NULL \
-        AND NOT EXISTS (SELECT FROM factory_board_item_tombstones t WHERE t.id = w.id) \
-        AND NOT EXISTS (SELECT FROM factory_board_items b \
-            JOIN factory_work_items native_work ON native_work.id::text = b.work_item_id \
-                AND native_work.org_id = b.org_id AND native_work.factory_project_id = b.factory_project_id \
-            WHERE b.id = w.id AND b.org_id = w.org_id AND b.factory_project_id = w.factory_project_id) \
-) AS cards ORDER BY created_at DESC, id DESC";
-
-pub(super) async fn legacy_table_exists(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-        .fetch_one(pool)
-        .await
-}
-
-pub(super) fn legacy_card_wire(row: &Value) -> Result<Value, SampleError> {
-    let id = row.get("id").cloned().ok_or(SampleError::Shape)?;
-    let source = row
-        .get("external_source")
-        .cloned()
-        .map_or(Value::Null, std::convert::identity);
-    let metadata = row
-        .get("metadata")
-        .cloned()
-        .map_or(Value::Null, std::convert::identity);
-    let source_present = source.is_object();
-    let integration = source
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .map_or("factory", std::convert::identity);
-    let kind = source
-        .get("type")
-        .and_then(Value::as_str)
-        .map_or("", std::convert::identity);
-    let url = source
-        .get("url")
-        .and_then(Value::as_str)
-        .map_or("", std::convert::identity);
-    let workspace = source
-        .get("workspaceId")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty());
-    let raw_external_id = source
-        .get("externalId")
-        .and_then(Value::as_str)
-        .map_or("", std::convert::identity);
-    let provider_metadata = if source_present {
-        metadata.as_object().map_or_else(Map::new, |values| {
-            values
-                .iter()
-                .filter(|(key, _)| owns_provider_key(integration, kind, key))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect()
-        })
-    } else {
-        Map::new()
-    };
-    let board_metadata = if source_present {
-        metadata.as_object().map_or(Value::Null, |values| {
-            Value::Object(
-                values
-                    .iter()
-                    .filter(|(key, _)| !owns_provider_key(integration, kind, key))
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-            )
-        })
-    } else {
-        metadata.clone()
-    };
-    let display = linked_display(integration, kind, url, &provider_metadata);
-    let labels = Value::Array(
-        string_list(provider_metadata.get("labels"))
-            .into_iter()
-            .map(Value::String)
-            .collect(),
-    );
-    let provider_external_id = if workspace.is_some() {
-        format!(
-            "{kind}:{}:{raw_external_id}",
-            workspace.map_or("", std::convert::identity)
-        )
-    } else {
-        format!("{kind}:{raw_external_id}")
-    };
-    let source_key = if workspace.is_some() {
-        format!(
-            "{integration}:{kind}:{}:{raw_external_id}",
-            workspace.map_or("", std::convert::identity)
-        )
-    } else {
-        format!("{integration}:{kind}:{raw_external_id}")
-    };
-    let source_metadata = if provider_metadata.is_empty() {
-        Value::Null
-    } else {
-        Value::Object(provider_metadata.clone())
-    };
-    let sources = if source.is_object() {
-        vec![json!({
-            "provider":integration,
-            "integrationId":integration,
-            "sourceType":kind,
-            "source_type":kind,
-            "workspaceId":workspace,
-            "externalId":provider_external_id.clone(),
-            "sourceKey":source_key,
-            "role":"origin",
-            "key":display.key.clone(),
-            "url":url,
-            "state":display.state,
-            "labels":labels.clone(),
-            "author":display.author,
-            "metadata":source_metadata.clone()
-        })]
-    } else {
-        Vec::new()
-    };
-    let provider_external_id = if source.is_object() {
-        Value::String(provider_external_id)
-    } else {
-        id.clone()
-    };
-    Ok(json!({
-        "id":id,
-        "title":row.get("title").cloned().ok_or(SampleError::Shape)?,
-        "board":row.get("board").cloned().map_or(Value::Null, std::convert::identity),
-        "metadata":board_metadata,
-        "externalSource":source,
-        "workItem":{
-            "provider":integration,
-            "externalId":provider_external_id,
-            "key":display.key,
-            "state":display.state,
-            "author":display.author,
-            "labels":labels,
-            "metadata":source_metadata,
-            "sources":sources
-        }
-    }))
-}
 
 #[derive(Debug, Error)]
 pub(super) enum SampleError {
@@ -257,12 +60,7 @@ pub(super) async fn sample(
     project: &str,
 ) -> Result<Vec<Map<String, Value>>, SampleError> {
     check_scope(pool, org, project).await?;
-    let sql = if legacy_table_exists(pool).await? {
-        SAMPLE_WITH_LEGACY_SQL
-    } else {
-        SAMPLE_SQL
-    };
-    let rows = sqlx::query(sql)
+    let rows = sqlx::query(SAMPLE_SQL)
         .bind(org)
         .bind(project)
         .fetch_all(pool)
@@ -271,14 +69,9 @@ pub(super) async fn sample(
         .iter()
         .map(|row| {
             let board: Value = row.try_get("board")?;
-            let is_legacy: bool = row.try_get("legacy")?;
-            let card = if is_legacy {
-                legacy_card_wire(&board)?
-            } else {
-                let work: Value = row.try_get("work")?;
-                let sources: Value = row.try_get("sources")?;
-                card_wire_for_facts(&board, &work, sources.as_array().ok_or(SampleError::Shape)?)?
-            };
+            let work: Value = row.try_get("work")?;
+            let sources: Value = row.try_get("sources")?;
+            let card = card_wire_for_facts(&board, &work, sources.as_array().ok_or(SampleError::Shape)?)?;
             Ok((
                 row.try_get::<DateTime<Utc>, _>("created_at")?,
                 row.try_get::<String, _>("id")?,
@@ -306,25 +99,14 @@ pub(super) async fn untouched_cards<'boards>(
     mut visit: impl FnMut(UntouchedCard<'boards, '_>, Map<String, Value>) -> Result<(), SampleError>,
 ) -> Result<(), SampleError> {
     check_scope(pool, org, project).await?;
-    let sql = if legacy_table_exists(pool).await? {
-        UNTOUCHED_WITH_LEGACY_SQL
-    } else {
-        UNTOUCHED_SQL
-    };
-    let mut rows = sqlx::query(sql).bind(org).bind(project).fetch(pool);
+    let mut rows = sqlx::query(UNTOUCHED_SQL).bind(org).bind(project).fetch(pool);
     while let Some(row) = rows.try_next().await? {
         let board: Value = row.try_get("board")?;
-        let is_legacy: bool = row.try_get("legacy")?;
         let sources: Value = row.try_get("sources")?;
         let sources = sources.as_array().ok_or(SampleError::Shape)?;
-        let legacy_card = is_legacy.then(|| legacy_card_wire(&board)).transpose()?;
-        let source_rows = legacy_card
-            .as_ref()
-            .and_then(|card| card["workItem"]["sources"].as_array())
-            .map_or(sources.as_slice(), Vec::as_slice);
         let stored_board = board.get("board").and_then(Value::as_str);
         let aliases_review = (stored_board == Some("review") && !keeps_review)
-            || boardless_pull_request(stored_board, source_rows);
+            || boardless_pull_request(stored_board, sources);
         let logical_board = if aliases_review {
             Some("work")
         } else {
@@ -341,12 +123,8 @@ pub(super) async fn untouched_cards<'boards>(
             phase
         };
         if phase == current.initial_phase {
-            let card = if let Some(card) = legacy_card {
-                card
-            } else {
-                let work: Value = row.try_get("work")?;
-                card_wire_for_facts(&board, &work, sources)?
-            };
+            let work: Value = row.try_get("work")?;
+            let card = card_wire_for_facts(&board, &work, sources)?;
             visit(
                 UntouchedCard {
                     current,
@@ -365,12 +143,7 @@ pub(super) async fn check_scope(
     org: &str,
     project: &str,
 ) -> Result<(), SampleError> {
-    let sql = if legacy_table_exists(pool).await? {
-        INCOMPLETE_SCOPE_WITH_LEGACY_SQL
-    } else {
-        INCOMPLETE_SCOPE_SQL
-    };
-    let incomplete: bool = sqlx::query_scalar(sql)
+    let incomplete: bool = sqlx::query_scalar(INCOMPLETE_SCOPE_SQL)
         .bind(org)
         .bind(project)
         .fetch_one(pool)
@@ -1025,8 +798,37 @@ fn insert_non_null(facts: &mut Map<String, Value>, key: &str, value: Value) {
 }
 #[cfg(test)]
 mod tests {
-    use super::card_rule_facts;
+    use super::{card_rule_facts, sample};
+    use replay_db_rs::{ReplayDb, ToolPaths};
     use serde_json::{Value, json};
+    use sqlx::PgPool;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn intake_sample_ignores_locked_legacy_table(
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        sqlx::query(
+            "CREATE TABLE work_items (id uuid PRIMARY KEY, org_id text, factory_project_id text)",
+        )
+        .execute(&pool)
+        .await?;
+
+        let mut lock = pool.begin().await?;
+        sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await?;
+        let sampled = tokio::time::timeout(
+            Duration::from_secs(2),
+            sample(&pool, "local", "no-project-needed"),
+        )
+        .await;
+        lock.rollback().await?;
+        assert!(sampled??.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn provider_specific_assignee_metadata_is_not_a_rule_fact() {

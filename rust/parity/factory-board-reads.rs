@@ -225,10 +225,6 @@ pub(super) async fn stored_skill_problems<'c>(
     Ok(skill_problems(&board.key, ordered, &skills.env(&exists)))
 }
 
-pub(super) fn split_requires_original() -> bool {
-    std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-}
-
 #[derive(Default)]
 struct BoardSkills {
     names: BTreeSet<String>,

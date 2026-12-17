@@ -229,6 +229,102 @@ const LEGACY_WORK_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS work_items (
 )";
 
 #[tokio::test]
+async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let items = format!("/web/factory/projects/{}/work-items", f.project);
+    sqlx::query(
+        "WITH shifted AS (
+            UPDATE factory_board_phases SET position = position + 1
+            WHERE org_id = 'local' AND factory_project_id = $1 AND board_key = 'work'
+              AND position >= 1
+         )
+         INSERT INTO factory_board_phases
+            (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner)
+         VALUES (gen_random_uuid(), 'local', $1, 'work', 'triage', 1, 'Triage',
+                 'working', '{\"skill\":\"factory-triage\",\"context\":\"triage\"}')",
+    )
+    .bind(&f.project)
+    .execute(&f.pool)
+    .await?;
+    sqlx::raw_sql(LEGACY_WORK_ITEMS_DDL).execute(&f.pool).await?;
+    let legacy_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages,
+             stage_history, sessions, created_by, created_at, updated_by, updated_at)
+         VALUES ($1::uuid, 'local', $2, 'work', 'Unimported card', '[]', '[]', '{}',
+             'local', now(), 'local', now())",
+    )
+    .bind(&legacy_id)
+    .bind(&f.project)
+    .execute(&f.pool)
+    .await?;
+    let mut guard = f.pool.begin().await?;
+    sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *guard)
+        .await?;
+    let created = response_json(
+        request(
+            &f.router,
+            Method::POST,
+            &items,
+            Some(json!({"board":"work","title":"Unstarted native card"})),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let id = created["workItem"]["id"].as_str().ok_or("missing card id")?;
+    let filtered = response_json(
+        request(
+            &f.router,
+            Method::GET,
+            &format!("{items}?workItemId={id}&workItemId={legacy_id}"),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let cards = filtered["workItems"].as_array().ok_or("missing cards")?;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["id"], id);
+    assert_eq!(cards[0]["workItem"]["title"], "Unstarted native card");
+    assert!(cards[0]["version"].is_string());
+    assert!(filtered.get("total").is_none());
+    let full = response_json(request(&f.router, Method::GET, &items, None).await?, StatusCode::OK)
+        .await?;
+    let full_cards = full["workItems"].as_array().ok_or("missing full cards")?;
+    assert_eq!(full_cards.len(), 2);
+    assert!(full_cards.iter().any(|card| card["id"] == f.card));
+    assert!(full_cards.iter().any(|card| card["id"] == id));
+    let activity = response_json(
+        request(
+            &f.router,
+            Method::GET,
+            &format!("{items}/activity?since=2020-01-01T00:00:00Z"),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let dates = activity["createdAt"].as_array().ok_or("missing creation activity")?;
+    assert_eq!(activity["total"], 2);
+    assert_eq!(dates.len(), 2);
+    assert!(dates.contains(&cards[0]["createdAt"]));
+    assert_eq!(activity["doneAt"], json!([]));
+    let starters = response_json(
+        request(&f.router, Method::GET, &format!("{items}/starters"), None).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(starters["untriaged"], 1);
+    assert_eq!(starters["undecided"], 0);
+    guard.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_transition_only_changes_cards_normalized_at_boot()
     -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(None).await?;
@@ -251,8 +347,7 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot()
     );
     let rejected = f.move_at(&path, "held", 1, uuid::Uuid::new_v4(), StatusCode::UNPROCESSABLE_ENTITY).await?;
     assert_eq!(rejected["status"], json!("rejected"));
-    let split_window = crate::units::SplitWindow::default();
-    assert_eq!(crate::units::complete_legacy_split(&f.pool, &split_window).await?, 1);
+    assert_eq!(crate::units::complete_legacy_split(&f.pool).await?, 1);
     let mut guard = f.pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE").execute(&mut *guard).await?;
     let moved = f

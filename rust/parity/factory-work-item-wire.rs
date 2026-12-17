@@ -384,35 +384,6 @@ fn strip_withheld(map: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-pub(super) fn to_wire_work_item(mut item: Value) -> Value {
-    let Some(card) = item.as_object_mut() else {
-        return item;
-    };
-    let work_metadata = card
-        .get("workItem")
-        .and_then(|work| work.get("metadata"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    if let Some(work) = card.get_mut("workItem").and_then(Value::as_object_mut) {
-        let public = match &work_metadata {
-            Value::Object(map) => Value::Object(strip_withheld(map)),
-            other => other.clone(),
-        };
-        work.insert("metadata".into(), public);
-    }
-    let mut merged = match &work_metadata {
-        Value::Object(map) => map.clone(),
-        _ => Map::new(),
-    };
-    if let Some(Value::Object(own)) = card.get("metadata") {
-        for (key, value) in own {
-            merged.insert(key.clone(), value.clone());
-        }
-    }
-    card.insert("metadata".into(), Value::Object(strip_withheld(&merged)));
-    item
-}
-
 fn origin_first(sources: &[Value]) -> Result<Vec<&Map<String, Value>>, CardWireError> {
     let rows = sources
         .iter()

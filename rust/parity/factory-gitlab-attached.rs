@@ -1,4 +1,4 @@
-use chrono::{SubsecRound as _, Utc};
+use chrono::{SecondsFormat, SubsecRound as _, Utc};
 use factory_boards::{board_flow, semantics::newest_owned_open_pull_request_number};
 use factory_decisions::js_date::parse_js_date;
 use factory_integration_core::pull_request_head::{HeadInput, WorkItemCard, head_update};
@@ -378,7 +378,7 @@ impl Completion<'_> {
         branch: &str,
     ) -> Result<bool, OrderError> {
         use super::super::{
-            factory_intake_bootstrap::seed_locked, factory_legacy_commit::apply_stage_transition,
+            factory_intake_bootstrap::seed_locked, factory_work_item_card_update::apply_stage_transition,
             factory_work_item_transition_store::revoke_binding,
         };
         use factory_board_engine::{
@@ -463,10 +463,15 @@ impl Completion<'_> {
         let Some(old) = old.as_array() else {
             return Ok(false);
         };
-        let Some(history) = row.board["stage_history"].as_array_mut() else {
+        let Some(history) = apply_stage_transition(
+            row.board["stage_history"].take(),
+            old,
+            &[json!(stage)],
+            DISPATCHER_ACTOR_ID,
+            &now.to_rfc3339_opts(SecondsFormat::Millis, true),
+        ) else {
             return Ok(false);
         };
-        apply_stage_transition(history, old, &[json!(stage)], DISPATCHER_ACTOR_ID, now);
         let moved: i32 = sqlx::query_scalar(
             "UPDATE factory_board_items SET stages=jsonb_build_array($5::text),stage_history=$6,
                 revision=revision+1, updated_at=$7,changed_at=GREATEST($7,changed_at+interval '1 millisecond')

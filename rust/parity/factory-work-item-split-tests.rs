@@ -30,7 +30,7 @@ async fn fixture() -> TestResult<(ReplayDb, units::ProjectReads)> {
 async fn complete(storage: &units::ProjectReads) -> TestResult<Result<usize, Error>> {
     Ok(tokio::time::timeout(
         Duration::from_secs(20),
-        complete_legacy_split(&storage.pool, &storage.split_window),
+        complete_legacy_split(&storage.pool),
     ).await?)
 }
 
@@ -57,7 +57,6 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     let (db, storage) = fixture().await?;
     let result = complete(&storage).await?;
     assert!(matches!(result, Err(Error::SourceConflict { id, .. }) if id == CONFLICT));
-    assert!(storage.split_window.pending());
     let partial = state(&storage.pool).await?;
     let first_page: Vec<_> = std::iter::once(1).chain(3..=202)
         .map(|n| format!("35000000-0000-4000-8000-{n:012}"))
@@ -72,7 +71,6 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     db.apply("UPDATE work_items SET external_source = NULL
         WHERE id = '35000000-0000-4000-8000-000000000203'").await?;
     assert_eq!(complete(&resumed).await??, 2);
-    assert!(!resumed.split_window.pending());
     let finished = state(&resumed.pool).await?;
     assert_eq!(finished.ids, [first_page, vec![CONFLICT.into(), LAST.into()]].concat());
     assert_eq!(finished.work_items, 203);
@@ -86,14 +84,22 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     mounted.dispatch_enabled = false;
     let dispatch = units::DispatchRuntime::new(mounted.pool.clone(), stop_rx);
     let router = units::router(mounted, Arc::default(), Arc::new(Notify::new()), units::Original::Disabled, dispatch);
+    let mut guard = resumed.pool.begin().await?;
+    sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *guard)
+        .await?;
     for _ in 0..2 {
-        let response = router.clone().oneshot(Request::builder()
+        let request = Request::builder()
             .uri(format!("/web/factory/projects/{PROJECT}/run-queue"))
-            .header("host", "localhost").body(Body::empty())?).await?;
+            .header("host", "localhost")
+            .body(Body::empty())?;
+        let response = tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(request))
+            .await??;
         assert_eq!(response.status(), StatusCode::OK);
         let payload: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
         assert_queue(&payload);
     }
+    guard.rollback().await?;
     assert_eq!(state(&resumed.pool).await?, finished);
     drop(router);
     drop(resumed);
@@ -120,7 +126,7 @@ async fn final_reconciliation_rejects_new_rows_behind_the_cursor() -> TestResult
     let (db, storage) = fixture().await?;
     db.apply("UPDATE work_items SET external_source = NULL WHERE id = '35000000-0000-4000-8000-000000000203'").await?;
     let pool = &storage.pool;
-    let through = begin_split_window(pool, &storage.split_window)
+    let through = begin_split(pool)
         .await?
         .ok_or("expected a pending split")?;
     let first = split_batch(pool, None, &through).await?.ok_or("first batch")?;

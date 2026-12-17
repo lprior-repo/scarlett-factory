@@ -24,16 +24,6 @@ impl Lab {
         Ok(lab)
     }
 
-    pub(crate) async fn from_dump(tag: &str, sql: &str) -> Result<Option<Self>, Box<dyn Error>> {
-        let lab = Self::empty(tag).await?;
-        if let Some(lab) = &lab {
-            let mut connection = lab.pool.acquire().await?;
-            sqlx::raw_sql(sql).execute(&mut *connection).await?;
-            connection.close().await?;
-        }
-        Ok(lab)
-    }
-
     pub(crate) async fn empty(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
         let Ok(database_url) = std::env::var("DATABASE_URL") else {
             eprintln!(

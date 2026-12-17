@@ -6,7 +6,7 @@ use axum::body::Bytes;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row, Transaction};
 
 use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
 use super::factory_card_activity_read;
@@ -16,21 +16,17 @@ use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_intake_registry::{RegistryError, registry_snapshot, review_board_in_use};
 use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
-use super::factory_legacy_work_items;
 use super::factory_metrics_storage::{
     MetricsStorageError, require_seeded_work_among_boards, require_stored_work_among_boards,
 };
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
-use super::factory_work_item_wire::{
-    CardWireError, checked_card, joined_card_wire, stored_on_review, to_wire_work_item,
-};
+use super::factory_work_item_wire::{CardWireError, checked_card, joined_card_wire, stored_on_review};
 
 const MAX_FILTER_VALUES: usize = 100;
 const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
-const SPLIT_MODE: &str = "MASTRA_FACTORY_WORK_ITEM_SPLIT";
 const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
@@ -92,8 +88,6 @@ pub(super) enum WorkItemReadError {
     CursorTimestamp,
     #[error(transparent)]
     Js(#[from] JsFault),
-    #[error("PgFactoryStorage: unknown column 'changed_at' on collection 'work_items'")]
-    LegacyChangedAt,
     #[error("native_route_unavailable")]
     Unavailable,
 }
@@ -303,81 +297,32 @@ async fn read(
     } else {
         None
     };
-    let legacy = split_dry_run();
-    if legacy && !matches!(filter, Filter::Whole) {
-        return Err(WorkItemReadError::Unavailable);
-    }
-    let mut activity_work_done = true;
-    if matches!(filter, Filter::Activity(_)) {
-        let cold = match require_seeded_work_among_boards(&mut *tx, org_id, project_id).await {
-            Ok(()) => false,
-            Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            Err(_) => true,
-        };
-        let mut seed_failed = false;
-        let mut work_stored = true;
-        if cold {
-            tx.rollback().await?;
-            let registry = registry_snapshot(pool, org_id, project_id).await?;
-            seed_failed = !registry.prepared;
-            work_stored = registry.work.is_some();
-            tx = begin_read(pool).await?;
-        }
-        let orphan = sqlx::query_as::<_, (String, String)>(ORPHAN_ACTIVITY_CARD)
-            .bind(org_id)
-            .bind(project_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        activity_orphan_error(orphan)?;
-        match require_seeded_work_among_boards(&mut *tx, org_id, project_id).await {
-            Ok(()) => {}
-            Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            Err(_) => {
-                if !seed_failed {
-                    return Err(WorkItemReadError::Unavailable);
-                }
-                if !work_stored {
-                    activity_work_done = false;
-                } else {
-                    match require_stored_work_among_boards(&mut *tx, org_id, project_id).await {
-                        Ok(()) => {}
-                        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-                        Err(_) => return Err(WorkItemReadError::Unavailable),
-                    }
-                }
-            }
-        }
-    }
+    let activity_work_done = if matches!(filter, Filter::Activity(_)) {
+        let (activity_tx, work_done) = prepare_activity(pool, tx, scope).await?;
+        tx = activity_tx;
+        work_done
+    } else {
+        true
+    };
     let version: Option<String> = sqlx::query_scalar::<_, Option<String>>(BOARD_VERSION)
         .bind(org_id)
         .bind(project_id)
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
-    if let Some(version) =
-        version.filter(|_| activity_work_done || !matches!(filter, Filter::Activity(_)))
-    {
+    if let Some(version) = version.filter(|_| activity_work_done) {
         let previous = cache.fresh(scope);
         let board = match previous {
             Some(board) if board.version == version => board,
             previous => {
                 let previous = previous.filter(|previous| !previous.shows_review());
-                if legacy {
-                    if previous.is_some() {
-                        return Err(WorkItemReadError::LegacyChangedAt);
-                    }
-                    let board = legacy_refresh(&mut tx, scope, version).await?;
-                    cache.insert(scope, Arc::clone(&board));
-                    board
-                } else {
-                    if let Err(error) = missing_work(&mut tx, scope, previous.as_deref()).await {
-                        cache.remove(scope);
-                        return Err(error);
-                    }
-                    let board = refresh(&mut tx, scope, version, previous.as_deref()).await?;
-                    cache.insert(scope, Arc::clone(&board));
-                    board
+                if let Err(error) = missing_work(&mut tx, scope, previous.as_deref()).await {
+                    cache.remove(scope);
+                    return Err(error);
                 }
+                let board = refresh(&mut tx, scope, version, previous.as_deref()).await?;
+                cache.insert(scope, Arc::clone(&board));
+                board
             }
         };
         let since = since.filter(|_| !board.shows_review());
@@ -393,15 +338,6 @@ async fn read(
         return read_cached(&board, filter, since, removed);
     }
     cache.remove(scope);
-    if legacy {
-        let cards = project_cards(&mut tx, scope.0, scope.1).await?;
-        let id = snapshot_id(&mut tx).await?;
-        tx.commit().await?;
-        drop(refresh_lock);
-        return Ok(WorkItemRead::Snapshot(Arc::new(
-            factory_http_snapshot::board(&cards, &id, None),
-        )));
-    }
     missing_work(&mut tx, scope, None).await?;
     let uncached_board_id = if matches!(filter, Filter::Whole) {
         Some(snapshot_id(&mut tx).await?)
@@ -509,6 +445,46 @@ async fn read(
     ))
 }
 
+async fn prepare_activity<'pool>(
+    pool: &'pool PgPool,
+    mut tx: Transaction<'pool, Postgres>,
+    (org_id, project_id): (&str, &str),
+) -> Result<(Transaction<'pool, Postgres>, bool), WorkItemReadError> {
+    let unavailable_registry = match require_seeded_work_among_boards(&mut *tx, org_id, project_id).await {
+        Ok(()) => None,
+        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+        Err(_) => {
+            tx.rollback().await?;
+            let registry = registry_snapshot(pool, org_id, project_id).await?;
+            tx = begin_read(pool).await?;
+            (!registry.prepared).then_some(registry.work.is_some())
+        }
+    };
+    let orphan = sqlx::query_as::<_, (String, String)>(ORPHAN_ACTIVITY_CARD)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    activity_orphan_error(orphan)?;
+    let readiness = require_seeded_work_among_boards(&mut *tx, org_id, project_id).await;
+    let work_done = match (readiness, unavailable_registry) {
+        (Ok(()), _) => true,
+        (Err(MetricsStorageError::Sql(error)), _) => return Err(error.into()),
+        (Err(_), Some(false)) => false,
+        (Err(_), Some(true)) => {
+            require_stored_work_among_boards(&mut *tx, org_id, project_id)
+                .await
+                .map_err(|error| match error {
+                    MetricsStorageError::Sql(error) => error.into(),
+                    _ => WorkItemReadError::Unavailable,
+                })?;
+            true
+        }
+        (Err(_), None) => return Err(WorkItemReadError::Unavailable),
+    };
+    Ok((tx, work_done))
+}
+
 fn read_activity<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     since: i64,
@@ -539,10 +515,6 @@ fn board_query<'a>(scope: (&'a str, &'a str), counted: bool) -> QueryBuilder<'a,
         .push(" AND b.factory_project_id = ")
         .push_bind(scope.1);
     sql
-}
-
-pub(super) fn split_dry_run() -> bool {
-    std::env::var(SPLIT_MODE).as_deref() == Ok("dry-run")
 }
 
 async fn missing_work(
@@ -644,26 +616,6 @@ async fn refresh(
         snapshot_id(tx).await?,
         cards,
         previous,
-    )))
-}
-
-async fn legacy_refresh(
-    tx: &mut PgConnection,
-    (org_id, project_id): (&str, &str),
-    version: String,
-) -> Result<Arc<Board>, WorkItemReadError> {
-    let cursor = Utc::now().timestamp_millis();
-    let cards = project_cards(tx, org_id, project_id)
-        .await?
-        .into_iter()
-        .map(|wire| Card::new(wire, None).map(Arc::new))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Arc::new(Board::new(
-        version,
-        cursor,
-        snapshot_id(tx).await?,
-        cards,
-        None,
     )))
 }
 
@@ -841,10 +793,6 @@ pub(super) async fn project_cards(
     org_id: &str,
     project_id: &str,
 ) -> Result<Vec<Value>, WorkItemReadError> {
-    if split_dry_run() {
-        let cards = factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?;
-        return Ok(cards.into_iter().map(to_wire_work_item).collect());
-    }
     let scope = (org_id, project_id);
     missing_work(connection, scope, None).await?;
     let rows = board_query(scope, false)
@@ -861,7 +809,56 @@ pub(super) async fn project_cards(
 
 #[cfg(test)]
 mod tests {
-    use super::{WorkItemReadError, activity_orphan_error};
+    use super::{
+        Board, Card, Filter, WorkItemRead, WorkItemReadError, activity_orphan_error, read_cached,
+    };
+
+    #[tokio::test]
+    async fn cached_id_filter_matches_card_ids_and_keeps_versioned_object_shape()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let card = |id: &str, work_item_id: &str| {
+            Card::new(
+                serde_json::json!({
+                    "id": id,
+                    "workItemId": work_item_id,
+                    "board": "work",
+                    "parentWorkItemId": null,
+                    "sessions": {},
+                    "externalSource": null,
+                    "workItem": {"sources": []},
+                    "createdAt": "2026-12-17T00:00:00.000Z"
+                }),
+                None,
+            )
+            .map(std::sync::Arc::new)
+        };
+        let board = Board::new(
+            "version".to_owned(),
+            10,
+            "board".to_owned(),
+            vec![card("board-a", "work-a")?, card("board-b", "work-b")?],
+            None,
+        );
+        let read = read_cached(
+            &board,
+            Filter::Ids(vec!["board-b", "board-a", "board-b", "work-a"]),
+            None,
+            Vec::new(),
+        )?;
+        let WorkItemRead::Snapshot(snapshot) = read else {
+            return Err("expected a work-item snapshot".into());
+        };
+        let response = snapshot.respond(&axum::http::HeaderMap::new())?;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let cards = body["workItems"].as_array().ok_or("workItems must be an array")?;
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["id"], "board-a");
+        assert_eq!(cards[1]["id"], "board-b");
+        assert!(cards.iter().all(|card| card.get("version").is_some()));
+        assert!(body.get("total").is_none());
+        Ok(())
+    }
 
     #[test]
     fn activity_orphan_keeps_original_missing_work_item_error() {

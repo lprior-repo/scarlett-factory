@@ -316,7 +316,7 @@
       "id": "board-create-split-dry-run",
       "retired_script": "rust/parity/replay-board-create-split-dry-run.sh",
       "kind": "http_recorder",
-      "summary": "split dry-run board create: original and native agree under dry-run; native ran without Node",
+      "summary": "board create after importing historical work items, native without Node",
       "cli_args": [
         "LAB",
         "RUST_ANYTHING",
@@ -643,7 +643,7 @@
       "id": "board-replace-split-dry-run",
       "retired_script": "rust/parity/replay-board-replace-split-dry-run.sh",
       "kind": "http_recorder",
-      "summary": "split dry-run board replace: original and native agree under dry-run; native ran without Node",
+      "summary": "board replace after importing historical work items, native without Node",
       "cli_args": [
         "LAB",
         "RUST_ANYTHING",
@@ -713,7 +713,7 @@
       "id": "board-reset-methods",
       "retired_script": "rust/parity/replay-board-reset-methods.sh",
       "kind": "http_recorder",
-      "summary": "board reset methods: original and native agree under dry-run; native ran without Node",
+      "summary": "board reset methods, native without Node",
       "cli_args": [
         "LAB",
         "RUST_ANYTHING",
@@ -1632,7 +1632,7 @@
       "id": "factory-intake-order-legacy",
       "retired_script": "rust/parity/replay-factory-intake-order-legacy.sh",
       "kind": "http_recorder",
-      "summary": "legacy dry-run intake order read, write, reroute preview and apply with idempotent second apply: %s HTTP cases, zero fallback",
+      "summary": "intake order and idempotent reroute after importing historical work items: %s HTTP cases, zero fallback",
       "cli_args": [
         "LAB",
         "NATIVE_RUST_ANYTHING",
@@ -1664,8 +1664,7 @@
       "env_vars": {
         "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
-        "TZ": "UTC",
-        "MASTRA_FACTORY_WORK_ITEM_SPLIT": "dry-run"
+        "TZ": "UTC"
       },
       "cargo_test": null,
       "delegate_target": null,
@@ -2045,12 +2044,12 @@
       "id": "factory-legacy-reroute",
       "retired_script": "rust/parity/replay-factory-legacy-reroute.sh",
       "kind": "cargo_test",
-      "summary": "legacy reroute writes: every recorded case replayed through apply_move",
+      "summary": "mounted native reroute moves a legacy card after startup split and remains idempotent",
       "cli_args": [
         "LAB",
         "OUT"
       ],
-      "requires_disposable_db": true,
+      "requires_disposable_db": false,
       "requires_loopback_only": true,
       "db_name": "scarlett_rust_parity",
       "pg_port": 54339,
@@ -2070,8 +2069,8 @@
         "manifest_path": "rust/app/Cargo.toml",
         "package": null,
         "bin": "dev",
-        "test_filter": "replays_recorded_legacy_reroutes",
-        "ignored": true,
+        "test_filter": "mounted_native_reroute_moves_legacy_seed_card_after_startup_split",
+        "ignored": false,
         "expected_pass_count": 1
       },
       "delegate_target": null,
@@ -4771,7 +4770,7 @@
       "id": "work-item-starters-legacy",
       "retired_script": "rust/parity/replay-work-item-starters-legacy.sh",
       "kind": "http_recorder",
-      "summary": "%s legacy dry-run starter responses, native-only with Node off PATH.",
+      "summary": "%s starter responses after importing historical work items, native-only with Node off PATH.",
       "cli_args": [
         "LAB",
         "CANDIDATE"

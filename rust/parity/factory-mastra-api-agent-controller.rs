@@ -1131,7 +1131,6 @@ pub(crate) mod test_support {
         let readiness = crate::units::IntegrationReadiness::new(pool.clone(), sandbox_key.clone());
         ProjectReads {
             pool,
-            split_window: crate::units::SplitWindow::default(),
             integrations: &[],
             session_repository_registered: false,
             version_control_configured: false,

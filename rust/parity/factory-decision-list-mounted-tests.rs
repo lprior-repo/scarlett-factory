@@ -14,7 +14,7 @@ const NATIVE_CARD: &str = "35000000-0000-4000-8000-000000000001";
 const LEGACY_CARD: &str = "35000000-0000-4000-8000-000000000003";
 
 #[tokio::test]
-async fn mounted_decisions_use_only_native_cards_even_with_a_pending_flag()
+async fn mounted_decisions_use_only_normalized_cards()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage = storage_at(&db.url());
@@ -32,7 +32,6 @@ async fn mounted_decisions_use_only_native_cards_even_with_a_pending_flag()
             available_at, created_at, updated_at
         FROM factory_deferred_decisions WHERE evaluation_id = 'eval-1'")
         .bind(LEGACY_CARD).execute(&storage.pool).await?;
-    storage.split_window.set(true);
     let (_stop, stop_rx) = watch::channel(false);
     let dispatch = units::DispatchRuntime::new(storage.pool.clone(), stop_rx);
     let app = units::router(storage.clone(), Arc::default(), Arc::new(Notify::new()),

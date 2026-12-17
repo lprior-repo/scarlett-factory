@@ -446,9 +446,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
-    let split_dry_run =
-        launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
-    let dispatch_enabled = native_features && !split_dry_run;
+    let dispatch_enabled = native_features;
     units::observability_store::ensure_schema(&pool).await?;
     match scarlett_events_rs::ensure_schema(&pool).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
@@ -456,18 +454,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Err(std::io::Error::other(format!("kickoff dispatcher schema: {error}")).into());
         }
         Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
-    }
-    if split_dry_run {
-        let migrated: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
-                .fetch_one(&mut *connection)
-                .await?;
-        if migrated {
-            return Err(
-                "MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run cannot serve a database with migrated board items."
-                    .into(),
-            );
-        }
     }
     drop(connection);
     let vector_store = match units::factory_mastra_api_vector_pg::VectorPgConfig::from_env(
@@ -482,11 +468,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )),
         None => None,
     };
-    let split_window = units::SplitWindow::default();
-    if !split_dry_run {
-        let copied = units::complete_legacy_split(&pool, &split_window).await?;
-        eprintln!("work item split copied {copied} legacy card(s)");
-    }
+    let copied = units::complete_legacy_split(&pool).await?;
+    eprintln!("work item split copied {copied} legacy card(s)");
     units::preload_boards(&pool).await;
     units::run_boot_source_migrations(&pool).await;
     if let Err(error) = units::migrate_sessions(&pool).await {
@@ -586,7 +569,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
     let projects = units::ProjectReads {
         pool,
-        split_window,
         integrations,
         session_repository_registered: version_control_configured
             || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some(),

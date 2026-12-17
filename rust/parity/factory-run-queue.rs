@@ -26,10 +26,6 @@ const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id 
         s.created_at, s.id LIMIT 1) source ON true \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
     ORDER BY b.created_at ASC, b.id ASC";
-const NEEDS_LEGACY_COPY: &str = "SELECT EXISTS (SELECT 1 FROM work_items l \
-    WHERE l.org_id = $1 AND l.factory_project_id = $2 AND l.id::text = ANY($3) \
-    AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = l.id) \
-    AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = l.id))";
 
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct SlotUsage {
@@ -296,7 +292,6 @@ pub(super) async fn read(
             .bind(&ids)
             .fetch_all(pool)
             .await?;
-        let missing = rows.len() < ids.len();
         for row in rows {
             if !row.work_item_exists {
                 return Ok(Read::CorruptLinkage {
@@ -308,19 +303,6 @@ pub(super) async fn read(
                 return Ok(Read::NeedsMigration);
             };
             cards.insert(id, card);
-        }
-        if missing
-            && sqlx::query_scalar::<_, bool>("SELECT to_regclass('work_items') IS NOT NULL")
-                .fetch_one(pool)
-                .await?
-            && sqlx::query_scalar::<_, bool>(NEEDS_LEGACY_COPY)
-                .bind(org)
-                .bind(project)
-                .bind(&ids)
-                .fetch_one(pool)
-                .await?
-        {
-            return Ok(Read::NeedsMigration);
         }
     }
     Ok(Read::Found(queue.body(slots, &cards)))

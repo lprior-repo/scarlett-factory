@@ -42,7 +42,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
     )
     .await?;
     assert_eq!(
-        units::complete_legacy_split(&pool, &storage.split_window).await?,
+        units::complete_legacy_split(&pool).await?,
         2
     );
     db.apply(

@@ -199,12 +199,6 @@ mod factory_integration_readiness;
 mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
-#[path = "factory-legacy-commit.rs"]
-mod factory_legacy_commit;
-#[path = "factory-legacy-reroute-store.rs"]
-mod factory_legacy_reroute_store;
-#[path = "factory-legacy-work-items.rs"]
-mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-manual-run-start.rs"]
@@ -581,7 +575,6 @@ mod factory_work_item_split_migration;
 #[path = "factory-work-item-split-pass.rs"]
 mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
-pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
 pub(crate) use factory_work_item_split_pass::complete_legacy_split;
 #[path = "factory-work-item-starters.rs"]
@@ -704,7 +697,6 @@ pub(crate) mod mcp_metadata;
 pub struct ProjectReads {
     pub pool: PgPool,
     pub sessions: Arc<dev::session_runtime::SessionRegistry>,
-    pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
     pub session_repository_registered: bool,
     pub version_control_configured: bool,

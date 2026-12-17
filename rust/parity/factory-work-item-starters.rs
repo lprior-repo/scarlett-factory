@@ -5,11 +5,10 @@ use sqlx::PgPool;
 use super::factory_board_reads::work_starter_counts;
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, load_work_board, registry_snapshot};
-use super::factory_legacy_work_items;
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{
-    WorkItemReadError, begin_read, project_cards, scoped_project_exists, split_dry_run,
+    WorkItemReadError, begin_read, project_cards, scoped_project_exists,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -54,29 +53,21 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
         tx.commit().await?;
         return Ok(Read::Native(zero_counts()));
     };
-    let cards = if split_dry_run() {
-        None
-    } else {
-        Some(match project_cards(&mut tx, org, project).await {
-            Ok(cards) => cards,
-            Err(WorkItemReadError::MissingWorkItem {
+    let cards = match project_cards(&mut tx, org, project).await {
+        Ok(cards) => cards,
+        Err(WorkItemReadError::MissingWorkItem {
+            board_id,
+            work_item_id,
+        }) => {
+            return Ok(Read::CorruptLinkage {
                 board_id,
                 work_item_id,
-            }) => {
-                return Ok(Read::CorruptLinkage {
-                    board_id,
-                    work_item_id,
-                });
-            }
-            Err(error) => return Err(error.into()),
-        })
+            });
+        }
+        Err(error) => return Err(error.into()),
     };
     let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;
-    let cards = match cards {
-        Some(cards) => cards,
-        None => factory_legacy_work_items::list(pool, org, project).await?,
-    };
     work_starter_counts(&board, &cards, &failed, Utc::now().timestamp_millis())
         .map(Read::Native)
         .ok_or(ReadError::Unavailable)

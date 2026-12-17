@@ -35,9 +35,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return unavailable(request.headers());
-    }
     let Ok(Path(project)) = path else {
         return error(
             StatusCode::NOT_FOUND,

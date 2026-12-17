@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::factory_feed_events::bump_board_version;
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_split_migration::{Error, LEGACY_TABLE_SQL, reconcile_legacy_card};
 
 const PAGE_SIZE: i64 = 200;
@@ -40,8 +39,8 @@ const PAGE_SQL: &str = "SELECT l.id::text, l.org_id, l.factory_project_id FROM w
 
 type Candidate = (String, String, String);
 
-pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -> Result<usize, Error> {
-    let Some(through) = begin_split_window(pool, window).await? else {
+pub(crate) async fn complete_legacy_split(pool: &PgPool) -> Result<usize, Error> {
+    let Some(through) = begin_split(pool).await? else {
         return Ok(0);
     };
     let mut copied = 0;
@@ -50,16 +49,14 @@ pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -
         copied += batch.written;
         after = Some(batch.last_id);
     }
-    window.set(false);
     Ok(copied)
 }
 
-async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Option<String>, sqlx::Error> {
+async fn begin_split(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
     let mut tx = split_transaction(pool).await?;
     let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL).fetch_one(&mut *tx).await?;
     if !exists {
         tx.commit().await?;
-        window.set(false);
         return Ok(None);
     }
     lock_legacy(&mut tx).await?;
@@ -74,7 +71,6 @@ async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Optio
         Some(sqlx::query_scalar(LATEST_ID_SQL).fetch_one(&mut *tx).await?)
     };
     tx.commit().await?;
-    window.set(through.is_some());
     Ok(through)
 }
 
