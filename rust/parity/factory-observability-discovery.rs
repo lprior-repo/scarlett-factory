@@ -17,10 +17,12 @@ const NUMBER_TOO_BIG: &str = "Too big: expected int to be <=9007199254740991";
 const NUMBER_TOO_SMALL_INT: &str = "Too small: expected int to be >=-9007199254740991";
 const NUMBER_TOO_SMALL_ONE: &str = "Too small: expected number to be >=1";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-const DEFAULT_LIMIT: i64 = 1_000;
-const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT $2";
-const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT 1000";
-const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1 LIMIT $4";
+const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const SET_LOCAL_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '4s'";
+static METRIC_ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
+const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
+const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MetricRoute {
@@ -87,7 +89,15 @@ pub(super) async fn read_metric(
     let Some(client) = client else {
         return Ok(unavailable_metric(&params));
     };
-    let values = query_metric(client, route, &params).await?;
+    let Ok(_permit) = METRIC_ADMISSION.try_acquire() else {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "Metric discovery is busy"}),
+        ));
+    };
+    let values = tokio::time::timeout(QUERY_DEADLINE, query_metric(client, route, &params))
+        .await
+        .map_err(|_| "metric discovery deadline elapsed".to_owned())??;
     Ok((StatusCode::OK, json!({route.response_key(): values})))
 }
 
@@ -228,35 +238,60 @@ async fn query_metric(
     params: &MetricParams,
 ) -> Result<Vec<String>, String> {
     let prefix = params.prefix.as_deref().unwrap_or("");
-    let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
     let metric = params.metric.as_deref().unwrap_or("");
     let label_key = params.label_key.as_deref().unwrap_or("");
+    let mut tx = client.begin().await.map_err(|error| error.to_string())?;
+    sqlx::query(SET_LOCAL_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| error.to_string())?;
     let rows = match route {
         MetricRoute::Names => {
-            sqlx::query_scalar::<_, String>(METRIC_NAMES_SQL)
-                .bind(prefix)
-                .bind(limit)
-                .fetch_all(client)
-                .await
+            let sql = metric_names_sql(params.limit);
+            let mut query = sqlx::query_scalar::<_, String>(&sql);
+            query = query.bind(prefix);
+            if let Some(limit) = params.limit {
+                query = query.bind(limit);
+            }
+            query.fetch_all(&mut *tx).await
         }
         MetricRoute::LabelKeys => {
             sqlx::query_scalar::<_, String>(METRIC_LABEL_KEYS_SQL)
                 .bind(metric)
-                .fetch_all(client)
+                .fetch_all(&mut *tx)
                 .await
         }
         MetricRoute::LabelValues => {
-            sqlx::query_scalar::<_, String>(METRIC_LABEL_VALUES_SQL)
-                .bind(metric)
-                .bind(label_key)
-                .bind(prefix)
-                .bind(limit)
-                .fetch_all(client)
-                .await
+            let sql = metric_label_values_sql(params.limit);
+            let mut query = sqlx::query_scalar::<_, String>(&sql);
+            query = query.bind(metric);
+            query = query.bind(label_key);
+            query = query.bind(prefix);
+            if let Some(limit) = params.limit {
+                query = query.bind(limit);
+            }
+            query.fetch_all(&mut *tx).await
         }
     }
     .map_err(|error| error.to_string())?;
+    tx.commit().await.map_err(|error| error.to_string())?;
     Ok(rows)
+}
+
+/// Pinned pg getMetricNames slices only `if (args.limit)` (index.js:18746);
+/// absent limit keeps every row, so LIMIT is appended only when validated.
+fn metric_names_sql(limit: Option<i64>) -> String {
+    match limit {
+        Some(_) => format!("{METRIC_NAMES_SQL} LIMIT $2"),
+        None => METRIC_NAMES_SQL.to_owned(),
+    }
+}
+
+fn metric_label_values_sql(limit: Option<i64>) -> String {
+    match limit {
+        Some(_) => format!("{METRIC_LABEL_VALUES_SQL} LIMIT $4"),
+        None => METRIC_LABEL_VALUES_SQL.to_owned(),
+    }
 }
 
 type IndexMapOf = indexmap::IndexMap<&'static str, Vec<String>>;
@@ -401,6 +436,15 @@ mod tests {
         assert!(is_delta_query(Some("mode=page&mode=delta")));
         assert!(!is_delta_query(Some("mode=page&mode=delta&mode=page")));
         assert!(!is_delta_query(None));
+    }
+
+    #[test]
+    fn limit_absent_leaves_sql_uncapped() {
+        assert!(!metric_names_sql(None).contains("LIMIT"));
+        assert!(metric_names_sql(Some(10)).ends_with("LIMIT $2"));
+        assert!(!metric_label_values_sql(None).contains("LIMIT"));
+        assert!(metric_label_values_sql(Some(5)).ends_with("LIMIT $4"));
+        assert!(!METRIC_LABEL_KEYS_SQL.contains("LIMIT"));
     }
 
     #[test]
