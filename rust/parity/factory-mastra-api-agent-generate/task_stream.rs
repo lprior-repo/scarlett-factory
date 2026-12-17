@@ -179,6 +179,50 @@ fn payload(call: &ToolCall, provider: WireKind) -> Value {
     payload
 }
 
+enum TaskToolResult {
+    Json(Value),
+    ErrorText(String),
+}
+
+impl TaskToolResult {
+    fn from_listing(value: Option<Value>) -> Self {
+        match value {
+            Some(value) => Self::from_value(value),
+            None => Self::ErrorText("Listing snapshot is missing this tool".to_owned()),
+        }
+    }
+
+    fn from_value(value: Value) -> Self {
+        let error = if value["isError"] == true {
+            value["content"].as_str()
+        } else if value["error"] == true {
+            value["message"].as_str()
+        } else {
+            None
+        };
+        match error {
+            Some(error) => Self::ErrorText(error.to_owned()),
+            None if value["isError"] == true || value["error"] == true => {
+                Self::ErrorText(value.to_string())
+            }
+            None => Self::Json(value),
+        }
+    }
+
+    fn apply(self, invocation: &mut Value) {
+        match self {
+            Self::Json(value) => {
+                invocation["result"] = value;
+                invocation["state"] = json!("result");
+            }
+            Self::ErrorText(error) => {
+                invocation["errorText"] = json!(error);
+                invocation["state"] = json!("output-error");
+            }
+        }
+    }
+}
+
 fn emit(run_id: &str, out: &mut String, kind: &str, payload: &Value) {
     event(
         out,
@@ -304,16 +348,18 @@ impl Relay {
         let mut results = Vec::with_capacity(turn.calls.len());
         for call in turn.calls.drain(..) {
             let mut invocation = payload(&call, provider);
-            invocation["result"] = if let Some(memory) = &self.memory {
+            let result = if let Some(memory) = &self.memory {
                 let (pool, thread) = memory.task_scope();
                 let tool = TaskTool::parse(call.name()).ok_or(invalid)?;
-                match tool.validation_error(call.args()) {
+                let result = match tool.validation_error(call.args()) {
                     Some(error) => error,
                     None => answer(pool, thread, tool, call.args()).await,
-                }
+                };
+                TaskToolResult::from_value(result)
             } else {
-                listing(call.name()).ok_or(invalid)?
+                TaskToolResult::from_listing(listing(call.name()))
             };
+            result.apply(&mut invocation);
             emit(&self.projection.run_id, out, "tool-result", &invocation);
             results.push(invocation);
         }
@@ -351,11 +397,10 @@ impl Relay {
                 && let Some(memory) = &mut self.memory
             {
                 if let Some(segments) = parts.segments {
-                    for (index, mut invocation) in results.into_iter().enumerate() {
+                    for (index, invocation) in results.into_iter().enumerate() {
                         if let Some(text) = segments.get(index).filter(|text| !text.is_empty()) {
                             turn.parts.push(json!({"type":"text","text":text}));
                         }
-                        invocation["state"] = json!("result");
                         turn.parts
                             .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
                     }
@@ -366,8 +411,7 @@ impl Relay {
                     if !lead.is_empty() {
                         turn.parts.push(json!({"type":"text","text":lead}));
                     }
-                    for mut invocation in results {
-                        invocation["state"] = json!("result");
+                    for invocation in results {
                         turn.parts
                             .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
                     }
@@ -439,6 +483,56 @@ mod tests {
         assert!(matches!(anthropic_frame(&mut block,&active,&stop),
             Ok(Some(TaskFrame::Call(call))) if call.call_id()=="toolu_a" && *call.args()==json!({"id":"a"})));
         assert!(block.is_none());
+    }
+
+    #[test]
+    fn task_validation_errors_are_mapped_to_error_text() {
+        let mut invocation = payload(
+            &ToolCall::new(
+                "call_invalid".into(),
+                "task_write",
+                "call_invalid".into(),
+                json!({}),
+            ),
+            WireKind::Anthropic,
+        );
+        TaskToolResult::from_value(json!({
+            "error":true,
+            "message":"Tool input validation failed for task_write",
+            "validationErrors":{"tasks":"Required"}
+        }))
+        .apply(&mut invocation);
+        assert_eq!(invocation["state"], "output-error");
+        assert_eq!(invocation["errorText"], "Tool input validation failed for task_write");
+    }
+
+    #[test]
+    fn missing_listing_result_is_a_tool_error_not_a_stream_failure() {
+        let mut invocation = json!({
+            "toolCallId":"call_missing",
+            "toolName":"list-available-workflows",
+            "args":{}
+        });
+        TaskToolResult::from_listing(None).apply(&mut invocation);
+        assert_eq!(invocation["state"], "output-error");
+        assert_eq!(invocation["errorText"], "Listing snapshot is missing this tool");
+    }
+
+    #[test]
+    fn task_storage_errors_are_mapped_to_error_text() {
+        let mut invocation = payload(
+            &ToolCall::new("call_failed".into(), "task_check", "call_failed".into(), json!({})),
+            WireKind::OpenAi,
+        );
+        TaskToolResult::from_value(json!({
+            "content":"Failed to check tasks: database unavailable",
+            "tasks":[],
+            "summary":{"total":0},
+            "isError":true
+        }))
+        .apply(&mut invocation);
+        assert_eq!(invocation["state"], "output-error");
+        assert_eq!(invocation["errorText"], "Failed to check tasks: database unavailable");
     }
 
     #[test]
