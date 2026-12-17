@@ -2,6 +2,13 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 use thiserror::Error;
 
+#[path = "workflow_run_list.rs"]
+mod run_list;
+pub use run_list::{
+    PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListPage, WorkflowRunListRow,
+    list_public_workflow_runs,
+};
+
 const SNAPSHOTS: &str = "mastra_workflow_snapshot";
 const RUNS: &str = "mastra_workflow_runs";
 
@@ -89,6 +96,7 @@ fn where_clauses<'a>(
     filter: &WorkflowRunSummaryFilter<'a>,
     snapshot_jsonb: bool,
     snapshot_resource: bool,
+    date_bound: fn(usize) -> String,
 ) -> WhereClauses<'a> {
     let mut binds = Vec::new();
     let mut v1 = Vec::new();
@@ -129,14 +137,16 @@ fn where_clauses<'a>(
     }
     if let Some(value) = nonempty(filter.from_date) {
         binds.push(value);
-        v1.push(format!("\"createdAt\" >= ${index}::timestamptz"));
-        v2.push(format!("\"createdAt\" >= ${index}::timestamptz"));
+        let condition = format!("\"createdAt\" >= {}", date_bound(index));
+        v1.push(condition.clone());
+        v2.push(condition);
         index += 1;
     }
     if let Some(value) = nonempty(filter.to_date) {
         binds.push(value);
-        v1.push(format!("\"createdAt\" <= ${index}::timestamptz"));
-        v2.push(format!("\"createdAt\" <= ${index}::timestamptz"));
+        let condition = format!("\"createdAt\" <= {}", date_bound(index));
+        v1.push(condition.clone());
+        v2.push(condition);
     }
     let join = |items: Vec<String>| {
         if items.is_empty() {
@@ -243,7 +253,9 @@ pub async fn list_workflow_run_summaries(
     } else {
         "regexp_replace(snapshot::text, '\\\\u(0000|[Dd][89A-Fa-f][0-9A-Fa-f]{2})', '', 'g')::jsonb"
     };
-    let clauses = where_clauses(&filter, snapshot_jsonb, columns.resource);
+    let clauses = where_clauses(&filter, snapshot_jsonb, columns.resource, |i| {
+        format!("${i}::timestamptz")
+    });
     let sql = build_query(
         &schema,
         &clauses,
