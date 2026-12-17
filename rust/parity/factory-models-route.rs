@@ -39,7 +39,6 @@ pub(super) async fn models(
 ) -> Response {
     let params: super::QueryPairs<'_> =
         form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).collect();
-    let memory_settings = request.uri().path() == "/web/config/om";
     let session_requested = params
         .iter()
         .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"));
@@ -93,7 +92,6 @@ pub(super) async fn models(
         .map(|(_, value)| value.as_ref())
         .filter(|factory_id| !factory_id.is_empty());
 
-    let mut factory_default = None;
     let (scopes, scoped) = if let Some((policy, _)) = &session {
         let scope = match policy.scope() {
             mastra_contracts::model_selection::CredentialScope::Factory => CredentialScope::Org,
@@ -127,9 +125,6 @@ pub(super) async fn models(
                 );
             }
         };
-        factory_default = project["project"]["defaultModelId"]
-            .as_str()
-            .map(str::to_owned);
         (vec![project_scope(&project)], true)
     } else {
         (vec![CredentialScope::User, CredentialScope::Org], false)
@@ -217,60 +212,6 @@ pub(super) async fn models(
             );
         }
     };
-    if memory_settings {
-        use mastra_memory::om::config::{StoredOmRecord, read_stored_om_config};
-        use mastra_memory::om::config_routes::MEMORY_SETTINGS_UNAVAILABLE_MESSAGE;
-        let owner = factory_id.map(|id| format!("factory-project:{id}"));
-        let unavailable = || {
-            native_json(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error":"memory_settings_unavailable", "message":MEMORY_SETTINGS_UNAVAILABLE_MESSAGE}),
-                headers,
-            )
-        };
-        let Ok(record) = mastra_pg::memory_settings::get_record(
-            &projects.pool,
-            LOCAL,
-            owner.as_deref().unwrap_or(user),
-        )
-        .await
-        else {
-            return unavailable();
-        };
-        let (current, source) = if let Some((policy, metadata)) = &session {
-            match metadata.as_ref().and_then(|m| m["currentModelId"].as_str()) {
-                Some(id) if !id.is_empty() => (Some(id.to_owned()), "live-session"),
-                _ => (
-                    policy.default_model_id().map(str::to_owned),
-                    "configured-default",
-                ),
-            }
-        } else if factory_id.is_some() {
-            (factory_default, "configured-default")
-        } else {
-            let Ok(defaults) =
-                super::factory_personal_models::get(&projects.pool, LOCAL, user).await
-            else {
-                return unavailable();
-            };
-            (defaults.model_id, "configured-default")
-        };
-        let mut available: std::collections::HashSet<_> = models
-            .iter()
-            .filter(|model| model["hasApiKey"] == true)
-            .filter_map(|model| model["provider"].as_str().map(str::to_owned))
-            .collect();
-        if available.contains("mastra") || crate::catalog_environment::server_gateway_key() {
-            available.insert("mastra-gateway".to_owned());
-        }
-        let config = read_stored_om_config(
-            &StoredOmRecord::from_json(record.as_ref()),
-            current.as_deref(),
-            source,
-            &available,
-        );
-        return native_json(StatusCode::OK, json!({"config":config}), headers);
-    }
     let body = if let Some((policy, metadata)) = session {
         policy.catalog(models, metadata.as_ref())
     } else if scoped {

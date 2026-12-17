@@ -103,6 +103,19 @@ impl OmAddress {
     pub fn factory(&self) -> Option<&str> {
         self.factory_id.as_deref().filter(|id| !id.is_empty())
     }
+
+    pub fn validate_session_context(&self) -> Result<(), Outcome> {
+        if let Some(thread) = self.thread_id.as_deref() {
+            let nonblank = |s: &str| !js_trim(s).is_empty();
+            if !self.session_id.as_deref().is_some_and(nonblank)
+                || !nonblank(thread)
+                || self.resource_id.as_deref().is_some_and(|s| !nonblank(s))
+            {
+                return Err(invalid_session_context());
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn js_trim(s: &str) -> &str {
@@ -157,15 +170,8 @@ pub fn available_providers(
     ports: &OmConfigPorts<'_>,
     addr: &OmAddress,
 ) -> Result<HashSet<String>, Outcome> {
-    if let Some(thread) = addr.thread_id.as_deref() {
-        let Some(session) = addr.session_id.as_deref() else {
-            return Err(invalid_session_context());
-        };
-        let blank = |s: &str| js_trim(s).is_empty();
-        let resource_blank = addr.resource_id.as_deref().is_some_and(blank);
-        if blank(session) || blank(thread) || resource_blank {
-            return Err(invalid_session_context());
-        }
+    addr.validate_session_context()?;
+    if addr.thread_id.is_some() && matches!(ports.auth, AuthState::EnabledTenant(_)) {
         return Err(Outcome::TenantPathRequired(
             "session plus thread model context",
         ));

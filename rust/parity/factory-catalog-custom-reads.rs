@@ -64,6 +64,12 @@ pub(super) struct ProviderInfo {
     last_check: Option<Value>,
 }
 
+impl ProviderInfo {
+    pub(super) fn is_callable(&self) -> bool {
+        self.url_problem.is_none()
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HeaderInfoOwned {
