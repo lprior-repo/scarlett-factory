@@ -1007,6 +1007,20 @@ pub fn router(
     original: Original,
     runtime: super::DispatchRuntime,
 ) -> Router {
+    router_with_provider_registry(
+        projects, feed, stage_wake, original, runtime,
+        factory_mastra_api_providers::ProviderRegistryConfig::from_launch_environment(),
+    )
+}
+
+pub(super) fn router_with_provider_registry(
+    projects: ProjectReads,
+    feed: Arc<Feed>,
+    stage_wake: Arc<Notify>,
+    original: Original,
+    runtime: super::DispatchRuntime,
+    provider_registry: factory_mastra_api_providers::ProviderRegistryConfig,
+) -> Router {
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     Router::new()
@@ -2062,6 +2076,7 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(provider_registry))
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))

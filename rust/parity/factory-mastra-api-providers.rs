@@ -5,10 +5,32 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::PathBuf;
 
 use super::native_json;
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
+
+#[derive(Clone, Default)]
+pub(super) struct ProviderRegistryConfig {
+    path: Option<PathBuf>,
+}
+
+impl ProviderRegistryConfig {
+    pub(super) fn from_launch_environment() -> Self {
+        Self {
+            path: crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY").map(PathBuf::from),
+        }
+    }
+
+    #[cfg(test)]
+    fn new(path: Option<PathBuf>) -> Self {
+        Self { path }
+    }
+}
+
+#[cfg(test)]
+#[path = "factory-mastra-api-providers-mounted-tests.rs"]
+mod mounted_tests;
 
 fn registry_value() -> Result<Value, serde_json::Error> {
     serde_json::from_str(REGISTRY_SNAPSHOT)
@@ -41,11 +63,10 @@ fn validate_registry(value: Value) -> Result<Value, String> {
     Ok(value)
 }
 
-async fn configured_registry() -> Result<Option<Value>, String> {
-    let Some(path) = crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY") else {
+async fn configured_registry(config: &ProviderRegistryConfig) -> Result<Option<Value>, String> {
+    let Some(path) = config.path.as_deref() else {
         return Ok(None);
     };
-    let path = Path::new(&path);
     if !path.is_absolute() {
         return Err("SCARLETT_PROVIDER_REGISTRY must be an absolute path".into());
     }
@@ -425,10 +446,14 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     }
     issues
 }
-async fn provider_read(path: &str, request: Request) -> Response {
+async fn provider_read(
+    path: &str,
+    request: Request,
+    config: &ProviderRegistryConfig,
+) -> Response {
     let headers = request.headers();
     let key = editor_error_key(path).unwrap_or("toolProviders");
-    match configured_registry().await {
+    match configured_registry(config).await {
         Ok(Some(registry)) => {
             let Some(providers) = registry.get(key).and_then(Value::as_object) else {
                 return error(
@@ -448,6 +473,9 @@ async fn provider_read(path: &str, request: Request) -> Response {
                 let is_processor = key == "processorProviders";
                 let list = providers
                     .values()
+                    .filter(|provider| {
+                        provider.get("enabled").and_then(Value::as_bool) != Some(false)
+                    })
                     .map(|provider| {
                         let mut item = provider
                             .get("info")
@@ -475,6 +503,9 @@ async fn provider_read(path: &str, request: Request) -> Response {
             let Some(provider) = providers.get(id) else {
                 return error(StatusCode::NOT_FOUND, "Provider not found", headers);
             };
+            if provider.get("enabled").and_then(Value::as_bool) == Some(false) {
+                return error(StatusCode::NOT_FOUND, "Provider not found", headers);
+            }
             if key == "processorProviders" {
                 if route.is_empty() {
                     let mut detail = provider
@@ -553,8 +584,11 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
     }
 }
 
-fn provider_write_unavailable(headers: &HeaderMap) -> Response {
-    if crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY").is_none() {
+fn provider_write_unavailable(
+    headers: &HeaderMap,
+    config: &ProviderRegistryConfig,
+) -> Response {
+    if config.path.is_none() {
         return missing_editor("toolProviders", headers);
     }
     error(
@@ -671,7 +705,11 @@ fn not_found(request: &Request) -> Response {
     super::factory_route_registry::not_found(request.headers())
 }
 
-async fn handle_tool_provider(request: Request, path: String) -> Response {
+async fn handle_tool_provider(
+    request: Request,
+    path: String,
+    config: &ProviderRegistryConfig,
+) -> Response {
     let is_authorize = request.method() == Method::POST && path.ends_with("/authorize");
     let is_connection_status =
         request.method() == Method::POST && path.ends_with("/connection-status");
@@ -696,20 +734,25 @@ async fn handle_tool_provider(request: Request, path: String) -> Response {
         if !issues.is_empty() {
             return validation_errors("request body", issues, &parts.headers);
         }
-        return provider_write_unavailable(&parts.headers);
+        return provider_write_unavailable(&parts.headers, config);
     }
     let issues = tool_provider_query_issues(&request, &path);
     if !issues.is_empty() {
         return validation_errors("query parameters", issues, request.headers());
     }
     if request.method() != Method::GET {
-        return provider_write_unavailable(request.headers());
+        return provider_write_unavailable(request.headers(), config);
     }
-    provider_read(&path, request).await
+    provider_read(&path, request, config).await
 }
 
 pub(super) async fn handle(request: Request) -> Response {
     let path = request.uri().path().to_owned();
+    let config = request
+        .extensions()
+        .get::<ProviderRegistryConfig>()
+        .cloned()
+        .unwrap_or_default();
     let processor_id = processor_id(&path).map(str::to_owned);
     let execute_id = processor_execute_id(&path).map(str::to_owned);
     let supported_catalog = matches!(path.as_str(), "/api/embedders" | "/api/processors");
@@ -728,13 +771,13 @@ pub(super) async fn handle(request: Request) -> Response {
         if !tool_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return handle_tool_provider(request, path).await;
+        return handle_tool_provider(request, path, &config).await;
     }
     if provider_route {
         if !processor_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return provider_read(&path, request).await;
+        return provider_read(&path, request, &config).await;
     }
     if request.method() != Method::GET {
         return error(StatusCode::NOT_FOUND, "Not found", request.headers());
