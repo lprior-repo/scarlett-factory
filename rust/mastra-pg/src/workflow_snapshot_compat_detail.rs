@@ -11,6 +11,7 @@ use crate::{
 
 pub const MAX_WORKFLOW_RUN_DETAIL_BYTES: i64 = 8 * 1024 * 1024;
 const MAX_READ_TIME: Duration = Duration::from_secs(5);
+const SET_STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
 
 #[derive(Debug, Error)]
 pub enum WorkflowRunDetailError {
@@ -22,12 +23,13 @@ pub enum WorkflowRunDetailError {
     FullRun(#[from] WorkflowFullRunError),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WorkflowRunDetailTime {
     Instant(i64),
     LocalWallTime(i64),
 }
 
+#[derive(Debug, PartialEq)]
 pub struct WorkflowRunDetailRow {
     pub resource_id: Option<String>,
     pub created_at: Option<WorkflowRunDetailTime>,
@@ -63,13 +65,10 @@ async fn read_v2_workflow_run_detail_with_scope(
     }
     match tokio::time::timeout(MAX_READ_TIME, async {
         let mut tx = begin_read_snapshot(pool).await?;
-        sqlx::query("SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'")
+        sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
             .execute(&mut *tx)
             .await?;
-        let row = match resource_scope {
-            Some(resource_id) => read_v2_workflow_run_detail_scoped_in_tx(&mut tx, workflow, run, resource_id).await?,
-            None => read_v2_workflow_run_detail_in_tx(&mut tx, workflow, run).await?,
-        };
+        let row = select_v2_run(&mut tx, workflow, run, resource_scope).await?;
         tx.commit().await?;
         Ok::<_, WorkflowRunDetailError>(row)
     })
@@ -111,7 +110,7 @@ async fn read_v2_workflow_run_detail_in_tx_with_scope(
     if workflow.is_empty() || run.is_empty() {
         return Ok(None);
     }
-    sqlx::query("SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'")
+    sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
         .execute(&mut **tx)
         .await?;
     select_v2_run(tx, workflow, run, resource_scope).await
@@ -129,6 +128,9 @@ async fn select_v2_run(
         r#"
         SELECT CASE WHEN octet_length("resourceId") <= $5::bigint THEN "resourceId" END AS "resourceId",
             COALESCE(octet_length("resourceId")::bigint, 0) AS resource_bytes,
+            CASE WHEN pg_column_size(header) > ($5::bigint - COALESCE(octet_length("resourceId")::bigint, 0))
+                THEN pg_column_size(header)
+                ELSE octet_length(header::text) END::bigint AS header_bytes,
             {created} AS created_ms, {updated} AS updated_ms,
             "createdAtZ" IS NULL AS created_local, "updatedAtZ" IS NULL AS updated_local
         FROM public.mastra_workflow_runs
@@ -154,7 +156,11 @@ async fn select_v2_run(
     if remaining <= 0 {
         return Err(WorkflowRunDetailError::Budget);
     }
-    let snapshot = read_journal(tx, workflow, run, remaining).await?;
+    let header_bytes: i64 = row.try_get("header_bytes")?;
+    if header_bytes > remaining {
+        return Err(WorkflowRunDetailError::Budget);
+    }
+    let snapshot = read_journal(tx, workflow, run, remaining - header_bytes).await?;
     Ok(Some(WorkflowRunDetailRow {
         resource_id: row.try_get("resourceId")?,
         created_at: read_time(row.try_get("created_ms")?, row.try_get("created_local")?),
@@ -181,24 +187,9 @@ async fn read_journal(
     tx: &mut Transaction<'_, Postgres>,
     workflow: &str,
     run: &str,
-    remaining: i64,
+    budget_bytes: i64,
 ) -> Result<Value, WorkflowRunDetailError> {
-    let header_bytes: i64 = sqlx::query_scalar(
-        r#"
-        SELECT CASE WHEN pg_column_size(header) > $3::bigint THEN pg_column_size(header)
-            ELSE octet_length(header::text) END::bigint
-        FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2
-        "#,
-    )
-    .bind(workflow)
-    .bind(run)
-    .bind(remaining)
-    .fetch_one(&mut **tx)
-    .await?;
-    if header_bytes > remaining {
-        return Err(WorkflowRunDetailError::Budget);
-    }
-    let mut budget = JournalReadBudget::new(1, remaining - header_bytes);
+    let mut budget = JournalReadBudget::new(1, budget_bytes);
     match load_list_snapshot(tx, workflow, run, &mut budget).await {
         Ok(Some(run)) => Ok(run),
         Ok(None) => Err(sqlx::Error::RowNotFound.into()),
