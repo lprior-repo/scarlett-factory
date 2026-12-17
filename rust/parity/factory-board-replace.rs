@@ -11,7 +11,7 @@ use crate::original::Original;
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_create::{open_review_cards, release_review_rows, review_in_use_body};
-use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
+use super::factory_board_reads::{self, BoardRead, stored_skill_problems};
 use super::factory_boards::{
     BoardDefinition, PhaseProjection, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
     stored_next_phases, valid_board_key,
@@ -132,13 +132,6 @@ pub(super) async fn handle(
             }
         }
     };
-    if !reset && split_requires_original() && (key == "review" || key == WORK_BOARD_KEY) {
-        return native_json(
-            StatusCode::CONFLICT,
-            json!({"error":"board_in_use","message":"Split migration is pending for this board."}),
-            headers,
-        );
-    }
     match replace(pool, &project, &key, edit).await {
         Ok(Replacement::Refuse(status, body)) => return native_json(status, body, headers),
         Ok(Replacement::Unchanged) => {}

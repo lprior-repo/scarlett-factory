@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::original::Original;
 
 use super::factory_audit_write::{self, Event};
-use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
+use super::factory_board_reads::{self, BoardRead, stored_skill_problems};
 use super::factory_board_shape_issues::{self, Shape};
 use super::factory_boards::{
     BoardDefinition, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
@@ -161,14 +161,6 @@ pub(super) async fn handle(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_skill",
             unknown.join(" "),
-            headers,
-        );
-    }
-    if split_requires_original() && board.key == "review" {
-        return refusal(
-            StatusCode::CONFLICT,
-            "board_in_use",
-            "Split migration is pending for the review board.",
             headers,
         );
     }
