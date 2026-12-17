@@ -17,7 +17,10 @@ use super::super::{
     ProjectReads,
     factory_mastra_api_agent_generate as generate,
     factory_mastra_api_agents::agent_is_registered,
-    factory_mastra_api_stored_agents::{get_resolved, tool_policy::ToolPolicy},
+    factory_mastra_api_stored_agents::{
+        get_resolved,
+        tool_policy::{ToolPolicy, ToolSupport},
+    },
     factory_request_auth::{RequestAuth, resolve_request_auth},
     factory_route_dispatch_supervisor::{self, PumpOutcome},
 };
@@ -195,7 +198,7 @@ fn supported_config(config: &Value) -> bool {
             !name.is_empty() && name.len() <= 256
                 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
         })
-        && ToolPolicy::resolve(config).is_ok()
+        && ToolPolicy::resolve(config, ToolSupport::TextOnly).is_ok()
         && UNSUPPORTED_CONFIG.iter().all(|field| {
             let value = &config[*field];
             value.is_null() || value.as_array().is_some_and(Vec::is_empty)

@@ -237,7 +237,8 @@ async fn published_local_stored_agent_config_reaches_the_generation_adapter()
 }
 
 #[tokio::test]
-async fn stored_tool_choice_none_omits_tools_and_prevents_invocation() -> Result<(), Box<dyn Error>> {
+async fn stored_tool_choice_none_omits_tools_and_prevents_invocation() -> Result<(), Box<dyn Error>>
+{
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
     seed(&pool).await?;
@@ -275,9 +276,12 @@ async fn stored_tool_choice_none_omits_tools_and_prevents_invocation() -> Result
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{response}");
 
     check_disabled_stream(&router).await?;
-    sqlx::query(r#"UPDATE mastra_agent_versions SET "defaultOptions"=$1 WHERE id='ver-stored-native'"#)
-        .bind(json!({"toolChoice":"none","maxSteps":1}))
-        .execute(&pool).await?;
+    sqlx::query(
+        r#"UPDATE mastra_agent_versions SET "defaultOptions"=$1 WHERE id='ver-stored-native'"#,
+    )
+    .bind(json!({"toolChoice":"none","maxSteps":1}))
+    .execute(&pool)
+    .await?;
     let (status, response) = generate(&router, agent, Value::Null).await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{response}");
     assert_eq!(
@@ -296,6 +300,69 @@ async fn stored_tool_choice_none_omits_tools_and_prevents_invocation() -> Result
         assert!(request.get("tools").is_none(), "{request}");
     }
     check_enabled_tool(&router, &provider).await
+}
+
+#[tokio::test]
+async fn stored_agent_tools_run_through_the_native_pipeline() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed(&pool).await?;
+    const UPDATE_TOOLS: &str =
+        "UPDATE mastra_agent_versions SET tools=$1 WHERE id='ver-stored-native'";
+    let config_for = |id: &str| {
+        json!({(id):{
+            "id":id,
+            "description":"List available agents.",
+            "inputSchema":json!({"json":{"type":"object","properties":{}}}).to_string()
+        }})
+    };
+    sqlx::query(UPDATE_TOOLS)
+        .bind(config_for("unregistered-stored-tool"))
+        .execute(&pool)
+        .await?;
+    let provider = Loopback::start().await?;
+    let router = provider.router(router);
+    let (status, response) = generate(&router, "stored-native-agent", json!({})).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{response}");
+    assert!(provider.requests().is_empty());
+
+    sqlx::query(UPDATE_TOOLS)
+        .bind(config_for(LIST_TOOL))
+        .execute(&pool)
+        .await?;
+    let (status, response) = generate(
+        &router,
+        "stored-native-agent",
+        json!({"messages":REQUEST_TOOL}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], ANSWER);
+
+    let requests = provider.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the stored tool continuation reached the provider: {requests:?}"
+    );
+    let initial = &requests[0];
+    let continuation = &requests[1];
+    assert_eq!(initial["tools"][0]["name"], LIST_TOOL);
+    assert_eq!(initial["tool_choice"], json!("auto"));
+    let output = continuation["input"]
+        .as_array()
+        .and_then(|items| items.last())
+        .ok_or("missing continuation output")?;
+    assert_eq!(output["type"], "function_call_output");
+    assert_eq!(output["call_id"], "call_fixture");
+    let result: Value =
+        serde_json::from_str(output["output"].as_str().ok_or("missing tool result")?)?;
+    assert!(
+        result["agents"]
+            .as_array()
+            .is_some_and(|agents| !agents.is_empty())
+    );
+    Ok(())
 }
 
 async fn check_enabled_tool(router: &Router, provider: &Loopback) -> Result<(), Box<dyn Error>> {
@@ -319,8 +386,13 @@ async fn check_enabled_tool(router: &Router, provider: &Loopback) -> Result<(), 
         .ok_or("missing continuation output")?;
     assert_eq!(output["type"], "function_call_output");
     assert_eq!(output["call_id"], "call_fixture");
-    let result: Value = serde_json::from_str(output["output"].as_str().ok_or("missing tool result")?)?;
-    assert!(result["agents"].as_array().is_some_and(|agents| !agents.is_empty()));
+    let result: Value =
+        serde_json::from_str(output["output"].as_str().ok_or("missing tool result")?)?;
+    assert!(
+        result["agents"]
+            .as_array()
+            .is_some_and(|agents| !agents.is_empty())
+    );
     Ok(())
 }
 
@@ -351,7 +423,9 @@ async fn check_disabled_stream(router: &Router) -> Result<(), Box<dyn Error>> {
         "{events:?}"
     );
     assert_eq!(
-        events.last().and_then(|event| event.pointer("/payload/output/text")),
+        events
+            .last()
+            .and_then(|event| event.pointer("/payload/output/text")),
         Some(&json!(ANSWER))
     );
     Ok(())

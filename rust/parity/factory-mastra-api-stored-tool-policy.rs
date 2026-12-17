@@ -1,5 +1,12 @@
 use serde_json::Value;
 
+use super::super::factory_mastra_api_agents::listing_name;
+
+pub(in super::super) enum ToolSupport {
+    TextOnly,
+    NativeListings,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum ToolPolicy {
     Unspecified,
@@ -7,7 +14,10 @@ pub(in super::super) enum ToolPolicy {
 }
 
 impl ToolPolicy {
-    pub(in super::super) fn resolve(config: &Value) -> Result<Self, &'static str> {
+    pub(in super::super) fn resolve(
+        config: &Value,
+        support: ToolSupport,
+    ) -> Result<Self, &'static str> {
         let defaults = &config["defaultOptions"];
         if defaults.as_object().is_some_and(|options| {
             options.len() == 1 && options.get("toolChoice").and_then(Value::as_str) == Some("none")
@@ -17,7 +27,15 @@ impl ToolPolicy {
         if !absent(defaults) {
             return Err("defaultOptions");
         }
-        if !absent(&config["tools"]) {
+        let tools = &config["tools"];
+        if !absent(tools)
+            && !(matches!(support, ToolSupport::NativeListings)
+                && tools.as_object().is_some_and(|entries| {
+                    entries
+                        .values()
+                        .all(|tool| tool["id"].as_str().and_then(listing_name).is_some())
+                }))
+        {
             return Err("tools");
         }
         Ok(Self::Unspecified)

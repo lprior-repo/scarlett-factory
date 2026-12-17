@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_mastra_api_responses::compose;
-use super::super::factory_mastra_api_stored_agents::{get_resolved, tool_policy::ToolPolicy};
+use super::super::factory_mastra_api_stored_agents::{
+    get_resolved,
+    tool_policy::{ToolPolicy, ToolSupport},
+};
 
 const UNSUPPORTED_FIELDS: [&str; 14] = [
     "modelList",
@@ -105,7 +108,8 @@ pub(super) async fn resolve(
         .as_str()
         .filter(|version| !version.is_empty())
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
-    let tool_policy = ToolPolicy::resolve(&config).map_err(StoredAgentError::Unsupported)?;
+    let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
+        .map_err(StoredAgentError::Unsupported)?;
     let model = check_config(&config, options.model, options.prompt.is_some())?;
     if let Some(context) = options.prompt {
         compose::resolve(pool, &mut config["instructions"], context)

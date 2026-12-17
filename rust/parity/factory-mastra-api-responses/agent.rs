@@ -5,7 +5,10 @@ use sqlx::PgPool;
 
 use super::{Create, compose, error, internal, unsupported};
 use super::super::factory_mastra_api_agents::agent_is_registered;
-use super::super::factory_mastra_api_stored_agents::{get_resolved, tool_policy::ToolPolicy};
+use super::super::factory_mastra_api_stored_agents::{
+    get_resolved,
+    tool_policy::{ToolPolicy, ToolSupport},
+};
 
 pub(super) struct Agent {
     pub config: Value,
@@ -35,7 +38,8 @@ pub(super) async fn resolve(
     )).ok_or_else(|| error(StatusCode::NOT_FOUND, headers, format!("Agent with id {id} not found")))?;
     let version = config["resolvedVersionId"].as_str().filter(|version| !version.is_empty())
         .ok_or_else(|| unsupported(headers, "published agent version"))?.to_owned();
-    let tool_policy = ToolPolicy::resolve(&config).map_err(|field| unsupported(headers, field))?;
+    let tool_policy = ToolPolicy::resolve(&config, ToolSupport::TextOnly)
+        .map_err(|field| unsupported(headers, field))?;
     let model = check_config(&config, input.model, input.store).map_err(|field| unsupported(headers, field))?;
     compose::resolve(pool, &mut config["instructions"], compose::Inputs {
         scope: caller, body: input.request_context, query,
