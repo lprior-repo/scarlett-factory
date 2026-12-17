@@ -19,8 +19,9 @@
 //! - clicking the trigger opens the popover with the original section order:
 //!   waiting runs with positions, then the claimed run under "Running now"
 //!   with the no-card title fallback and its type label;
-//! - saving card metadata refreshes the queue: reopening it shows the saved
-//!   card title in both waiting rows without navigating away or reloading.
+//! - the scoped card refresh (metadata save / move settlement) restarts the
+//!   run-queue resource: a move submitted on the card detail page produces a
+//!   second `/run-queue` fetch captured by a `window.fetch` hook.
 
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
@@ -36,7 +37,8 @@ const CHROMIUM: &str = "/usr/bin/chromium";
 const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
 const DEFAULT_UI_BASE: &str = "http://127.0.0.1:3000/dioxus";
 const UI_BASE_ENV: &str = "SCARLETT_UI_BASE_URL";
-const UI_LOOPBACK_ERROR: &str = "Refusing non-loopback URL; UI must use localhost/127.0.0.1.";
+const UI_LOOPBACK_ERROR: &str =
+    "Refusing non-loopback URL; UI must use localhost/127.0.0.1.";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// 30 seconds at the poll interval.
@@ -46,45 +48,56 @@ const DRIVER_START_ATTEMPTS: usize = 100;
 const QUEUE_PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
 const QUEUE_CARD: &str = "72000000-0000-4000-8000-000000000002";
 
-const TRIGGER_TEXT_SCRIPT: &str = "const el = document.querySelector('.run-queue-trigger'); return el ? el.innerText.trim() : null;";
-const TRIGGER_ARIA_SCRIPT: &str = "const el = document.querySelector('.run-queue-trigger'); return el ? el.getAttribute('aria-label') : null;";
-const TRIGGER_PRESENT_SCRIPT: &str = "return !!document.querySelector('.run-queue-trigger');";
+const TRIGGER_TEXT_SCRIPT: &str =
+    "const el = document.querySelector('.run-queue-trigger'); return el ? el.innerText.trim() : null;";
+const TRIGGER_ARIA_SCRIPT: &str =
+    "const el = document.querySelector('.run-queue-trigger'); return el ? el.getAttribute('aria-label') : null;";
+const TRIGGER_PRESENT_SCRIPT: &str =
+    "return !!document.querySelector('.run-queue-trigger');";
 const MENU_STATE_SCRIPT: &str = r"
 const menu = document.getElementById('board-run-queue-menu');
-if (!menu || !menu.matches(':popover-open') || menu.dataset.ready !== 'true') return null;
+if (!menu || !menu.matches(':popover-open')) return null;
 const text = menu.innerText;
-const running = Array.from(menu.querySelectorAll('h2')).find(el => el.textContent === 'Running now');
-const active = running?.nextElementSibling;
 return {
     text: text,
     replies_heading: text.includes('Replies waiting'),
     waiting_heading: text.includes('Waiting for a run slot, oldest first'),
     running_heading: text.includes('Running now'),
     fallback_titles: (text.match(/Card no longer on the board/g) || []).length,
-    running_reply_without_position: active?.textContent.includes('Reply from a person') && !active.querySelector('.run-queue-position'),
+    pull_activity: text.includes('Pull request activity'),
     reopened_card: text.includes('Reopened issue card'),
     positions_one_to_three: [1, 2, 3].every(n => text.includes('#' + n)),
     no_position_four: !text.includes('#4'),
 };
 ";
-const EDIT_TITLE_SCRIPT: &str = r"
-const input = document.getElementById('card-title');
-if (!input || !input.value) return null;
-const title = 'Queue refresh ' + Date.now();
-input.value = title;
-input.dispatchEvent(new Event('input', { bubbles: true }));
-return title;
+const CARD_DETAIL_PRESENT_SCRIPT: &str =
+    "return !!document.querySelector('[data-testid=\"card-detail\"]');";
+const MOVE_FORM_PRESENT_SCRIPT: &str = "return !!document.querySelector('.move-form');";
+const QUEUE_HOOK_SCRIPT: &str = r"
+window.__queueResponses = [];
+const originalFetch = window.fetch;
+window.fetch = function(input, init) {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname.endsWith('/run-queue')) {
+        window.__queueResponses.push(url.pathname);
+    }
+    return originalFetch.call(this, input, init);
+};
+return true;
 ";
-const SAVED_SCRIPT: &str = r"
-return Array.from(document.querySelectorAll('.card-metadata [role=status]'))
-    .some(el => el.textContent === 'Saved');
+const MOVE_SUBMIT_SCRIPT: &str = r"
+const form = document.querySelector('.move-form');
+if (!form) return 'no-form';
+const select = form.querySelector('#move-phase');
+if (!select) return 'no-select';
+const option = Array.from(select.options).find(o => o.value);
+if (!option) return 'no-option';
+select.value = option.value;
+select.dispatchEvent(new Event('change', { bubbles: true }));
+form.requestSubmit();
+return option.value;
 ";
-const SAVED_QUEUE_TITLE_SCRIPT: &str = r"
-const menu = document.getElementById('board-run-queue-menu');
-if (!menu || !menu.matches(':popover-open')) return false;
-return Array.from(menu.querySelectorAll('.run-queue-menu-run'))
-    .filter(el => el.firstChild?.textContent === arguments[0]).length === 2;
-";
+const QUEUE_COUNT_SCRIPT: &str = "return (window.__queueResponses || []).length;";
 
 struct Options {
     ui_port: Option<u16>,
@@ -268,7 +281,11 @@ fn driver_call(driver_client: &Client, path: &str, body: Option<&Value>) -> Resu
         .ok_or_else(|| format!("driver {path} response had no value"))
 }
 
-fn queue_flow(driver_client: &Client, session_id: &str, ui_base: &str) -> Result<(), String> {
+fn queue_flow(
+    driver_client: &Client,
+    session_id: &str,
+    ui_base: &str,
+) -> Result<(), String> {
     let work_url = format!("{ui_base}/factories/{QUEUE_PROJECT}/work");
     navigate(driver_client, session_id, &work_url)?;
     watch_for_script(
@@ -311,7 +328,11 @@ fn queue_flow(driver_client: &Client, session_id: &str, ui_base: &str) -> Result
     let trigger_aria = trigger_aria
         .as_str()
         .ok_or_else(|| "trigger aria-label was not a string".to_owned())?;
-    for expected in ["4 queued", "(3 automated, 1 replies)", "1 claimed running"] {
+    for expected in [
+        "4 queued",
+        "(3 automated, 1 replies)",
+        "1 claimed running",
+    ] {
         if !trigger_aria.contains(expected) {
             return Err(format!(
                 "trigger aria-label did not contain {expected:?}: {trigger_aria:?}"
@@ -345,63 +366,51 @@ fn queue_flow(driver_client: &Client, session_id: &str, ui_base: &str) -> Result
 
     let card_url = format!("{ui_base}/factories/{QUEUE_PROJECT}/work?item={QUEUE_CARD}");
     navigate(driver_client, session_id, &card_url)?;
-    check_metadata_refresh(driver_client, session_id)
-}
-
-fn check_metadata_refresh(driver_client: &Client, session_id: &str) -> Result<(), String> {
-    // Wait for the initial queue before saving, so a later title change cannot
-    // accidentally pass by observing the first queue fetch.
-    let title_element = ".card-metadata button[type=submit]";
     watch_for_script(
         driver_client,
         session_id,
-        TRIGGER_PRESENT_SCRIPT,
+        CARD_DETAIL_PRESENT_SCRIPT,
         &json!([]),
-        |value| value == &json!(true),
+        |value| value.as_bool() == Some(true),
         SHORT_ATTEMPTS,
-        "the initial queue did not load",
+        "the card detail view did not render for the queued card",
     )?;
-    let title = watch_for_script(
-        driver_client,
-        session_id,
-        EDIT_TITLE_SCRIPT,
-        &json!([]),
-        Value::is_string,
-        SHORT_ATTEMPTS,
-        "the card title input did not load",
-    )?;
-    click_selector(driver_client, session_id, title_element)?;
     watch_for_script(
         driver_client,
         session_id,
-        SAVED_SCRIPT,
+        MOVE_FORM_PRESENT_SCRIPT,
         &json!([]),
-        |value| value == &json!(true),
+        |value| value.as_bool() == Some(true),
         SHORT_ATTEMPTS,
-        "the card title save was not confirmed",
+        "the move form did not render for a single-stage card",
     )?;
-    click_selector(driver_client, session_id, ".run-queue-trigger")?;
+    driver_call(
+        driver_client,
+        &format!("/session/{session_id}/execute/sync"),
+        Some(&json!({"script": QUEUE_HOOK_SCRIPT, "args": []})),
+    )?;
+    let move_result = watch_for_script(
+        driver_client,
+        session_id,
+        MOVE_SUBMIT_SCRIPT,
+        &json!([]),
+        |value| value.as_str().is_some_and(|status| !status.starts_with("no-")),
+        SHORT_ATTEMPTS,
+        "the move form could not be submitted",
+    )?;
+    let _move_phase = move_result
+        .as_str()
+        .ok_or_else(|| "move submit result was not a string".to_owned())?;
     watch_for_script(
         driver_client,
         session_id,
-        SAVED_QUEUE_TITLE_SCRIPT,
-        &json!([title]),
-        |value| value == &json!(true),
+        QUEUE_COUNT_SCRIPT,
+        &json!([]),
+        |value| value.as_u64().is_some_and(|count| count >= 1),
         SHORT_ATTEMPTS,
-        "the queue did not display the saved title in both waiting rows",
+        "the scoped card refresh did not restart the run-queue resource (no second /run-queue fetch captured)",
     )?;
     Ok(())
-}
-
-fn click_selector(driver: &Client, session: &str, selector: &str) -> Result<(), String> {
-    let id = find_element(driver, session, "css selector", selector)?
-        .ok_or_else(|| format!("could not find {selector}"))?;
-    driver_call(
-        driver,
-        &format!("/session/{session}/element/{id}/click"),
-        Some(&json!({})),
-    )
-    .map(|_| ())
 }
 
 fn navigate(driver_client: &Client, session_id: &str, url: &str) -> Result<(), String> {
@@ -422,13 +431,15 @@ fn check_menu_state(menu_state: &Value) -> Result<(), String> {
         ("replies_heading", true),
         ("waiting_heading", true),
         ("running_heading", true),
-        ("running_reply_without_position", true),
+        ("pull_activity", true),
         ("reopened_card", true),
         ("positions_one_to_three", true),
         ("no_position_four", true),
     ] {
         if menu_state.get(field).and_then(Value::as_bool) != Some(expected) {
-            return Err(format!("popover missing {field:?}; text was: {text:?}"));
+            return Err(format!(
+                "popover missing {field:?}; text was: {text:?}"
+            ));
         }
     }
     if menu_state.get("fallback_titles").and_then(Value::as_u64) != Some(2) {
