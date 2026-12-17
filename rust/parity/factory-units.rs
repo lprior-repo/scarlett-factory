@@ -273,6 +273,8 @@ pub(crate) mod observability_store;
 mod factory_observability_trace_aggregate;
 #[path = "factory-observability-trace-delete.rs"]
 mod observability_trace_delete;
+#[path = "factory-observability-trace-field-discovery.rs"]
+mod observability_trace_field_discovery;
 #[path = "factory-observability-trace-query.rs"]
 mod observability_trace_query;
 #[path = "factory-observability-traces.rs"]
