@@ -153,7 +153,8 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
         &router,
         Method::POST,
         &format!("/api/datasets/ds/experiments/{e_up}/results"),
-        json!({"itemId":"it-1","output":{"answer":"better"}}),
+        json!({"itemId":"it-1","output":{"answer":"better"},
+            "startedAt":"2026-01-06T08:00:00.123Z","completedAt":"2026-01-06T09:00:00.456Z"}),
     )
     .await?;
     assert_eq!(updated["output"], json!({"answer":"better"}));
@@ -227,6 +228,13 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
     assert_eq!(patched["comment"], json!("review me"));
     assert_eq!(patched["attempt"], json!(0));
     assert_eq!(patched["targetType"], json!(null));
+    assert_eq!(patched["startedAt"], "2026-01-06T08:00:00.123");
+    assert_eq!(patched["completedAt"], "2026-01-06T09:00:00.456");
+    let mut expected_review = listed["results"][0].clone();
+    expected_review["status"] = json!("needs-review");
+    expected_review["tags"] = json!(["oracle"]);
+    expected_review["comment"] = json!("review me");
+    assert_eq!(patched, expected_review);
     // invalid review status rejected.
     assert_eq!(
         path_request(
