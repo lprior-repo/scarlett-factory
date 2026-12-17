@@ -1,7 +1,8 @@
 //! PostgreSQL-backed discovery endpoints for observability dimensions.
 use axum::http::StatusCode;
+use futures_util::TryStreamExt;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool, Row};
 
 const INVALID_QUERY: &str = "Invalid query parameters";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
@@ -19,6 +20,9 @@ const NUMBER_TOO_SMALL_ONE: &str = "Too small: expected number to be >=1";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SET_LOCAL_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '4s'";
+const MAX_RESPONSE_ITEMS: usize = 100_000;
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const BUDGET_EXCEEDED: &str = "Metric discovery response exceeded budget";
 static METRIC_ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
 const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
@@ -95,9 +99,14 @@ pub(super) async fn read_metric(
             json!({"error": "Metric discovery is busy"}),
         ));
     };
-    let values = tokio::time::timeout(QUERY_DEADLINE, query_metric(client, route, &params))
-        .await
-        .map_err(|_| "metric discovery deadline elapsed".to_owned())??;
+    let values = match tokio::time::timeout(QUERY_DEADLINE, query_metric(client, route, &params)).await {
+        Err(_) => return Err("metric discovery deadline elapsed".to_owned()),
+        Ok(Err(QueryFailure::BudgetExceeded)) => {
+            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": BUDGET_EXCEEDED})));
+        }
+        Ok(Err(QueryFailure::Db(error))) => return Err(error),
+        Ok(Ok(values)) => values,
+    };
     Ok((StatusCode::OK, json!({route.response_key(): values})))
 }
 
@@ -232,50 +241,105 @@ fn unavailable_metric(params: &MetricParams) -> (StatusCode, Value) {
     (StatusCode::NOT_IMPLEMENTED, json!({"error": DOMAIN_UNAVAILABLE}))
 }
 
+#[derive(Debug)]
+enum QueryFailure {
+    Db(String),
+    BudgetExceeded,
+}
+
+/// Landed score-aggregate shape (factory-observability-score-aggregate.rs:621-659):
+/// acquire, close_on_drop BEFORE begin_with("BEGIN READ ONLY"), confirmed rollback,
+/// return_to_pool only on success. A deadline drop between PostgreSQL's BEGIN and
+/// ReadyForQuery leaves depth 0, so the close mark closes the socket instead of
+/// rejoining the pool with an open transaction. Scope predicates live in the SQL
+/// itself, so no limit/timeout path can bypass them.
 async fn query_metric(
     client: &PgPool,
     route: MetricRoute,
     params: &MetricParams,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, QueryFailure> {
+    let mut connection = client.acquire().await.map_err(|error| QueryFailure::Db(error.to_string()))?;
+    connection.close_on_drop();
+    let mut transaction = connection
+        .begin_with("BEGIN READ ONLY")
+        .await
+        .map_err(|error| QueryFailure::Db(error.to_string()))?;
+    let result = async {
+        sqlx::query(SET_LOCAL_STATEMENT_TIMEOUT)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| QueryFailure::Db(error.to_string()))?;
+        fetch_metric(&mut transaction, route, params).await
+    }
+    .await;
+    let finalized = transaction.rollback().await.map_err(|error| QueryFailure::Db(error.to_string()));
+    match result {
+        Ok(values) => {
+            finalized?;
+            connection.return_to_pool().await;
+            Ok(values)
+        }
+        Err(error) => {
+            if let Err(finalize_error) = finalized {
+                tracing::warn!(error = ?finalize_error, "Metric discovery transaction did not close cleanly");
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Streams rows under an explicit item/byte budget independent of any SQL limit:
+/// absent limit keeps every row (pinned parity), overflow fails loudly instead of
+/// truncating. Budget checks run per row as the stream is consumed.
+async fn fetch_metric(
+    transaction: &mut sqlx::PgConnection,
+    route: MetricRoute,
+    params: &MetricParams,
+) -> Result<Vec<String>, QueryFailure> {
     let prefix = params.prefix.as_deref().unwrap_or("");
     let metric = params.metric.as_deref().unwrap_or("");
     let label_key = params.label_key.as_deref().unwrap_or("");
-    let mut tx = client.begin().await.map_err(|error| error.to_string())?;
-    sqlx::query(SET_LOCAL_STATEMENT_TIMEOUT)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| error.to_string())?;
-    let rows = match route {
+    let names_sql = metric_names_sql(params.limit);
+    let values_sql = metric_label_values_sql(params.limit);
+    let query = match route {
         MetricRoute::Names => {
-            let sql = metric_names_sql(params.limit);
-            let mut query = sqlx::query_scalar::<_, String>(&sql);
+            let mut query = sqlx::query(&names_sql);
             query = query.bind(prefix);
             if let Some(limit) = params.limit {
                 query = query.bind(limit);
             }
-            query.fetch_all(&mut *tx).await
+            query
         }
-        MetricRoute::LabelKeys => {
-            sqlx::query_scalar::<_, String>(METRIC_LABEL_KEYS_SQL)
-                .bind(metric)
-                .fetch_all(&mut *tx)
-                .await
-        }
+        MetricRoute::LabelKeys => sqlx::query(METRIC_LABEL_KEYS_SQL).bind(metric),
         MetricRoute::LabelValues => {
-            let sql = metric_label_values_sql(params.limit);
-            let mut query = sqlx::query_scalar::<_, String>(&sql);
+            let mut query = sqlx::query(&values_sql);
             query = query.bind(metric);
             query = query.bind(label_key);
             query = query.bind(prefix);
             if let Some(limit) = params.limit {
                 query = query.bind(limit);
             }
-            query.fetch_all(&mut *tx).await
+            query
         }
+    };
+    let mut stream = query.fetch(&mut *transaction);
+    let mut values: Vec<String> = Vec::new();
+    let mut bytes = 0usize;
+    while let Some(row) = stream
+        .try_next()
+        .await
+        .map_err(|error| QueryFailure::Db(error.to_string()))?
+    {
+        let value: String = row
+            .try_get(0)
+            .map_err(|error| QueryFailure::Db(error.to_string()))?;
+        bytes += value.len();
+        if values.len() >= MAX_RESPONSE_ITEMS || bytes > MAX_RESPONSE_BYTES {
+            return Err(QueryFailure::BudgetExceeded);
+        }
+        values.push(value);
     }
-    .map_err(|error| error.to_string())?;
-    tx.commit().await.map_err(|error| error.to_string())?;
-    Ok(rows)
+    Ok(values)
 }
 
 /// Pinned pg getMetricNames slices only `if (args.limit)` (index.js:18746);
