@@ -899,7 +899,7 @@ async fn group_by_dimension_budget_fails_explicitly() -> TestResult<()> {
 }
 
 #[tokio::test]
-async fn oversized_dimension_values_are_excluded_by_width_guard() -> TestResult<()> {
+async fn oversized_dimension_value_fails_explicitly() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     let wide = "x".repeat(5000);
@@ -909,20 +909,61 @@ async fn oversized_dimension_values_are_excluded_by_width_guard() -> TestResult<
         payload
     })
     .await?;
-    f.event("narrow", "2026-02-10T10:01:00Z", {
-        let mut payload = score(3.0);
-        payload["entityName"] = json!("ok");
-        payload
-    })
-    .await?;
     let body =
         json!({"scorerId":"judge","interval":"1h","aggregation":"sum","groupBy":["entityName"]});
-    let result = timeseries(&router, body).await?;
+    let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
     assert_eq!(
         result,
-        json!({"series":[{"name":"ok","points":[
-            {"timestamp":"2026-02-10T10:01:00.000Z","value":3}
-        ]}]})
+        json!({"error":"Score time series dimension value exceeds the response budget"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_dimension_names_accumulate_into_response_budget() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+         SELECT 'score', 'rep-'||g, '2026-02-10T10:00:00Z'::timestamptz + make_interval(mins => g), \
+               jsonb_build_object('scorerId','judge','score', g::float8, 'entityName', repeat('x', 4000)) \
+        FROM generate_series(1, 3000) g",
+    )
+    .execute(&f.pool)
+    .await?;
+    let body =
+        json!({"scorerId":"judge","interval":"1m","aggregation":"sum","groupBy":["entityName"]});
+    let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
+    assert_eq!(
+        result,
+        json!({"error":"Score time series result exceeds the response budget"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn moderate_repeated_dimensions_stay_under_response_budget() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+         SELECT 'score', 'mod-'||g, '2026-02-10T10:00:00Z'::timestamptz + make_interval(mins => g), \
+               jsonb_build_object('scorerId','judge','score', g::float8, 'entityName', repeat('x', 4000)) \
+        FROM generate_series(1, 100) g",
+    )
+    .execute(&f.pool)
+    .await?;
+    let body =
+        json!({"scorerId":"judge","interval":"1m","aggregation":"sum","groupBy":["entityName"]});
+    let result = timeseries(&router, body).await?;
+    let wide = "x".repeat(4000);
+    assert_eq!(result["series"].as_array().map(|s| s.len()), Some(1));
+    assert_eq!(result["series"][0]["name"], json!(wide));
+    assert_eq!(
+        result["series"][0]["points"].as_array().map(|p| p.len()),
+        Some(100)
     );
     Ok(())
 }

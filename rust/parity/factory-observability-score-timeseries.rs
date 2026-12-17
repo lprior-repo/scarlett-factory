@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use factory_decisions::js_date::to_iso_string;
+use futures_util::TryStreamExt;
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
 use sqlx::error::DatabaseError;
@@ -30,10 +31,11 @@ const STORAGE_UNAVAILABLE: &str = "Score time series storage unavailable";
 const BUSY_MESSAGE: &str = "Score time series is busy";
 const GROUP_BY_BUDGET: &str = "Score time series groupBy dimension budget exceeded";
 const RESPONSE_BUDGET: &str = "Score time series result exceeds the response budget";
+const DIMENSION_BUDGET: &str = "Score time series dimension value exceeds the response budget";
 const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
 const SOURCE_PROJECTION: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
-const MAX_TOTAL_POINTS: usize = 100_000;
+const MAX_TOTAL_POINTS: usize = 20_000;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DIMENSION_CHARS: usize = 4096;
 const MAX_GROUP_BY_KEYS: usize = 16;
@@ -90,7 +92,6 @@ const TYPED_GROUP_BY_KEYS: [&str; 34] = [
 struct ResolvedDim {
     key: String,
     expression: String,
-    text_guard: bool,
 }
 
 struct Validated {
@@ -307,7 +308,6 @@ fn resolve_group_by(
             };
             resolved.push(ResolvedDim {
                 key: key.clone(),
-                text_guard: key != "timestamp" && key != "score",
                 expression,
             });
         } else {
@@ -380,14 +380,6 @@ async fn timeseries(
         }
         apply_filters(&mut conditions, &mut binds, filters);
     }
-    for dim in resolved {
-        if dim.text_guard {
-            conditions.push(format!(
-                "({} IS NULL OR length({}) <= {})",
-                dim.expression, dim.expression, MAX_DIMENSION_CHARS
-            ));
-        }
-    }
     let where_sql = conditions.join(" AND ");
     let mut select_parts: Vec<String> = vec![
         format!("{bucket_expression} AS bucket_start"),
@@ -424,16 +416,13 @@ async fn timeseries(
         .fetch_one(pool)
         .await
         .map_err(classify)?;
-    let rows = query.fetch_all(pool).await.map_err(classify)?;
-    if rows.len() > MAX_TOTAL_POINTS {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": RESPONSE_BUDGET}),
-        ));
-    }
-    let mut points: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut stream = query.fetch(pool);
+    let mut points: Vec<Value> = Vec::new();
     let mut series: Vec<Value> = Vec::new();
     let mut series_index: HashMap<String, usize> = HashMap::new();
+    let mut cumulative_bytes: usize = 0;
+    let mut row_count: usize = 0;
+    let mut scratch = String::new();
     let ungrouped_name = match validated
         .score_source
         .as_deref()
@@ -442,13 +431,23 @@ async fn timeseries(
         Some(source) => format!("{}|{source}", validated.scorer_id),
         None => validated.scorer_id.clone(),
     };
-    for row in &rows {
+    while let Some(row) = stream.try_next().await.map_err(classify)? {
+        row_count += 1;
         let bucket: DateTime<Utc> = row.try_get("bucket_start").map_err(classify)?;
         let value: Option<f64> = row.try_get("aggregation_value").map_err(classify)?;
         let point = json!({
             "timestamp": to_iso_string(bucket.timestamp_millis()),
             "value": finite_or_null(value),
         });
+        scratch.clear();
+        write_js_value(&point, &mut scratch);
+        cumulative_bytes += scratch.len();
+        if cumulative_bytes > MAX_RESPONSE_BYTES {
+            return Ok((
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": RESPONSE_BUDGET}),
+            ));
+        }
         if resolved.is_empty() {
             points.push(point);
             continue;
@@ -469,9 +468,24 @@ async fn timeseries(
                 }
                 _ => {
                     let text: Option<String> = row.try_get(&alias).map_err(classify)?;
+                    if let Some(text) = &text {
+                        if text.len() > MAX_DIMENSION_CHARS {
+                            return Ok((
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                json!({"error": DIMENSION_BUDGET}),
+                            ));
+                        }
+                    }
                     text.unwrap_or_default()
                 }
             });
+        }
+        cumulative_bytes += name_parts.iter().map(String::len).sum::<usize>();
+        if cumulative_bytes > MAX_RESPONSE_BYTES {
+            return Ok((
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": RESPONSE_BUDGET}),
+            ));
         }
         let key = name_parts.join("|");
         let index = *series_index.entry(key.clone()).or_insert_with(|| {
@@ -486,6 +500,12 @@ async fn timeseries(
         series[index]["points"]
             .as_array_mut()
             .map(|points| points.push(point));
+    }
+    if row_count > MAX_TOTAL_POINTS {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": RESPONSE_BUDGET}),
+        ));
     }
     if resolved.is_empty() {
         series.push(json!({"name": ungrouped_name, "points"}));
