@@ -3,7 +3,7 @@ use axum::response::Response;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::{error, internal, unsupported};
+use super::{Create, compose, error, internal, unsupported};
 use super::super::factory_mastra_api_agents::agent_is_registered;
 use super::super::factory_mastra_api_stored_agents::get_resolved;
 
@@ -19,22 +19,29 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
-    id: &str,
+    input: &Create<'_>,
     caller: &str,
-    model_override: Option<&str>,
-    store: bool,
     headers: &HeaderMap,
+    query: Option<&str>,
 ) -> Result<Agent, Response> {
+    let id = input.agent_id;
     if agent_is_registered(id) {
         return Err(unsupported(headers, "configured agent tools or processors"));
     }
     let config = get_resolved(pool, id, "published").await.map_err(|source| internal(headers, &source))?;
-    let config = config.filter(|config| config["status"] == "published" && visible(
+    let mut config = config.filter(|config| config["status"] == "published" && visible(
         config["authorId"].as_str(), config["visibility"].as_str(), caller,
     )).ok_or_else(|| error(StatusCode::NOT_FOUND, headers, format!("Agent with id {id} not found")))?;
     let version = config["resolvedVersionId"].as_str().filter(|version| !version.is_empty())
         .ok_or_else(|| unsupported(headers, "published agent version"))?.to_owned();
-    let model = check_config(&config, model_override, store).map_err(|field| unsupported(headers, field))?;
+    let model = check_config(&config, input.model, input.store).map_err(|field| unsupported(headers, field))?;
+    compose::resolve(pool, &mut config["instructions"], compose::Inputs {
+        scope: caller, body: input.request_context, query,
+    })
+        .await.map_err(|source| match source {
+            compose::Error::Storage(_) => internal(headers, &source),
+            _ => error(StatusCode::BAD_REQUEST, headers, source.to_string()),
+        })?;
     Ok(Agent { config, model, version })
 }
 
@@ -47,7 +54,7 @@ fn check_config(config: &Value, model_override: Option<&str>, store: bool) -> Re
             return Err(field);
         }
     }
-    if !config["instructions"].is_string() {
+    if !matches!(config["instructions"], Value::String(_) | Value::Array(_)) {
         return Err("configured instructions");
     }
     if (store || !config["memory"].is_null()) && !plain_memory(&config["memory"]) {

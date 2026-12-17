@@ -1,7 +1,8 @@
-use axum::http::StatusCode;
+use axum::http::{StatusCode, request::Parts};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::super::factory_mastra_api_responses::compose;
 use super::super::factory_mastra_api_stored_agents::get_resolved;
 
 const UNSUPPORTED_FIELDS: [&str; 16] = [
@@ -32,6 +33,7 @@ pub(super) enum StoredAgentError {
     Internal,
     NotFound,
     Unsupported(&'static str),
+    Prompt(compose::Error),
 }
 
 pub(super) fn error_response(
@@ -39,7 +41,7 @@ pub(super) fn error_response(
     agent_id: &str,
     headers: &axum::http::HeaderMap,
 ) -> axum::response::Response {
-    let body = match error {
+    let body = match &error {
         StoredAgentError::Internal => json!({"error": "Internal Server Error"}),
         StoredAgentError::NotFound => {
             json!({"error": format!("Agent with id {agent_id} not found")})
@@ -47,25 +49,45 @@ pub(super) fn error_response(
         StoredAgentError::Unsupported(field) => {
             json!({"error": format!("Unsupported native generation option: {field}")})
         }
+        StoredAgentError::Prompt(source) => json!({"error":source.to_string()}),
     };
     super::super::native_json(
         match error {
             StoredAgentError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             StoredAgentError::NotFound => StatusCode::NOT_FOUND,
             StoredAgentError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+            StoredAgentError::Prompt(_) => StatusCode::BAD_REQUEST,
         },
         body,
         headers,
     )
 }
 
+pub(super) struct Options<'a> {
+    model: Option<&'a str>,
+    prompt: Option<compose::Inputs<'a>>,
+}
+
+impl<'a> Options<'a> {
+    pub(super) fn new(input: &'a Value, parts: &'a Parts, action: &str) -> Self {
+        Self {
+            model: input.get("model").and_then(Value::as_str),
+            prompt: (action == "generate").then(|| compose::Inputs {
+                scope: compose::scope(&parts.extensions),
+                body: input.get("requestContext"),
+                query: parts.uri.query(),
+            }),
+        }
+    }
+}
+
 pub(super) async fn resolve(
     pool: &PgPool,
     agent_id: &str,
     caller: &str,
-    model_override: Option<&str>,
+    options: Options<'_>,
 ) -> Result<StoredAgent, StoredAgentError> {
-    let config = get_resolved(pool, agent_id, "published")
+    let mut config = get_resolved(pool, agent_id, "published")
         .await
         .map_err(|source| {
             tracing::warn!(%source, "native stored agent generation resolution failed");
@@ -84,7 +106,17 @@ pub(super) async fn resolve(
         .as_str()
         .filter(|version| !version.is_empty())
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
-    let model = check_config(&config, model_override)?;
+    let model = check_config(&config, options.model, options.prompt.is_some())?;
+    if let Some(context) = options.prompt {
+        compose::resolve(pool, &mut config["instructions"], context)
+            .await.map_err(|error| match error {
+                compose::Error::Storage(source) => {
+                    tracing::warn!(%source, "native stored prompt block resolution failed");
+                    StoredAgentError::Internal
+                }
+                source => StoredAgentError::Prompt(source),
+            })?;
+    }
     Ok(StoredAgent { config, model })
 }
 
@@ -92,7 +124,7 @@ fn visible(author: Option<&str>, visibility: Option<&str>, caller: &str) -> bool
     author == Some(caller) || visibility == Some("public")
 }
 
-fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, StoredAgentError> {
+fn check_config(config: &Value, model_override: Option<&str>, compose_blocks: bool) -> Result<String, StoredAgentError> {
     for field in UNSUPPORTED_FIELDS {
         if !matches!(config.get(field), None | Some(Value::Null))
             && !empty_container(&config[field])
@@ -101,7 +133,7 @@ fn check_config(config: &Value, model_override: Option<&str>) -> Result<String, 
             return Err(StoredAgentError::Unsupported(field));
         }
     }
-    if !config["instructions"].is_string() {
+    if !(config["instructions"].is_string() || compose_blocks && config["instructions"].is_array()) {
         return Err(StoredAgentError::Unsupported("configured instructions"));
     }
     if !config["memory"].is_null() && !plain_memory(&config["memory"]) {
