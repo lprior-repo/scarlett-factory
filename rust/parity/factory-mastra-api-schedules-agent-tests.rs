@@ -457,6 +457,67 @@ async fn scheduled_agent_never_dispatches_an_unpublished_or_foreign_private_agen
 }
 
 #[tokio::test]
+async fn scheduled_agent_uses_the_native_resolver_for_persisted_default_options()
+-> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let storage = storage_at(&db.url());
+    let (wake, mut seen, _server) = provider().await?;
+    publish(&router, AGENT, true).await?;
+    let version_id: String = sqlx::query_scalar(
+        r#"SELECT "activeVersionId" FROM public.mastra_agents WHERE id=$1"#,
+    )
+    .bind(AGENT)
+    .fetch_one(&storage.pool)
+    .await?;
+    sqlx::query(r#"UPDATE public.mastra_agent_versions SET "defaultOptions"=$1 WHERE id=$2"#)
+        .bind(json!({"toolChoice":"none","maxSteps":1}))
+        .bind(&version_id)
+        .execute(&storage.pool)
+        .await?;
+    let slot = Utc::now().timestamp_millis() + 60_000;
+    let (status, unsupported) = request(&router, Method::POST, "/api/schedules", Some(json!({
+        "id":"unsupported-policy", "agentId":AGENT, "prompt":PROMPT, "runAt":slot
+    }))).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{unsupported}");
+    assert_eq!(request(&router, Method::GET, "/api/schedules/agent_unsupported-policy", None).await?.0, StatusCode::NOT_FOUND);
+    sqlx::query(r#"UPDATE public.mastra_agent_versions SET "defaultOptions"=$1 WHERE id=$2"#)
+        .bind(json!({"toolChoice":"none"}))
+        .bind(version_id)
+        .execute(&storage.pool)
+        .await?;
+    create_once(&router, slot).await?;
+    assert!(schedule_worker::tick(&storage.pool, slot).await?);
+    assert!(settle_one(&storage, wake.endpoint.as_ref()).await?);
+    let wire = timeout(WAIT, seen.recv()).await?.ok_or("model capture closed")?;
+    assert_eq!(wire["model"], MODEL);
+    assert_eq!(wire["tool_choice"], "none", "{wire}");
+    assert!(wire.get("tools").is_none(), "{wire}");
+    let input = wire["input"].as_array().ok_or("provider input is not an array")?;
+    assert!(input.iter().any(|turn| {
+        (turn["role"] == "system" || turn["role"] == "developer")
+            && (turn["content"] == INSTRUCTIONS
+                || turn["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| part["text"] == INSTRUCTIONS)
+                }))
+    }), "{wire}");
+    assert!(input.iter().any(|turn| {
+        turn["role"] == "user"
+            && (turn["content"] == PROMPT
+                || turn["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| part["text"] == PROMPT)
+                }))
+    }), "{wire}");
+    let triggers = read_triggers(&router).await?;
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0]["outcome"], "succeeded");
+    assert_eq!(triggers[0]["runId"], triggers[0]["id"]);
+    assert_eq!(triggers[0]["scheduledFireAt"], slot);
+    assert!(!schedule_worker::tick(&storage.pool, slot).await?);
+    assert!(!settle_one(&storage, wake.endpoint.as_ref()).await?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn scheduled_agent_provider_error_records_failure_without_refiring()
 -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;

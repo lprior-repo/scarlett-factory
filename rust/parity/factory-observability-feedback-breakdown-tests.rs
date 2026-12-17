@@ -99,6 +99,62 @@ async fn breakdown(router: &Router, body: Value) -> TestResult<Value> {
     Ok(result)
 }
 
+struct ScopedFeedbackBreakdownFixture {
+    db: ReplayDb,
+    pool: PgPool,
+}
+
+impl ScopedFeedbackBreakdownFixture {
+    async fn start() -> TestResult<Self> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        crate::units::observability_store::install(&pool).await?;
+        Ok(Self { db, pool })
+    }
+
+    fn router(&self) -> Router {
+        let mut storage =
+            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+                &self.db.url(),
+            );
+        storage.pool = self.pool.clone();
+        let (_shutdown, shutdown) = watch::channel(false);
+        let dispatch = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
+        crate::units::router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            crate::units::Original::Disabled,
+            dispatch,
+        )
+        .layer(Extension(
+            crate::units::observability_store::LocalObservabilityForTest,
+        ))
+    }
+
+    async fn record(
+        &self,
+        id: &str,
+        organization_id: Option<&str>,
+        user_id: Option<&str>,
+        value: f64,
+    ) -> TestResult<()> {
+        let mut payload = feedback(json!(value));
+        if let Some(organization_id) = organization_id {
+            payload["organizationId"] = json!(organization_id);
+        }
+        if let Some(user_id) = user_id {
+            payload["userId"] = json!(user_id);
+        }
+        sqlx::query("INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) VALUES ('feedback',$1,'2026-02-10T12:00:00Z',$2)")
+            .bind(id)
+            .bind(payload)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
 fn feedback(value: Value) -> Value {
     json!({"feedbackType":"rating", "feedbackSource":"offline", "executionSource":"offline", "value":value, "tags":["release","review"], "metadata":{"detail":{"ok":true},"nullable":null}})
 }
@@ -110,6 +166,67 @@ fn group(result: &Value, index: usize) -> &Value {
     groups
         .get(index)
         .unwrap_or_else(|| panic!("missing group {index} in {result}"))
+}
+
+#[tokio::test]
+async fn mounted_scoped_numeric_feedback_breakdown_returns_only_requested_local_rows()
+-> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let fixture = ScopedFeedbackBreakdownFixture::start().await?;
+    let router = fixture.router();
+    fixture
+        .record("scope-local", Some("local"), Some("local"), 7.0)
+        .await?;
+    fixture
+        .record("scope-other-user", Some("local"), Some("other-user"), 101.0)
+        .await?;
+    fixture
+        .record("scope-other-organization", Some("other-org"), Some("local"), 103.0)
+        .await?;
+    fixture.record("scope-orphan", None, None, 211.0).await?;
+
+    let baseline = breakdown(
+        &router,
+        json!({
+            "feedbackType":"rating",
+            "groupBy":["feedbackType"],
+            "aggregation":"sum"
+        }),
+    )
+    .await?;
+    assert_eq!(group(&baseline, 0)["value"], json!(218));
+
+    let local = breakdown(
+        &router,
+        json!({
+            "feedbackType":"rating",
+            "groupBy":["feedbackType"],
+            "aggregation":"sum",
+            "filters":{"organizationId":"local","userId":"local"}
+        }),
+    )
+    .await?;
+    assert_eq!(local["groups"].as_array().map(Vec::len), Some(1));
+    assert_eq!(group(&local, 0)["dimensions"]["feedbackType"], json!("rating"));
+    assert_eq!(group(&local, 0)["value"], json!(7));
+
+    for filters in [
+        json!({"organizationId":"local","userId":"other-user"}),
+        json!({"organizationId":"other-org","userId":"local"}),
+    ] {
+        let result = breakdown(
+            &router,
+            json!({
+                "feedbackType":"rating",
+                "groupBy":["feedbackType"],
+                "aggregation":"sum",
+                "filters":filters
+            }),
+        )
+        .await?;
+        assert_eq!(result["groups"].as_array().map(Vec::len), Some(0));
+    }
+    Ok(())
 }
 
 #[tokio::test]

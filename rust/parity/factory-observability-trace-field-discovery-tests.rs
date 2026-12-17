@@ -197,6 +197,41 @@ async fn fields_trace_scope_returns_canonical_observed_and_aggregate() -> TestRe
 }
 
 #[tokio::test]
+async fn fields_ignore_metadata_values_without_trimmed_suggestions() -> TestResult {
+    let (fixture, router) = fx().await?;
+    let pool = fixture.pool;
+    seed_root(
+        &pool,
+        "trace-whitespace",
+        "root-whitespace",
+        "Whitespace fixture",
+        "Entity",
+        "success",
+        json!({"blank": "\t\u{00a0}\u{feff}", "visible": "ok"}),
+        json!([]),
+        ROOT_TIME,
+    )
+    .await?;
+    let (status, payload) = post(&router, FIELDS, body_json("trace")).await?;
+    assert_eq!(status, StatusCode::OK);
+    let observed = payload["observedFields"]
+        .as_array()
+        .ok_or("observed missing")?;
+    assert!(observed.iter().all(|field| field["path"] != json!("metadata.blank")));
+    assert!(observed.iter().any(|field| field["path"] == json!("metadata.visible")));
+
+    let (status, payload) = post(
+        &router,
+        VALUES,
+        json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "trace", "path": "metadata.blank"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload, json!({"values": [], "valuesTruncated": false}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn fields_search_filters_canonical_and_observed() -> TestResult {
     let (fixture, router) = fx().await?;
     let pool = fixture.pool;
