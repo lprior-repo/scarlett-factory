@@ -123,7 +123,7 @@ pub(super) async fn create_experiment(
         );
     }
     if let (Some(target_type), Some(target_id)) = (target_type, target_id)
-        && !target_exists(target_type, target_id)
+        && !target_exists(pool, target_type, target_id).await
     {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -282,7 +282,7 @@ pub(super) async fn create_experiment(
             }
         }
     }
-    let missing = missing_scorer_ids(&value);
+    let missing = missing_scorer_ids(pool, &value).await;
     if !missing.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,

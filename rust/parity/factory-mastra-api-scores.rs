@@ -72,6 +72,64 @@ pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
     serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
 }
 
+pub(super) async fn stored_scorer_entries(
+    pool: &PgPool,
+) -> Result<Map<String, Value>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT p.id AS id, to_jsonb(v) AS version FROM mastra_scorer_definitions p JOIN mastra_scorer_definition_versions v ON v.id = p.\"activeVersionId\" WHERE p.\"activeVersionId\" IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut entries = Map::new();
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let version: Value = row.try_get("version")?;
+        let entry = stored_scorer_entry(&id, &version);
+        entries.insert(id, entry);
+    }
+    Ok(entries)
+}
+
+fn stored_scorer_entry(scorer_id: &str, version: &Value) -> Value {
+    let mut config = Map::new();
+    config.insert("id".into(), Value::String(scorer_id.to_string()));
+    if let Some(name) = version.get("name").filter(|value| !value.is_null()) {
+        config.insert("name".into(), name.clone());
+    }
+    config.insert(
+        "description".into(),
+        version
+            .get("description")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or_else(|| Value::String(String::new())),
+    );
+    if let Some(kind) = version.get("type").filter(|value| !value.is_null()) {
+        config.insert("type".into(), kind.clone());
+    }
+    json!({
+        "scorer": {"config": config},
+        "agentIds": [],
+        "agentNames": [],
+        "workflowIds": [],
+        "isRegistered": true,
+        "source": "stored",
+    })
+}
+
+pub(super) async fn scorer_id_resolves(pool: &PgPool, scorer_id: &str) -> bool {
+    if scorer_is_registered(scorer_id) {
+        return true;
+    }
+    sqlx::query_scalar::<_, String>(
+        "SELECT p.id FROM mastra_scorer_definitions p JOIN mastra_scorer_definition_versions v ON v.id = p.\"activeVersionId\" WHERE p.id = $1",
+    )
+    .bind(scorer_id)
+    .fetch_optional(pool)
+    .await
+    .is_ok_and(|row| row.is_some())
+}
+
 pub(super) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -82,10 +140,10 @@ pub(super) async fn handle(
     let method = request.method().clone();
     let headers = request.headers().clone();
     if path == "/api/scores/scorers" {
-        return registry(&headers, None);
+        return registry(&storage.pool, &headers, None).await;
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        return registry(&headers, Some(&hono_decode_component(id)));
+        return registry(&storage.pool, &headers, Some(&hono_decode_component(id))).await;
     }
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,
@@ -168,8 +226,8 @@ fn not_found() -> Response {
     response
 }
 
-fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
-    let registry: Value = match serde_json::from_str(SCORERS) {
+async fn registry(pool: &PgPool, headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
+    let registry: Map<String, Value> = match serde_json::from_str(SCORERS) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("Invalid embedded scorer registry: {error}");
@@ -180,9 +238,15 @@ fn registry(headers: &HeaderMap, scorer_id: Option<&str>) -> Response {
             );
         }
     };
+    let mut registry = registry;
+    if let Ok(stored) = stored_scorer_entries(pool).await {
+        for (id, entry) in stored {
+            registry.entry(id).or_insert(entry);
+        }
+    }
     let body = match scorer_id {
         Some(id) => registry.get(id).cloned().unwrap_or(Value::Null),
-        None => registry,
+        None => Value::Object(registry),
     };
     native_json(StatusCode::OK, body, headers)
 }

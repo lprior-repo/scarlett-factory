@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 use super::super::super::{
     factory_js_text::js_number, factory_mastra_api_agents::agent_is_registered,
-    factory_mastra_api_scores::scorer_is_registered,
+    factory_mastra_api_scores::scorer_id_resolves,
     factory_mastra_api_workflows::workflow_is_registered,
 };
 use super::super::json_type_name;
@@ -130,16 +131,16 @@ fn parse_version(value: &Value) -> Result<i32, &'static str> {
     Ok(number as i32)
 }
 
-pub(super) fn target_exists(target_type: &str, target_id: &str) -> bool {
+pub(super) async fn target_exists(pool: &PgPool, target_type: &str, target_id: &str) -> bool {
     match target_type {
         "agent" => agent_is_registered(target_id),
         "workflow" => workflow_is_registered(target_id),
-        _ => scorer_is_registered(target_id),
+        _ => scorer_id_resolves(pool, target_id).await,
     }
 }
 
-pub(super) fn missing_scorer_ids(value: &Value) -> Vec<&str> {
-    let mut missing: Vec<&str> = Vec::new();
+pub(super) async fn missing_scorer_ids(pool: &PgPool, value: &Value) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
     for id in value
         .get("scorerIds")
         .and_then(Value::as_array)
@@ -147,8 +148,8 @@ pub(super) fn missing_scorer_ids(value: &Value) -> Vec<&str> {
         .flatten()
         .filter_map(Value::as_str)
     {
-        if !missing.contains(&id) && !scorer_is_registered(id) {
-            missing.push(id);
+        if !missing.iter().any(|existing| existing == id) && !scorer_id_resolves(pool, id).await {
+            missing.push(id.to_string());
         }
     }
     missing

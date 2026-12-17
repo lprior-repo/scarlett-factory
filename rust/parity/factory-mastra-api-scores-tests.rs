@@ -845,3 +845,55 @@ async fn encoded_entity_ids_round_trip_and_lists_overlay_trace_fields() -> Resul
     assert!(updated.get("spanId").is_none(), "{body}");
     Ok(())
 }
+
+#[tokio::test]
+async fn stored_scorer_discovery_reflects_published_definitions() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definitions (id, status, "activeVersionId", "createdAt", "updatedAt") VALUES ('pub-scorer', 'published', 'pub-scorer-v1', now(), now())"#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, description, type, "createdAt") VALUES ('pub-scorer-v1', 'pub-scorer', 1, 'Published Scorer', 'published desc', 'llm-judge', now())"#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definitions (id, status, "createdAt", "updatedAt") VALUES ('draft-scorer', 'draft', now(), now())"#,
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, description, type, "createdAt") VALUES ('draft-scorer-v1', 'draft-scorer', 1, 'Draft Scorer', 'draft desc', 'llm-judge', now())"#,
+    )
+    .execute(&pool)
+    .await?;
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("pub-scorer").is_some(), "{body}");
+    assert!(body.get("draft-scorer").is_none(), "{body}");
+    let entry = &body["pub-scorer"];
+    assert_eq!(entry["scorer"]["config"]["id"], json!("pub-scorer"), "{body}");
+    assert_eq!(entry["scorer"]["config"]["name"], json!("Published Scorer"), "{body}");
+    assert_eq!(entry["source"], json!("stored"), "{body}");
+    assert_eq!(entry["isRegistered"], json!(true), "{body}");
+    assert_eq!(entry["agentIds"], json!([]), "{body}");
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/pub-scorer", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["scorer"]["config"]["id"], json!("pub-scorer"), "{body}");
+    assert_eq!(body["source"], json!("stored"), "{body}");
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/draft-scorer", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!(null), "{body}");
+
+    let (status, body) = send(&router, Method::GET, "/api/scores/scorers/unknown-scorer", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!(null), "{body}");
+
+    Ok(())
+}
