@@ -230,12 +230,18 @@ mod factory_mastra_api_observability;
 mod factory_mastra_api_providers;
 #[path = "factory-mastra-api-schedules.rs"]
 mod factory_mastra_api_schedules;
+#[path = "factory-observability-date-input.rs"]
+mod observability_date_input;
 #[path = "factory-observability-discovery.rs"]
 mod observability_discovery;
 #[path = "factory-observability-events.rs"]
 mod observability_events;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
+#[path = "factory-observability-numeric-aggregate.rs"]
+mod observability_numeric_aggregate;
+#[path = "factory-observability-numeric-aggregate-query.rs"]
+mod observability_numeric_aggregate_query;
 #[path = "factory-observability-range.rs"]
 mod observability_range;
 #[path = "factory-observability-score-aggregate.rs"]
