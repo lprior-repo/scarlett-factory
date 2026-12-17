@@ -17,9 +17,6 @@ use tower::ServiceExt as _;
 const PATH: &str = "/api/observability/scores/timeseries";
 const LIMIT: Duration = Duration::from_secs(8);
 type TestResult<T> = Result<T, Box<dyn Error>>;
-// The endpoint has two process-wide admission permits; independently seeded
-// fixtures must not consume another test's permit while it holds database
-// locks, and the intentional contention test must never overlap ordinary runs.
 static TIME_SERIES_FIXTURE: Mutex<()> = Mutex::const_new(());
 
 struct Fixture {
@@ -138,8 +135,6 @@ async fn wait_for_score_block(pool: &PgPool, blocker_pid: i32, expected: i64) ->
 async fn ungrouped_sum_buckets_rows_and_orders_points_by_bucket() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // Two rows inside one 1m bucket sum together; ordering follows the pinned
-    // ORDER BY bucket, not insertion order.
     f.event("late-in-bucket", "2026-02-10T10:07:50Z", score(3.0))
         .await?;
     f.event("early-bucket", "2026-02-10T10:07:30Z", score(2.0))
@@ -178,8 +173,6 @@ async fn ungrouped_name_follows_pinned_source_truthiness_gate() -> TestResult<()
             {"timestamp":"2026-02-10T10:00:00.000Z","value":2}
         ]}]})
     );
-    // Absent scoreSource keeps the bare scorer name; an empty string fails the
-    // pinned truthiness gate the same way.
     let bare = timeseries(
         &router,
         json!({"scorerId":"judge","interval":"1h","aggregation":"sum"}),
@@ -275,8 +268,6 @@ async fn groupby_array_issues_follow_pinned_array_schema() -> TestResult<()> {
 async fn raw_body_and_root_shape_issues_match_pinned_dispatch() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // An empty or whitespace-only body parses to None and reports the root
-    // type through the pinned json_type grammar.
     let (status, result) = send(&router, Body::from(""), None).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
     assert_eq!(
@@ -301,8 +292,6 @@ async fn raw_body_and_root_shape_issues_match_pinned_dispatch() -> TestResult<()
         result,
         json!({"error":"Invalid request body","issues":[{"field":"root","message":"Invalid input: expected object, received array"}]})
     );
-    // Malformed JSON bypasses zod and reports the raw parse diagnostic under
-    // field body through media::bad_request.
     let (status, result) = send(&router, Body::from("{\"scorerId\":}"), None).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
     assert_eq!(result["error"], json!("Invalid request body"));
@@ -313,7 +302,6 @@ async fn raw_body_and_root_shape_issues_match_pinned_dispatch() -> TestResult<()
 #[tokio::test]
 async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> TestResult<()> {
     let f = Fixture::start().await?;
-    // Invalid body on a disabled store still reports pinned 400 issues.
     let disabled = f.router(false);
     let invalid = json!({"scorerId":3,"interval":"1h","aggregation":"sum"});
     let (status, result) = send(&disabled, Body::from(invalid.to_string()), None).await?;
@@ -322,7 +310,6 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
         result["issues"],
         json!([{"field":"scorerId","message":"Invalid input: expected string, received number"}])
     );
-    // Valid body on a disabled store yields the pinned domain-unavailable body.
     let valid = json!({"scorerId":"judge","interval":"1h","aggregation":"sum"});
     let (status, result) = send(&disabled, Body::from(valid.to_string()), None).await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{result}");
@@ -330,7 +317,6 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
         result,
         json!({"error":"Observability storage domain is not available"})
     );
-    // The shared 262_144-byte cap and origin gate precede parsing.
     let (status, result) = send(&f.router(true), Body::from(vec![b' '; 262_145]), None).await?;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{result}");
     let (status, result) = send(
@@ -354,7 +340,6 @@ async fn body_wins_over_query_and_query_group_by_string_throws_pinned_type_error
     let mut manual = score(2.0);
     manual["scoreSource"] = json!("manual");
     f.event("manual", when, manual).await?;
-    // Body interval/aggregation/scorerId win over conflicting query values.
     let path = format!("{PATH}?scorerId=wrong&interval=5m&aggregation=count");
     let base = json!({"scorerId":"judge","interval":"1h","aggregation":"sum"});
     let (status, result) = send_request(
@@ -370,8 +355,6 @@ async fn body_wins_over_query_and_query_group_by_string_throws_pinned_type_error
         result,
         json!({"series":[{"name":"judge","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":11}]}]})
     );
-    // Body scoreSource present overrides the query fallback; absent scoreSource
-    // falls back to the raw query string.
     let with_source =
         json!({"scorerId":"judge","interval":"1h","aggregation":"sum","scoreSource":"offline"});
     let (status, result) = send_request(
@@ -387,7 +370,6 @@ async fn body_wins_over_query_and_query_group_by_string_throws_pinned_type_error
         result,
         json!({"series":[{"name":"judge|offline","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":9}]}]})
     );
-    // With the body lacking scoreSource, the query fallback names the series.
     let (status, result) = send_request(
         &router,
         &format!("{PATH}?scoreSource=manual"),
@@ -403,7 +385,6 @@ async fn body_wins_over_query_and_query_group_by_string_throws_pinned_type_error
             {"timestamp":"2026-02-10T10:00:00.000Z","value":2}
         ]}]})
     );
-    // A raw query groupBy string reaches the pinned .map throw verbatim.
     let throw_path = format!("{PATH}?groupBy=entityName");
     let (status, result) = send_request(
         &router,
@@ -441,8 +422,6 @@ async fn repeated_query_score_source_binds_a_postgres_array_literal() -> TestRes
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{result}");
-    // Both matching rows share the 10:00 bucket, so the pinned SUM yields one
-    // point carrying 7 + 3.
     assert_eq!(
         result,
         json!({"series":[{"name":"judge","points":[
@@ -479,8 +458,6 @@ async fn grouped_series_keep_first_seen_order_and_pinned_names() -> TestResult<(
         json!({"scorerId":"judge","interval":"1m","aggregation":"sum","groupBy":["entityName"]}),
     )
     .await?;
-    // collectSeriesByDimensions preserves first-seen row order: alpha was seen
-    // first, beta second; alpha accumulates both buckets in bucket order.
     assert_eq!(
         result,
         json!({"series":[
@@ -500,7 +477,6 @@ async fn grouped_series_keep_first_seen_order_and_pinned_names() -> TestResult<(
 async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // Score dimension names stringify through JavaScript number semantics.
     f.event("s1", "2026-02-10T10:00:00Z", score(1.0)).await?;
     f.event("s05", "2026-02-10T10:01:00Z", score(0.5)).await?;
     let result = timeseries(
@@ -515,8 +491,6 @@ async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<
             {"name":"0.5","points":[{"timestamp":"2026-02-10T10:01:00.000Z","value":0.5}]}
         ]})
     );
-    // Timestamp dimension names use the JavaScript Date string form; a scoped
-    // scorer keeps the assertion deterministic.
     let mut ts_payload = score(4.0);
     ts_payload["scorerId"] = json!("ts-col");
     f.event("ts", "2026-02-10T10:07:30Z", ts_payload).await?;
@@ -529,8 +503,6 @@ async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<
         result["series"][0]["name"],
         json!("Tue Feb 10 2026 10:07:30 GMT+0000 (UTC)")
     );
-    // Missing and empty entityName both normalize to null dimensions, so they
-    // share one series whose name part is empty.
     let mut null_name = score(5.0);
     null_name["scorerId"] = json!("names-col");
     f.event("null-name", "2026-02-10T10:03:00Z", null_name)
@@ -575,7 +547,6 @@ async fn groupby_throw_messages_are_verbatim_pinned_storage_errors() -> TestResu
         );
         assert_eq!(result, json!({"error": message}), "{body} -> {result}");
     }
-    // The throw names the first invalid key in input order.
     let body = json!({"scorerId":"judge","interval":"1h","aggregation":"sum","groupBy":["scoreId","nope"]});
     let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{result}");
@@ -597,7 +568,6 @@ async fn aggregation_variants_match_pinned_sql_arms() -> TestResult<()> {
         ("min", 2.0),
         ("max", 10.0),
         ("count", 3.0),
-        // The pinned default SUM arm serves count_distinct.
         ("count_distinct", 15.0),
     ];
     for (aggregation, value) in expected {
@@ -610,7 +580,6 @@ async fn aggregation_variants_match_pinned_sql_arms() -> TestResult<()> {
             "{aggregation}"
         );
     }
-    // `last` takes the newest timestamp within the bucket.
     let mut body = base.clone();
     body["aggregation"] = json!("last");
     let result = timeseries(&router, body).await?;
@@ -652,7 +621,6 @@ async fn filters_scope_rows_like_pinned_push_order() -> TestResult<()> {
     .await?;
     f.event("e", "2026-02-10T10:04:00Z", {
         let mut payload = score(7.0);
-        // Legacy writer promotion: only `source` present.
         payload["source"] = json!("cli");
         payload["tags"] = json!(["release"]);
         payload.remove("scoreSource");
@@ -667,17 +635,12 @@ async fn filters_scope_rows_like_pinned_push_order() -> TestResult<()> {
         }}),
     )
     .await?;
-    // Only row a survives: scorerId judge, scoreSource projection "offline",
-    // tags contain release, metadata detail.ok true. d fails metadata, e has no
-    // metadata, b fails source/tags, c fails scorerId.
     assert_eq!(
         result,
         json!({"series":[{"name":"judge","points":[
             {"timestamp":"2026-02-10T10:00:00.000Z","value":2}
         ]}]})
     );
-    // executionSource falls back to legacy source through the COALESCE
-    // projection, matching the pinned writer promotion.
     let result = timeseries(
         &router,
         json!({"scorerId":"judge","interval":"1h","aggregation":"sum","filters":{
@@ -705,23 +668,19 @@ async fn timestamp_bounds_use_raw_column_shared_coercion_and_exact_operators() -
     f.event("ms1000", "2026-02-10T10:00:01.000Z", score(3.0))
         .await?;
     let base = json!({"scorerId":"judge","interval":"1h","aggregation":"sum"});
-    // Exclusive start keeps only rows strictly after the exact bound.
     let mut body = base.clone();
     body["filters"] =
         json!({"timestamp":{"start":"2026-02-10T10:00:00.500Z","startExclusive":true}});
     let result = timeseries(&router, body).await?;
     assert_eq!(result["series"][0]["points"][0]["value"], json!(3));
-    // Inclusive start keeps the exact bound row too.
     let mut body = base.clone();
     body["filters"] = json!({"timestamp":{"start":"2026-02-10T10:00:00.500Z"}});
     let result = timeseries(&router, body).await?;
     assert_eq!(result["series"][0]["points"][0]["value"], json!(5));
-    // A parseable string element joins through the shared array coercion.
     let mut body = base.clone();
     body["filters"] = json!({"timestamp":{"start":["2026-02-10T10:00:00Z"]}});
     let result = timeseries(&router, body).await?;
     assert_eq!(result["series"][0]["points"][0]["value"], json!(6));
-    // The shared coercion rejects impossible months with its pinned date issue.
     let mut body = base.clone();
     body["filters"] = json!({"timestamp":{"start":"2026-13-01T00:00:00Z"}});
     let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
@@ -737,8 +696,6 @@ async fn timestamp_bounds_use_raw_column_shared_coercion_and_exact_operators() -
 async fn year_domain_failure_surfaces_shared_original_timestamp_message() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // Year 0 coerces inside the TimeClip domain but fails the shared year gate
-    // with the pinned original_timestamp message verbatim.
     let body = json!({"scorerId":"judge","interval":"1h","aggregation":"sum","filters":{"timestamp":{"start":"0000-01-01T00:00:00Z"}}});
     let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{result}");
@@ -890,9 +847,6 @@ async fn cancelling_a_blocked_timeseries_leaves_shared_pool_usable() -> TestResu
 async fn budget_excess_fails_explicitly_after_valid_schema() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // 100_002 distinct day buckets exceed MAX_TOTAL_POINTS=100_000; the LIMIT
-    // budget+1 returns 100_001 rows and fetch must fail explicitly with a 503
-    // resource failure rather than truncate.
     sqlx::query(
         "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
          SELECT 'score', 'bulk-'||g, '2026-01-01T00:00:00Z'::timestamptz + make_interval(days => g::int), \
@@ -907,6 +861,68 @@ async fn budget_excess_fails_explicitly_after_valid_schema() -> TestResult<()> {
     assert_eq!(
         result,
         json!({"error":"Score time series result exceeds the response budget"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn group_by_dimension_budget_fails_explicitly() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let keys = json!([
+        "traceId",
+        "spanId",
+        "entityType",
+        "entityName",
+        "entityVersionId",
+        "parentEntityType",
+        "parentEntityName",
+        "parentEntityVersionId",
+        "rootEntityType",
+        "rootEntityName",
+        "rootEntityVersionId",
+        "userId",
+        "organizationId",
+        "resourceId",
+        "runId",
+        "sessionId",
+        "threadId"
+    ]);
+    let body = json!({"scorerId":"judge","interval":"1h","aggregation":"sum","groupBy":keys});
+    let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
+    assert_eq!(
+        result,
+        json!({"error":"Score time series groupBy dimension budget exceeded"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_dimension_values_are_excluded_by_width_guard() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let wide = "x".repeat(5000);
+    f.event("wide", "2026-02-10T10:00:00Z", {
+        let mut payload = score(2.0);
+        payload["entityName"] = json!(wide);
+        payload
+    })
+    .await?;
+    f.event("narrow", "2026-02-10T10:01:00Z", {
+        let mut payload = score(3.0);
+        payload["entityName"] = json!("ok");
+        payload
+    })
+    .await?;
+    let body =
+        json!({"scorerId":"judge","interval":"1h","aggregation":"sum","groupBy":["entityName"]});
+    let result = timeseries(&router, body).await?;
+    assert_eq!(
+        result,
+        json!({"series":[{"name":"ok","points":[
+            {"timestamp":"2026-02-10T10:01:00.000Z","value":3}
+        ]}]})
     );
     Ok(())
 }

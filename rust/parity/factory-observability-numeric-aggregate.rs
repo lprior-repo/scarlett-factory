@@ -159,6 +159,10 @@ pub(super) enum AggregateError {
     },
     #[error("{0} aggregate deadline elapsed")]
     Deadline(&'static str),
+    /// Storage readiness failure (pool timeout, statement timeout, connection
+    /// loss) surfaced as an explicit 503 rather than a genuine SQL error.
+    #[error("{0}")]
+    Readiness(String),
 }
 
 impl AggregateError {
@@ -169,7 +173,8 @@ impl AggregateError {
             | Self::DateFieldOutOfRange(_)
             | Self::TimestampSyntax(_)
             | Self::LabelKeyCollision(_)
-            | Self::PinnedStorage(_) => self.to_string(),
+            | Self::PinnedStorage(_)
+            | Self::Readiness(_) => self.to_string(),
             Self::MissingDimension | Self::Database { .. } | Self::Deadline(_) => {
                 "Observability aggregate failed".to_owned()
             }

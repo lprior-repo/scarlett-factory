@@ -77,11 +77,19 @@ impl Fixture {
 
     async fn write(&self, body: Value, expected: Value) -> TestResult {
         let actual = self.send(Method::PUT, WRITE, &body.to_string()).await?;
-        assert_eq!(actual, (StatusCode::OK, json!({"ok":true,"config":expected})));
+        assert_eq!(
+            actual,
+            (StatusCode::OK, json!({"ok":true,"config":expected}))
+        );
         Ok(())
     }
 
-    async fn send(&self, method: Method, path: &str, body: &str) -> TestResult<(StatusCode, Value)> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &str,
+    ) -> TestResult<(StatusCode, Value)> {
         self.send_from(method, path, body, "localhost", "http://localhost")
             .await
     }
@@ -131,7 +139,13 @@ fn config(value: Value, effective: &str, source: &str, status: &str, threshold: 
 }
 
 fn offline(value: Value, effective: &str, threshold: i32) -> Value {
-    config(value, effective, "configured-default", "unavailable", threshold)
+    config(
+        value,
+        effective,
+        "configured-default",
+        "unavailable",
+        threshold,
+    )
 }
 
 fn row(owner: &str, value: Option<Value>, threshold: Option<i32>) -> Row {
@@ -160,7 +174,10 @@ async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResul
         .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 34_678))
         .await?;
     fixture
-        .read(&factory_read, offline(json!("auto"), FACTORY_EFFECTIVE, 30_000))
+        .read(
+            &factory_read,
+            offline(json!("auto"), FACTORY_EFFECTIVE, 30_000),
+        )
         .await?;
 
     let personal_true = offline(json!(true), BUILD_EFFECTIVE, 34_678);
@@ -169,14 +186,20 @@ async fn mounted_write_reads_back_exact_personal_and_factory_rows() -> TestResul
         .write(json!({"value":true}), personal_true.clone())
         .await?;
     fixture
-        .write(json!({"factoryId":FACTORY,"value":false}), factory_false.clone())
+        .write(
+            json!({"factoryId":FACTORY,"value":false}),
+            factory_false.clone(),
+        )
         .await?;
     fixture.read(READ, personal_true).await?;
     fixture.read(&factory_read, factory_false.clone()).await?;
     let factory_row = row(FACTORY_OWNER, Some(json!(false)), None);
     assert_eq!(
         fixture.rows().await?,
-        vec![factory_row.clone(), row("local", Some(json!(true)), Some(34_678))],
+        vec![
+            factory_row.clone(),
+            row("local", Some(json!(true)), Some(34_678))
+        ],
     );
 
     let personal_auto = offline(json!("auto"), BUILD_EFFECTIVE, 34_678);
@@ -224,7 +247,9 @@ async fn cold_session_and_missing_project_do_not_require_tenant_policy() -> Test
             expected.clone(),
         )
         .await?;
-    fixture.read(&format!("{READ}?factoryId={no_project}"), expected).await?;
+    fixture
+        .read(&format!("{READ}?factoryId={no_project}"), expected)
+        .await?;
     assert_eq!(
         fixture.rows().await?,
         vec![
@@ -242,7 +267,9 @@ async fn cold_session_and_missing_project_do_not_require_tenant_policy() -> Test
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_model_and_shared_local_provider_affect_projection_not_row_address() -> TestResult {
     let fixture = Fixture::start().await?;
-    fixture.read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 30_000)).await?;
+    fixture
+        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 30_000))
+        .await?;
     sqlx::query(
         "INSERT INTO public.custom_providers
          (id, org_id, created_by, provider_id, name, url, models, created_at, updated_at)
@@ -289,7 +316,10 @@ async fn live_model_and_shared_local_provider_affect_projection_not_row_address(
         )
         .await?;
     fixture
-        .read(&format!("{READ}?factoryId={FACTORY}&sessionId=om-live"), live)
+        .read(
+            &format!("{READ}?factoryId={FACTORY}&sessionId=om-live"),
+            live,
+        )
         .await?;
     let configured = config(
         json!(false),
@@ -299,7 +329,10 @@ async fn live_model_and_shared_local_provider_affect_projection_not_row_address(
         30_000,
     );
     fixture
-        .write(json!({"factoryId":FACTORY,"value":false}), configured.clone())
+        .write(
+            json!({"factoryId":FACTORY,"value":false}),
+            configured.clone(),
+        )
         .await?;
     fixture
         .read(&format!("{READ}?factoryId={FACTORY}"), configured)
@@ -316,11 +349,26 @@ async fn malformed_session_and_nonlocal_requests_leave_settings_untouched() -> T
     let fixture = Fixture::start().await?;
     for (raw, error) in [
         ("{not json", "Invalid JSON body"),
-        (r#"{"value":"maybe"}"#, "value must be 'auto', true, or false"),
-        (r#"{"value":true,"threadId":"thread-only"}"#, "invalid_session_context"),
-        (r#"{"value":true,"sessionId":"  ","threadId":"t"}"#, "invalid_session_context"),
-        (r#"{"value":true,"sessionId":"s","threadId":"  "}"#, "invalid_session_context"),
-        (r#"{"value":true,"sessionId":"s","threadId":"t","resourceId":" "}"#, "invalid_session_context"),
+        (
+            r#"{"value":"maybe"}"#,
+            "value must be 'auto', true, or false",
+        ),
+        (
+            r#"{"value":true,"threadId":"thread-only"}"#,
+            "invalid_session_context",
+        ),
+        (
+            r#"{"value":true,"sessionId":"  ","threadId":"t"}"#,
+            "invalid_session_context",
+        ),
+        (
+            r#"{"value":true,"sessionId":"s","threadId":"  "}"#,
+            "invalid_session_context",
+        ),
+        (
+            r#"{"value":true,"sessionId":"s","threadId":"t","resourceId":" "}"#,
+            "invalid_session_context",
+        ),
     ] {
         assert_eq!(
             fixture.send(Method::PUT, WRITE, raw).await?,
@@ -333,7 +381,9 @@ async fn malformed_session_and_nonlocal_requests_leave_settings_untouched() -> T
         ("localhost", "https://external.invalid"),
     ] {
         assert_eq!(
-            fixture.send_from(Method::PUT, WRITE, r#"{"value":true}"#, host, origin).await?,
+            fixture
+                .send_from(Method::PUT, WRITE, r#"{"value":true}"#, host, origin)
+                .await?,
             (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})),
             "{host} / {origin}",
         );
@@ -342,7 +392,10 @@ async fn malformed_session_and_nonlocal_requests_leave_settings_untouched() -> T
         fixture
             .send(Method::GET, &format!("{READ}?threadId=thread-only"), "")
             .await?,
-        (StatusCode::BAD_REQUEST, json!({"error":"invalid_session_context"})),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_session_context"})
+        ),
     );
     assert!(fixture.rows().await?.is_empty());
     fixture
