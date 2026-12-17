@@ -46,7 +46,7 @@ const GENERIC: &str = "The value does not match the trace-query request contract
 const PAGINATION_CONFLICT: &str = "Trace queries cannot combine keyset and page pagination";
 const GROUP_PAGINATION: &str = "Grouped trace queries do not support page pagination";
 const AGGREGATED_ROOTS: &str = "Aggregated trace roots are not supported by this server";
-const NON_ENV_WHERE: &str = "Only exact environment equality is supported by this server";
+const NON_ENV_WHERE: &str = "The trace predicate is not supported by this server";
 const TIME_RANGE_ORDER: &str = "`from` must be earlier than `to`";
 const GROUP_ORDER: &str = "Grouped trace queries use fixed threadId ordering";
 const NUMERIC_SORT: [&str; 2] = ["timeToFirstChunkMs", "timeToFirstTokenMs"];
@@ -70,13 +70,14 @@ enum Rejection {
 struct Plan {
     from_iso: String,
     to_iso: String,
-    env_literal: Option<String>,
+    planned: Option<Planned>,
     limit: i64,
     binding: String,
     cursor_sort: Option<String>,
     cursor_trace: Option<String>,
 }
 
+#[derive(Debug)]
 enum Planned {
     Comparison {
         field: String,
@@ -105,7 +106,61 @@ enum Planned {
     Relation {
         collection: String,
         quantifier: String,
+        predicate: Box<Planned>,
     },
+}
+
+/// The native route executes exact environment equality at the root and the
+/// same-span relation allowlist below; anything else valid stays a 501.
+const SPAN_EXEC_FIELDS: [&str; 5] = ["name", "spanType", "status", "model", "provider"];
+
+fn predicate_executable(planned: &Planned) -> bool {
+    match planned {
+        Planned::Comparison {
+            field,
+            operator,
+            value,
+        } => field == "environment" && operator == "eq" && value.is_string(),
+        Planned::Relation {
+            collection,
+            predicate,
+            ..
+        } => collection == "spans" && span_child_executable(predicate),
+        Planned::Boolean { args, .. } => args.iter().all(predicate_executable),
+        Planned::Not(inner) => predicate_executable(inner),
+        Planned::Membership { .. } | Planned::Presence { .. } | Planned::Text { .. } => false,
+    }
+}
+
+fn span_child_executable(planned: &Planned) -> bool {
+    match planned {
+        Planned::Comparison {
+            field,
+            operator,
+            value,
+        } => {
+            SPAN_EXEC_FIELDS.contains(&field.as_str())
+                && matches!(operator.as_str(), "eq" | "ne")
+                && value.is_string()
+        }
+        Planned::Membership {
+            field,
+            operator,
+            values,
+            ..
+        } => {
+            SPAN_EXEC_FIELDS.contains(&field.as_str())
+                && matches!(operator.as_str(), "in" | "notIn")
+                && values.iter().all(Value::is_string)
+        }
+        Planned::Presence { field, operator } => {
+            (field == "error" || SPAN_EXEC_FIELDS.contains(&field.as_str()))
+                && matches!(operator.as_str(), "exists" | "notExists")
+        }
+        Planned::Boolean { args, .. } => args.iter().all(span_child_executable),
+        Planned::Not(inner) => span_child_executable(inner),
+        Planned::Relation { .. } | Planned::Text { .. } => false,
+    }
 }
 
 impl Planned {
@@ -142,8 +197,10 @@ impl Planned {
             Planned::Relation {
                 collection,
                 quantifier,
+                predicate,
             } => json!({
                 "type": "relation", "collection": collection, "quantifier": quantifier,
+                "predicate": predicate.to_value(),
             }),
         }
     }
@@ -574,7 +631,18 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
     // plan where with pinned indexed paths and depth bound
     let mut plan_issues: Vec<Issue> = Vec::new();
     let mut pred_path = vec!["where".into()];
-    let planned = where_obj.and_then(|w| plan_predicate(w, &mut pred_path, &mut plan_issues));
+    let mut pred_nodes = 0u32;
+    let planned = where_obj.and_then(|w| {
+        plan_predicate(
+            w,
+            &mut pred_path,
+            &mut plan_issues,
+            "trace",
+            false,
+            1,
+            &mut pred_nodes,
+        )
+    });
     if !plan_issues.is_empty() {
         return Err(Rejection::Validation(plan_issues));
     }
@@ -634,22 +702,16 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
             "Only startedAt-desc ordering is supported by this server".to_owned(),
         ));
     }
-    let env_literal = match &planned {
-        Some(Planned::Comparison {
-            field,
-            operator,
-            value,
-        }) if field == "environment" && operator == "eq" && value.is_string() => {
-            value.as_str().map(str::to_owned)
-        }
-        Some(_) => return Err(Rejection::Unsupported(NON_ENV_WHERE.to_owned())),
-        None => None,
-    };
-
+    if planned
+        .as_ref()
+        .is_some_and(|predicate| !predicate_executable(predicate))
+    {
+        return Err(Rejection::Unsupported(NON_ENV_WHERE.to_owned()));
+    }
     Ok(Plan {
         from_iso,
         to_iso,
-        env_literal,
+        planned,
         limit,
         binding,
         cursor_sort,
@@ -798,11 +860,16 @@ async fn fetch_query(
     connection: &mut sqlx::postgres::PgConnection,
     plan: &Plan,
 ) -> Result<TracePage, ReadFailure> {
-    let sql = build_sql(plan);
+    let (sql, plan_binds) = build_sql(plan);
     let mut query = sqlx::query_as::<_, (bool, Option<String>)>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);
-    if let Some(lit) = &plan.env_literal {
-        query = query.bind(lit);
+    for value in &plan_binds {
+        query = match value {
+            Value::String(text) => query.bind(text),
+            Value::Number(number) => query.bind(number.as_f64().unwrap_or_default()),
+            Value::Bool(flag) => query.bind(flag),
+            other => query.bind(other),
+        };
     }
     if let (Some(sort), Some(trace)) = (&plan.cursor_sort, &plan.cursor_trace) {
         query = query.bind(sort).bind(trace);
