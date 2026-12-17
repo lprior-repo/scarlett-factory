@@ -43,6 +43,19 @@ const EQ_KEYS: [&str; 19] = [
     "costUnit",
 ];
 
+const LOG_EQ_KEYS: [&str; 10] = [
+    "entityVersionId",
+    "experimentId",
+    "parentEntityName",
+    "parentEntityType",
+    "parentEntityVersionId",
+    "requestId",
+    "rootEntityName",
+    "rootEntityType",
+    "rootEntityVersionId",
+    "source",
+];
+
 /// Keys bound as explicit tenant-scope equality on top of the trusted local
 /// baseline (null telemetry coalesces to `local`). A requested scope outside
 /// the baseline intersects to an honest empty list, never local fallback data.
@@ -222,6 +235,17 @@ pub(super) fn parse_query(
                 filters.insert(key.to_owned(), json!(single));
             }
             _ => issues.push((key.to_owned(), STRING_ARRAY.to_owned())),
+        }
+    }
+    if kind == "log" {
+        for key in LOG_EQ_KEYS {
+            match collect(pairs, key).as_slice() {
+                [] => {}
+                [single] => {
+                    filters.insert(key.to_owned(), json!(single));
+                }
+                _ => issues.push((key.to_owned(), STRING_ARRAY.to_owned())),
+            }
         }
     }
     for key in SCOPE_KEYS {
