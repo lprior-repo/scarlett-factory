@@ -153,10 +153,15 @@ pub(super) async fn handle(
                 Err(error) => return media::bad_request(&headers, error),
             };
             let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            let process_time_zone = process_time_zone
+                .as_ref()
+                .map(|zone| zone.to_str().unwrap_or(""));
             #[cfg(test)]
-            let process_time_zone = parts.extensions.get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
-                .map(|zone| zone.0).or(process_time_zone);
+            let process_time_zone = parts
+                .extensions
+                .get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
+                .map(|zone| zone.0)
+                .or(process_time_zone);
             return match super::observability_score_timeseries::handle(
                 &storage.pool,
                 parts.uri.query(),
@@ -240,6 +245,37 @@ pub(super) async fn handle(
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         json!({"error":"Error executing trace query"}),
+                        &headers,
+                    )
+                }
+            };
+        }
+        if path == "/api/observability/scores/breakdown" {
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            return match super::observability_score_breakdown::handle(
+                &storage.pool,
+                parts.uri.query(),
+                parsed,
+                local,
+            )
+            .await
+            {
+                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
+                Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
+                    tracing::warn!(%error, "Score breakdown failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Score breakdown failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
                         &headers,
                     )
                 }

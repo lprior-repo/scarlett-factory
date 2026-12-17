@@ -262,6 +262,11 @@ mod observability_score_aggregate;
 #[cfg(test)]
 #[path = "factory-observability-score-aggregate-tests.rs"]
 mod observability_score_aggregate_tests;
+#[path = "factory-observability-score-breakdown.rs"]
+mod observability_score_breakdown;
+#[cfg(test)]
+#[path = "factory-observability-score-breakdown-tests.rs"]
+mod observability_score_breakdown_tests;
 #[path = "factory-observability-score-filters.rs"]
 mod observability_score_filters;
 #[path = "factory-observability-score-percentiles.rs"]
@@ -442,9 +447,6 @@ mod factory_session_model_context;
 mod factory_session_model_policy;
 #[path = "factory-session-mutations.rs"]
 mod factory_session_mutations;
-#[cfg(target_os = "linux")]
-#[path = "factory-session-workspace.rs"]
-pub(crate) mod factory_session_workspace;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-reads-project.rs"]
@@ -461,6 +463,9 @@ mod factory_session_title;
 mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
+#[cfg(target_os = "linux")]
+#[path = "factory-session-workspace.rs"]
+pub(crate) mod factory_session_workspace;
 #[path = "factory-skill-catalog.rs"]
 mod factory_skill_catalog;
 #[path = "factory-skill-originals.rs"]
@@ -597,11 +602,11 @@ pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
 }
 
 pub(crate) use factory_catalog_routes::CustomProviders;
-pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
 pub(crate) use factory_intake_route_again_worker::run as run_route_again;
+pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_router::router;
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)

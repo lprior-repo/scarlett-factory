@@ -10,7 +10,8 @@ use std::time::Duration;
 use super::factory_js_text::{
     self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
 };
-use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::factory_mastra_api_observability::media;
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json, native_raw_json};
 use indexmap::IndexMap;
 
@@ -70,16 +71,23 @@ fn invalid_body(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Respo
     )
 }
 
-fn string_field_issue(value: &Value, field: &str) -> Option<Value> {
-    let received = match value.get(field) {
-        Some(Value::String(_)) => return None,
+fn received_type(value: Option<&Value>) -> &'static str {
+    match value {
+        Some(Value::String(_)) => "string",
         Some(Value::Null) => "null",
         Some(Value::Bool(_)) => "boolean",
         Some(Value::Number(_)) => "number",
         Some(Value::Array(_)) => "array",
         Some(Value::Object(_)) => "object",
         None => "undefined",
-    };
+    }
+}
+
+fn string_field_issue(value: &Value, field: &str) -> Option<Value> {
+    let received = received_type(value.get(field));
+    if received == "string" {
+        return None;
+    }
     Some(json!({
         "field": field,
         "message": format!("Invalid input: expected string, received {received}")
@@ -133,14 +141,20 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
         let workspace_id = workspace_id.to_owned();
         return filesystem::handle(&storage, &auth, &workspace_id, operation, request).await;
     }
+    match (request.method().as_str(), rest) {
+        ("GET", "search") => return workspace_search(&request),
+        ("POST", "index") => {
+            let workspace_id = workspace_id.to_owned();
+            return workspace_index(&storage, &auth, &workspace_id, request).await;
+        }
+        _ => {}
+    }
     let rest = rest.to_owned();
     route(request, &rest).await
 }
 
 async fn route(request: Request, rest: &str) -> Response {
     match (request.method().as_str(), rest) {
-        ("GET", "search") => workspace_search(request),
-        ("POST", "index") => workspace_index(request).await,
         ("GET", "skills") => ok(json!({"skills": [], "isSkillsConfigured": false}), &request),
         ("GET", "skills/search") => skills_search(request),
         ("POST", "skills-sh/install" | "skills-sh/remove" | "skills-sh/update") => {
@@ -189,43 +203,93 @@ fn required_search_query(request: &Request) -> Result<String, Response> {
     Ok(query_value)
 }
 
-fn workspace_search(request: Request) -> Response {
-    let search = match required_search_query(&request) {
-        Ok(search) => search,
-        Err(response) => return response,
+fn workspace_search(request: &Request) -> Response {
+    let raw = request.uri().query();
+    if raw.is_some_and(|raw| raw.len() > 8192) {
+        return error(StatusCode::URI_TOO_LONG, "Workspace query is too large", request);
+    }
+    let params = super::factory_hono_query::project(raw, &["query", "topK", "mode", "minScore"]);
+    let mut issues = Vec::new();
+    let search = match params.get("query").map(Vec::as_slice) {
+        Some([value]) => value.as_str(),
+        Some(_) => {
+            issues.push(json!({"field": "query", "message": "Invalid input: expected string, received array"}));
+            ""
+        }
+        None => {
+            issues.push(missing_query_issue("query"));
+            ""
+        }
     };
-    let mode = query(&request, "mode").unwrap_or_else(|| "bm25".to_owned());
-    if !matches!(mode.as_str(), "bm25" | "vector" | "hybrid") {
-        return invalid_query(
-            vec![json!({
+    let number_issue = |name| match params.get(name).map(Vec::as_slice) {
+        None => None,
+        Some([value]) if valid_query_number(value) => None,
+        Some([value]) => Some(number_query_issue(name, value)),
+        Some(_) => Some(number_query_issue(name, "NaN")),
+    };
+    issues.extend(number_issue("topK"));
+    let mode = match params.get("mode").map(Vec::as_slice) {
+        None => "bm25",
+        Some([value]) if matches!(value.as_str(), "bm25" | "vector" | "hybrid") => value,
+        Some(_) => {
+            issues.push(json!({
                 "field": "mode",
                 "message": "Invalid option: expected one of \"bm25\"|\"vector\"|\"hybrid\""
-            })],
-            &request,
-        );
+            }));
+            "bm25"
+        }
+    };
+    issues.extend(number_issue("minScore"));
+    if !issues.is_empty() {
+        return invalid_query(issues, request);
     }
-    ok(
-        json!({"results": [], "query": search, "mode": mode}),
-        &request,
-    )
+    if search.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "Search query is required", request);
+    }
+    ok(json!({"results": [], "query": search, "mode": mode}), request)
 }
 
-async fn workspace_index(request: Request) -> Response {
-    let (parts, value) = match body_json(request).await {
-        Ok(parsed) => parsed,
-        Err((parts, status)) => return body_error(&parts, status, "Invalid request body"),
+fn index_body_issues(value: Option<&Value>) -> Vec<Value> {
+    let Some(value @ Value::Object(_)) = value else {
+        let received = received_type(value);
+        return vec![json!({"field": "root", "message": format!("Invalid input: expected object, received {received}")})];
     };
-    let issues = string_fields_issues(&value, &["path", "content"]);
+    let mut issues = string_fields_issues(value, &["path", "content"]);
+    if let Some(metadata) = value.get("metadata").filter(|metadata| !metadata.is_object()) {
+        let received = received_type(Some(metadata));
+        issues.push(json!({"field": "metadata", "message": format!("Invalid input: expected record, received {received}")}));
+    }
+    issues
+}
+
+async fn workspace_index(storage: &ProjectReads, auth: &RequestAuth, id: &str, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return body_error(&parts, StatusCode::PAYLOAD_TOO_LARGE, "Invalid request body");
+    };
+    let value = match media::parse(&parts.headers, bytes).await {
+        Ok(value) => value,
+        Err(message) => return media::bad_request(&parts.headers, message),
+    };
+    let issues = index_body_issues(value.as_ref());
     if !issues.is_empty() {
         return invalid_body(&parts, issues);
     }
-    if value.get("path").and_then(Value::as_str) == Some("") {
+    if value.as_ref().and_then(|value| value.get("path")).and_then(Value::as_str) == Some("") {
         return body_error(
             &parts,
             StatusCode::BAD_REQUEST,
             "Path and content are required",
         );
     }
+    #[cfg(target_os = "linux")]
+    match registrations::read(storage, auth, id, |_| ()).await {
+        Ok(Some(())) => return body_error(&parts, StatusCode::BAD_REQUEST, "Workspace does not have search configured"),
+        Ok(None) => {}
+        Err(cause) => return registrations::unavailable(&parts.headers, cause),
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (storage, auth, id);
     body_error(&parts, StatusCode::NOT_FOUND, "No workspace configured")
 }
 

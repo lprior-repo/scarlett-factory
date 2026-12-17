@@ -293,6 +293,30 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
         )
     );
 
+    seed_result(
+        pool,
+        "r-target-review",
+        "e-target",
+        "it-1",
+        r#"{"q":"a"}"#,
+        Some(r#"{"answer":"targeted"}"#),
+        None,
+        "2026-01-05 10:00:00",
+        "2026-01-05 10:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    let (_, targeted_reviewed) = path_request(
+        &router,
+        Method::PATCH,
+        "/api/datasets/ds/experiments/e-target/results/r-target-review",
+        json!({"status":"reviewed"}),
+    )
+    .await?;
+    assert_eq!(targeted_reviewed["status"], json!("reviewed"));
+    assert_eq!(targeted_reviewed["targetType"], json!("workflow"));
+
     // run item route contracts.
     assert_eq!(
         path_request(
@@ -444,6 +468,190 @@ async fn dataset_experiment_explicit_id_retry_echoes_settled_results() -> Result
     assert_eq!(results[1]["output"], json!(null));
     assert_eq!(results[1]["error"], json!({"message":"model timeout"}));
     assert_eq!(results[1]["targetType"], json!("workflow"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn dataset_experiment_results_list_echoes_persisted_target_type() -> Result<(), Box<dyn Error>>
+{
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let pool = &pool;
+    seed_item(pool, "ds", "it-1", 0, r#"{"q":"a"}"#, None).await?;
+    seed_item(pool, "ds", "it-2", 0, r#"{"q":"b"}"#, None).await?;
+    seed_dataset(pool, "ds2").await?;
+    seed_item(pool, "ds2", "it-3", 0, r#"{"q":"c"}"#, None).await?;
+    seed_targeted_experiment(
+        pool,
+        "e-wf",
+        "ds",
+        "workflow",
+        WORKFLOW_TARGET,
+        "running",
+        1,
+        "2026-01-05 00:00:00",
+    )
+    .await?;
+    seed_targeted_experiment(
+        pool,
+        "e-agent",
+        "ds",
+        "agent",
+        "code-agent",
+        "running",
+        1,
+        "2026-01-05 00:00:00",
+    )
+    .await?;
+    seed_experiment(
+        pool,
+        "e-none",
+        "ds",
+        "targetless experiment",
+        "running",
+        1,
+        0,
+        0,
+        "2026-01-05 00:00:00",
+        None,
+    )
+    .await?;
+    seed_targeted_experiment(
+        pool,
+        "e-ds2",
+        "ds2",
+        "agent",
+        "code-agent",
+        "running",
+        1,
+        "2026-01-05 00:00:00",
+    )
+    .await?;
+    seed_result(
+        pool,
+        "r-wf",
+        "e-wf",
+        "it-1",
+        r#"{"q":"a"}"#,
+        Some(r#"{"answer":"wf"}"#),
+        None,
+        "2026-01-05 10:00:00",
+        "2026-01-05 10:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    seed_result(
+        pool,
+        "r-agent",
+        "e-agent",
+        "it-2",
+        r#"{"q":"b"}"#,
+        Some(r#"{"answer":"agent"}"#),
+        None,
+        "2026-01-05 10:02:00",
+        "2026-01-05 10:03:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    seed_result(
+        pool,
+        "r-none",
+        "e-none",
+        "it-1",
+        r#"{"q":"a"}"#,
+        Some(r#"{"answer":"none"}"#),
+        None,
+        "2026-01-05 10:04:00",
+        "2026-01-05 10:05:00",
+        0,
+        None,
+    )
+    .await?;
+    seed_result(
+        pool,
+        "r-ds2",
+        "e-ds2",
+        "it-3",
+        r#"{"q":"c"}"#,
+        Some(r#"{"answer":"ds2"}"#),
+        None,
+        "2026-01-05 10:06:00",
+        "2026-01-05 10:07:00",
+        0,
+        Some(0),
+    )
+    .await?;
+    let (status, wf) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-wf/results",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{wf}");
+    assert_eq!(wf["pagination"]["total"], json!(1));
+    assert_eq!(wf["results"][0]["id"], json!("r-wf"));
+    assert_eq!(wf["results"][0]["experimentId"], json!("e-wf"));
+    assert_eq!(wf["results"][0]["targetType"], json!("workflow"));
+    let (_, agent) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-agent/results",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(agent["pagination"]["total"], json!(1));
+    assert_eq!(agent["results"][0]["id"], json!("r-agent"));
+    assert_eq!(agent["results"][0]["experimentId"], json!("e-agent"));
+    assert_eq!(agent["results"][0]["targetType"], json!("agent"));
+    let (_, none) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-none/results",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(none["pagination"]["total"], json!(1));
+    assert_eq!(none["results"][0]["id"], json!("r-none"));
+    assert_eq!(none["results"][0]["targetType"], json!(null));
+    assert_eq!(
+        path_request(
+            &router,
+            Method::GET,
+            "/api/datasets/ds/experiments/e-ds2/results",
+            Value::Null
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment not found: e-ds2"})
+        )
+    );
+    assert_eq!(
+        path_request(
+            &router,
+            Method::GET,
+            "/api/datasets/ds2/experiments/e-wf/results",
+            Value::Null
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment not found: e-wf"})
+        )
+    );
+    let (_, ds2) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds2/experiments/e-ds2/results",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(ds2["pagination"]["total"], json!(1));
+    assert_eq!(ds2["results"][0]["id"], json!("r-ds2"));
+    assert_eq!(ds2["results"][0]["targetType"], json!("agent"));
     Ok(())
 }
 

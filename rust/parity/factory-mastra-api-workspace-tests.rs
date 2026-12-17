@@ -119,7 +119,10 @@ async fn request(router: &Router, method: Method, path: &str, body: Option<Value
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }
-    let request = builder.body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?;
+    request_json(router, builder.body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))?).await
+}
+
+async fn request_json(router: &Router, request: Request<Body>) -> TestResult<(StatusCode, Value)> {
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 65_536).await?;
@@ -204,11 +207,21 @@ async fn mounted_workspace_private_owner_and_org_visibility() -> TestResult {
     fixture.publish().await?;
     fixture.unconfigured(KEY).await?;
     assert_eq!(fixture.send(Method::GET, "", None).await?, (StatusCode::OK, json!({"workspaces": []})));
+    let index = format!("/{KEY}/index");
+    let body = json!({"path":"shared","content":""});
+    assert_eq!(fixture.send(Method::POST, &index, Some(body.clone())).await?,
+        (StatusCode::NOT_FOUND, json!({"error":"No workspace configured"})));
     sqlx::query("UPDATE source_control_sessions SET visibility = 'shared' WHERE id = $1::uuid")
         .bind(ROW).execute(&fixture.pool).await?;
     fs::write(fixture.checkout.join("shared"), b"same organization")?;
     assert_eq!(fixture.fs(Method::GET, "read?path=shared", None).await?,
         (StatusCode::OK, json!({"path":"shared", "content":"same organization", "type":"file"})));
+    assert_eq!(fixture.send(Method::POST, &index, Some(body)).await?,
+        (StatusCode::BAD_REQUEST, json!({"error":"Workspace does not have search configured"})));
+    sqlx::query("UPDATE source_control_sessions SET org_id = 'foreign' WHERE id = $1::uuid")
+        .bind(ROW).execute(&fixture.pool).await?;
+    assert_eq!(fixture.send(Method::POST, &index, Some(json!({"path":"shared","content":"same organization"}))).await?,
+        (StatusCode::NOT_FOUND, json!({"error":"No workspace configured"})));
     Ok(())
 }
 
