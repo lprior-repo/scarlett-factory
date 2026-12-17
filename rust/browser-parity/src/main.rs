@@ -1878,6 +1878,61 @@ fn verify_work_repair(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     Ok(())
 }
 
+fn verify_session_start_recovery(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
+    let project: String = serde_json::from_reader(std::io::stdin().lock())?;
+    if !is_uuid(&project) {
+        return Err("invalid session-start project fixture".into());
+    }
+    s.block_request("*/api/agent-controller/code/sessions")?;
+    s.navigate(&format!("{base}/factories/{project}/new"))?;
+    s.find("//*[@role='alert']")?;
+    s.find("//*[@data-testid='retry-session-start']")?;
+    let draft = s
+        .current_url()?
+        .rsplit('/')
+        .next()
+        .filter(|id| id.starts_with("draft-") && id.len() == 38)
+        .ok_or("failed start lost its draft session identity")?;
+    let expected_error_path = format!("/factories/{project}/user/new/{draft}");
+    if !s.current_url()?.ends_with(&expected_error_path) {
+        return Err("failed start left the draft route".into());
+    }
+    let transcript = format!(
+        "{base}/api/agent-controller/code/sessions/{draft}/threads/{draft}/messages?perPage=1"
+    );
+    let missing = http.get(&transcript).send()?;
+    if missing.status().as_u16() != 404 {
+        return Err(format!(
+            "blocked start unexpectedly created a transcript: {}",
+            missing.status()
+        )
+        .into());
+    }
+    s.clear_blocked_requests()?;
+    s.click("//*[@data-testid='retry-session-start']")?;
+    until("successful session start", || {
+        Ok(s.current_url()?
+            .ends_with(&format!("/factories/{project}/user/threads/{draft}"))
+            .then_some(()))
+    })?;
+    let session: Value = http.get(&transcript).send()?.error_for_status()?.json()?;
+    if session["messages"] != json!([]) {
+        return Err(format!("new session transcript was not empty: {session}").into());
+    }
+    let route = format!("{base}/factories/{project}/user/threads/{draft}");
+    s.navigate(&route)?;
+    s.wait_text("No messages in this thread yet.")?;
+    let persisted: Value = http.get(&transcript).send()?.error_for_status()?.json()?;
+    if persisted["messages"] != json!([]) {
+        return Err(format!("session transcript changed after reload: {persisted}").into());
+    }
+    if !s.browser_errors()?.is_empty() {
+        return Err("uncaught browser error during session start recovery".into());
+    }
+    println!("PASS: recovered a blocked start with Retry, preserving its draft and persisted transcript after reload");
+    Ok(())
+}
+
 fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
     let root = format!("{base}/factories/a1000000-0000-4000-8000-000000000012/user/threads");
     let url = format!("{root}/parity-title-generated");
@@ -2015,6 +2070,7 @@ fn main() -> Res<()> {
         Some("--link-repository-fixture") => verify_repository_link(&session, &base),
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--session-title-fixture") => verify_session_title(&session, &base),
+        Some("--session-start-fixture") => verify_session_start_recovery(&http, &session, &base),
         Some("--session-selector-fixture") => session_selector::verify(
             &http,
             &session,
