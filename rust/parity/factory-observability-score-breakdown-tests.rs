@@ -163,9 +163,15 @@ async fn multiple_groups_sum_orders_by_value_desc_with_nulls_last_and_excludes_f
     )
     .await?;
     assert_eq!(result["groups"].as_array().map(|a| a.len()), Some(4));
-    assert_eq!(group(&result, 0)["dimensions"]["environment"], json!("prod"));
+    assert_eq!(
+        group(&result, 0)["dimensions"]["environment"],
+        json!("prod")
+    );
     assert_eq!(group(&result, 0)["value"], json!(8));
-    assert_eq!(group(&result, 1)["dimensions"]["environment"], json!("staging"));
+    assert_eq!(
+        group(&result, 1)["dimensions"]["environment"],
+        json!("staging")
+    );
     assert_eq!(group(&result, 1)["value"], json!(7));
     assert_eq!(group(&result, 2)["dimensions"]["environment"], json!("dev"));
     assert_eq!(group(&result, 2)["value"], json!(2));
@@ -197,7 +203,10 @@ async fn null_and_empty_dimensions_map_to_null_and_score_renders_js_number_strin
     )
     .await?;
     // prod(10) first; empty and missing both null and tie at 4/3, ordered by value.
-    assert_eq!(group(&result, 0)["dimensions"]["environment"], json!("prod"));
+    assert_eq!(
+        group(&result, 0)["dimensions"]["environment"],
+        json!("prod")
+    );
     assert_eq!(group(&result, 0)["value"], json!(10));
     assert_eq!(group(&result, 1)["dimensions"]["environment"], Value::Null);
     assert_eq!(group(&result, 1)["value"], json!(4));
@@ -225,33 +234,26 @@ async fn filters_combine_timestamp_range_execution_source_tags_and_metadata() ->
     let f = Fixture::start().await?;
     let router = f.router(true);
     // In-range, executionSource=offline, tags include release+review, metadata matches.
-    f.event(
-        "score",
-        "match",
-        "2026-02-10T05:00:00Z",
-        score(6.0),
-    )
-    .await?;
+    f.event("score", "match", "2026-02-10T05:00:00Z", score(6.0))
+        .await?;
     // Out of range (before start).
-    f.event(
-        "score",
-        "too-old",
-        "2026-02-09T05:00:00Z",
-        score(100.0),
-    )
-    .await?;
+    f.event("score", "too-old", "2026-02-09T05:00:00Z", score(100.0))
+        .await?;
     // Wrong execution source.
     let mut wrong_exec = score(100.0);
     wrong_exec["executionSource"] = json!("online");
-    f.event("score", "wrong-exec", "2026-02-10T05:00:00Z", wrong_exec).await?;
+    f.event("score", "wrong-exec", "2026-02-10T05:00:00Z", wrong_exec)
+        .await?;
     // Missing required tag.
     let mut wrong_tags = score(100.0);
     wrong_tags["tags"] = json!(["review"]);
-    f.event("score", "wrong-tags", "2026-02-10T05:00:00Z", wrong_tags).await?;
+    f.event("score", "wrong-tags", "2026-02-10T05:00:00Z", wrong_tags)
+        .await?;
     // Extra metadata key breaks equality.
     let mut wrong_meta = score(100.0);
     wrong_meta["metadata"]["detail"]["ok"] = json!(false);
-    f.event("score", "wrong-meta", "2026-02-10T05:00:00Z", wrong_meta).await?;
+    f.event("score", "wrong-meta", "2026-02-10T05:00:00Z", wrong_meta)
+        .await?;
 
     let result = breakdown(
         &router,
@@ -278,12 +280,11 @@ async fn invalid_group_by_key_reports_pinned_500_message() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);
-    f.event("score", "one", "2026-02-10T10:00:00Z", score(2.5)).await?;
+    f.event("score", "one", "2026-02-10T10:00:00Z", score(2.5))
+        .await?;
     let (status, result) = send(
         &router,
-        Body::from(
-            json!({"scorerId":"judge","groupBy":["nope"],"aggregation":"sum"}).to_string(),
-        ),
+        Body::from(json!({"scorerId":"judge","groupBy":["nope"],"aggregation":"sum"}).to_string()),
         None,
     )
     .await?;
@@ -293,9 +294,7 @@ async fn invalid_group_by_key_reports_pinned_500_message() -> TestResult<()> {
     for key in ["tags", "metadata", "scope", "cursorId", "xactId"] {
         let (status, result) = send(
             &router,
-            Body::from(
-                json!({"scorerId":"judge","groupBy":[key],"aggregation":"sum"}).to_string(),
-            ),
+            Body::from(json!({"scorerId":"judge","groupBy":[key],"aggregation":"sum"}).to_string()),
             None,
         )
         .await?;
@@ -314,20 +313,29 @@ async fn zod_issues_follow_schema_shape_order_and_typed_messages() -> TestResult
         (
             json!({"groupBy":[],"aggregation":"sum"}),
             vec![
-                ("scorerId", "Invalid input: expected string, received undefined"),
+                (
+                    "scorerId",
+                    "Invalid input: expected string, received undefined",
+                ),
                 ("groupBy", "Too small: expected array to have >=1 items"),
             ],
         ),
         (
             json!({"scorerId":5,"groupBy":"environment","aggregation":"sum"}),
             vec![
-                ("scorerId", "Invalid input: expected string, received number"),
+                (
+                    "scorerId",
+                    "Invalid input: expected string, received number",
+                ),
                 ("groupBy", "Invalid input: expected array, received string"),
             ],
         ),
         (
             json!({"scorerId":"judge","groupBy":["environment",7],"aggregation":"sum"}),
-            vec![("groupBy.1", "Invalid input: expected string, received number")],
+            vec![(
+                "groupBy.1",
+                "Invalid input: expected string, received number",
+            )],
         ),
         (
             json!({"scorerId":"judge","groupBy":["environment"],"aggregation":"median"}),
@@ -340,7 +348,10 @@ async fn zod_issues_follow_schema_shape_order_and_typed_messages() -> TestResult
             json!({"scorerId":"judge","groupBy":[],"aggregation":"sum","filters":{"traceId":9}}),
             vec![
                 ("groupBy", "Too small: expected array to have >=1 items"),
-                ("filters.traceId", "Invalid input: expected string, received number"),
+                (
+                    "filters.traceId",
+                    "Invalid input: expected string, received number",
+                ),
             ],
         ),
         (
@@ -392,7 +403,10 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
     let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
     let result: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(group(&result, 0)["dimensions"]["scoreSource"], json!("prod"));
+    assert_eq!(
+        group(&result, 0)["dimensions"]["scoreSource"],
+        json!("prod")
+    );
     assert_eq!(group(&result, 0)["value"], json!(9));
 
     // Body scoreSource wins over query scoreSource.
@@ -401,7 +415,10 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
         json!({"scorerId":"judge","scoreSource":"offline","groupBy":["scoreSource"],"aggregation":"sum"}),
     )
     .await?;
-    assert_eq!(group(&result, 0)["dimensions"]["scoreSource"], json!("offline"));
+    assert_eq!(
+        group(&result, 0)["dimensions"]["scoreSource"],
+        json!("offline")
+    );
     assert_eq!(group(&result, 0)["value"], json!(3));
     Ok(())
 }
@@ -420,12 +437,22 @@ async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<
     let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
     f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
         .await?;
-    f.event("score", "within-ms", "2026-02-10T00:00:00.123999Z", legacy(5))
-        .await?;
+    f.event(
+        "score",
+        "within-ms",
+        "2026-02-10T00:00:00.123999Z",
+        legacy(5),
+    )
+    .await?;
     let mut conflicting = legacy(11);
     conflicting["executionSource"] = json!("manual");
-    f.event("score", "conflicting", "2026-02-10T00:00:00.123Z", conflicting)
-        .await?;
+    f.event(
+        "score",
+        "conflicting",
+        "2026-02-10T00:00:00.123Z",
+        conflicting,
+    )
+    .await?;
 
     let mut request = json!({"scorerId":"judge","scoreSource":"offline","groupBy":["scorerId"],"aggregation":"sum","filters":{"source":"offline","timestamp":{"end":"2026-02-10T00:00:00.123999Z"}}});
     let result = breakdown(&router, request.clone()).await?;
@@ -465,7 +492,8 @@ async fn disabled_store_reports_validation_400_before_domain_501() -> TestResult
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(false);
-    f.event("score", "one", "2026-02-10T10:00:00Z", score(2.5)).await?;
+    f.event("score", "one", "2026-02-10T10:00:00Z", score(2.5))
+        .await?;
     // Valid body against a disabled store yields the pinned 501 domain error.
     let (status, result) = send(
         &router,
@@ -476,7 +504,10 @@ async fn disabled_store_reports_validation_400_before_domain_501() -> TestResult
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(result["error"], "Observability storage domain is not available");
+    assert_eq!(
+        result["error"],
+        "Observability storage domain is not available"
+    );
     // Validation runs before the local gate, so a bad body still reports 400.
     let (status, result) = send(
         &router,
@@ -496,13 +527,16 @@ async fn last_and_count_aggregate_per_group_by_timestamp_and_score() -> TestResu
     let router = f.router(true);
     let mut older = score(1.0);
     older["environment"] = json!("prod");
-    f.event("score", "old", "2026-02-10T10:00:00Z", older).await?;
+    f.event("score", "old", "2026-02-10T10:00:00Z", older)
+        .await?;
     let mut newer = score(5.0);
     newer["environment"] = json!("prod");
-    f.event("score", "new", "2026-02-10T11:00:00Z", newer).await?;
+    f.event("score", "new", "2026-02-10T11:00:00Z", newer)
+        .await?;
     let mut dev = score(2.0);
     dev["environment"] = json!("dev");
-    f.event("score", "dev-1", "2026-02-10T09:00:00Z", dev).await?;
+    f.event("score", "dev-1", "2026-02-10T09:00:00Z", dev)
+        .await?;
 
     // last: newest score per group ordered by timestamp desc.
     let last = breakdown(
@@ -566,7 +600,10 @@ async fn filters_scorer_id_array_intersects_and_empty_score_source_is_skipped() 
         }),
     )
     .await?;
-    assert_eq!(group(&kept, 0)["dimensions"]["scoreSource"], json!("online"));
+    assert_eq!(
+        group(&kept, 0)["dimensions"]["scoreSource"],
+        json!("online")
+    );
     assert_eq!(group(&kept, 0)["value"], json!(4));
 
     // Empty filters.scoreSource is falsy and skipped, so both score sources pass.
@@ -613,8 +650,8 @@ async fn timestamp_group_by_renders_js_date_string_in_local_zone() -> TestResult
         .output()
         .map_err(|err| format!("node oracle: {err}"))?;
     assert!(expected.status.success(), "node oracle failed");
-    let expected_str = String::from_utf8(expected.stdout)
-        .map_err(|err| format!("node oracle utf8: {err}"))?;
+    let expected_str =
+        String::from_utf8(expected.stdout).map_err(|err| format!("node oracle utf8: {err}"))?;
     assert_eq!(
         group(&result, 0)["dimensions"]["timestamp"],
         json!(expected_str.trim())
@@ -687,79 +724,8 @@ async fn two_dimension_groups_report_exact_dimensions_and_order() -> TestResult<
     Ok(())
 }
 
-#[tokio::test]
-async fn exceeding_max_groups_reports_documented_overflow() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    for index in 0..1025 {
-        f.event(
-            "score",
-            &format!("ov-{index}"),
-            "2026-02-10T12:00:00Z",
-            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("span-{index}")}),
-        )
-        .await?;
-    }
-    let (status, value) = send(
-        &router,
-        Body::from(json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}).to_string()),
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(value["error"], json!(OVERFLOW_MESSAGE));
-    Ok(())
-}
-
-#[tokio::test]
-async fn exceeding_byte_budget_reports_documented_overflow() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    let long = "x".repeat(2100);
-    for index in 0..1024 {
-        f.event(
-            "score",
-            &format!("by-{index}"),
-            "2026-02-10T12:00:00Z",
-            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("{long}-{index}")}),
-        )
-        .await?;
-    }
-    let (status, value) = send(
-        &router,
-        Body::from(json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}).to_string()),
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(value["error"], json!(OVERFLOW_MESSAGE));
-    Ok(())
-}
-
-#[tokio::test]
-async fn exactly_max_groups_returns_all_groups_without_overflow() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    for index in 0..1024 {
-        f.event(
-            "score",
-            &format!("ex-{index}"),
-            "2026-02-10T12:00:00Z",
-            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("span-{index}")}),
-        )
-        .await?;
-    }
-    let result = breakdown(
-        &router,
-        json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}),
-    )
-    .await?;
-    assert_eq!(result["groups"].as_array().map(|groups| groups.len()), Some(1024));
-    Ok(())
-}
+#[path = "factory-observability-score-breakdown-boundary-tests.rs"]
+mod boundary;
 
 #[tokio::test]
 async fn count_distinct_resolves_to_sum_like_the_pinned_handler() -> TestResult<()> {
@@ -821,7 +787,8 @@ async fn cancelling_a_blocked_breakdown_leaves_shared_pool_usable_for_writes_and
     blocker.rollback().await?;
     timeout(
         LIMIT,
-        sqlx::query("CREATE TABLE score_breakdown_cancellation_probe (value integer)").execute(&pool),
+        sqlx::query("CREATE TABLE score_breakdown_cancellation_probe (value integer)")
+            .execute(&pool),
     )
     .await??;
     let visible: bool =

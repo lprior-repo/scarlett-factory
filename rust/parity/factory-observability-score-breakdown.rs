@@ -53,33 +53,27 @@
 //! rollback hands the socket back explicitly via PoolConnection::return_to_pool,
 //! which bypasses the mark.
 
+use std::{
+    borrow::Cow,
+    io::{self, Write},
+};
+
 use axum::http::StatusCode;
 use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::OffsetComponents;
 use serde_json::{Value, json};
-use sqlx::{Connection, PgPool, Row};
+use sqlx::{PgPool, Row};
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::observability_date_input::coerce;
-use super::observability_numeric_aggregate::{
-    AggregateError, STATEMENT_TIMEOUT_SQL, original_timestamp,
-};
+use super::observability_numeric_aggregate::AggregateError;
+
+#[path = "factory-observability-score-breakdown-query.rs"]
+mod query;
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
-const SCORE_SOURCE: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
-const EXECUTION_SOURCE: &str = "COALESCE(payload->>'executionSource', payload->>'source')";
-// The score measure must be a JSON number AND representable as a double so a
-// single unrepresentable row cannot abort the whole aggregation; rows outside
-// the double domain are excluded (pinned String(Number(x)) would spell them
-// Infinity, an extreme edge outside the practical score domain).
-const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number' AND abs((payload->'score')::numeric) <= 1.7976931348623157e308";
-const TABLE: &str = "scarlett_observability_events";
-// Native result budget. The pinned handler returns every group with no cap, so
-// a wide scorer fan-out serializes unbounded rows; cap groups and serialized
-// bytes and report a documented overflow when either is exceeded.
-const MAX_GROUPS: usize = 1024;
+// Wire budget covers JSON delimiters and expansion from string escaping.
 const RESPONSE_BYTE_BUDGET: usize = 2 * 1024 * 1024;
 const OVERFLOW_ISSUE: &str = "Score breakdown result exceeds native limit";
 // JavaScript Date domain: ±8.64e15 milliseconds expressed in microseconds.
@@ -258,13 +252,10 @@ pub(super) async fn handle(
             json!({"error":"Score breakdown is busy"}),
         ));
     };
-    // Serialize inside the permit and deadline scope so admission is charged
-    // for the full response and the JS wire encoder stays on the response path
-    // (aggregate numbers and dates then match JSON.stringify/Date.toString).
-    let (status, bytes) = tokio::time::timeout(QUERY_DEADLINE, breakdown(pool, &request, &resolved))
+    let rows = tokio::time::timeout(QUERY_DEADLINE, query::breakdown(pool, &request, &resolved))
         .await
         .map_err(|_| AggregateError::Deadline("score breakdown"))??;
-    Ok((status, bytes))
+    encode_groups(rows, &resolved)
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` with pickParams
@@ -670,275 +661,108 @@ fn json_type_name(value: &Value) -> &'static str {
     }
 }
 
-enum Bind {
-    Text(String),
-    TextArray(Vec<String>),
-    Timestamp(DateTime<Utc>),
-    Json(Value),
-}
-
-/// Pinned aggregationSql over the score measure: count casts to double
-/// precision, last takes the newest score per group ordered by timestamp, and
-/// the default branch (including count_distinct) resolves to SUM for scores.
-fn aggregation_expression(aggregation: &str) -> &'static str {
-    match aggregation {
-        "avg" => "AVG((payload->>'score')::double precision)",
-        "min" => "MIN((payload->>'score')::double precision)",
-        "max" => "MAX((payload->>'score')::double precision)",
-        "count" => "COUNT((payload->>'score')::double precision)::double precision",
-        "last" => "(array_agg((payload->>'score')::double precision ORDER BY timestamp DESC))[1]",
-        _ => "SUM((payload->>'score')::double precision)",
-    }
-}
-
-/// One resolved group-by key with its pinned select expression: text columns
-/// read the payload, the score dimension casts to double precision so grouping
-/// matches pinned numeric equality, and the timestamp dimension projects the
-/// epoch-microseconds sentinel form so the Rust renderer stays panic-free.
-fn dimension_expression(key: &str) -> String {
-    match key {
-        "score" => "(payload->>'score')::double precision".to_owned(),
-        "timestamp" => EPOCH_MICROS_EXPR.to_owned(),
-        _ => {
-            // GROUP_BY_COLUMNS membership was validated before this runs, so
-            // the key is a pinned typed column name spelled as a SQL identifier.
-            format!("payload->>'{key}'")
-        }
-    }
-}
-
-async fn breakdown(
-    pool: &PgPool,
-    request: &Validated,
+fn encode_groups(
+    rows: Vec<sqlx::postgres::PgRow>,
     resolved: &[String],
 ) -> Result<(StatusCode, Vec<u8>), AggregateError> {
-    let mut connection = pool.acquire().await.map_err(db_error)?;
-    // Mark before BEGIN: when the request deadline drops the begin future after
-    // PostgreSQL accepted BEGIN but before SQLx observed ReadyForQuery, the
-    // transaction depth stays 0 and the rollback guard queues nothing. The mark
-    // guarantees the socket is closed instead of rejoining the pool with an open
-    // transaction (sqlx-postgres 0.8.6 transaction.rs begin).
-    connection.close_on_drop();
-    let mut transaction = connection
-        .begin_with("BEGIN READ ONLY")
-        .await
-        .map_err(db_error)?;
-    let result = async {
-        sqlx::query(STATEMENT_TIMEOUT_SQL)
-            .execute(&mut *transaction)
-            .await
-            .map_err(db_error)?;
-        fetch(&mut transaction, request, resolved).await
+    if let Some(first) = rows.first()
+        && first.try_get::<bool, _>("overflow").map_err(db_error)?
+    {
+        return Ok(overflow_response());
     }
-    .await;
-    let finalized = transaction.rollback().await.map_err(db_error);
-    match result {
-        Ok(response) => {
-            finalized?;
-            // Confirmed rollback and depth back to zero: hand the socket to the
-            // pool explicitly (ping + release). return_to_pool takes the live
-            // connection out, so the close-on-drop mark is bypassed and the
-            // PoolConnection drop only runs pool maintenance.
-            connection.return_to_pool().await;
-            Ok(response)
+    let mut wire = ScoreWire(b"{\"groups\":[".to_vec());
+    for (index, row) in rows.into_iter().enumerate() {
+        if (index != 0 && wire.write_all(b",").is_err()) || !wire.group(&row, resolved)? {
+            return Ok(overflow_response());
         }
-        Err(error) => {
-            if let Err(finalize_error) = finalized {
-                tracing::warn!(%finalize_error, "Score breakdown transaction did not close cleanly");
-            }
-            Err(error)
-        }
+    }
+    match wire.write_all(b"]}") {
+        Ok(()) => Ok((StatusCode::OK, wire.0)),
+        Err(_) => Ok(overflow_response()),
     }
 }
 
-async fn fetch(
-    transaction: &mut sqlx::PgConnection,
-    request: &Validated,
-    resolved: &[String],
-) -> Result<(StatusCode, Vec<u8>), AggregateError> {
-    let mut conditions: Vec<String> = vec![
-        "kind='score'".to_owned(),
-        BASELINE_CONDITION.to_owned(),
-        MEASURE_GATE.to_owned(),
-    ];
-    let mut binds = Vec::new();
-    binds.push(Bind::Text(request.scorer_id.clone()));
-    conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));
-    // Pinned pushScoreIdentity gates the score source on `!== undefined`.
-    if let Some(value) = &request.score_source {
-        binds.push(Bind::Text(value.clone()));
-        conditions.push(format!("{SCORE_SOURCE} = ${}::text", binds.len()));
-    }
-    if let Some(filters) = request.filters.as_ref() {
-        if let Some(start_ms) = filters.start_ms {
-            let operator = if filters.start_exclusive { ">" } else { ">=" };
-            conditions.push(time_bound(&mut binds, operator, start_ms)?);
+fn overflow_response() -> (StatusCode, Vec<u8>) {
+    respond(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": OVERFLOW_ISSUE}),
+    )
+}
+
+struct ScoreWire(Vec<u8>);
+
+impl Write for ScoreWire {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > RESPONSE_BYTE_BUDGET - self.0.len() {
+            return Err(io::Error::other(OVERFLOW_ISSUE));
         }
-        if let Some(end_ms) = filters.end_ms {
-            let operator = if filters.end_exclusive { "<" } else { "<=" };
-            conditions.push(time_bound(&mut binds, operator, end_ms)?);
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ScoreWire {
+    fn group(
+        &mut self,
+        row: &sqlx::postgres::PgRow,
+        keys: &[String],
+    ) -> Result<bool, AggregateError> {
+        if self.write_all(b"{\"dimensions\":{").is_err() {
+            return Ok(false);
         }
-        apply_filters(&mut conditions, &mut binds, filters);
-    }
-    let where_clause = conditions.join(" AND ");
-    // Fetch one row past the group cap so an exact-limit response is not
-    // mistaken for overflow; exceeding MAX_GROUPS reports the documented 500.
-    let limit = format!("LIMIT {}", MAX_GROUPS + 1);
-    let mut selection = String::new();
-    let mut grouping = String::new();
-    let mut group_refs = String::new();
-    for (index, key) in resolved.iter().enumerate() {
-        let expression = dimension_expression(key);
-        if index > 0 {
-            selection.push_str(", ");
-            grouping.push_str(", ");
-            group_refs.push_str(", ");
-        }
-        selection.push_str(&format!("{expression} AS group_by_{index}"));
-        grouping.push_str(&expression);
-        group_refs.push_str(&format!("group_by_{index}"));
-    }
-    let sql = if request.aggregation == "last" {
-        // Pinned last takes the newest score per group ordered by timestamp.
-        // DISTINCT ON over the dimension expressions picks exactly one row per
-        // group with the real timestamptz column ordering the pick, avoiding
-        // array_agg; the outer query orders by value like every aggregation.
-        format!(
-            "SELECT {group_refs}, score_val AS \"value\" FROM (\
-                SELECT DISTINCT ON ({grouping}) {selection}, (payload->>'score')::double precision AS score_val \
-                FROM {TABLE} WHERE {where_clause} \
-                ORDER BY {grouping}, \"timestamp\" DESC\
-            ) latest ORDER BY \"value\" DESC NULLS LAST {limit}"
-        )
-    } else {
-        format!(
-            "SELECT {selection}, {} AS \"value\" FROM {TABLE} WHERE {where_clause} \
-             GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST {limit}",
-            aggregation_expression(request.aggregation)
-        )
-    };
-    let mut query = sqlx::query(&sql);
-    for bind in binds {
-        query = match bind {
-            Bind::Text(value) => query.bind(value),
-            Bind::TextArray(value) => query.bind(value),
-            Bind::Timestamp(value) => query.bind(value),
-            Bind::Json(value) => query.bind(value),
-        };
-    }
-    let rows = query.fetch_all(transaction).await.map_err(db_error)?;
-    if rows.len() > MAX_GROUPS {
-        return Ok(respond(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": OVERFLOW_ISSUE}),
-        ));
-    }
-    let mut groups = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mut dimensions = serde_json::Map::with_capacity(resolved.len());
-        for (index, key) in resolved.iter().enumerate() {
+        for (index, key) in keys.iter().enumerate() {
             let column = format!("group_by_{index}");
             let value = match key.as_str() {
                 "score" => row
                     .try_get::<Option<f64>, _>(column.as_str())
                     .map_err(db_error)?
-                    .map(super::factory_js_text::js_number_string),
+                    .map(|number| Cow::Owned(super::factory_js_text::js_number_string(number))),
                 "timestamp" => row
                     .try_get::<Option<i64>, _>(column.as_str())
                     .map_err(db_error)?
-                    .map(render_timestamp_micros),
+                    .map(|micros| Cow::Owned(render_timestamp_micros(micros))),
                 _ => row
-                    .try_get::<Option<String>, _>(column.as_str())
+                    .try_get::<Option<&str>, _>(column.as_str())
                     .map_err(db_error)?
-                    .filter(|text| !text.is_empty()),
+                    .filter(|text| !text.is_empty())
+                    .map(Cow::Borrowed),
             };
-            dimensions.insert(key.clone(), value.map(Value::String).unwrap_or(Value::Null));
+            if self.dimension(index, key, value.as_deref()).is_err() {
+                return Ok(false);
+            }
         }
-        // Pinned Number(row.value ?? 0): a null aggregate serializes as 0, and a
-        // non-finite aggregate serializes as null through the JS wire encoder.
-        let aggregate: Option<f64> = row.try_get("value").map_err(db_error)?;
-        let value = match aggregate {
-            Some(number) if number.is_finite() => json!(number),
-            None => json!(0.0_f64),
-            Some(_) => Value::Null,
+        let value: Option<f64> = row.try_get("value").map_err(db_error)?;
+        let mut number = ryu_js::Buffer::new();
+        let value = match value {
+            None => "0",
+            Some(value) if value.is_finite() => number.format_finite(value),
+            Some(_) => "null",
         };
-        groups.push(json!({
-            "dimensions": Value::Object(dimensions),
-            "value": value,
-        }));
+        Ok(self
+            .write_all(b"},\"value\":")
+            .and_then(|()| self.write_all(value.as_bytes()))
+            .and_then(|()| self.write_all(b"}"))
+            .is_ok())
     }
-    let mut body = String::new();
-    mastra_contracts::js_json::write_js_value(&json!({"groups": groups}), &mut body);
-    if body.len() > RESPONSE_BYTE_BUDGET {
-        return Ok(respond(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": OVERFLOW_ISSUE}),
-        ));
-    }
-    Ok((StatusCode::OK, body.into_bytes()))
-}
 
-fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &Filters) {
-    for (key, value) in &filters.eq {
-        binds.push(Bind::Text(value.clone()));
-        if key == "executionSource" {
-            conditions.push(format!("{EXECUTION_SOURCE} = ${}::text", binds.len()));
-        } else {
-            conditions.push(format!("payload->>'{key}' = ${}::text", binds.len()));
+    fn dimension(
+        &mut self,
+        index: usize,
+        key: &str,
+        value: Option<&str>,
+    ) -> serde_json::Result<()> {
+        if index != 0 {
+            self.write_all(b",").map_err(serde_json::Error::io)?;
         }
+        serde_json::to_writer(&mut *self, key)?;
+        self.write_all(b":").map_err(serde_json::Error::io)?;
+        // DB text is literal UTF-8, not the request decoder's surrogate/escape representation.
+        serde_json::to_writer(self, &value)
     }
-    if !filters.tags.is_empty() {
-        binds.push(Bind::Json(json!(filters.tags)));
-        conditions.push(format!("payload->'tags' @> ${}::jsonb", binds.len()));
-    }
-    match filters.scorer_filter.as_ref() {
-        Some(ScorerFilter::Single(value)) => {
-            binds.push(Bind::Text(value.clone()));
-            conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));
-        }
-        Some(ScorerFilter::Multiple(ids)) if !ids.is_empty() => {
-            // The top-level scorer identity already requires equality with a
-            // single scorer, so use one array bind for the nested constraint.
-            binds.push(Bind::TextArray(ids.clone()));
-            conditions.push(format!(
-                "payload->>'scorerId' = ANY(${}::text[])",
-                binds.len()
-            ));
-        }
-        _ => {}
-    }
-    if let Some(score_source) = filters
-        .score_source
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        binds.push(Bind::Text(score_source.to_owned()));
-        conditions.push(format!("{SCORE_SOURCE} = ${}::text", binds.len()));
-    }
-    if let Some(metadata) = &filters.metadata {
-        binds.push(Bind::Json(metadata.clone()));
-        conditions.push(format!(
-            "NOT EXISTS (SELECT 1 FROM jsonb_each(${}::jsonb) AS filter(key, value) \
-             WHERE payload->'metadata'->filter.key IS DISTINCT FROM filter.value)",
-            binds.len()
-        ));
-    }
-}
-
-fn time_bound(
-    binds: &mut Vec<Bind>,
-    operator: &str,
-    epoch_ms: i64,
-) -> Result<String, AggregateError> {
-    // Convert only the request's JavaScript Date to milliseconds. The pinned
-    // score predicate compares against the unmodified stored instant, so the
-    // comparison keeps PostgreSQL's stored precision and the pinned ISO date
-    // domain; out-of-domain years surface a specific AggregateError message.
-    binds.push(Bind::Timestamp(original_timestamp(epoch_ms)?));
-    Ok(format!(
-        "timestamp {operator} ${}::timestamptz",
-        binds.len()
-    ))
 }
 
 /// Serializes a response body through the pinned JS wire encoder so aggregate
@@ -1001,7 +825,9 @@ fn icu_zone_name(time: &DateTime<Utc>) -> String {
     // chrono-tz exposes the daylight adjustment directly; a non-zero dst offset
     // means daylight saving is in effect at this instant.
     let is_dst = offset.dst_offset().num_seconds() != 0;
-    icu_long_name(zone_str, is_dst).map(str::to_owned).unwrap_or(fallback)
+    icu_long_name(zone_str, is_dst)
+        .map(str::to_owned)
+        .unwrap_or(fallback)
 }
 
 /// ICU long zone names for the common deployment zones; Node reports these for
@@ -1037,13 +863,13 @@ fn local_iana_zone() -> Option<&'static str> {
                 return Some(zone);
             }
         }
-            let target = std::fs::read_link("/etc/localtime").ok()?;
-            let path = target.to_string_lossy();
-            let suffix = path.rsplit_once("zoneinfo/")?.1;
-            if suffix.is_empty() {
-                return None;
-            }
-            Some(suffix.to_owned())
+        let target = std::fs::read_link("/etc/localtime").ok()?;
+        let path = target.to_string_lossy();
+        let suffix = path.rsplit_once("zoneinfo/")?.1;
+        if suffix.is_empty() {
+            return None;
+        }
+        Some(suffix.to_owned())
     });
     LOCAL_ZONE.as_deref()
 }
