@@ -237,6 +237,11 @@ mod factory_mastra_api_mcp;
 mod factory_mastra_api_memory;
 #[path = "factory-mastra-api-observability.rs"]
 mod factory_mastra_api_observability;
+#[path = "factory-mastra-api-observability-span-query.rs"]
+mod factory_mastra_api_observability_span_query;
+#[cfg(test)]
+#[path = "factory-mastra-api-observability-span-query-tests.rs"]
+mod factory_mastra_api_observability_span_query_tests;
 #[path = "factory-mastra-api-providers.rs"]
 mod factory_mastra_api_providers;
 #[path = "factory-mastra-api-schedules.rs"]
