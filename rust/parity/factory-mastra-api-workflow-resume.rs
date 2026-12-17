@@ -7,7 +7,6 @@ use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_workflow_stream::{frame, respond};
 use super::factory_mastra_api_workflows::processor_output;
-use super::native_json;
 
 const TASK_STATE: &str = "processor:task-state";
 const GOAL_STATE: &str = "processor:goal-state";
@@ -22,23 +21,15 @@ const OTHER_STEPS: [&str; 8] = [
     "processor:mastracode-account-start-notice",
 ];
 
-fn terminal_resume_status(snapshot: &Value) -> Option<&str> {
-    snapshot["status"].as_str().filter(|status| {
-        matches!(
-            *status,
-            "success" | "failed" | "bailed" | "canceled" | "tripwire" | "skipped"
-        )
-    })
+fn terminal_resume_status(status: &str) -> bool {
+    matches!(status, "success" | "failed" | "bailed" | "canceled" | "tripwire" | "skipped")
 }
 
-pub(super) fn handles(route: &str, snapshot: &Value) -> bool {
-    let status = snapshot["status"].as_str();
+pub(super) fn handles(route: &str, status: &str) -> bool {
     match route {
-        "resume-stream" => {
-            status == Some("suspended") || terminal_resume_status(snapshot).is_some()
-        }
-        "resume-async" | "time-travel-async" | "time-travel-stream" => status == Some("suspended"),
-        "restart-async" => status == Some("running"),
+        "resume-stream" => status == "suspended" || terminal_resume_status(status),
+        "resume-async" | "time-travel-async" | "time-travel-stream" => status == "suspended",
+        "restart-async" => status == "running",
         _ => false,
     }
 }
@@ -61,7 +52,29 @@ impl Replay<'_> {
     }
 }
 
-pub(super) fn native_response(
+pub(super) enum PreparedReplay {
+    Terminal(Response),
+    Stream { outcome: Value, response: Response },
+    Json(Value),
+}
+
+impl PreparedReplay {
+    pub(super) fn outcome(&self) -> Option<&Value> {
+        match self {
+            Self::Terminal(_) => None,
+            Self::Stream { outcome, .. } | Self::Json(outcome) => Some(outcome),
+        }
+    }
+
+    pub(super) fn into_response(self, headers: &HeaderMap) -> Response {
+        match self {
+            Self::Terminal(response) | Self::Stream { response, .. } => response,
+            Self::Json(outcome) => super::native_json(StatusCode::OK, outcome, headers),
+        }
+    }
+}
+
+pub(super) fn prepare_response(
     route: &str,
     workflow_id: &str,
     run_id: &str,
@@ -69,11 +82,13 @@ pub(super) fn native_response(
     body: Option<&Value>,
     now: i64,
     headers: &HeaderMap,
-) -> Response {
+) -> PreparedReplay {
     if route == "resume-stream"
-        && let Some(status) = terminal_resume_status(snapshot)
+        && let Some(status) = snapshot["status"]
+            .as_str()
+            .filter(|status| terminal_resume_status(status))
     {
-        return terminal_resume_stream(workflow_id, run_id, status, headers);
+        return PreparedReplay::Terminal(terminal_resume_stream(workflow_id, run_id, status, headers));
     }
     let replay = Replay {
         run_id,
@@ -83,10 +98,18 @@ pub(super) fn native_response(
         resume_data: body.and_then(|body| body.get("resumeData")).cloned(),
         now,
     };
-    match route {
-        "resume-stream" | "time-travel-stream" => stream_response(route, &replay, headers),
-        "resume-async" => native_json(StatusCode::OK, resume_async(&replay), headers),
-        _ => native_json(StatusCode::OK, replay_async(&replay), headers),
+    let resuming = matches!(route, "resume-stream" | "resume-async");
+    let run = if resuming {
+        resume_run(&replay)
+    } else {
+        replay_run(&replay)
+    };
+    let stream = matches!(route, "resume-stream" | "time-travel-stream")
+        .then(|| stream_response(&run, &replay, resuming, headers));
+    let outcome = dev::workflow::engine::response(run_id, run);
+    match stream {
+        Some(response) => PreparedReplay::Stream { outcome, response },
+        None => PreparedReplay::Json(outcome),
     }
 }
 
@@ -103,10 +126,6 @@ fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
     run.steps
         .insert(TASK_STATE.to_owned(), task_state_record(replay));
     run
-}
-
-fn resume_async(replay: &Replay<'_>) -> Value {
-    dev::workflow::engine::response(replay.run_id, resume_run(replay))
 }
 
 fn task_state_record(replay: &Replay<'_>) -> Value {
@@ -127,10 +146,6 @@ fn replay_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
         || replay.now,
         |_, input| Ok(input.cloned().unwrap_or(Value::Null)),
     )
-}
-
-fn replay_async(replay: &Replay<'_>) -> Value {
-    dev::workflow::engine::response(replay.run_id, replay_run(replay))
 }
 
 fn all_steps() -> Vec<&'static str> {
@@ -275,18 +290,15 @@ fn step_events(
     events
 }
 
-fn stream_response(route: &str, replay: &Replay<'_>, headers: &HeaderMap) -> Response {
-    let events = match route {
-        "resume-stream" => {
-            let run = resume_run(replay);
-            let finish = run.outcome.clone().unwrap_or_else(|error| error);
-            step_events(&run, replay, true, &json!({}), finish)
-        }
-        _ => {
-            let run = replay_run(replay);
-            let finish = run.outcome.clone().unwrap_or_else(|error| error);
-            step_events(&run, replay, false, &replay.input, finish)
-        }
-    };
+fn stream_response(
+    run: &dev::workflow::engine::StepRun<'_>,
+    replay: &Replay<'_>,
+    resuming: bool,
+    headers: &HeaderMap,
+) -> Response {
+    let finish = match &run.outcome { Ok(value) | Err(value) => value.clone() };
+    let empty = json!({});
+    let payload = if resuming { &empty } else { &replay.input };
+    let events = step_events(run, replay, resuming, payload, finish);
     respond(Body::from(frame(&events)), headers)
 }

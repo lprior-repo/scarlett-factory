@@ -6,7 +6,7 @@ use axum::{
 };
 use factory_decisions::js_date::{instant_from_local_wall_time, to_iso_string};
 use mastra_pg::workflow_snapshot_compat::{
-    WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime, read_workflow_run_detail,
+    WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime, read_v2_workflow_run_detail,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -84,7 +84,7 @@ pub(in super::super) async fn read(
     error: &str,
     headers: &HeaderMap,
 ) -> Response {
-    match read_workflow_run_detail(pool, workflow, run).await {
+    match read_v2_workflow_run_detail(pool, workflow, run).await {
         Ok(Some(row)) => native_json(StatusCode::OK, project(workflow, run, row, fields), headers),
         Ok(None) => super::error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
         Err(WorkflowRunDetailError::Budget) => super::error(
@@ -122,18 +122,7 @@ fn project(workflow: &str, run: &str, row: WorkflowRunDetailRow, fields: Fields)
         result.insert("payload".into(), payload);
     }
     if fields.includes("steps") {
-        let steps = if !row.journal && context.contains_key("scheduleTrigger") {
-            match snapshot.swap_remove("steps") {
-                Some(Value::Object(steps)) => steps,
-                _ => context,
-            }
-        } else {
-            context
-        };
-        result.insert(
-            "steps".into(),
-            Value::Object(project_steps(steps, row.journal)),
-        );
+        result.insert("steps".into(), Value::Object(project_steps(context)));
     }
     extend_selected(
         &mut result,
@@ -170,13 +159,11 @@ fn into_object(value: Value) -> Map<String, Value> {
     }
 }
 
-fn project_steps(steps: Map<String, Value>, journal: bool) -> Map<String, Value> {
+fn project_steps(steps: Map<String, Value>) -> Map<String, Value> {
     steps.into_iter()
         .filter(|(key, _)| !matches!(key.as_str(), "input" | "__state"))
         .map(|(key, mut value)| {
-            if journal {
-                clean_step(&mut value);
-            }
+            clean_step(&mut value);
             (key, value)
         })
         .collect()

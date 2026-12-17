@@ -3,14 +3,17 @@ use factory_decisions::js_date::{
     MAX_TIME_CLIP, instant_from_local_wall_time, local_wall_time, parse_js_date, to_iso_string,
 };
 use mastra_pg::workflow_summary_list::{
-    PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListTime, list_public_workflow_runs,
+    PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListTime, list_public_v2_workflow_runs,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::io::{self, Write};
 
-use super::super::{factory_js_text::js_number, native_json, native_raw_json};
+use super::super::{
+    factory_js_text::js_number, factory_mastra_api_workflows::NATIVE_ORIGIN, native_json,
+    native_raw_json,
+};
 
 const MAX_QUERY_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -189,13 +192,18 @@ pub(in super::super) async fn read(
         resource_id: params.resource_id.as_deref(), status: params.status.as_deref(),
         summary: params.summary, pagination: page,
     };
-    match list_public_workflow_runs(pool, filter).await {
+    match list_public_v2_workflow_runs(pool, filter).await {
         Ok(page) => {
-            let runs = page.runs.into_iter().map(|run| ListRun {
-                workflow_name: run.workflow_name, run_id: run.run_id, snapshot: run.snapshot,
-                created_at: run.created_at.and_then(display_date),
-                updated_at: run.updated_at.and_then(display_date),
-                resource_id: run.resource_id, storage_version: run.storage_version,
+            let runs = page.runs.into_iter().map(|mut run| {
+                if let Some(snapshot) = run.snapshot.as_object_mut() {
+                    snapshot.shift_remove(NATIVE_ORIGIN);
+                }
+                ListRun {
+                    workflow_name: run.workflow_name, run_id: run.run_id, snapshot: run.snapshot,
+                    created_at: run.created_at.and_then(display_date),
+                    updated_at: run.updated_at.and_then(display_date),
+                    resource_id: run.resource_id, storage_version: run.storage_version,
+                }
             }).collect();
             let mut bytes = ResponseBytes(Vec::new());
             let body = ListResponse { runs, total: page.total };
