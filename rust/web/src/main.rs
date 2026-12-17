@@ -26,6 +26,7 @@ mod overview;
 mod rule_decisions;
 mod sessions;
 mod settings;
+mod stored_agents;
 mod ui;
 mod workflow_runs;
 
@@ -228,6 +229,8 @@ enum Route {
     },
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
+    #[route("/stored-agents")]
+    StoredAgents {},
     #[route("/workflows")]
     Workflows {},
     #[route("/workflows/:workflow_id/runs?:page")]
@@ -277,6 +280,11 @@ fn AppShell() -> Element {
         Outlet::<Route> {}
         command_palette::CommandPalette { is_open }
     }
+}
+
+#[component]
+fn StoredAgents() -> Element {
+    rsx! { stored_agents::StoredAgents {} }
 }
 
 #[component]
@@ -891,6 +899,7 @@ fn Sidebar(active: String) -> Element {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }
                 Link { to: Route::Workflows {}, "Workflow runs" }
+                Link { to: Route::StoredAgents {}, "Stored agents" }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
             }
             sessions::SessionSidebar { project_id: project.id.clone() }
@@ -1003,6 +1012,7 @@ mod tests {
             route("/threads/abc"),
             Route::ChannelThread { thread_id } if thread_id == "abc"
         ));
+        assert_eq!(route("/stored-agents"), Route::StoredAgents {});
         for page in ["activity", "metrics", "audit"] {
             assert!(
                 !matches!(
