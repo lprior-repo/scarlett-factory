@@ -7,11 +7,12 @@ use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsI
 use mastra_pg::factory_dispatch_cycle::{ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms};
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
-    PendingStartFailure, claim_deferred_decisions, claim_gitlab_authoring, claim_pending_starts,
-    claim_supported_decisions, complete_deferred_decision, complete_pending_start,
-    defer_pending_start, fail_deferred_decision, fail_pending_start, next_claimable_at_ms,
-    postpone_deferred_decision, propose_deferred_decision, renew_deferred_decision,
-    supersede_leased_decision,
+    PendingClaimUpdate, PendingStartFailure, begin_claim_transaction, claim_deferred_decisions,
+    claim_gitlab_authoring, claim_pending_starts, claim_supported_decisions,
+    complete_deferred_decision, complete_pending_start, defer_pending_start,
+    fail_deferred_decision, fail_pending_start, next_claimable_at_ms, postpone_deferred_decision,
+    propose_deferred_decision, renew_deferred_decision, supersede_leased_decision,
+    update_pending_claim,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -741,6 +742,195 @@ async fn pending_start_defer_releases_lease_without_consuming_attempt() -> TestR
     let retried = claim_pending_starts(&pool, claim("owner-a", defer_until, 3)).await?;
     assert_eq!(retried.len(), 1);
     assert_eq!(retried[0].attempts, 1);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn expired_pending_start_reclaim_fences_late_owner_and_settles_once() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("pending-start-reclaim").await? else {
+        return Ok(());
+    };
+    let owner_a_claimed_at = wall_clock_ms();
+    let owner_a_lease_expires_at = owner_a_claimed_at + 150;
+    seed_pending_start(&pool, 3, owner_a_claimed_at - 1_000).await?;
+    let id = uuid(3);
+
+    let owner_a = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-a",
+            now_ms: owner_a_claimed_at,
+            lease_expires_at_ms: owner_a_lease_expires_at,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(owner_a.len(), 1);
+    assert_eq!(owner_a[0].id, id);
+    assert_eq!(owner_a[0].status, "leased");
+    assert_eq!(owner_a[0].attempts, 1);
+    assert_eq!(owner_a[0].binding_id, "binding-1");
+    assert_eq!(owner_a[0].lease_owner.as_deref(), Some("owner-a"));
+
+    assert!(
+        claim_pending_starts(
+            &pool,
+            LeaseClaim {
+                owner_id: "owner-b",
+                now_ms: owner_a_lease_expires_at - 1,
+                lease_expires_at_ms: owner_a_lease_expires_at + LEASE,
+                limit: 1,
+            },
+        )
+        .await?
+        .is_empty()
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let owner_b_claimed_at = wall_clock_ms();
+    let owner_b_lease_expires_at = owner_b_claimed_at + LEASE;
+    let owner_b = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-b",
+            now_ms: owner_b_claimed_at,
+            lease_expires_at_ms: owner_b_lease_expires_at,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(owner_b.len(), 1);
+    assert_eq!(owner_b[0].id, id);
+    assert_eq!(owner_b[0].org_id, ORG);
+    assert_eq!(owner_b[0].factory_project_id, PROJECT);
+    assert_eq!(owner_b[0].binding_id, "binding-1");
+    assert_eq!(owner_b[0].status, "leased");
+    assert_eq!(owner_b[0].attempts, 2);
+    assert_eq!(owner_b[0].lease_owner.as_deref(), Some("owner-b"));
+
+    let owner_a_identity = identity(&id, "owner-a");
+    assert!(complete_pending_start(&pool, owner_a_identity, wall_clock_ms()).await?.is_none());
+    assert!(
+        fail_pending_start(
+            &pool,
+            owner_a_identity,
+            PendingStartFailure {
+                terminal: true,
+                available_at_ms: owner_b_lease_expires_at + LEASE,
+                now_ms: wall_clock_ms(),
+            },
+        )
+        .await?
+        .is_none()
+    );
+
+    let mut tx = begin_claim_transaction(&pool).await?;
+    assert!(!update_pending_claim(
+        &mut tx,
+        owner_a_identity,
+        "binding-1",
+        1,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    assert!(!update_pending_claim(
+        &mut tx,
+        identity(&id, "owner-b"),
+        "other-binding",
+        2,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    assert!(!update_pending_claim(
+        &mut tx,
+        identity(&id, "owner-b"),
+        "binding-1",
+        1,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    assert!(!update_pending_claim(
+        &mut tx,
+        LeaseIdentity {
+            org_id: "other-org",
+            ..identity(&id, "owner-b")
+        },
+        "binding-1",
+        2,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    assert!(!update_pending_claim(
+        &mut tx,
+        LeaseIdentity {
+            factory_project_id: "other-project",
+            ..identity(&id, "owner-b")
+        },
+        "binding-1",
+        2,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    tx.commit().await?;
+
+    let still_leased = sqlx::query_as::<_, (String, i32, Option<String>, String, String, String)>(
+        "SELECT status, attempts, lease_owner, org_id, factory_project_id, binding_id
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        still_leased,
+        (
+            "leased".to_owned(),
+            2,
+            Some("owner-b".to_owned()),
+            ORG.to_owned(),
+            PROJECT.to_owned(),
+            "binding-1".to_owned(),
+        )
+    );
+
+    let mut tx = begin_claim_transaction(&pool).await?;
+    assert!(update_pending_claim(
+        &mut tx,
+        identity(&id, "owner-b"),
+        "binding-1",
+        2,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    assert!(!update_pending_claim(
+        &mut tx,
+        identity(&id, "owner-b"),
+        "binding-1",
+        2,
+        PendingClaimUpdate::Complete,
+    )
+    .await?);
+    tx.commit().await?;
+
+    let sent = sqlx::query_as::<_, (String, i32, Option<String>, String, String, String)>(
+        "SELECT status, attempts, lease_owner, org_id, factory_project_id, binding_id
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        sent,
+        (
+            "sent".to_owned(),
+            2,
+            None,
+            ORG.to_owned(),
+            PROJECT.to_owned(),
+            "binding-1".to_owned(),
+        )
+    );
+    assert!(complete_pending_start(&pool, identity(&id, "owner-b"), wall_clock_ms()).await?.is_none());
     drop_schema(pool, &schema).await
 }
 
