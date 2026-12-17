@@ -8,6 +8,12 @@ mod factory_mastra_api_conversations;
 #[path = "factory-mastra-api-conversations-mounted-tests.rs"]
 mod factory_mastra_api_conversations_mounted_tests;
 
+#[path = "factory-mastra-api-responses.rs"]
+mod factory_mastra_api_responses;
+#[cfg(test)]
+#[path = "factory-mastra-api-responses-mounted-tests.rs"]
+mod factory_mastra_api_responses_mounted_tests;
+
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
 
