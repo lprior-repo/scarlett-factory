@@ -1,12 +1,12 @@
-use super::QueueAdmissionError;
-use sqlx::PgPool;
+use super::{BEGIN_PINNED, GuardedCheckout, QueueAdmissionError, sql_err};
+use sqlx::{Connection, PgConnection, PgPool};
 
 // Constraint names mirrored verbatim in the DDL below; the parent module's
 // bound-violation mapping matches these exact names against CHECK violations.
 pub(crate) const PAYLOAD_CHECK_CONSTRAINT: &str = "mastra_agent_turn_admissions_payload_check";
 pub(crate) const DETAIL_CHECK_CONSTRAINT: &str = "mastra_agent_turn_admissions_detail_check";
 
-const STATEMENTS: [&str; 7] = [
+const STATEMENTS: [&str; 9] = [
     r#"CREATE TABLE IF NOT EXISTS mastra_agent_turn_admissions (
         admission_id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
         thread_id text NOT NULL REFERENCES mastra_threads(id) ON DELETE CASCADE,
@@ -33,6 +33,23 @@ const STATEMENTS: [&str; 7] = [
         CONSTRAINT mastra_agent_turn_admissions_seq_check CHECK (seq > 0),
         CONSTRAINT mastra_agent_turn_admissions_generation_check CHECK (generation >= 0)
     )"#,
+    // Versioned settlement migration: the paired-transcript fingerprint is a
+    // nullable private column. Old terminal rows keep NULL and never match a
+    // replayed fingerprint; nothing is backfilled.
+    "ALTER TABLE mastra_agent_turn_admissions ADD COLUMN IF NOT EXISTS settlement_fingerprint bytea",
+    r#"DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'mastra_agent_turn_admissions_settlement_fingerprint_check'
+              AND conrelid = 'mastra_agent_turn_admissions'::regclass
+        ) THEN
+            ALTER TABLE mastra_agent_turn_admissions
+                ADD CONSTRAINT mastra_agent_turn_admissions_settlement_fingerprint_check
+                CHECK (settlement_fingerprint IS NULL OR octet_length(settlement_fingerprint) = 32);
+        END IF;
+    END
+    $$"#,
     "CREATE UNIQUE INDEX IF NOT EXISTS mastra_agent_turn_admissions_thread_slot ON mastra_agent_turn_admissions(thread_id) WHERE state IN ('reserved','effect_started','outcome_unknown')",
     "CREATE UNIQUE INDEX IF NOT EXISTS mastra_agent_turn_admissions_thread_seq ON mastra_agent_turn_admissions(thread_id, seq)",
     "CREATE UNIQUE INDEX IF NOT EXISTS mastra_agent_turn_admissions_thread_retry ON mastra_agent_turn_admissions(thread_id, retry_key) WHERE retry_key IS NOT NULL",
@@ -68,13 +85,21 @@ const STATEMENTS: [&str; 7] = [
 ];
 
 pub async fn ensure_admission_schema(pool: &PgPool) -> Result<(), QueueAdmissionError> {
-    let mut tx = pool
-        .begin()
+    let mut checkout = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);
+    let connection: &mut PgConnection = &mut checkout.conn;
+    // A lock wait may have taken a snapshot. READ COMMITTED makes the next
+    // catalog read see a predecessor install that committed while we waited.
+    let mut tx = connection
+        .begin_with(BEGIN_PINNED)
         .await
-        .map_err(|source| QueueAdmissionError::Sql {
-            operation: "begin",
-            source,
-        })?;
+        .map_err(sql_err("begin"))?;
+    install_statements(&mut tx).await?;
+    tx.commit().await.map_err(sql_err("commit"))?;
+    checkout.finalize();
+    Ok(())
+}
+
+async fn install_statements(tx: &mut PgConnection) -> Result<(), QueueAdmissionError> {
     // Serialize concurrent installs so catalog writes and the trigger
     // drop/recreate cannot race between sessions.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -96,6 +121,17 @@ pub async fn ensure_admission_schema(pool: &PgPool) -> Result<(), QueueAdmission
     if threads_present.is_none() {
         return Err(QueueAdmissionError::ThreadNotFound);
     }
+    // Match the queue transaction lock order (thread row, then admission row):
+    // take the thread-table lock before the admissions catalog writes so a
+    // concurrent settlement cannot hold the thread row while waiting on an
+    // admissions row the installer already holds exclusively.
+    sqlx::query("LOCK TABLE mastra_threads IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .map_err(|source| QueueAdmissionError::Sql {
+            operation: "lock_threads",
+            source,
+        })?;
     for (index, statement) in STATEMENTS.iter().enumerate() {
         sqlx::query(statement)
             .execute(&mut *tx)
@@ -105,23 +141,19 @@ pub async fn ensure_admission_schema(pool: &PgPool) -> Result<(), QueueAdmission
                 source,
             })?;
     }
-    tx.commit()
-        .await
-        .map_err(|source| QueueAdmissionError::Sql {
-            operation: "commit",
-            source,
-        })?;
     Ok(())
 }
 
 const fn schema_operation(index: usize) -> &'static str {
     match index {
         0 => "create_admissions_table",
-        1 => "create_thread_slot_index",
-        2 => "create_thread_seq_index",
-        3 => "create_thread_retry_index",
-        4 => "create_thread_guard_function",
-        5 => "drop_thread_guard_trigger",
+        1 => "add_settlement_fingerprint_column",
+        2 => "add_settlement_fingerprint_check",
+        3 => "create_thread_slot_index",
+        4 => "create_thread_seq_index",
+        5 => "create_thread_retry_index",
+        6 => "create_thread_guard_function",
+        7 => "drop_thread_guard_trigger",
         _ => "create_thread_guard_trigger",
     }
 }

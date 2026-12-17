@@ -1,10 +1,10 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    ClaimOutcome, SettlementOutcome, begin_effect, claim_next_turn, settle_admission_turn,
+    ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
     thread_admission_depth,
 };
+use mastra_pg::mastra_memory::NewMessage;
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -48,9 +48,25 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed { detail: json!({"status": "ok"}) },
-            &[],
-            None,
+            &Settlement::Completed {
+                detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-forged-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt"),
+                    created_at: Some("2026-12-16T12:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-forged",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("forged"),
+                    created_at: Some("2026-12-16T12:00:01.000Z"),
+                },
+            },
         )
         .await;
         assert!(
@@ -64,7 +80,10 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             .await?;
 
         // A completely fresh pool must see the same durable state.
-        let fresh_pool = PgPoolOptions::new().max_connections(2).connect_with(options).await?;
+        let fresh_pool = super::queue_pool_options()
+            .max_connections(2)
+            .connect_with(options)
+            .await?;
         expire_effect_lease(&fresh_pool, &first.admission_id).await?;
 
         let blocked = claim_next_turn(&fresh_pool, RESOURCE, THREAD, "owner-2", 600_000).await?;
@@ -92,9 +111,25 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed { detail: json!({"status": "ok"}) },
-            &[],
-            None,
+            &Settlement::Completed {
+                detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-stale-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt stale"),
+                    created_at: Some("2026-12-16T12:00:02.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-stale",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("stale"),
+                    created_at: Some("2026-12-16T12:00:03.000Z"),
+                },
+            },
         )
         .await;
         let Err(QueueAdmissionError::NotClaimed { state }) = stale_settle else {

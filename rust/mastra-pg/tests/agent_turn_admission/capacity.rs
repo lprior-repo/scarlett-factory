@@ -1,8 +1,9 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    ClaimOutcome, MAX_ACTIVE_DEPTH, SettlementOutcome, begin_effect, claim_next_turn,
+    ClaimOutcome, MAX_ACTIVE_DEPTH, Settlement, begin_effect, claim_next_turn,
     settle_admission_turn, thread_admission_depth,
 };
+use mastra_pg::mastra_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -60,11 +61,25 @@ async fn capacity_boundary_admits_through_max_depth_then_blocks_overflow()
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
+            &Settlement::Completed {
                 detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-cap-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt"),
+                    created_at: Some("2026-12-16T11:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-cap-assistant",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("ok"),
+                    created_at: Some("2026-12-16T11:00:01.000Z"),
+                },
             },
-            &[],
-            None,
         )
         .await?;
         assert_eq!(settled.state, AdmissionState::Completed);

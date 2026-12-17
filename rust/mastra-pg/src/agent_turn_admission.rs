@@ -3,19 +3,24 @@
 //! A FIFO queue of turns admitted against a (resource_id, thread_id) pair.
 //! `claim_next_turn` reserves the oldest nonterminal head under the thread row
 //! lock; `begin_effect` fences a single effect start with generation + owner +
-//! live DB-clock lease; `settle_admission_turn` writes the terminal receipt and
-//! appends the transcript turn in one transaction. Expired reservations are
-//! reclaimed by the next claim; expired effects convert inline to
-//! `outcome_unknown`, which stays durable and blocked. No reconciliation API in
-//! this slice: unknown stays unknown. Thread lifecycle triggers reject
-//! resourceId transfer and delete while any nonterminal admission exists.
+//! live DB-clock lease; `settle_admission_turn` fences the live effect deadline
+//! at the database clock, writes the terminal receipt with a paired-transcript
+//! fingerprint, and appends the exact user/assistant pair (`Completed`) or
+//! nothing (`KnownFailed`) in one transaction. An expired effect refuses a new
+//! settlement; the next claim converts it inline to `outcome_unknown`, which
+//! stays durable and blocked. No reconciliation API in this slice: unknown
+//! stays unknown. A settlement commit whose acknowledgement is lost surfaces as
+//! `LostAck`: commit not confirmed, not commit failed. Thread lifecycle
+//! triggers reject resourceId transfer and delete while any nonterminal
+//! admission exists.
 //! A successful resourceId transfer deletes every admission row for the
 //! thread - terminal receipts included - so the new owner starts from an
 //! empty queue and the sequence restarts at 1.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction, pool::PoolConnection};
 
 mod schema;
 mod transitions;
@@ -114,7 +119,10 @@ pub enum ClaimOutcome {
 }
 
 /// Opaque single-use effect fence. Private fields: the capability token and
-/// payload never leak through Debug/Clone; use the accessors.
+/// payload never leak through Debug; Clone duplicates the token in process
+/// memory for callers that must hold a second settle reference (e.g. a
+/// transport-abort retry), so clone only where justified. Use the accessors.
+#[derive(Clone)]
 pub struct EffectPermission {
     thread_id: String,
     resource_id: String,
@@ -151,13 +159,25 @@ impl EffectPermission {
     }
 }
 
+/// The terminal outcome of one effect plus the transcript rows it must land
+/// with. `Completed` carries the exact user/assistant pair and requires
+/// explicit UTC millisecond timestamps with the user row strictly before the
+/// assistant row; `KnownFailed` records an authoritative failure and appends
+/// no transcript row. Transport ambiguity, unconfirmed responses, and storage
+/// errors are not `KnownFailed`.
 #[derive(Clone, Debug)]
-pub enum SettlementOutcome {
-    Completed { detail: Value },
-    KnownFailed { detail: Value },
+pub enum Settlement<'a> {
+    Completed {
+        detail: Value,
+        user: NewMessage<'a>,
+        assistant: NewMessage<'a>,
+    },
+    KnownFailed {
+        detail: Value,
+    },
 }
 
-impl SettlementOutcome {
+impl Settlement<'_> {
     const fn state(&self) -> AdmissionState {
         match self {
             Self::Completed { .. } => AdmissionState::Completed,
@@ -167,7 +187,7 @@ impl SettlementOutcome {
 
     const fn detail(&self) -> &Value {
         match self {
-            Self::Completed { detail } => detail,
+            Self::Completed { detail, .. } => detail,
             Self::KnownFailed { detail } => detail,
         }
     }
@@ -210,6 +230,30 @@ pub enum QueueAdmissionError {
     ConflictingSettlement,
     #[error("settlement stale: expected generation {expected}, found {found}")]
     StaleSettlement { expected: i64, found: i64 },
+    #[error("effect deadline expired; claim converts the head to outcome_unknown")]
+    EffectExpired,
+    /// Commit acknowledgement was lost after the COMMIT was sent. The server
+    /// may or may not have committed: at this layer a proven abort is not
+    /// distinguishable from a committed-but-unacked transport failure, so
+    /// every commit-send failure is reported as a conservative "commit
+    /// unconfirmed". Retry settle_admission_turn with the same permission:
+    /// a rolled-back attempt settles for real, a committed attempt replays
+    /// from the durable receipt and the paired transcript.
+    #[error("settlement commit not confirmed for admission {admission_id}")]
+    LostAck {
+        admission_id: String,
+        source: sqlx::Error,
+    },
+    #[error("effect_started admission missing its effect deadline")]
+    MissingEffectDeadline,
+    #[error("completed settlement requires exactly one user and one assistant row")]
+    InvalidPair,
+    #[error("completed settlement pair ids must be nonempty, distinct, and bounded")]
+    PairIdConflict,
+    #[error("completed settlement rows require explicit UTC millisecond timestamps")]
+    InvalidPairTimestamp,
+    #[error("user row must strictly precede assistant row")]
+    PairOrderInvalid,
     #[error("owner invalid")]
     InvalidOwner,
     #[error("lease out of range")]
@@ -242,6 +286,8 @@ pub enum QueueAdmissionError {
         operation: &'static str,
         source: sqlx::Error,
     },
+    #[error("unrecognized synchronous_commit setting {value:?} inside the pinned transaction")]
+    UnexpectedDurability { value: String },
 }
 
 fn sql_err(operation: &'static str) -> impl Fn(sqlx::Error) -> QueueAdmissionError {
@@ -324,12 +370,12 @@ fn validate_json_bound(
 }
 
 async fn lock_thread_resource(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
 ) -> Result<String, QueueAdmissionError> {
     sqlx::query_scalar::<_, String>(transitions::LOCK_THREAD)
         .bind(thread_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("lock_thread"))?
         .ok_or(QueueAdmissionError::ThreadNotFound)
@@ -339,12 +385,12 @@ async fn lock_thread_resource(
 /// the resource check and the projection read one consistent snapshot while
 /// writers serialize against them.
 async fn lock_thread_resource_share(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
 ) -> Result<String, QueueAdmissionError> {
     sqlx::query_scalar::<_, String>(transitions::LOCK_THREAD_SHARE)
         .bind(thread_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("lock_thread_share"))?
         .ok_or(QueueAdmissionError::ThreadNotFound)
@@ -358,14 +404,14 @@ fn check_resource(thread_resource: &str, requested: &str) -> Result<(), QueueAdm
 }
 
 async fn lock_admission_row(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
     admission_id: &str,
 ) -> Result<FullRow, QueueAdmissionError> {
     let row = sqlx::query(transitions::LOCK_ADMISSION)
         .bind(thread_id)
         .bind(admission_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("lock_admission"))?
         .ok_or(QueueAdmissionError::AdmissionNotFound)?;
@@ -393,15 +439,266 @@ fn fence_settlement(
     Ok(())
 }
 
-async fn current_ms(tx: &mut Transaction<'_, Postgres>) -> Result<i64, QueueAdmissionError> {
+const FINGERPRINT_VERSION: u8 = 1;
+const FINGERPRINT_COMPLETED: u8 = 1;
+const FINGERPRINT_KNOWN_FAILED: u8 = 2;
+
+/// The validated transcript pair carried by a `Completed` settlement, in
+/// canonical user-then-assistant order, with the fingerprint computed over the
+/// exact rows that will be appended.
+struct PairedTranscript<'a> {
+    user: NewMessage<'a>,
+    assistant: NewMessage<'a>,
+    fingerprint: Vec<u8>,
+}
+
+fn fingerprint_field(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+/// Versioned length-prefixed encoding of the exact ordered row ids, roles,
+/// stored content bytes, and normalized UTC millisecond timestamps, hashed
+/// with SHA-256. `None` encodes the distinct empty transcript of a
+/// `KnownFailed` settlement.
+fn settlement_fingerprint(pair: Option<(&NewMessage<'_>, i64, &NewMessage<'_>, i64)>) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update([FINGERPRINT_VERSION]);
+    match pair {
+        Some((user, user_ms, assistant, assistant_ms)) => {
+            hasher.update([FINGERPRINT_COMPLETED]);
+            for (message, epoch_ms) in [(user, user_ms), (assistant, assistant_ms)] {
+                fingerprint_field(&mut hasher, message.id.as_bytes());
+                fingerprint_field(&mut hasher, message.role.as_bytes());
+                fingerprint_field(&mut hasher, message.content.as_bytes());
+                hasher.update(epoch_ms.to_be_bytes());
+            }
+        }
+        None => hasher.update([FINGERPRINT_KNOWN_FAILED]),
+    }
+    hasher.finalize().to_vec()
+}
+
+const fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+const fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Days from the Unix epoch to a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let shifted_year = if month <= 2 { year - 1 } else { year };
+    let era = if shifted_year >= 0 {
+        shifted_year
+    } else {
+        shifted_year - 399
+    } / 400;
+    let year_of_era = shifted_year - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Strict UTC millisecond timestamp `YYYY-MM-DDTHH:MM:SS.MMMZ`, normalized to
+/// epoch milliseconds. Memory reads sort by ("createdAt", id), so the pair
+/// ordering contract is enforced on these normalized instants.
+pub fn parse_utc_millis(value: &str) -> Result<i64, QueueAdmissionError> {
+    let invalid = || QueueAdmissionError::InvalidPairTimestamp;
+    let bytes = value.as_bytes();
+    if bytes.len() != 24 {
+        return Err(invalid());
+    }
+    for position in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22] {
+        if !bytes[position].is_ascii_digit() {
+            return Err(invalid());
+        }
+    }
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes[19] != b'.'
+        || bytes[23] != b'Z'
+    {
+        return Err(invalid());
+    }
+    let year: i64 = value[0..4].parse().map_err(|_| invalid())?;
+    let month: u32 = value[5..7].parse().map_err(|_| invalid())?;
+    let day: u32 = value[8..10].parse().map_err(|_| invalid())?;
+    let hour: u32 = value[11..13].parse().map_err(|_| invalid())?;
+    let minute: u32 = value[14..16].parse().map_err(|_| invalid())?;
+    let second: u32 = value[17..19].parse().map_err(|_| invalid())?;
+    let millis: u32 = value[20..23].parse().map_err(|_| invalid())?;
+    // PostgreSQL rejects year zero on the timestamptz cast; rejecting it here
+    // keeps the failure a typed InvalidPairTimestamp instead of a late
+    // storage error.
+    if year == 0
+        || month == 0
+        || month > 12
+        || day == 0
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(invalid());
+    }
+    let days = days_from_civil(year, month as i64, day as i64);
+    Ok(days * 86_400_000
+        + hour as i64 * 3_600_000
+        + minute as i64 * 60_000
+        + second as i64 * 1_000
+        + millis as i64)
+}
+
+/// The queued transcript representation production writers store: a v2
+/// message object with format 2, a string content mirror equal byte-for-byte
+/// to the single text part's text, and exactly one explicit text part. Any
+/// mirror/part divergence, multi-part ambiguity, or non-object
+/// providerMetadata is a metadata shape hazard and fails the fence.
+fn validate_queued_transcript(content: &str) -> Result<(), QueueAdmissionError> {
+    let malformed = || QueueAdmissionError::TranscriptAppend {
+        source: MemoryError::TranscriptFormat(
+            "body is not the queued v2 transcript representation",
+        ),
+    };
+    let parsed: serde_json::Value = serde_json::from_str(content).map_err(|_| malformed())?;
+    let object = parsed.as_object().ok_or_else(malformed)?;
+    if object.get("format").and_then(serde_json::Value::as_i64) != Some(2) {
+        return Err(malformed());
+    }
+    let mirror = object
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(malformed)?;
+    let parts = object
+        .get("parts")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(malformed)?;
+    // The queued representation carries exactly one text part: the mirror and
+    // the fingerprint both bind to parts[0], so a multi-part body is an
+    // ambiguity the fence rejects rather than guesses at.
+    if parts.len() != 1 {
+        return Err(malformed());
+    }
+    let part_object = parts[0].as_object().ok_or_else(malformed)?;
+    let part_type = part_object
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(malformed)?;
+    if part_type != "text" {
+        return Err(malformed());
+    }
+    // providerMetadata is supported only as a JSON object; an array, scalar,
+    // or null where an object belongs is a metadata shape hazard.
+    if let Some(metadata) = part_object.get("providerMetadata")
+        && !metadata.is_object()
+    {
+        return Err(malformed());
+    }
+    let part_text = part_object
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(malformed)?;
+    if part_text != mirror {
+        return Err(malformed());
+    }
+    Ok(())
+}
+
+fn validate_pair<'a>(
+    settlement: &Settlement<'a>,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Option<PairedTranscript<'a>>, QueueAdmissionError> {
+    let Settlement::Completed {
+        user, assistant, ..
+    } = settlement
+    else {
+        return Ok(None);
+    };
+    // The command names its two slots; an inverted arrangement is rejected,
+    // not silently repaired, so the named-field contract holds end to end.
+    let (user_row, assistant_row) = match (user.role, assistant.role) {
+        ("user", "assistant") => (user, assistant),
+        _ => return Err(QueueAdmissionError::InvalidPair),
+    };
+    for message in [user_row, assistant_row] {
+        if message.thread_id != thread_id || message.resource_id != resource_id {
+            return Err(QueueAdmissionError::TranscriptAppend {
+                source: MemoryError::MessageScope,
+            });
+        }
+    }
+    if user_row.id.is_empty()
+        || assistant_row.id.is_empty()
+        || user_row.id == assistant_row.id
+        || user_row.id.len() > MAX_OWNER_BYTES
+        || assistant_row.id.len() > MAX_OWNER_BYTES
+    {
+        return Err(QueueAdmissionError::PairIdConflict);
+    }
+    let user_ms = parse_utc_millis(
+        user_row
+            .created_at
+            .ok_or(QueueAdmissionError::InvalidPairTimestamp)?,
+    )?;
+    let assistant_ms = parse_utc_millis(
+        assistant_row
+            .created_at
+            .ok_or(QueueAdmissionError::InvalidPairTimestamp)?,
+    )?;
+    if user_ms >= assistant_ms {
+        return Err(QueueAdmissionError::PairOrderInvalid);
+    }
+    // Validate both transcript bodies as the queued v2 representation before
+    // any lock is taken: the memory reader casts every stored body to jsonb,
+    // so a scalar or non-v2 object would commit an unreadable receipt. Bound
+    // the exact bytes that will be hashed and sent to PostgreSQL.
+    // The hard byte bound is checked before any parse or hash so an
+    // oversized body never reaches the JSON parser or the fingerprint.
+    for row in [user_row, assistant_row] {
+        validate_byte_bound(row.content, MAX_PAYLOAD_BYTES, || {
+            QueueAdmissionError::TranscriptAppend {
+                source: MemoryError::TranscriptFormat(
+                    "transcript body exceeds the paired payload byte bound",
+                ),
+            }
+        })?;
+        validate_queued_transcript(row.content)?;
+    }
+    let fingerprint =
+        settlement_fingerprint(Some((user_row, user_ms, assistant_row, assistant_ms)));
+    Ok(Some(PairedTranscript {
+        user: *user_row,
+        assistant: *assistant_row,
+        fingerprint,
+    }))
+}
+
+async fn current_ms(conn: &mut PgConnection) -> Result<i64, QueueAdmissionError> {
     sqlx::query_scalar(transitions::NOW_SCALAR)
-        .fetch_one(&mut **tx)
+        .fetch_one(conn)
         .await
         .map_err(sql_err("now"))
 }
 
 async fn reserve_head(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
     head: &FullRow,
     owner: &str,
@@ -412,7 +709,7 @@ async fn reserve_head(
         .bind(owner)
         .bind(lease_ms)
         .bind(&head.admission_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("reserve_head"))?;
     match reserved.as_ref().map(decode_full).transpose()? {
@@ -422,13 +719,13 @@ async fn reserve_head(
 }
 
 async fn reclaim_expired(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
     head: &FullRow,
     owner: &str,
     lease_ms: i64,
 ) -> Result<ClaimOutcome, QueueAdmissionError> {
-    let now = current_ms(tx).await?;
+    let now = current_ms(conn).await?;
     let expired = head.lease_expires_at.is_some_and(|lease| lease <= now);
     if !expired {
         return Ok(ClaimOutcome::AlreadyReserved(redact(head)));
@@ -438,7 +735,7 @@ async fn reclaim_expired(
         .bind(owner)
         .bind(lease_ms)
         .bind(&head.admission_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("reclaim_reserved"))?;
     match reclaimed.as_ref().map(decode_full).transpose()? {
@@ -448,11 +745,11 @@ async fn reclaim_expired(
 }
 
 async fn convert_expired_effect(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     thread_id: &str,
     head: &FullRow,
 ) -> Result<ClaimOutcome, QueueAdmissionError> {
-    let now = current_ms(tx).await?;
+    let now = current_ms(conn).await?;
     let expired = head
         .effect_lease_expires_at
         .is_some_and(|deadline| deadline <= now);
@@ -462,7 +759,7 @@ async fn convert_expired_effect(
     let converted = sqlx::query(transitions::CONVERT_EXPIRED_EFFECT)
         .bind(thread_id)
         .bind(&head.admission_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(conn)
         .await
         .map_err(sql_err("convert_expired_effect"))?;
     match converted.as_ref().map(decode_full).transpose()? {
@@ -471,50 +768,74 @@ async fn convert_expired_effect(
     }
 }
 
+/// Private queue append adapter: settlement owns the pinned transaction, so
+/// the public typed `append_turn_in` boundary receives a short `&mut
+/// Transaction` reborrowed straight from the queue write.
 async fn settle_effect_started(
     tx: &mut Transaction<'_, Postgres>,
     thread_id: &str,
-    full: &FullRow,
     permission: &EffectPermission,
-    outcome: &SettlementOutcome,
-    messages: &[NewMessage<'_>],
-    prior: Option<&Value>,
+    settlement: &Settlement<'_>,
+    pair: Option<&PairedTranscript<'_>>,
+    fingerprint: &[u8],
 ) -> Result<SettlementReceipt, QueueAdmissionError> {
     let settled = sqlx::query(transitions::SETTLE_ADMISSION)
         .bind(thread_id)
-        .bind(outcome.state().as_str())
-        .bind(outcome.detail())
+        .bind(settlement.state().as_str())
+        .bind(settlement.detail())
+        .bind(fingerprint)
         .bind(permission.admission_id())
         .bind(&permission.effect_token)
         .bind(permission.generation())
         .bind(&permission.attempt_owner)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|source| bound_or_sql(source, "settle_admission"))?
-        .as_ref()
-        .map(decode_full)
-        .transpose()?
-        .ok_or(QueueAdmissionError::StaleSettlement {
-            expected: permission.generation(),
-            found: full.generation,
-        })?;
-    mastra_memory::append_turn_in(tx, messages, prior)
-        .await
-        .map_err(|source| QueueAdmissionError::TranscriptAppend { source })?;
+        .map_err(|source| bound_or_sql(source, "settle_admission"))?;
+    // State and fence were verified under the row lock above, so a missed
+    // guarded update can only mean the live-deadline predicate failed at the
+    // database clock.
+    let row = settled.ok_or(QueueAdmissionError::EffectExpired)?;
+    let admission_id: String = row
+        .try_get("admission_id")
+        .map_err(sql_err("settle_admission"))?;
+    let state: String = row.try_get("state").map_err(sql_err("settle_admission"))?;
+    if let Some(transcript) = pair {
+        mastra_memory::append_turn_in(tx, &[transcript.user, transcript.assistant], None)
+            .await
+            .map_err(|source| QueueAdmissionError::TranscriptAppend { source })?;
+    }
     Ok(SettlementReceipt {
-        admission_id: settled.admission_id,
-        state: settled.state,
+        admission_id,
+        state: AdmissionState::from_db(&state)?,
         already_settled: false,
     })
 }
 
-fn match_terminal_receipt(
+/// Terminal replay compares state, detail, and fingerprint. Detail equality
+/// goes through PostgreSQL jsonb so key order and number form are normalized
+/// by the database, not by Rust serialization. A missing legacy fingerprint
+/// never matches: an old terminal row is a historical status, not proof of an
+/// identical paired settlement.
+async fn match_terminal_receipt(
+    conn: &mut PgConnection,
+    thread_id: &str,
     full: &FullRow,
-    outcome: &SettlementOutcome,
+    settlement: &Settlement<'_>,
+    fingerprint: &[u8],
 ) -> Result<SettlementReceipt, QueueAdmissionError> {
-    let same_receipt =
-        full.state == outcome.state() && full.outcome_detail.as_ref() == Some(outcome.detail());
-    if same_receipt {
+    let row = sqlx::query(transitions::TERMINAL_REPLAY)
+        .bind(thread_id)
+        .bind(settlement.detail())
+        .bind(&full.admission_id)
+        .fetch_one(conn)
+        .await
+        .map_err(sql_err("terminal_replay"))?;
+    let detail_matches: bool = row
+        .try_get("detail_matches")
+        .map_err(sql_err("terminal_replay"))?;
+    let state_matches = full.state == settlement.state();
+    let fingerprint_matches = full.settlement_fingerprint.as_deref() == Some(fingerprint);
+    if state_matches && detail_matches && fingerprint_matches {
         return Ok(SettlementReceipt {
             admission_id: full.admission_id.clone(),
             state: full.state,
@@ -522,6 +843,173 @@ fn match_terminal_receipt(
         });
     }
     Err(QueueAdmissionError::ConflictingSettlement)
+}
+
+/// The pinned BEGIN every queue write runs under: READ COMMITTED isolation,
+/// read-write mode, pinned at the transaction level so session defaults
+/// cannot leak into the queue transaction.
+const BEGIN_PINNED: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE";
+
+/// Transaction-local durability floor: applied only when the server's
+/// in-transaction value is weaker (`off`, `local`); stronger settings stay
+/// in force. `remote_write` is locally durable on commit but weaker than
+/// `on` for standby crash durability, so it floors weaker sessions without
+/// over-promising stronger ones.
+const DURABILITY_FLOOR: &str = "SET LOCAL synchronous_commit = 'remote_write'";
+
+/// One pooled checkout for a single queue write, guarded so an unfinalized
+/// checkout is closed instead of reused. A cancelled caller, an unconfirmed
+/// commit, or a failed rollback must never hand a live open transaction to
+/// the next borrower. The guard arms close-on-drop synchronously; the pool
+/// spawns the graceful close on drop, so no async work runs in `Drop`.
+pub struct GuardedCheckout {
+    pub conn: PoolConnection<Postgres>,
+    finalized: bool,
+}
+
+impl GuardedCheckout {
+    pub fn new(conn: PoolConnection<Postgres>) -> Self {
+        Self {
+            conn,
+            finalized: false,
+        }
+    }
+
+    /// Marks the checkout reusable: only after the server has confirmed the
+    /// commit or the rollback does it return to the pool clean.
+    pub fn finalize(&mut self) {
+        self.finalized = true;
+    }
+}
+
+impl Drop for GuardedCheckout {
+    fn drop(&mut self) {
+        if !self.finalized {
+            self.conn.close_on_drop();
+        }
+    }
+}
+
+/// One pinned tracked transaction for a queue write: opened on a guarded
+/// pool checkout, pinned to READ COMMITTED / READ WRITE at BEGIN, with a
+/// transaction-local `remote_write` durability floor when the server's
+/// in-transaction value is weaker, operator statement timeouts untouched,
+/// and the session setting the connection carries back to the pool left
+/// exactly as it arrived. Both pinned settings are captured inside the
+/// transaction from the server's own SHOW responses, so tests assert what
+/// the server actually ran instead of what the driver believes it configured.
+pub struct QueueWrite<'a> {
+    tx: Transaction<'a, Postgres>,
+    isolation: String,
+    durability: String,
+}
+
+impl QueueWrite<'_> {
+    /// Opens the pinned transaction on an already-acquired checkout and
+    /// applies the durability floor inside it. The caller owns the guarded
+    /// checkout; every failure here leaves it unarmed, so the guard closes
+    /// it instead of returning it open.
+    pub async fn open<'a>(
+        checkout: &'a mut PoolConnection<Postgres>,
+    ) -> Result<QueueWrite<'a>, QueueAdmissionError> {
+        let conn: &'a mut PgConnection = &mut *checkout;
+        let mut tx: Transaction<'a, Postgres> = Transaction::<'a, Postgres>::begin(
+            conn,
+            Some(std::borrow::Cow::Borrowed(BEGIN_PINNED)),
+        )
+        .await
+        .map_err(sql_err("begin"))?;
+        // Transaction-local floor: raise only when weaker; leave stronger
+        // server settings in force. The in-transaction value is probed
+        // before SET so an already-strong session is not rewritten.
+        let current: String = sqlx::query_scalar("SHOW synchronous_commit")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(sql_err("synchronous_commit_probe"))?;
+        match current.as_str() {
+            "off" | "local" => {
+                sqlx::query(DURABILITY_FLOOR)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(sql_err("synchronous_commit_floor"))?;
+            }
+            "remote_write" | "on" | "remote_apply" => {}
+            other => {
+                return Err(QueueAdmissionError::UnexpectedDurability {
+                    value: other.to_owned(),
+                });
+            }
+        }
+        // Capture what the server actually ran inside the pinned transaction.
+        // `SHOW transaction_isolation` is the transaction-local value; the
+        // session default can be stronger and must not leak into assertions.
+        let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(sql_err("transaction_isolation_probe"))?;
+        let durability: String = sqlx::query_scalar("SHOW synchronous_commit")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(sql_err("synchronous_commit_capture"))?;
+        Ok(QueueWrite {
+            tx,
+            isolation,
+            durability,
+        })
+    }
+
+    /// Short reborrow of the transaction's connection for the write body.
+    pub fn conn(&mut self) -> &mut PgConnection {
+        &mut *self.tx
+    }
+
+    pub fn pinned_isolation(&self) -> &str {
+        &self.isolation
+    }
+
+    pub fn pinned_durability(&self) -> &str {
+        &self.durability
+    }
+
+    /// Commits the pinned transaction, consuming it. Only a confirmed
+    /// commit lets the caller finalize the guarded checkout.
+    pub async fn commit(self) -> Result<(), sqlx::Error> {
+        self.tx.commit().await
+    }
+
+    /// Rolls back the pinned transaction, consuming it. The caller
+    /// finalizes the checkout only on a confirmed rollback.
+    pub async fn rollback(self) -> Result<(), sqlx::Error> {
+        self.tx.rollback().await
+    }
+}
+
+/// Consumes the pinned transaction after a body result. A confirmed
+/// rollback reports the checkout as reusable; a failed rollback is logged
+/// without replacing the caller's original typed error, and the checkout
+/// is left unarmed so the guard closes it.
+async fn rollback_and_report(
+    write: QueueWrite<'_>,
+    original: QueueAdmissionError,
+) -> (QueueAdmissionError, bool) {
+    match write.rollback().await {
+        Ok(()) => (original, true),
+        Err(rollback_source) => {
+            log::warn!(
+                "queue write rollback failed after {original}; checkout discarded: {rollback_source}"
+            );
+            (original, false)
+        }
+    }
+}
+
+/// Which commit-error mapping a settlement path carries: the first
+/// settlement's unconfirmed commit is a lost acknowledgement (the pair and
+/// receipt may already be durable), while a terminal replay's unconfirmed
+/// commit is an ordinary commit failure.
+enum SettleCommit {
+    LostAck,
+    Receipt,
 }
 
 pub async fn admit_turn(
@@ -536,8 +1024,31 @@ pub async fn admit_turn(
             QueueAdmissionError::RetryKeyTooLong
         })?;
     }
-    let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let thread_resource = lock_thread_resource(&mut tx, request.thread_id).await?;
+    let mut guard = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);
+    let mut write = QueueWrite::open(&mut guard.conn).await?;
+    match admit_write(&mut write, request).await {
+        Ok(receipt) => match write.commit().await {
+            Ok(()) => {
+                guard.finalize();
+                Ok(receipt)
+            }
+            Err(source) => Err(sql_err("commit")(source)),
+        },
+        Err(source) => {
+            let (error, reusable) = rollback_and_report(write, source).await;
+            if reusable {
+                guard.finalize();
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn admit_write(
+    write: &mut QueueWrite<'_>,
+    request: &AdmissionRequest<'_>,
+) -> Result<AdmissionReceipt, QueueAdmissionError> {
+    let thread_resource = lock_thread_resource(write.conn(), request.thread_id).await?;
     check_resource(&thread_resource, request.resource_id)?;
     if let Some(retry_key) = request.retry_key {
         // Payload equality is decided by jsonb in SQL, not by a Rust Map
@@ -547,7 +1058,7 @@ pub async fn admit_turn(
             .bind(request.thread_id)
             .bind(retry_key)
             .bind(&request.payload)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(write.conn())
             .await
             .map_err(sql_err("retry_lookup"))?;
         if let Some(row) = existing {
@@ -556,7 +1067,6 @@ pub async fn admit_turn(
                 .try_get("payload_matches")
                 .map_err(sql_err("retry_payload_match"))?;
             if payload_matches {
-                tx.commit().await.map_err(sql_err("commit"))?;
                 return Ok(AdmissionReceipt::Replayed(redact(&full)));
             }
             return Err(QueueAdmissionError::RetryKeyConflict {
@@ -566,7 +1076,7 @@ pub async fn admit_turn(
     }
     let depth: i64 = sqlx::query_scalar(transitions::DEPTH_COUNT)
         .bind(request.thread_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(write.conn())
         .await
         .map_err(sql_err("depth_count"))?;
     if depth >= MAX_ACTIVE_DEPTH {
@@ -577,7 +1087,7 @@ pub async fn admit_turn(
     }
     let max_seq: i64 = sqlx::query_scalar(transitions::MAX_SEQ)
         .bind(request.thread_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(write.conn())
         .await
         .map_err(sql_err("max_seq"))?;
     let row = sqlx::query(transitions::INSERT_ADMISSION)
@@ -590,11 +1100,10 @@ pub async fn admit_turn(
         )
         .bind(&request.payload)
         .bind(request.retry_key)
-        .fetch_one(&mut *tx)
+        .fetch_one(write.conn())
         .await
         .map_err(|source| bound_or_sql(source, "insert_admission"))?;
     let full = decode_full(&row)?;
-    tx.commit().await.map_err(sql_err("commit"))?;
     Ok(AdmissionReceipt::Admitted(redact(&full)))
 }
 
@@ -607,12 +1116,38 @@ pub async fn claim_next_turn(
 ) -> Result<ClaimOutcome, QueueAdmissionError> {
     validate_owner(owner)?;
     validate_lease(lease_ms)?;
-    let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let thread_resource = lock_thread_resource(&mut tx, thread_id).await?;
+    let mut guard = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);
+    let mut write = QueueWrite::open(&mut guard.conn).await?;
+    match claim_write(&mut write, resource_id, thread_id, owner, lease_ms).await {
+        Ok(outcome) => match write.commit().await {
+            Ok(()) => {
+                guard.finalize();
+                Ok(outcome)
+            }
+            Err(source) => Err(sql_err("commit_claim")(source)),
+        },
+        Err(source) => {
+            let (error, reusable) = rollback_and_report(write, source).await;
+            if reusable {
+                guard.finalize();
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn claim_write(
+    write: &mut QueueWrite<'_>,
+    resource_id: &str,
+    thread_id: &str,
+    owner: &str,
+    lease_ms: i64,
+) -> Result<ClaimOutcome, QueueAdmissionError> {
+    let thread_resource = lock_thread_resource(write.conn(), thread_id).await?;
     check_resource(&thread_resource, resource_id)?;
     let head = sqlx::query(transitions::HEAD_ADMISSION)
         .bind(thread_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(write.conn())
         .await
         .map_err(sql_err("head_admission"))?;
     let Some(row) = head else {
@@ -620,11 +1155,15 @@ pub async fn claim_next_turn(
     };
     let full = decode_full(&row)?;
     let result = match full.state {
-        AdmissionState::Queued => reserve_head(&mut tx, thread_id, &full, owner, lease_ms).await?,
-        AdmissionState::Reserved => {
-            reclaim_expired(&mut tx, thread_id, &full, owner, lease_ms).await?
+        AdmissionState::Queued => {
+            reserve_head(write.conn(), thread_id, &full, owner, lease_ms).await?
         }
-        AdmissionState::EffectStarted => convert_expired_effect(&mut tx, thread_id, &full).await?,
+        AdmissionState::Reserved => {
+            reclaim_expired(write.conn(), thread_id, &full, owner, lease_ms).await?
+        }
+        AdmissionState::EffectStarted => {
+            convert_expired_effect(write.conn(), thread_id, &full).await?
+        }
         AdmissionState::OutcomeUnknown => ClaimOutcome::Blocked(redact(&full)),
         // HEAD_ADMISSION filters to the four claimable states; a terminal head
         // means the row diverged from that filter. Surface it as a typed error
@@ -633,7 +1172,6 @@ pub async fn claim_next_turn(
             return Err(QueueAdmissionError::NotClaimed { state: full.state });
         }
     };
-    tx.commit().await.map_err(sql_err("commit_claim"))?;
     Ok(result)
 }
 
@@ -649,10 +1187,48 @@ pub async fn begin_effect(
     validate_admission_id(admission_id)?;
     validate_owner(owner)?;
     validate_lease(effect_lease_ms)?;
-    let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let locked_thread = lock_thread_resource(&mut tx, thread_id).await?;
+    let mut guard = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);
+    let mut write = QueueWrite::open(&mut guard.conn).await?;
+    match begin_effect_write(
+        &mut write,
+        resource_id,
+        thread_id,
+        admission_id,
+        expected_generation,
+        owner,
+        effect_lease_ms,
+    )
+    .await
+    {
+        Ok(permission) => match write.commit().await {
+            Ok(()) => {
+                guard.finalize();
+                Ok(permission)
+            }
+            Err(source) => Err(sql_err("commit")(source)),
+        },
+        Err(source) => {
+            let (error, reusable) = rollback_and_report(write, source).await;
+            if reusable {
+                guard.finalize();
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn begin_effect_write(
+    write: &mut QueueWrite<'_>,
+    resource_id: &str,
+    thread_id: &str,
+    admission_id: &str,
+    expected_generation: i64,
+    owner: &str,
+    effect_lease_ms: i64,
+) -> Result<EffectPermission, QueueAdmissionError> {
+    let locked_thread = lock_thread_resource(write.conn(), thread_id).await?;
     check_resource(&locked_thread, resource_id)?;
-    let full = lock_admission_row(&mut tx, thread_id, admission_id).await?;
+    let full = lock_admission_row(write.conn(), thread_id, admission_id).await?;
     check_resource(&full.resource_id, resource_id)?;
     match full.state {
         AdmissionState::Reserved => {
@@ -672,7 +1248,7 @@ pub async fn begin_effect(
                 .bind(admission_id)
                 .bind(expected_generation)
                 .bind(owner)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(write.conn())
                 .await
                 .map_err(sql_err("marker_effect"))?
                 .as_ref()
@@ -696,7 +1272,6 @@ pub async fn begin_effect(
                     .effect_lease_expires_at
                     .ok_or(QueueAdmissionError::EffectTokenMismatch)?,
             };
-            tx.commit().await.map_err(sql_err("commit"))?;
             Ok(permission)
         }
         AdmissionState::EffectStarted => Err(QueueAdmissionError::EffectAlreadyStarted),
@@ -709,45 +1284,102 @@ pub async fn settle_admission_turn(
     resource_id: &str,
     thread_id: &str,
     permission: &EffectPermission,
-    outcome: &SettlementOutcome,
-    messages: &[NewMessage<'_>],
-    prior: Option<&Value>,
+    settlement: &Settlement<'_>,
 ) -> Result<SettlementReceipt, QueueAdmissionError> {
-    validate_json_bound(outcome.detail(), MAX_DETAIL_BYTES, || {
-        QueueAdmissionError::DetailTooLarge
-    })?;
     if permission.thread_id() != thread_id || permission.resource_id() != resource_id {
         return Err(QueueAdmissionError::AdmissionNotFound);
     }
-    if messages
-        .iter()
-        .any(|message| message.thread_id != thread_id || message.resource_id != resource_id)
+    let pair = validate_pair(settlement, thread_id, resource_id)?;
+    validate_json_bound(settlement.detail(), MAX_DETAIL_BYTES, || {
+        QueueAdmissionError::DetailTooLarge
+    })?;
+    let fingerprint = match pair.as_ref() {
+        Some(transcript) => transcript.fingerprint.clone(),
+        None => settlement_fingerprint(None),
+    };
+    let admission_id = permission.admission_id().to_owned();
+    let mut guard = GuardedCheckout::new(pool.acquire().await.map_err(sql_err("acquire"))?);
+    let mut write = QueueWrite::open(&mut guard.conn).await?;
+    match settle_write(
+        &mut write,
+        resource_id,
+        thread_id,
+        permission,
+        settlement,
+        pair.as_ref(),
+        &fingerprint,
+    )
+    .await
     {
-        return Err(QueueAdmissionError::TranscriptAppend {
-            source: MemoryError::MessageScope,
-        });
+        Ok((receipt, kind)) => match write.commit().await {
+            Ok(()) => {
+                guard.finalize();
+                Ok(receipt)
+            }
+            Err(source) => Err(match kind {
+                // A commit error here means the acknowledgement was lost, not
+                // that the commit failed: the pair and receipt may already be
+                // durable. Retry settle_admission_turn with the same permission;
+                // never call begin_effect again to recover a settlement.
+                SettleCommit::LostAck => QueueAdmissionError::LostAck {
+                    admission_id,
+                    source,
+                },
+                SettleCommit::Receipt => sql_err("commit")(source),
+            }),
+        },
+        Err(source) => {
+            let (error, reusable) = rollback_and_report(write, source).await;
+            if reusable {
+                guard.finalize();
+            }
+            Err(error)
+        }
     }
-    let mut tx = pool.begin().await.map_err(sql_err("begin"))?;
-    let locked_thread = lock_thread_resource(&mut tx, thread_id).await?;
+}
+
+async fn settle_write(
+    write: &mut QueueWrite<'_>,
+    resource_id: &str,
+    thread_id: &str,
+    permission: &EffectPermission,
+    settlement: &Settlement<'_>,
+    pair: Option<&PairedTranscript<'_>>,
+    fingerprint: &[u8],
+) -> Result<(SettlementReceipt, SettleCommit), QueueAdmissionError> {
+    let locked_thread = lock_thread_resource(write.conn(), thread_id).await?;
     check_resource(&locked_thread, resource_id)?;
-    let full = lock_admission_row(&mut tx, thread_id, permission.admission_id()).await?;
+    let full = lock_admission_row(write.conn(), thread_id, permission.admission_id()).await?;
     check_resource(&full.resource_id, resource_id)?;
     fence_settlement(&full, permission)?;
-    let receipt = match full.state {
+    match full.state {
         AdmissionState::EffectStarted => {
+            if full.effect_lease_expires_at.is_none() {
+                return Err(QueueAdmissionError::MissingEffectDeadline);
+            }
             let receipt = settle_effect_started(
-                &mut tx, thread_id, &full, permission, outcome, messages, prior,
+                &mut write.tx,
+                thread_id,
+                permission,
+                settlement,
+                pair,
+                fingerprint,
             )
             .await?;
-            tx.commit().await.map_err(sql_err("commit"))?;
-            receipt
+            // The caller commits and maps a commit failure to LostAck: the
+            // pair and receipt may already be durable even when the ack is
+            // lost. Retry settle_admission_turn with the same permission;
+            // never call begin_effect again to recover a settlement.
+            Ok((receipt, SettleCommit::LostAck))
         }
         AdmissionState::Completed | AdmissionState::KnownFailed => {
-            match_terminal_receipt(&full, outcome)?
+            let receipt =
+                match_terminal_receipt(write.conn(), thread_id, &full, settlement, fingerprint)
+                    .await?;
+            Ok((receipt, SettleCommit::Receipt))
         }
-        other => return Err(QueueAdmissionError::NotClaimed { state: other }),
-    };
-    Ok(receipt)
+        other => Err(QueueAdmissionError::NotClaimed { state: other }),
+    }
 }
 
 pub async fn read_admission(

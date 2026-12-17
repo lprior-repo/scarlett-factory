@@ -902,6 +902,7 @@ async fn save_messages(
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
         Err(MemoryError::Database(_)) => storage_failure(headers),
     }
 }

@@ -178,3 +178,82 @@ async fn expired_reservation_cannot_begin_effect_and_reclaims_same_id_next_gener
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn nothing_to_claim_reuses_a_healthy_connection_without_open_transaction()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    with_scratch(|pool, options| async move {
+        const THREAD: &str = "nothing-to-claim";
+        const RESOURCE: &str = "resource-alpha";
+        const APP_NAME: &str = "nothing-to-claim-pool";
+        mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+
+        // Plain production-shaped pool on a single connection: no after_release
+        // rollback crutch. Every claim round must leave the one backend clean.
+        let plain = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone().application_name(APP_NAME))
+            .await?;
+        let mut pids: Vec<i64> = Vec::new();
+        for round in 0..3 {
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                claim_next_turn(&plain, RESOURCE, THREAD, "owner-1", 600_000),
+            )
+            .await
+            .map_err(|_| io::Error::other(format!("claim round {round} timed out")))??;
+            assert!(
+                matches!(outcome, ClaimOutcome::NothingToClaim),
+                "an empty queue must report NothingToClaim, got {outcome:?}"
+            );
+
+            // Between rounds no backend of this pool may sit idle in
+            // transaction: every claim path commits before returning.
+            let idle: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() \
+                   AND application_name = $1 \
+                   AND state = 'idle in transaction'",
+            )
+            .bind(APP_NAME)
+            .fetch_one(&plain)
+            .await?;
+            assert_eq!(
+                idle, 0,
+                "claim round {round} left a transaction open on a pooled backend"
+            );
+
+            // The thread row must be lock-free after every round: a leftover
+            // open transaction would hold its FOR UPDATE lock.
+            let mut probe = PgConnection::connect_with(&options.clone()).await?;
+            sqlx::query("BEGIN").execute(&mut probe).await?;
+            sqlx::query(
+                r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE NOWAIT"#,
+            )
+            .bind(THREAD)
+            .execute(&mut probe)
+            .await
+            .map_err(|source| {
+                io::Error::other(format!(
+                    "round {round} NOWAIT probe hit a held lock: {source}"
+                ))
+            })?;
+            sqlx::query("COMMIT").execute(&mut probe).await?;
+
+            // One healthy backend serves every round: nothing-to-claim must
+            // not churn connections.
+            let pid: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
+                .fetch_one(&plain)
+                .await?;
+            pids.push(pid);
+        }
+        assert!(
+            pids.windows(2).all(|pair| pair[0] == pair[1]),
+            "nothing-to-claim churned connections: {pids:?}"
+        );
+        plain.close().await;
+        Ok(())
+    })
+    .await
+}

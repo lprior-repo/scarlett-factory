@@ -1,8 +1,9 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    AdmissionRequest, ClaimOutcome, MAX_DETAIL_BYTES, MAX_PAYLOAD_BYTES, SettlementOutcome,
-    admit_turn, begin_effect, claim_next_turn, read_admission, settle_admission_turn,
+    AdmissionRequest, ClaimOutcome, MAX_DETAIL_BYTES, MAX_PAYLOAD_BYTES, Settlement, admit_turn,
+    begin_effect, claim_next_turn, read_admission, settle_admission_turn,
 };
+use mastra_pg::mastra_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -240,9 +241,25 @@ async fn db_detail_bound_maps_check_violation_to_typed_detail_too_large()
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed { detail },
-            &[],
-            None,
+            &Settlement::Completed {
+                detail,
+                user: NewMessage {
+                    id: "msg-detail-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt"),
+                    created_at: Some("2026-12-16T15:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-detail",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("ok"),
+                    created_at: Some("2026-12-16T15:00:01.000Z"),
+                },
+            },
         )
         .await;
         assert!(

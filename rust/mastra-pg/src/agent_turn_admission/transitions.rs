@@ -9,7 +9,7 @@ macro_rules! now_ms {
 }
 
 macro_rules! record_columns {
-    () => { "admission_id, thread_id, resource_id, seq, state, payload, retry_key, generation, attempt_owner, effect_token, lease_expires_at, effect_lease_expires_at, created_at, updated_at, effect_started_at, settled_at, outcome_detail" };
+    () => { "admission_id, thread_id, resource_id, seq, state, payload, retry_key, generation, attempt_owner, effect_token, lease_expires_at, effect_lease_expires_at, created_at, updated_at, effect_started_at, settled_at, outcome_detail, settlement_fingerprint" };
 }
 
 macro_rules! projection_columns {
@@ -102,13 +102,23 @@ pub(crate) const CONVERT_EXPIRED_EFFECT: &str = concat!(
     record_columns!()
 );
 
+/// The guarded first settlement write: one materialized database-clock tick
+/// feeds settled_at, updated_at, and the live-deadline predicate, so expiry is
+/// a hard cutoff evaluated at the update itself, after the locks are held.
 pub(crate) const SETTLE_ADMISSION: &str = concat!(
-    "UPDATE mastra_agent_turn_admissions SET state = $2, settled_at = ",
+    "WITH tick AS MATERIALIZED (SELECT ",
     now_ms!(),
-    ", outcome_detail = $3, updated_at = ",
-    now_ms!(),
-    " WHERE thread_id = $1 AND admission_id = $4 AND state = 'effect_started' AND effect_token = $5 AND generation = $6 AND attempt_owner = $7 RETURNING ",
-    record_columns!()
+    " AS ms) UPDATE mastra_agent_turn_admissions SET state = $2, outcome_detail = $3::jsonb, settlement_fingerprint = $4, settled_at = tick.ms, updated_at = tick.ms FROM tick ",
+    "WHERE thread_id = $1 AND admission_id = $5 AND state = 'effect_started' AND effect_token = $6 AND generation = $7 AND attempt_owner = $8 AND effect_lease_expires_at > tick.ms ",
+    "RETURNING admission_id, state"
+);
+
+/// Terminal replay lookup: detail equality is decided by PostgreSQL jsonb,
+/// never by Rust serialization or key order. The row is already locked FOR
+/// UPDATE by LOCK_ADMISSION in the same transaction.
+pub(crate) const TERMINAL_REPLAY: &str = concat!(
+    "SELECT COALESCE(outcome_detail = $2::jsonb, false) AS detail_matches ",
+    "FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $3"
 );
 
 pub(crate) const LIST_ADMISSIONS: &str = concat!(
@@ -138,6 +148,7 @@ pub(crate) struct FullRow {
     pub effect_started_at: Option<i64>,
     pub settled_at: Option<i64>,
     pub outcome_detail: Option<Value>,
+    pub settlement_fingerprint: Option<Vec<u8>>,
 }
 
 fn field<T>(row: &PgRow, column: &'static str) -> Result<T, QueueAdmissionError>
@@ -194,6 +205,7 @@ pub(crate) fn decode_full(row: &PgRow) -> Result<FullRow, QueueAdmissionError> {
         effect_started_at: field(row, "effect_started_at")?,
         settled_at: field(row, "settled_at")?,
         outcome_detail: outcome_detail.map(|detail| detail.0),
+        settlement_fingerprint: field(row, "settlement_fingerprint")?,
     })
 }
 

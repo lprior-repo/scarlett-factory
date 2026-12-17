@@ -1,8 +1,9 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    ClaimOutcome, SettlementOutcome, begin_effect, claim_next_turn, list_thread_admissions,
+    ClaimOutcome, Settlement, begin_effect, claim_next_turn, list_thread_admissions,
     settle_admission_turn, thread_admission_depth,
 };
+use mastra_pg::mastra_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -93,11 +94,25 @@ async fn wrong_resource_denies_every_admission_surface() -> Result<(), Box<dyn E
             FOREIGN,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
+            &Settlement::Completed {
                 detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-rs-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt"),
+                    created_at: Some("2026-12-16T13:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-rs",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("ok"),
+                    created_at: Some("2026-12-16T13:00:01.000Z"),
+                },
             },
-            &[],
-            None,
         )
         .await;
         assert!(

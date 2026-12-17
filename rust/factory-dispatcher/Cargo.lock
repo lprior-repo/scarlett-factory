@@ -768,6 +768,7 @@ dependencies = [
  "mastra-sessions",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror",
  "tokio",

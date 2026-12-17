@@ -2,6 +2,69 @@ use super::*;
 use mastra_pg::agent_turn_admission::{AdmissionRequest, admit_turn};
 use serde_json::json;
 
+const SCHEMA_LOCK: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('mastra_agent_turn_admissions_schema', 0))";
+const DROP_FINGERPRINT_CHECK: &str = "ALTER TABLE mastra_agent_turn_admissions DROP CONSTRAINT mastra_agent_turn_admissions_settlement_fingerprint_check";
+const ADD_FINGERPRINT_CHECK: &str = "ALTER TABLE mastra_agent_turn_admissions ADD CONSTRAINT mastra_agent_turn_admissions_settlement_fingerprint_check CHECK (settlement_fingerprint IS NULL OR octet_length(settlement_fingerprint) = 32)";
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn waiting_installer_observes_committed_constraint_under_repeatable_read_default()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    with_scratch(|pool, options| async move {
+        sqlx::query(DROP_FINGERPRINT_CHECK).execute(&pool).await?;
+        let mut first = pool.begin().await?;
+        sqlx::query(SCHEMA_LOCK).execute(&mut *first).await?;
+        let second = PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::query("SET default_transaction_isolation = 'repeatable read'")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect_with(options)
+            .await?;
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&second)
+            .await?;
+        let installer = ensure_admission_schema(&second);
+        tokio::pin!(installer);
+        let predecessor = async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let waiting: bool =
+                        sqlx::query_scalar("SELECT cardinality(pg_blocking_pids($1)) > 0")
+                            .bind(pid)
+                            .fetch_one(&pool)
+                            .await?;
+                    if waiting {
+                        break Ok::<_, sqlx::Error>(());
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await??;
+            sqlx::query(ADD_FINGERPRINT_CHECK)
+                .execute(&mut *first)
+                .await?;
+            first.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (installed, committed) = tokio::join!(&mut installer, predecessor);
+        committed?;
+        installed?;
+        let isolation: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+            .fetch_one(&second)
+            .await?;
+        assert_eq!(isolation, "repeatable read");
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn concurrent_schema_install_serializes_and_reinstall_is_idempotent()

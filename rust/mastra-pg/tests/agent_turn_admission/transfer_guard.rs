@@ -1,8 +1,9 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    ClaimOutcome, SettlementOutcome, begin_effect, claim_next_turn, list_thread_admissions,
+    ClaimOutcome, Settlement, begin_effect, claim_next_turn, list_thread_admissions,
     settle_admission_turn, thread_admission_depth,
 };
+use mastra_pg::mastra_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -74,11 +75,25 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
+            &Settlement::Completed {
                 detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-tg-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("prompt"),
+                    created_at: Some("2026-12-16T14:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-tg",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("ok"),
+                    created_at: Some("2026-12-16T14:00:01.000Z"),
+                },
             },
-            &[],
-            None,
         )
         .await?;
         assert_eq!(settled.state, AdmissionState::Completed);
@@ -153,11 +168,9 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
             MOVED,
             THREAD,
             &permission,
-            &SettlementOutcome::KnownFailed {
+            &Settlement::KnownFailed {
                 detail: json!({"status": "failed"}),
             },
-            &[],
-            None,
         )
         .await?;
         assert_eq!(settled.state, AdmissionState::KnownFailed);

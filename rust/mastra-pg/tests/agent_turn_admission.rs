@@ -26,16 +26,28 @@ use mastra_pg::mastra_memory;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
+#[path = "agent_turn_admission/body_validation.rs"]
+mod body_validation;
 #[path = "agent_turn_admission/capacity.rs"]
 mod capacity;
 #[path = "agent_turn_admission/claims.rs"]
 mod claims;
+#[path = "agent_turn_admission/commit_ack.rs"]
+mod commit_ack;
+#[path = "agent_turn_admission/deadline_races.rs"]
+mod deadline_races;
+#[path = "agent_turn_admission/deletion_concurrency.rs"]
+mod deletion_concurrency;
 #[path = "agent_turn_admission/effect_expiry.rs"]
 mod effect_expiry;
+#[path = "agent_turn_admission/install_concurrent.rs"]
+mod install_concurrent;
 #[path = "agent_turn_admission/pagination.rs"]
 mod pagination;
 #[path = "agent_turn_admission/projection.rs"]
 mod projection;
+#[path = "agent_turn_admission/replay_divergence.rs"]
+mod replay_divergence;
 #[path = "agent_turn_admission/resource_scope.rs"]
 mod resource_scope;
 #[path = "agent_turn_admission/retry.rs"]
@@ -46,12 +58,43 @@ mod schema_install;
 mod settlement;
 #[path = "agent_turn_admission/transfer_guard.rs"]
 mod transfer_guard;
+#[path = "agent_turn_admission/transfer_helpers.rs"]
+mod transfer_helpers;
+#[path = "agent_turn_admission/upgrade_populated.rs"]
+mod upgrade_populated;
 #[path = "agent_turn_admission/validations.rs"]
 mod validations;
 
 static NEXT_SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Queue transactions must never return to the pool open: a settle task
+/// aborted mid-flight would otherwise leave a backend parked on the thread
+/// row lock with an open transaction, deadlocking the next acquirer. Roll
+/// back on release so every returned connection starts clean.
+fn queue_pool_options() -> PgPoolOptions {
+    PgPoolOptions::new().after_release(|conn, _meta| {
+        Box::pin(async move {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            Ok(false)
+        })
+    })
+}
+
 async fn with_scratch<F, Fut>(body: F) -> Result<(), Box<dyn Error + Send + Sync>>
+where
+    F: FnOnce(PgPool, PgConnectOptions) -> Fut,
+    Fut: Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    with_scratch_options(queue_pool_options().max_connections(4), body).await
+}
+
+/// Runs one scratch database on a caller-chosen pool shape. Tests that must
+/// exercise the plain production return-to-pool path pass plain options here;
+/// the after_release rollback crutch stays available via `queue_pool_options`.
+async fn with_scratch_options<F, Fut>(
+    pool_options: PgPoolOptions,
+    body: F,
+) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     F: FnOnce(PgPool, PgConnectOptions) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send + 'static,
@@ -84,11 +127,8 @@ where
         sqlx::query(&format!("ALTER DATABASE \"{name}\" SET timezone TO 'UTC'"))
             .execute(&mut admin)
             .await?;
-        let pool_result = PgPoolOptions::new()
-            .max_connections(4)
-            .connect_with(options.clone())
-            .await;
-        let result = match pool_result {
+        let pool_result = pool_options.connect_with(options.clone()).await;
+        match pool_result {
             Ok(pool) => {
                 let inner = async {
                     sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
@@ -108,8 +148,7 @@ where
                 inner
             }
             Err(source) => Err(source.into()),
-        };
-        result
+        }
     }
     .await;
     sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
@@ -235,4 +274,16 @@ async fn assert_settlement_rolled_back(
         "a failed settlement append must leave the transcript exactly as it was"
     );
     Ok(())
+}
+
+/// The exact queued v2 transcript body production writers store: format 2,
+/// string content mirror, one text part. Byte-stable so tests can assert the
+/// stored `content::text` equals the bytes that were hashed into the receipt.
+fn v2_text_body(text: &str) -> &'static str {
+    Box::leak(
+        format!(
+            r#"{{"format":2,"content":"{text}","parts":[{{"type":"text","text":"{text}","createdAt":1765872000000}}]}}"#
+        )
+        .into_boxed_str(),
+    )
 }

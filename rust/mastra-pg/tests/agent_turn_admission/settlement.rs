@@ -1,9 +1,9 @@
 use super::*;
 use mastra_pg::agent_turn_admission::{
-    ClaimOutcome, SettlementOutcome, begin_effect, claim_next_turn, settle_admission_turn,
+    ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
 use mastra_pg::mastra_memory::{MemoryError, NewMessage, Order};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -29,9 +29,32 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         )
         .await?;
         let detail = json!({"status": "ok"});
-        let outcome = SettlementOutcome::Completed {
-            detail: detail.clone(),
-        };
+        let ts_user = "2026-12-16T10:00:00.000Z";
+        let ts_assistant = "2026-12-16T10:00:01.000Z";
+        let completion =
+            |detail: Value,
+             user_id: &'static str,
+             assistant_id: &'static str,
+             user_content: &'static str,
+             assistant_content: &'static str| Settlement::Completed {
+                detail,
+                user: NewMessage {
+                    id: user_id,
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: user_content,
+                    created_at: Some(ts_user),
+                },
+                assistant: NewMessage {
+                    id: assistant_id,
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: assistant_content,
+                    created_at: Some(ts_assistant),
+                },
+            };
 
         // Invalid transcript JSON: the settlement row is written, then the
         // append cast fails and the whole transaction rolls back.
@@ -40,18 +63,17 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             RESOURCE,
             THREAD,
             &permission,
-            &outcome,
-            &[NewMessage {
-                id: "msg-broken",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                role: "assistant",
-                content: "{not valid json",
-                created_at: None,
-            }],
-            None,
+            &completion(
+                detail.clone(),
+                "msg-broken-user",
+                "msg-broken",
+                r#"{"type":"text","text":"prompt"}"#,
+                "{not valid json",
+            ),
         )
         .await;
+        // Strict pre-validation rejects the malformed assistant body before
+        // any row is written, and the transaction stays clean.
         let Err(QueueAdmissionError::TranscriptAppend { source }) = broken else {
             return Err(io::Error::other(format!(
                 "invalid transcript must fail the settle, got {broken:?}"
@@ -59,8 +81,8 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             .into());
         };
         assert!(
-            matches!(source, MemoryError::Database(_)),
-            "a json cast failure must surface as a database transcript failure, got {source:?}"
+            matches!(source, MemoryError::TranscriptFormat(_)),
+            "a malformed v2 body must fail strict transcript validation, got {source:?}"
         );
         assert_settlement_rolled_back(&pool, THREAD, RESOURCE, &admitted.admission_id, 0).await?;
 
@@ -73,7 +95,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             thread_id: THREAD,
             resource_id: RESOURCE,
             role: "assistant",
-            content: r#"{"text":"already here"}"#,
+            content: v2_text_body("already here"),
             created_at: None,
         };
         mastra_memory::save_messages(&pool, &[seeded]).await?;
@@ -87,26 +109,13 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             RESOURCE,
             THREAD,
             &permission,
-            &outcome,
-            &[
-                NewMessage {
-                    id: "msg-first",
-                    thread_id: THREAD,
-                    resource_id: RESOURCE,
-                    role: "assistant",
-                    content: r#"{"text":"first lands"}"#,
-                    created_at: None,
-                },
-                NewMessage {
-                    id: "msg-seeded",
-                    thread_id: THREAD,
-                    resource_id: RESOURCE,
-                    role: "assistant",
-                    content: r#"{"text":"collision"}"#,
-                    created_at: None,
-                },
-            ],
-            None,
+            &completion(
+                detail.clone(),
+                "msg-first",
+                "msg-seeded",
+                v2_text_body("first lands"),
+                v2_text_body("collision"),
+            ),
         )
         .await;
         let Err(QueueAdmissionError::TranscriptAppend { source }) = collision else {
@@ -140,8 +149,20 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         .bind(&admitted.admission_id)
         .execute(&pool)
         .await?;
-        let stale =
-            settle_admission_turn(&pool, RESOURCE, THREAD, &permission, &outcome, &[], None).await;
+        let stale = settle_admission_turn(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &permission,
+            &completion(
+                detail.clone(),
+                "msg-stale-user",
+                "msg-stale-assistant",
+                v2_text_body("stale prompt"),
+                v2_text_body("stale answer"),
+            ),
+        )
+        .await;
         let Err(QueueAdmissionError::StaleSettlement { expected, found }) = stale else {
             return Err(
                 io::Error::other(format!("expected StaleSettlement, got {stale:?}")).into(),
@@ -162,11 +183,13 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
-                detail: json!({"blob": "d".repeat(20_000)}),
-            },
-            &[],
-            None,
+            &completion(
+                json!({"blob": "d".repeat(20_000)}),
+                "msg-big-user",
+                "msg-big-assistant",
+                v2_text_body("big prompt"),
+                v2_text_body("big answer"),
+            ),
         )
         .await;
         assert!(
@@ -174,22 +197,19 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             "an oversized detail must be rejected, got {oversized:?}"
         );
 
-        // The valid append settles.
+        // The valid append settles: the seeded message plus the exact pair.
         let settled = settle_admission_turn(
             &pool,
             RESOURCE,
             THREAD,
             &permission,
-            &outcome,
-            &[NewMessage {
-                id: "msg-ok",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                role: "assistant",
-                content: r#"{"text":"done"}"#,
-                created_at: None,
-            }],
-            None,
+            &completion(
+                detail.clone(),
+                "msg-ok-user",
+                "msg-ok",
+                v2_text_body("prompt ok"),
+                v2_text_body("done"),
+            ),
         )
         .await?;
         assert_eq!(settled.admission_id, admitted.admission_id);
@@ -197,32 +217,46 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         assert!(!settled.already_settled);
         assert_eq!(
             mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
-            2
+            3
         );
+        // The stored parts are exactly the strict v2 text shape the writer
+        // emitted, not a drift-prone re-encoding.
+        let ok_user: serde_json::Value =
+            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-ok-user'")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(ok_user["format"], json!(2));
+        assert_eq!(ok_user["content"], json!("prompt ok"));
+        assert_eq!(ok_user["parts"][0]["text"], json!("prompt ok"));
+        let ok_assistant: serde_json::Value =
+            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-ok'")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(ok_assistant["format"], json!(2));
+        assert_eq!(ok_assistant["content"], json!("done"));
+        assert_eq!(ok_assistant["parts"][0]["text"], json!("done"));
 
-        // Retrying with the identical outcome is idempotent.
+        // Retrying with the identical outcome is idempotent: same pair, same
+        // fingerprint, no transcript delta.
         let retried = settle_admission_turn(
             &pool,
             RESOURCE,
             THREAD,
             &permission,
-            &outcome,
-            &[NewMessage {
-                id: "msg-ok",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                role: "assistant",
-                content: r#"{"text":"done"}"#,
-                created_at: None,
-            }],
-            None,
+            &completion(
+                detail.clone(),
+                "msg-ok-user",
+                "msg-ok",
+                v2_text_body("prompt ok"),
+                v2_text_body("done"),
+            ),
         )
         .await?;
         assert!(retried.already_settled);
         assert_eq!(retried.state, AdmissionState::Completed);
         assert_eq!(
             mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
-            2
+            3
         );
 
         // A conflicting outcome on a settled admission is refused.
@@ -231,11 +265,9 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::KnownFailed {
+            &Settlement::KnownFailed {
                 detail: json!({"status": "failed"}),
             },
-            &[],
-            None,
         )
         .await;
         assert!(
@@ -289,18 +321,25 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
+            &Settlement::Completed {
                 detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-cross",
+                    thread_id: FOREIGN_THREAD,
+                    resource_id: FOREIGN_RESOURCE,
+                    role: "user",
+                    content: v2_text_body("landed elsewhere"),
+                    created_at: Some("2026-12-16T10:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-cross-assistant",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("own"),
+                    created_at: Some("2026-12-16T10:00:01.000Z"),
+                },
             },
-            &[NewMessage {
-                id: "msg-cross",
-                thread_id: FOREIGN_THREAD,
-                resource_id: FOREIGN_RESOURCE,
-                role: "assistant",
-                content: r#"{"text":"landed elsewhere"}"#,
-                created_at: None,
-            }],
-            None,
         )
         .await;
         let Err(QueueAdmissionError::TranscriptAppend { source }) = cross else {
@@ -320,31 +359,39 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
             "the foreign thread transcript must stay untouched"
         );
 
-        // The own-scope settlement then succeeds and lands exactly one message.
+        // The own-scope settlement then succeeds and lands the exact pair,
+        // ordered by the explicit timestamps.
         let settled = settle_admission_turn(
             &pool,
             RESOURCE,
             THREAD,
             &permission,
-            &SettlementOutcome::Completed {
+            &Settlement::Completed {
                 detail: json!({"status": "ok"}),
+                user: NewMessage {
+                    id: "msg-own-user",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("own prompt"),
+                    created_at: Some("2026-12-16T10:00:00.000Z"),
+                },
+                assistant: NewMessage {
+                    id: "msg-own",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("own scope"),
+                    created_at: Some("2026-12-16T10:00:01.000Z"),
+                },
             },
-            &[NewMessage {
-                id: "msg-own",
-                thread_id: THREAD,
-                resource_id: RESOURCE,
-                role: "assistant",
-                content: r#"{"text":"own scope"}"#,
-                created_at: None,
-            }],
-            None,
         )
         .await?;
         assert_eq!(settled.state, AdmissionState::Completed);
         assert!(!settled.already_settled);
         assert_eq!(
             mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
-            1
+            2
         );
         assert_eq!(
             mastra_memory::count_messages(&pool, FOREIGN_THREAD, FOREIGN_RESOURCE).await?,
@@ -352,9 +399,21 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
         );
         let messages =
             mastra_memory::list_messages(&pool, THREAD, RESOURCE, 0, 10, Order::Asc).await?;
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0]["id"], json!("msg-own"));
-        assert_eq!(messages[0]["content"], json!({"text": "own scope"}));
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["id"], json!("msg-own-user"));
+        assert_eq!(messages[0]["content"]["format"], json!(2));
+        assert_eq!(messages[0]["content"]["content"], json!("own prompt"));
+        assert_eq!(
+            messages[0]["content"]["parts"][0]["text"],
+            json!("own prompt")
+        );
+        assert_eq!(messages[1]["id"], json!("msg-own"));
+        assert_eq!(messages[1]["content"]["format"], json!(2));
+        assert_eq!(messages[1]["content"]["content"], json!("own scope"));
+        assert_eq!(
+            messages[1]["content"]["parts"][0]["text"],
+            json!("own scope")
+        );
         Ok(())
     })
     .await

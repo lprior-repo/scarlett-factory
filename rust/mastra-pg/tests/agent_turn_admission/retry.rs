@@ -18,7 +18,7 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: payload.clone(),
-                retry_key: Some("rk-1".into()),
+                retry_key: Some("rk-1"),
             },
         )
         .await?;
@@ -34,7 +34,7 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: payload.clone(),
-                retry_key: Some("rk-1".into()),
+                retry_key: Some("rk-1"),
             },
         )
         .await?;
@@ -51,13 +51,34 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: json!({"turn": 2}),
-                retry_key: Some("rk-1".into()),
+                retry_key: Some("rk-1"),
             },
         )
         .await;
         assert!(
             matches!(conflict, Err(QueueAdmissionError::RetryKeyConflict { .. })),
             "a retry key with a conflicting payload must be refused, got {conflict:?}"
+        );
+
+        // A payload that differs from the admitted bytes only by whitespace
+        // inside a string value is a distinct jsonb body: jsonb string equality
+        // is byte-exact, so the retry key must conflict rather than replay.
+        let whitespace_conflict = admit_turn(
+            &pool,
+            &AdmissionRequest {
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                payload: json!({"turn": 1, "note": "hello "}),
+                retry_key: Some("rk-1"),
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                whitespace_conflict,
+                Err(QueueAdmissionError::RetryKeyConflict { .. })
+            ),
+            "a whitespace-only payload divergence must conflict on the retry key, got {whitespace_conflict:?}"
         );
 
         // A different thread with the same retry key is a fresh admission.
@@ -69,7 +90,7 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
                 thread_id: OTHER_THREAD,
                 resource_id: RESOURCE,
                 payload: payload.clone(),
-                retry_key: Some("rk-1".into()),
+                retry_key: Some("rk-1"),
             },
         )
         .await?;
@@ -110,7 +131,7 @@ async fn retry_key_payload_equality_ignores_jsonb_key_order()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: json!({"alpha": 1, "beta": 2}),
-                retry_key: Some("rk-order".into()),
+                retry_key: Some("rk-order"),
             },
         )
         .await?;
@@ -127,7 +148,7 @@ async fn retry_key_payload_equality_ignores_jsonb_key_order()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: json!({"beta": 2, "alpha": 1}),
-                retry_key: Some("rk-order".into()),
+                retry_key: Some("rk-order"),
             },
         )
         .await?;
@@ -146,7 +167,7 @@ async fn retry_key_payload_equality_ignores_jsonb_key_order()
                 thread_id: THREAD,
                 resource_id: RESOURCE,
                 payload: json!({"beta": 2, "alpha": 999}),
-                retry_key: Some("rk-order".into()),
+                retry_key: Some("rk-order"),
             },
         )
         .await;
