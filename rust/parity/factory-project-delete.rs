@@ -49,7 +49,7 @@ pub(super) async fn handle(
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
         Ok(Preflight::Ready(connections)) => {
-            if let Err(error) = delete_connections(&storage.pool, &connections).await {
+            if let Err(error) = delete_connections(&storage, &connections).await {
                 return internal(&error, headers);
             }
             if let Err(error) = delete_project(&storage.pool, &project_id).await {
@@ -89,17 +89,17 @@ async fn preflight(
     Ok(Preflight::Ready(connections))
 }
 
-async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(), sqlx::Error> {
+async fn delete_connections(storage: &ProjectReads, connections: &[String]) -> Result<(), sqlx::Error> {
     for connection in connections {
         let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
             .bind(connection)
             .bind(LOCAL)
-            .fetch_all(pool)
+            .fetch_all(&storage.pool)
             .await?;
         for (id, session_id) in &sessions {
-            retire_session(pool, LOCAL, id, session_id).await?;
+            retire_session(storage, LOCAL, id, session_id).await?;
         }
-        remove_connection(pool, connection).await?;
+        remove_connection(&storage.pool, connection).await?;
     }
     Ok(())
 }

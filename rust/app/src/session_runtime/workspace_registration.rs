@@ -1,15 +1,19 @@
 use std::collections::HashMap;
 use std::fs::File;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use mastra_workspace::workdir::repository_directory_name;
 use sqlx::{PgPool, Postgres, Transaction};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use super::workspace_fs::{Checkout, FsError};
 use super::{LiveSession, SessionRegistry};
 
 const MAX_REGISTRATIONS: usize = 256;
+const READS_PER_CHECKOUT: u32 = 2;
+const MAX_POOL_LEASES: u32 = 3;
 const SCOPED: &str = "SELECT true FROM source_control_sessions s \
     JOIN factory_projects p ON p.id::text = s.factory_project_id AND p.org_id = s.org_id \
     JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
@@ -56,6 +60,8 @@ pub enum PublishError {
     Unavailable,
     #[error("The workspace registration limit has been reached")]
     Limit,
+    #[error("Workspace database admission is busy")]
+    Busy,
     #[error(transparent)]
     Filesystem(#[from] FsError),
     #[error(transparent)]
@@ -68,7 +74,9 @@ pub enum PublishError {
 pub struct WorkspaceRegistration {
     binding: WorkspaceBinding,
     session: Arc<LiveSession>,
-    checkout: Mutex<Option<Checkout>>,
+    checkout: Mutex<Option<Arc<Checkout>>>,
+    readers: Arc<Semaphore>,
+    pool_slots: Arc<PoolSlots>,
 }
 
 impl WorkspaceRegistration {
@@ -76,42 +84,118 @@ impl WorkspaceRegistration {
         &self.binding
     }
 
-    pub fn session_id(&self) -> &str {
-        self.session.id()
-    }
-
-    fn with_checkout<T>(&self, use_checkout: impl FnOnce(&Checkout) -> T) -> Option<T> {
-        let registered = self.checkout.lock().unwrap_or_else(PoisonError::into_inner);
-        let checkout = registered.as_ref()?;
-        if self.session.checkout_retired() || !self.session.workspace_running() || !self.session_matches() || !checkout.is_current() {
-            return None;
+    pub fn try_read(
+        self: Arc<Self>,
+        pool: &PgPool,
+        integrations: &'static [&'static str],
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<Option<ReadEscrow>, ReadError> {
+        if org_id != self.binding.org_id || integrations.is_empty() || !self.is_live() {
+            return Ok(None);
         }
-        Some(use_checkout(checkout))
+        let checkout = self.checkout.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(checkout) = checkout.as_ref().filter(|_| !self.session.checkout_retired()) else {
+            return Ok(None);
+        };
+        let denied = || if user_id == self.binding.owner_id { Err(ReadError::Busy) } else { Ok(None) };
+        let Ok(reader) = self.readers.clone().try_acquire_owned() else { return denied() };
+        let Some(slot) = self.pool_slots.try_acquire(pool) else { return denied() };
+        Ok(Some(ReadEscrow {
+            checkout: checkout.clone(),
+            registration: self.clone(),
+            pool: pool.clone(),
+            integrations,
+            user_id: user_id.to_owned(),
+            _slot: slot,
+            _reader: reader,
+        }))
     }
 
-    fn session_matches(&self) -> bool {
-        session_matches(&self.session, &self.binding)
-    }
-
-    pub async fn authorize(self: Arc<Self>, pool: &PgPool, integrations: &[&str], org_id: &str, user_id: &str) -> Result<Option<WorkspaceLease>, sqlx::Error> {
-        let transaction = authorize(pool, integrations, org_id, user_id, self.session_id(), &self.binding).await?;
-        Ok(transaction.map(|transaction| WorkspaceLease { registration: self, _transaction: transaction }))
+    fn is_live(&self) -> bool {
+        !self.session.checkout_retired() && self.session.workspace_running()
+            && session_matches(&self.session, &self.binding)
     }
 }
 
-pub struct WorkspaceLease {
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    #[error("Workspace filesystem is busy")]
+    Busy,
+    #[error(transparent)]
+    Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Worker(#[from] tokio::task::JoinError),
+}
+
+pub struct ReadEscrow {
+    checkout: Arc<Checkout>,
     registration: Arc<WorkspaceRegistration>,
-    _transaction: Transaction<'static, Postgres>,
+    pool: PgPool,
+    integrations: &'static [&'static str],
+    user_id: String,
+    _slot: PoolSlot,
+    _reader: OwnedSemaphorePermit,
 }
 
-impl WorkspaceLease {
-    pub fn with_checkout<T>(self, use_checkout: impl FnOnce(&Checkout) -> T) -> Option<T> {
-        self.registration.with_checkout(use_checkout)
+impl ReadEscrow {
+    pub async fn run<T: Send + 'static>(
+        self,
+        read: impl FnOnce(&Checkout) -> T + Send + 'static,
+    ) -> Result<Option<T>, ReadError> {
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || self.run_owned(&runtime, read)).await?
+    }
+
+    fn run_owned<T>(
+        self,
+        runtime: &tokio::runtime::Handle,
+        read: impl FnOnce(&Checkout) -> T,
+    ) -> Result<Option<T>, ReadError> {
+        let entry = &self.registration;
+        if !entry.is_live() {
+            return Ok(None);
+        }
+        let Some(lease) = runtime.block_on(authorize(
+            &self.pool, self.integrations, &entry.binding.org_id, &self.user_id,
+            entry.session.id(), &entry.binding,
+        ))? else {
+            return Ok(None);
+        };
+        let value = (entry.is_live() && self.checkout.is_current()).then(|| read(&self.checkout));
+        runtime.block_on(lease.rollback())?;
+        Ok(value)
     }
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Registrations(Mutex<HashMap<String, Arc<WorkspaceRegistration>>>);
+struct PoolSlots(AtomicU32);
+
+impl PoolSlots {
+    fn try_acquire(self: &Arc<Self>, pool: &PgPool) -> Option<PoolSlot> {
+        let limit = pool.options().get_max_connections().saturating_sub(1).min(MAX_POOL_LEASES);
+        self.0.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            (used < limit).then(|| used + 1)
+        }).ok()?;
+        Some(PoolSlot { slots: self.clone() })
+    }
+}
+
+struct PoolSlot {
+    slots: Arc<PoolSlots>,
+}
+
+impl Drop for PoolSlot {
+    fn drop(&mut self) {
+        self.slots.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Registrations {
+    entries: Mutex<HashMap<String, Arc<WorkspaceRegistration>>>,
+    pool_slots: Arc<PoolSlots>,
+}
 
 impl SessionRegistry {
     pub async fn publish_materialized_checkout(
@@ -122,14 +206,21 @@ impl SessionRegistry {
         binding: WorkspaceBinding,
         materialized: File,
     ) -> Result<(), PublishError> {
+        let slot = self.workspace_registrations.pool_slots.try_acquire(pool).ok_or(PublishError::Busy)?;
         let Some(lease) = authorize(pool, integrations, &binding.org_id, &binding.owner_id, session.id(), &binding).await? else {
             return Err(PublishError::WrongScope);
         };
         let registry = self.clone();
         let session = session.clone();
-        tokio::task::spawn_blocking(move || {
-            let _lease = lease;
-            registry.publish(&session, binding, &materialized)
+        tokio::spawn(async move {
+            let (result, lease, slot) = tokio::task::spawn_blocking(move || {
+                (registry.publish(&session, binding, &materialized), lease, slot)
+            }).await?;
+            let released = lease.rollback().await;
+            drop(slot);
+            result?;
+            released?;
+            Ok(())
         }).await?
     }
 
@@ -140,8 +231,14 @@ impl SessionRegistry {
         {
             return Err(PublishError::WrongScope);
         }
-        let mut entries = self.workspace_registrations.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let checkout = Checkout::open(
+            self.sandboxes.root(),
+            session.id(),
+            &repository_directory_name(&binding.repository_slug),
+            materialized,
+        )?;
         let key = binding.key();
+        let mut entries = self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if session.checkout_retired() || entries.contains_key(&key)
             || entries.values().any(|entry| Arc::ptr_eq(&entry.session, session))
         {
@@ -150,44 +247,72 @@ impl SessionRegistry {
         if entries.len() == MAX_REGISTRATIONS {
             return Err(PublishError::Limit);
         }
-        let checkout = Checkout::open(
-            self.sandboxes.root(),
-            session.id(),
-            &repository_directory_name(&binding.repository_slug),
-            materialized,
-        )?;
-        let registration = WorkspaceRegistration {
+        entries.insert(key, Arc::new(WorkspaceRegistration {
             binding,
             session: session.clone(),
-            checkout: Mutex::new(Some(checkout)),
-        };
-        entries.insert(key, Arc::new(registration));
+            checkout: Mutex::new(Some(Arc::new(checkout))),
+            readers: Arc::new(Semaphore::new(READS_PER_CHECKOUT as usize)),
+            pool_slots: self.workspace_registrations.pool_slots.clone(),
+        }));
         Ok(())
     }
 
-    pub fn retire_materialized_checkout(&self, session: &Arc<LiveSession>) {
-        let registered = {
-            let entries = self.workspace_registrations.0.lock().unwrap_or_else(PoisonError::into_inner);
+    pub async fn retire_materialized_checkout(self: &Arc<Self>, session: &Arc<LiveSession>) -> Result<(), tokio::task::JoinError> {
+        let entry = {
+            let entries = self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner);
             session.retire_checkout();
-            entries.iter().find_map(|(key, entry)| {
-                Arc::ptr_eq(&entry.session, session).then(|| (key.clone(), entry.clone()))
+            entries.values().find(|entry| Arc::ptr_eq(&entry.session, session)).cloned()
+        };
+        self.finish_retirement(entry).await
+    }
+
+    pub async fn retire_persisted_checkout(self: &Arc<Self>, row: &str, org_id: &str, session_id: &str) -> Result<(), tokio::task::JoinError> {
+        let Ok(row) = Uuid::parse_str(row) else { return Ok(()) };
+        let entry = {
+            let entries = self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            let registered = entries.values().find(|entry| {
+                entry.binding.row_id == row && entry.binding.org_id == org_id && entry.session.id() == session_id
+            });
+            registered.map(|entry| {
+                entry.session.retire_checkout();
+                entry.clone()
             })
         };
-        if let Some((key, entry)) = registered {
-            *entry.checkout.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            let mut entries = self.workspace_registrations.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if entries.get(&key).is_some_and(|current| Arc::ptr_eq(current, &entry)) {
-                entries.remove(&key);
-            }
+        self.finish_retirement(entry).await
+    }
+
+    async fn finish_retirement(self: &Arc<Self>, entry: Option<Arc<WorkspaceRegistration>>) -> Result<(), tokio::task::JoinError> {
+        if let Some(entry) = entry {
+            let registry = self.clone();
+            tokio::spawn(async move { registry.drain_checkout(entry).await }).await?;
         }
+        Ok(())
+    }
+
+    async fn drain_checkout(&self, entry: Arc<WorkspaceRegistration>) {
+        let Ok(_drained) = entry.readers.clone().acquire_many_owned(READS_PER_CHECKOUT).await else {
+            return;
+        };
+        let checkout = entry.checkout.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(checkout);
+        let key = entry.binding.key();
+        let removed = {
+            let mut entries = self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            if entries.get(&key).is_some_and(|current| Arc::ptr_eq(current, &entry)) {
+                entries.remove(&key)
+            } else {
+                None
+            }
+        };
+        drop(removed);
     }
 
     pub fn registered_workspace(&self, key: &str) -> Option<Arc<WorkspaceRegistration>> {
-        self.workspace_registrations.0.lock().unwrap_or_else(PoisonError::into_inner).get(key).cloned()
+        self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner).get(key).cloned()
     }
 
     pub fn registered_workspaces(&self) -> Vec<Arc<WorkspaceRegistration>> {
-        self.workspace_registrations.0.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+        self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
     }
 }
 
@@ -203,8 +328,26 @@ async fn authorize(
         return Ok(None);
     }
     let mut lease = pool.begin().await?;
+    let result = check_scope(&mut lease, integrations, org_id, user_id, session_id, bound).await;
+    if matches!(result, Ok(true)) {
+        return Ok(Some(lease));
+    }
+    let released = lease.rollback().await;
+    result?;
+    released?;
+    Ok(None)
+}
+
+async fn check_scope(
+    lease: &mut Transaction<'static, Postgres>,
+    integrations: &[&str],
+    org_id: &str,
+    user_id: &str,
+    session_id: &str,
+    bound: &WorkspaceBinding,
+) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT set_config('lock_timeout', '1s', true), set_config('statement_timeout', '2s', true)")
-        .execute(&mut *lease)
+        .execute(&mut **lease)
         .await?;
     let found = sqlx::query_scalar::<_, bool>(SCOPED)
         .bind(bound.row_id.to_string())
@@ -217,9 +360,9 @@ async fn authorize(
         .bind(&bound.owner_id)
         .bind(user_id)
         .bind(integrations)
-        .fetch_optional(&mut *lease)
+        .fetch_optional(&mut **lease)
         .await?;
-    Ok((found == Some(true)).then_some(lease))
+    Ok(found == Some(true))
 }
 
 fn session_matches(session: &LiveSession, binding: &WorkspaceBinding) -> bool {

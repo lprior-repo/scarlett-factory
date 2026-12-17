@@ -46,13 +46,16 @@ impl Encoding {
     }
 }
 
-enum Operation {
+#[derive(Clone, Copy)]
+enum ReadOperation {
     Read(Encoding),
     List(bool),
     Stat,
-    Delete { recursive: bool, force: bool },
-    Write { content: String, encoding: Encoding, recursive: bool },
-    Mkdir(bool),
+}
+
+enum Operation {
+    Read(ReadOperation),
+    Mutation,
 }
 
 struct Command {
@@ -90,16 +93,18 @@ fn from_query(request: &Request, route: Route) -> Result<Command, axum::response
         Route::Read => {
             let encoding = query(request, "encoding");
             match Encoding::parse(encoding.as_deref().map_or("utf-8", |value| value)) {
-                Some(encoding) => Operation::Read(encoding),
+                Some(encoding) => Operation::Read(ReadOperation::Read(encoding)),
                 None => return Err(invalid_query(vec![encoding_issue()], request)),
             }
         }
-        Route::List => Operation::List(query_flag(request, "recursive", &mut issues)),
-        Route::Delete => Operation::Delete {
-            recursive: query_flag(request, "recursive", &mut issues),
-            force: query_flag(request, "force", &mut issues),
-        },
-        _ => Operation::Stat,
+        Route::List => Operation::Read(ReadOperation::List(query_flag(request, "recursive", &mut issues))),
+        Route::Delete => {
+            query_flag(request, "recursive", &mut issues);
+            query_flag(request, "force", &mut issues);
+            Operation::Mutation
+        }
+        Route::Stat => Operation::Read(ReadOperation::Stat),
+        Route::Write | Route::Mkdir => Operation::Mutation,
     };
     if !issues.is_empty() {
         return Err(invalid_query(issues, request));
@@ -131,23 +136,14 @@ fn body_flag(value: &Value) -> Result<bool, Value> {
 fn from_body(parts: &axum::http::request::Parts, mut value: Value, write: bool) -> Result<Command, axum::response::Response> {
     let fields: &[&str] = if write { &["path", "content"] } else { &["path"] };
     let mut issues = string_fields_issues(&value, fields);
-    let encoding = match value.get("encoding") {
-        Some(Value::String(value)) if write && value == "base64" => Encoding::Base64,
-        None => Encoding::Utf8,
-        Some(value) => {
-            if write && value.as_str() != Some("utf-8") {
-                issues.push(encoding_issue());
-            }
-            Encoding::Utf8
-        }
-    };
-    let recursive = match body_flag(&value) {
-        Ok(recursive) => recursive,
-        Err(issue) => {
-            issues.push(issue);
-            false
-        }
-    };
+    if write && let Some(encoding) = value.get("encoding")
+        && !matches!(encoding.as_str(), Some("base64" | "utf-8"))
+    {
+        issues.push(encoding_issue());
+    }
+    if let Err(issue) = body_flag(&value) {
+        issues.push(issue);
+    }
     if !issues.is_empty() {
         return Err(invalid_body(parts, issues));
     }
@@ -158,15 +154,7 @@ fn from_body(parts: &axum::http::request::Parts, mut value: Value, write: bool) 
             return Err(body_error(parts, StatusCode::BAD_REQUEST, message));
         }
     };
-    let operation = if write {
-        match value.get_mut("content").map(Value::take) {
-            Some(Value::String(content)) => Operation::Write { content, encoding, recursive },
-            _ => return Err(body_error(parts, StatusCode::BAD_REQUEST, "Path and content are required")),
-        }
-    } else {
-        Operation::Mkdir(recursive)
-    };
-    Ok(Command { path, operation })
+    Ok(Command { path, operation: Operation::Mutation })
 }
 
 pub(super) async fn handle(storage: &ProjectReads, auth: &RequestAuth, id: &str, route: Route, request: Request) -> axum::response::Response {
@@ -176,7 +164,7 @@ pub(super) async fn handle(storage: &ProjectReads, auth: &RequestAuth, id: &str,
             Err((parts, status)) => return body_error(&parts, status, "Invalid request body"),
         };
         return match from_body(&parts, value, matches!(route, Route::Write)) {
-            Ok(command) => execute(storage, auth, id, command, &parts.headers).await,
+            Ok(command) => missing(&command, &parts.headers),
             Err(response) => response,
         };
     }
@@ -184,13 +172,14 @@ pub(super) async fn handle(storage: &ProjectReads, auth: &RequestAuth, id: &str,
         return native_json(StatusCode::URI_TOO_LONG, json!({"error":"Workspace query is too large"}), request.headers());
     }
     match from_query(&request, route) {
+        Ok(command) if matches!(command.operation, Operation::Mutation) => missing(&command, request.headers()),
         Ok(command) => execute(storage, auth, id, command, request.headers()).await,
         Err(response) => response,
     }
 }
 
 fn missing(command: &Command, headers: &HeaderMap) -> axum::response::Response {
-    let (status, data) = if matches!(command.operation, Operation::List(_)) {
+    let (status, data) = if matches!(command.operation, Operation::Read(ReadOperation::List(_))) {
         (StatusCode::OK, json!({"path": command.path, "entries": [], "error": UNCONFIGURED}))
     } else {
         (StatusCode::NOT_FOUND, json!({"error": UNCONFIGURED}))
@@ -204,7 +193,9 @@ mod native;
 #[cfg(target_os = "linux")]
 use native::execute;
 #[cfg(target_os = "linux")]
-pub(super) use native::{IO_SLOTS, detail, discovery};
+pub(super) use native::detail;
+#[cfg(target_os = "linux")]
+pub(super) use super::registrations::discovery;
 
 #[cfg(not(target_os = "linux"))]
 async fn execute(_: &ProjectReads, _: &RequestAuth, _: &str, command: Command, headers: &HeaderMap) -> axum::response::Response {

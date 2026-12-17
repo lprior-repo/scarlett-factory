@@ -290,12 +290,12 @@ async fn read_json(
 }
 
 pub(super) async fn retire_session(
-    pool: &PgPool,
+    storage: &ProjectReads,
     org_id: &str,
     id: &str,
     session_id: &str,
 ) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = storage.pool.begin().await?;
     sqlx::query(
         "UPDATE factory_board_items SET \
          sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
@@ -312,11 +312,26 @@ pub(super) async fn retire_session(
         .bind(session_id)
         .execute(&mut *transaction)
         .await?;
-    sqlx::query("DELETE FROM source_control_sessions WHERE id = $1::uuid AND org_id = $2")
-        .bind(id)
-        .bind(org_id)
-        .execute(&mut *transaction)
-        .await?;
+    let retired = sqlx::query_as::<_, (String, String)>(
+        "DELETE FROM source_control_sessions WHERE id = $1::uuid AND org_id = $2 \
+         RETURNING id::text, session_id",
+    )
+    .bind(id)
+    .bind(org_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    #[cfg(target_os = "linux")]
+    if let Some((row_id, public_id)) = retired {
+        let sessions = storage.sessions.clone();
+        let org_id = org_id.to_owned();
+        return tokio::spawn(async move {
+            transaction.commit().await?;
+            sessions.retire_persisted_checkout(&row_id, &org_id, &public_id).await
+                .map_err(|error| sqlx::Error::Protocol(format!("Workspace retirement did not finish: {error}")))
+        }).await.map_err(|error| sqlx::Error::Protocol(format!("Session retirement did not finish: {error}")))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = retired;
     transaction.commit().await
 }
 
@@ -330,7 +345,7 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
-            match retire_session(&storage.pool, &session.org_id, &session.id, &session_id).await {
+            match retire_session(&storage, &session.org_id, &session.id, &session_id).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
                     internal_error(request.headers(), "Native session deletion failed", &error)

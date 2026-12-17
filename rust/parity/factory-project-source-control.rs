@@ -290,7 +290,7 @@ pub(super) async fn delete_connection(
         Err(e) => return internal("project source-control connection delete", &e, headers),
     };
     for link in &links {
-        if let Err(e) = retire_link_sessions(&storage.pool, &link.id).await {
+        if let Err(e) = retire_link_sessions(storage, &link.id).await {
             return internal("project source-control connection delete", &e, headers);
         }
     }
@@ -306,14 +306,14 @@ const RETIRABLE_SESSIONS: &str = "\
     WHERE s.project_repository_id = $1 AND s.org_id = $2
     ORDER BY s.created_at, s.id";
 
-async fn retire_link_sessions(pool: &PgPool, link_id: &str) -> Result<(), sqlx::Error> {
+async fn retire_link_sessions(storage: &ProjectReads, link_id: &str) -> Result<(), sqlx::Error> {
     let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
         .bind(link_id)
         .bind(LOCAL)
-        .fetch_all(pool)
+        .fetch_all(&storage.pool)
         .await?;
     for (id, session_id) in &sessions {
-        retire_session(pool, LOCAL, id, session_id).await?;
+        retire_session(storage, LOCAL, id, session_id).await?;
     }
     Ok(())
 }
@@ -733,7 +733,7 @@ pub(super) async fn delete_repository(
         Ok(None) => return error(StatusCode::NOT_FOUND, REPOSITORY_NOT_FOUND, headers),
         Err(e) => return internal("project repository delete", &e, headers),
     }
-    if let Err(e) = retire_link_sessions(&storage.pool, link_id).await {
+    if let Err(e) = retire_link_sessions(storage, link_id).await {
         return internal("project repository delete", &e, headers);
     }
     match unlink(&storage.pool, link_id).await {

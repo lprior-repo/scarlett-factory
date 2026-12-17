@@ -1,21 +1,18 @@
 #![forbid(unsafe_code)]
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path};
 
 use rustix::fd::{AsRawFd, OwnedFd};
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags, Stat};
+use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
-pub const MAX_FILE_BYTES: usize = 3 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_PATH_BYTES: usize = 2048;
 const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 1024;
 const DIRECTORY: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
-const SAFE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::XUSR)
-    .union(Mode::RGRP).union(Mode::WGRP).union(Mode::XGRP)
-    .union(Mode::ROTH).union(Mode::WOTH).union(Mode::XOTH);
 const CONTAINED: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
@@ -28,8 +25,6 @@ pub enum FsError {
     Limit,
     #[error("Path changed during the operation")]
     Changed,
-    #[error("Invalid base64 content")]
-    InvalidEncoding,
     #[error(transparent)]
     System(#[from] Errno),
     #[error(transparent)]
@@ -66,13 +61,6 @@ impl WorkspacePath {
 
     fn name(&self) -> &str {
         if self.0.is_empty() { "." } else { &self.0 }
-    }
-
-    fn split(&self) -> Result<(&str, &str), FsError> {
-        if self.0.is_empty() {
-            return Err(FsError::Unsafe);
-        }
-        Ok(self.0.rsplit_once('/').map_or((".", self.0.as_str()), |pair| pair))
     }
 }
 
@@ -189,112 +177,7 @@ impl Checkout {
         })
     }
 
-    pub fn write(&self, path: &WorkspacePath, bytes: &[u8], recursive: bool) -> Result<(), FsError> {
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(FsError::Limit);
-        }
-        let (parent, leaf) = path.split()?;
-        let dir = self.ensure_directory(parent, recursive)?;
-        let previous = match self.metadata(path.name()) {
-            Ok(stat) if kind(&stat)? == EntryKind::File => Some(stat),
-            Ok(_) => return Err(FsError::Unsafe),
-            Err(FsError::System(Errno::NOENT)) => None,
-            Err(error) => return Err(error),
-        };
-        let temp = format!(".scarlett-write-{}", uuid::Uuid::new_v4());
-        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let mode = previous.as_ref().map_or(Mode::RUSR | Mode::WUSR, |stat| {
-            Mode::from_raw_mode(stat.st_mode) & SAFE_FILE_MODE
-        });
-        if !self.is_current() {
-            return Err(FsError::Changed);
-        }
-        same_fd(&dir, &self.directory(parent)?)?;
-        let file = File::from(fs::openat2(&dir, &temp, flags, mode, CONTAINED)?);
-        let result = self.publish_write(parent, leaf, &dir, &temp, file, bytes, previous.as_ref());
-        if result.is_err() {
-            match fs::unlinkat(&dir, &temp, AtFlags::empty()) {
-                Ok(()) | Err(Errno::NOENT) => {},
-                Err(error) => tracing::warn!(%error, "workspace write cleanup failed"),
-            }
-        }
-        result
-    }
-
-    fn publish_write(
-        &self,
-        parent: &str,
-        leaf: &str,
-        dir: &OwnedFd,
-        temp: &str,
-        mut file: File,
-        bytes: &[u8],
-        previous: Option<&Stat>,
-    ) -> Result<(), FsError> {
-        file.write_all(bytes)?;
-        if !self.is_current() {
-            return Err(FsError::Changed);
-        }
-        let current_dir = self.directory(parent)?;
-        same_fd(dir, &current_dir)?;
-        let temporary = fs::statat(dir, temp, AtFlags::SYMLINK_NOFOLLOW)?;
-        same_stat(&fs::fstat(&file)?, &temporary)?;
-        if let Some(previous) = previous {
-            let current = fs::statat(dir, leaf, AtFlags::SYMLINK_NOFOLLOW)?;
-            same_stat(previous, &current)?;
-            kind(&current)?;
-            fs::renameat(dir, temp, dir, leaf)?;
-        } else {
-            fs::renameat_with(dir, temp, dir, leaf, RenameFlags::NOREPLACE)?;
-        }
-        Ok(())
-    }
-
-    fn ensure_directory(&self, path: &str, recursive: bool) -> Result<OwnedFd, FsError> {
-        if !recursive || path == "." {
-            return self.directory(path);
-        }
-        let mut prefix = String::new();
-        let mut dir = self.directory(".")?;
-        for name in path.split('/') {
-            let parent = if prefix.is_empty() { "." } else { &prefix };
-            if !self.is_current() {
-                return Err(FsError::Changed);
-            }
-            let current = self.directory(parent)?;
-            same_fd(&dir, &current)?;
-            match fs::mkdirat(&current, name, Mode::RWXU) {
-                Ok(()) | Err(Errno::EXIST) => {},
-                Err(error) => return Err(error.into()),
-            }
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(name);
-            dir = self.directory(&prefix)?;
-        }
-        Ok(dir)
-    }
-
-    pub fn mkdir(&self, path: &WorkspacePath, recursive: bool) -> Result<(), FsError> {
-        let (parent, leaf) = path.split()?;
-        if recursive {
-            return self.ensure_directory(path.name(), true).map(drop);
-        }
-        let dir = self.directory(parent)?;
-        if !self.is_current() {
-            return Err(FsError::Changed);
-        }
-        same_fd(&dir, &self.directory(parent)?)?;
-        Ok(fs::mkdirat(dir, leaf, Mode::RWXU)?)
-    }
-
     pub fn list(&self, path: &WorkspacePath, recursive: bool) -> Result<Vec<Entry>, FsError> {
-        let entries = self.tree(path, recursive, false)?;
-        Ok(entries.into_iter().map(|node| Entry { name: node.name, kind: node.kind }).collect())
-    }
-
-    fn tree(&self, path: &WorkspacePath, recursive: bool, strict: bool) -> Result<Vec<Node>, FsError> {
         let mut entries = Vec::new();
         let mut pending = vec![String::new()];
         let mut budget = MAX_ENTRIES;
@@ -308,10 +191,10 @@ impl Checkout {
                     continue;
                 }
                 budget = budget.checked_sub(1).ok_or(FsError::Limit)?;
-                if !strict && (name == b".git" || name.starts_with(b".scarlett-write-")) {
+                if name == b".git" || name.starts_with(b".scarlett-write-") {
                     continue;
                 }
-                let Some(node) = self.node(path, &parent, entry.file_name().to_str().ok(), strict)? else {
+                let Some(node) = self.entry(path, &parent, entry.file_name().to_str().ok())? else {
                     continue;
                 };
                 if recursive && node.kind == EntryKind::Directory {
@@ -324,61 +207,21 @@ impl Checkout {
         Ok(entries)
     }
 
-    fn node(&self, base: &WorkspacePath, parent: &str, leaf: Option<&str>, strict: bool) -> Result<Option<Node>, FsError> {
-        let Some(leaf) = leaf else {
-            return if strict { Err(FsError::Unsafe) } else { Ok(None) };
-        };
+    fn entry(&self, base: &WorkspacePath, parent: &str, leaf: Option<&str>) -> Result<Option<Entry>, FsError> {
+        let Some(leaf) = leaf else { return Ok(None) };
         let name = join(parent, leaf);
         let path = WorkspacePath::parse(&join(&base.0, &name))?;
         let stat = match self.metadata(path.name()) {
             Ok(stat) => stat,
-            Err(FsError::System(Errno::LOOP | Errno::XDEV | Errno::NOENT)) if !strict => return Ok(None),
+            Err(FsError::System(Errno::LOOP | Errno::XDEV | Errno::NOENT)) => return Ok(None),
             Err(error) => return Err(error),
         };
         match kind(&stat) {
-            Ok(kind) => Ok(Some(Node { name, path, kind, stat })),
-            Err(FsError::Unsafe) if !strict => Ok(None),
+            Ok(kind) => Ok(Some(Entry { name, kind })),
+            Err(FsError::Unsafe) => Ok(None),
             Err(error) => Err(error),
         }
     }
-
-    pub fn delete(&self, path: &WorkspacePath, recursive: bool, force: bool) -> Result<(), FsError> {
-        path.split()?;
-        let stat = match self.metadata(path.name()) {
-            Ok(stat) => stat,
-            Err(FsError::System(Errno::NOENT)) if force => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        let kind = kind(&stat)?;
-        if recursive && kind == EntryKind::Directory {
-            for node in self.tree(path, true, true)?.into_iter().rev() {
-                self.remove(&node.path, node.kind, &node.stat)?;
-            }
-        }
-        self.remove(path, kind, &stat)
-    }
-
-    fn remove(&self, path: &WorkspacePath, kind: EntryKind, expected: &Stat) -> Result<(), FsError> {
-        let (parent, leaf) = path.split()?;
-        if !self.is_current() {
-            return Err(FsError::Changed);
-        }
-        let dir = self.directory(parent)?;
-        let current = self.metadata(path.name())?;
-        same_stat(expected, &current)?;
-        let at_leaf = fs::statat(&dir, leaf, AtFlags::SYMLINK_NOFOLLOW)?;
-        same_stat(&current, &at_leaf)?;
-        same_fd(&dir, &self.directory(parent)?)?;
-        let flags = if kind == EntryKind::Directory { AtFlags::REMOVEDIR } else { AtFlags::empty() };
-        Ok(fs::unlinkat(dir, leaf, flags)?)
-    }
-}
-
-struct Node {
-    name: String,
-    path: WorkspacePath,
-    kind: EntryKind,
-    stat: Stat,
 }
 
 fn single_segment(value: &str) -> bool {

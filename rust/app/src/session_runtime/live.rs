@@ -1,6 +1,6 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::live_sessions::PendingSuspension;
@@ -90,7 +90,9 @@ impl LiveSession {
 
     #[cfg(target_os = "linux")]
     pub(super) fn workspace_running(&self) -> bool {
-        self.workspace_slot().as_ref().is_some_and(LocalWorkspace::is_running)
+        self.workspace.try_lock().is_ok_and(|workspace| {
+            workspace.as_ref().is_some_and(LocalWorkspace::is_running)
+        })
     }
 
     #[cfg(target_os = "linux")]
