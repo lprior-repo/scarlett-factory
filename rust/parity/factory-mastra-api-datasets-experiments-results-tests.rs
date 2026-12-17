@@ -943,6 +943,68 @@ async fn experiment_late_submit_after_finalize_rejected_on_row_lock() -> Result<
 }
 
 #[tokio::test]
+async fn experiment_comparison_rejects_foreign_dataset_results() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_dataset(&pool, "ds2").await?;
+    seed_experiment(
+        &pool,
+        "e-local",
+        "ds",
+        "local experiment",
+        "completed",
+        1,
+        1,
+        0,
+        "2026-01-07 00:00:00",
+        Some("2026-01-07 01:00:00"),
+    )
+    .await?;
+    seed_experiment(
+        &pool,
+        "e-foreign",
+        "ds2",
+        "foreign experiment",
+        "completed",
+        1,
+        1,
+        0,
+        "2026-01-07 00:00:00",
+        Some("2026-01-07 01:00:00"),
+    )
+    .await?;
+    seed_result(
+        &pool,
+        "r-foreign",
+        "e-foreign",
+        "private-item",
+        r#"{"secret":"input"}"#,
+        Some(r#"{"secret":"output"}"#),
+        None,
+        "2026-01-07 10:00:00",
+        "2026-01-07 10:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            "/api/datasets/ds/compare",
+            json!({"experimentIds":["e-local","e-foreign"]}),
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment not found: e-foreign"})
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn experiment_explicit_id_echo_row_bound() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
