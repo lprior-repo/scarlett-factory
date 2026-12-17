@@ -31,96 +31,66 @@ fn positive_rounded(value: Option<&Value>) -> Option<f64> {
         .map(js_round)
 }
 
-fn persist_and_answer(
-    ports: &OmConfigPorts<'_>,
-    addr: &OmAddress,
-    patch: Map<String, Value>,
-) -> Outcome {
-    let (store, org, user) = match settings_row(ports, addr) {
-        Ok(row) => row,
-        Err(outcome) => return outcome,
-    };
-    let available = match available_providers(ports, addr) {
-        Ok(available) => available,
-        Err(outcome) => return outcome,
-    };
-    if let Err(message) = store.patch(&org, &user, patch) {
-        return internal_error(message);
-    }
-    let record = match store.get(&org, &user) {
-        Ok(record) => record,
-        Err(message) => return internal_error(message),
-    };
-    Outcome::Json {
-        status: 200,
-        body: json!({ "ok": true, "config": config_for(ports, addr, record.as_ref(), &available) }),
-    }
-}
-
-pub fn put_model(ports: &OmConfigPorts<'_>, role: &str, body: &JsonBody) -> Outcome {
-    let key = match role {
-        "observer" => "observerModelId",
-        "reflector" => "reflectorModelId",
-        _ => return json_error(400, format!("Unknown OM role \"{role}\"")),
-    };
-    let fields = match body_fields(body) {
-        Ok(fields) => fields,
-        Err(outcome) => return outcome,
-    };
-    let model = js_trim(
-        field(fields, "modelId")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-    );
-    if model.is_empty() {
-        return json_error(400, "Missing required field: modelId");
-    }
-    let stored = if model == "auto" {
-        Value::Null
-    } else {
-        Value::String(model.to_owned())
-    };
-    let addr = OmAddress::from_object(fields);
-    persist_and_answer(ports, &addr, Map::from_iter([(key.to_owned(), stored)]))
-}
-
-pub fn put_thresholds(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
-    let fields = match body_fields(body) {
-        Ok(fields) => fields,
-        Err(outcome) => return outcome,
-    };
-    let observation = positive_rounded(field(fields, "observationThreshold"));
-    let reflection = positive_rounded(field(fields, "reflectionThreshold"));
-    if observation.is_none() && reflection.is_none() {
-        return json_error(
-            400,
-            "Provide observationThreshold and/or reflectionThreshold (positive numbers)",
-        );
-    }
-    if observation.is_some_and(|n| n < MIN_OBSERVATION_THRESHOLD) {
-        let floor = MIN_OBSERVATION_THRESHOLD - 1.0;
-        return json_error(
-            400,
-            format!("observationThreshold must be greater than {floor} tokens"),
-        );
-    }
-    let mut patch = Map::new();
-    if let Some(n) = observation {
-        patch.insert("observationThreshold".to_owned(), js_number(n));
-    }
-    if let Some(n) = reflection {
-        patch.insert("reflectionThreshold".to_owned(), js_number(n));
-    }
-    persist_and_answer(ports, &OmAddress::from_object(fields), patch)
-}
-
-pub struct ObserveAttachments {
+pub struct ConfigWrite {
     address: OmAddress,
-    value: Value,
+    patch: Map<String, Value>,
 }
 
-impl ObserveAttachments {
-    pub fn parse(body: &JsonBody) -> Result<Self, Outcome> {
+impl ConfigWrite {
+    pub fn parse_model(role: &str, body: &JsonBody) -> Result<Self, Outcome> {
+        let key = match role {
+            "observer" => "observerModelId",
+            "reflector" => "reflectorModelId",
+            _ => return Err(json_error(400, format!("Unknown OM role \"{role}\""))),
+        };
+        let fields = body_fields(body)?;
+        let model = field(fields, "modelId")
+            .and_then(Value::as_str)
+            .map(js_trim)
+            .filter(|model| !model.is_empty())
+            .ok_or_else(|| json_error(400, "Missing required field: modelId"))?;
+        let stored = if model == "auto" {
+            Value::Null
+        } else {
+            Value::String(model.to_owned())
+        };
+        Ok(Self {
+            address: OmAddress::from_object(fields),
+            patch: Map::from_iter([(key.to_owned(), stored)]),
+        })
+    }
+
+    pub fn parse_thresholds(body: &JsonBody) -> Result<Self, Outcome> {
+        let fields = body_fields(body)?;
+        let observation = positive_rounded(field(fields, "observationThreshold"));
+        let reflection = positive_rounded(field(fields, "reflectionThreshold"));
+        if observation.is_none() && reflection.is_none() {
+            return Err(json_error(
+                400,
+                "Provide observationThreshold and/or reflectionThreshold (positive numbers)",
+            ));
+        }
+        if observation.is_some_and(|n| n < MIN_OBSERVATION_THRESHOLD) {
+            let floor = MIN_OBSERVATION_THRESHOLD - 1.0;
+            return Err(json_error(
+                400,
+                format!("observationThreshold must be greater than {floor} tokens"),
+            ));
+        }
+        let mut patch = Map::new();
+        if let Some(n) = observation {
+            patch.insert("observationThreshold".to_owned(), js_number(n));
+        }
+        if let Some(n) = reflection {
+            patch.insert("reflectionThreshold".to_owned(), js_number(n));
+        }
+        Ok(Self {
+            address: OmAddress::from_object(fields),
+            patch,
+        })
+    }
+
+    pub fn parse_observe_attachments(body: &JsonBody) -> Result<Self, Outcome> {
         let fields = body_fields(body)?;
         let value = match field(fields, "value") {
             Some(value) if value.is_boolean() || value.as_str() == Some("auto") => value.clone(),
@@ -128,7 +98,7 @@ impl ObserveAttachments {
         };
         Ok(Self {
             address: OmAddress::from_object(fields),
-            value,
+            patch: Map::from_iter([("observeAttachments".to_owned(), value)]),
         })
     }
 
@@ -137,14 +107,39 @@ impl ObserveAttachments {
     }
 
     pub fn persist(self, ports: &OmConfigPorts<'_>) -> Outcome {
-        let patch = Map::from_iter([("observeAttachments".to_owned(), self.value)]);
-        persist_and_answer(ports, &self.address, patch)
+        let Self { address, patch } = self;
+        let (store, org, user) = match settings_row(ports, &address) {
+            Ok(row) => row,
+            Err(outcome) => return outcome,
+        };
+        let available = match available_providers(ports, &address) {
+            Ok(available) => available,
+            Err(outcome) => return outcome,
+        };
+        if let Err(message) = store.patch(&org, &user, patch) {
+            return internal_error(message);
+        }
+        let record = match store.get(&org, &user) {
+            Ok(record) => record,
+            Err(message) => return internal_error(message),
+        };
+        let config = config_for(ports, &address, record.as_ref(), &available);
+        Outcome::Json {
+            status: 200,
+            body: json!({ "ok": true, "config": config }),
+        }
     }
 }
 
+pub fn put_model(ports: &OmConfigPorts<'_>, role: &str, body: &JsonBody) -> Outcome {
+    ConfigWrite::parse_model(role, body).map_or_else(|outcome| outcome, |write| write.persist(ports))
+}
+
+pub fn put_thresholds(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
+    ConfigWrite::parse_thresholds(body).map_or_else(|outcome| outcome, |write| write.persist(ports))
+}
+
 pub fn put_observe_attachments(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
-    match ObserveAttachments::parse(body) {
-        Ok(write) => write.persist(ports),
-        Err(outcome) => outcome,
-    }
+    ConfigWrite::parse_observe_attachments(body)
+        .map_or_else(|outcome| outcome, |write| write.persist(ports))
 }

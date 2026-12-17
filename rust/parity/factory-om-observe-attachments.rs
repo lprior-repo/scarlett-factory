@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::{
     Extension,
     body::to_bytes,
-    extract::Request,
+    extract::{Path, Request},
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -12,7 +12,7 @@ use mastra_memory::om::{
     config_routes::{
         AuthState, CatalogModel, OmAddress, OmConfigPorts, Outcome, get_om_config,
     },
-    config_writes::{JsonBody, ObserveAttachments},
+    config_writes::{ConfigWrite, JsonBody},
     local_credentials::LocalCredentials,
 };
 use mastra_pg::memory_settings::PgOmSettingsStore;
@@ -62,7 +62,23 @@ impl LocalCredentials for CatalogCredentials<'_> {
 
 enum Operation {
     Read(OmAddress),
-    Write(ObserveAttachments),
+    Write(ConfigWrite),
+}
+
+enum WriteRoute<'a> {
+    ObserveAttachments,
+    Thresholds,
+    Model(&'a str),
+}
+
+impl WriteRoute<'_> {
+    fn parse(self, body: &JsonBody) -> Result<ConfigWrite, Outcome> {
+        match self {
+            Self::ObserveAttachments => ConfigWrite::parse_observe_attachments(body),
+            Self::Thresholds => ConfigWrite::parse_thresholds(body),
+            Self::Model(role) => ConfigWrite::parse_model(role, body),
+        }
+    }
 }
 
 impl Operation {
@@ -136,11 +152,47 @@ pub(super) async fn get(
     run(Operation::Read(address), &domain, &projects, &registry, headers).await
 }
 
-#[tracing::instrument(skip_all)]
-pub(super) async fn put(
+pub(super) async fn put_observe_attachments(
     Extension(domain): Extension<Arc<CustomProviders>>,
     Extension(projects): Extension<ProjectReads>,
     Extension(registry): Extension<Arc<Registry>>,
+    request: Request,
+) -> Response {
+    put(
+        WriteRoute::ObserveAttachments,
+        &domain,
+        &projects,
+        &registry,
+        request,
+    )
+    .await
+}
+
+pub(super) async fn put_thresholds(
+    Extension(domain): Extension<Arc<CustomProviders>>,
+    Extension(projects): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
+    request: Request,
+) -> Response {
+    put(WriteRoute::Thresholds, &domain, &projects, &registry, request).await
+}
+
+pub(super) async fn put_model(
+    Path(role): Path<String>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
+    Extension(projects): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
+    request: Request,
+) -> Response {
+    put(WriteRoute::Model(&role), &domain, &projects, &registry, request).await
+}
+
+#[tracing::instrument(skip_all)]
+async fn put(
+    route: WriteRoute<'_>,
+    domain: &CustomProviders,
+    projects: &ProjectReads,
+    registry: &Registry,
     request: Request,
 ) -> Response {
     if !factory_request_gate::local_request(&request) {
@@ -151,17 +203,8 @@ pub(super) async fn put(
         Ok(bytes) => serde_json::from_slice(&bytes).map_or(JsonBody::Malformed, JsonBody::Parsed),
         Err(_) => JsonBody::Malformed,
     };
-    match ObserveAttachments::parse(&body) {
-        Ok(write) => {
-            run(
-                Operation::Write(write),
-                &domain,
-                &projects,
-                &registry,
-                &parts.headers,
-            )
-            .await
-        }
+    match route.parse(&body) {
+        Ok(write) => run(Operation::Write(write), domain, projects, registry, &parts.headers).await,
         Err(outcome) => respond(outcome, &parts.headers),
     }
 }
