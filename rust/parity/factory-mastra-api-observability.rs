@@ -110,12 +110,21 @@ pub(super) async fn handle(
             {
                 Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
                 Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
                     // Pinned handleError preserves the resolveGroupBy message
-                    // verbatim in the 500 body, unlike the aggregate's fixed text.
+                    // verbatim in the 500 body; date-domain errors surface their
+                    // specific PostgreSQL message while infrastructure failures
+                    // use the fixed text, mirroring the aggregate dispatch.
                     tracing::warn!(%error, "Score breakdown failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Score breakdown failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":error}),
+                        json!({"error": message}),
                         &headers,
                     )
                 }

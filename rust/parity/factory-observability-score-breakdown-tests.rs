@@ -407,6 +407,60 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    // Legacy `source`-only rows (no promoted scoreSource/executionSource) must be
+    // resolved through the data-side COALESCE, and the timestamp bound must keep
+    // stored precision: a sub-millisecond instant falls outside the millisecond
+    // truncated bound but inside the next whole-millisecond bound. The explicit
+    // executionSource promotes over the legacy source so the conflicting row is
+    // filtered out by the resolved executionSource condition.
+    let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
+    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
+        .await?;
+    f.event("score", "within-ms", "2026-02-10T00:00:00.123999Z", legacy(5))
+        .await?;
+    let mut conflicting = legacy(11);
+    conflicting["executionSource"] = json!("manual");
+    f.event("score", "conflicting", "2026-02-10T00:00:00.123Z", conflicting)
+        .await?;
+
+    let mut request = json!({"scorerId":"judge","scoreSource":"offline","groupBy":["scorerId"],"aggregation":"sum","filters":{"source":"offline","timestamp":{"end":"2026-02-10T00:00:00.123999Z"}}});
+    let result = breakdown(&router, request.clone()).await?;
+    assert_eq!(group(&result, 0)["value"], json!(2));
+    request["filters"]["timestamp"]["end"] = json!("2026-02-10T00:00:00.124Z");
+    let result = breakdown(&router, request.clone()).await?;
+    assert_eq!(group(&result, 0)["value"], json!(7));
+
+    for (input, status, expected) in [
+        (
+            json!({"toString":"x"}),
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"filters.timestamp.end","message":"Invalid input: expected date, received object"}]}),
+        ),
+        (
+            json!("+010000-01-01T00:00:00.000Z"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"time zone displacement out of range: \"+010000-01-01T00:00:00.000Z\""}),
+        ),
+        (
+            json!("-000001-01-01T00:00:00.000Z"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"invalid input syntax for type timestamp with time zone: \"-000001-01-01T00:00:00.000Z\""}),
+        ),
+    ] {
+        request["filters"]["timestamp"]["end"] = input;
+        assert_eq!(
+            send(&router, Body::from(request.to_string()), None).await?,
+            (status, expected)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn disabled_store_reports_validation_400_before_domain_501() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;

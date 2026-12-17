@@ -904,7 +904,7 @@ pub(super) fn time_bound(
     ))
 }
 
-fn original_timestamp(epoch_ms: i64) -> Result<DateTime<Utc>, AggregateError> {
+pub(super) fn original_timestamp(epoch_ms: i64) -> Result<DateTime<Utc>, AggregateError> {
     if !(-TIME_CLIP_MS..=TIME_CLIP_MS).contains(&epoch_ms) {
         return Err(AggregateError::InvalidTime);
     }
