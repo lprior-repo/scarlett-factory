@@ -2,7 +2,7 @@ use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
-use super::usage::{anthropic_usage, js_count, js_number};
+use super::usage::{anthropic_usage, has_counts, js_count, js_number};
 use super::{AgentProvider, ChatProvider};
 use axum::http::HeaderMap;
 use factory_turn::turn_wire::WireKind;
@@ -38,7 +38,7 @@ pub(super) fn generate_body(
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let usage = result_usage(provider, provider_response, false);
+    let usage = result_usage(provider, provider_response);
     let warnings = match provider {
         AgentProvider::Native(WireKind::Anthropic) => anthropic_warnings(model_id, cache_warnings),
         _ => cache_warnings,
@@ -211,7 +211,7 @@ pub(super) fn stream_payload(
         AgentProvider::Chat(_) => provider_response["choices"][0]["finish_reason"].as_str(),
         _ => provider_response["stop_reason"].as_str(),
     };
-    let usage = result_usage(provider, provider_response, true);
+    let usage = result_usage(provider, provider_response);
     let model_provider = provider.name();
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":model_provider});
@@ -302,11 +302,8 @@ pub(super) fn stream_payload(
     })
 }
 
-fn result_usage(provider: AgentProvider, response: &Value, stream: bool) -> Value {
+fn result_usage(provider: AgentProvider, response: &Value) -> Value {
     match provider {
-        AgentProvider::Chat(ChatProvider::OpenRouter) if !stream && response["usage"].is_null() => {
-            json!({"inputTokens":0,"outputTokens":0,"totalTokens":0,"raw":{"inputTokens":{"total":0},"outputTokens":{"total":0}}})
-        }
         AgentProvider::Chat(_) if response["usage"].is_null() => {
             json!({"raw":{"inputTokens":{},"outputTokens":{}}})
         }
@@ -348,7 +345,7 @@ fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<V
             ] {
                 if let Some(value) = usage.get(field) {
                     result["usage"][key] = value.clone();
-                } else if !stream {
+                } else if !stream && !usage.is_null() {
                     result["usage"][key] = json!(0);
                 }
             }
@@ -361,6 +358,9 @@ fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<V
 
 fn chat_usage(chat: ChatProvider, response: &Value) -> Value {
     let raw = &response["usage"];
+    if !has_counts(raw, &["prompt_tokens", "completion_tokens", "total_tokens"]) {
+        return json!({});
+    }
     let input = js_count(&raw["prompt_tokens"]);
     let output = js_count(&raw["completion_tokens"]);
     let total = raw["total_tokens"].as_f64().unwrap_or(input + output);
@@ -411,5 +411,92 @@ fn chat_finish_reason(chat: ChatProvider, reason: Option<&str>) -> &'static str 
         Some("function_call") if chat != ChatProvider::DeepSeek => "tool-calls",
         Some("insufficient_system_resource") if chat == ChatProvider::DeepSeek => "error",
         _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    fn chat_body(provider: AgentProvider, usage: Value) -> Value {
+        generate_body(
+            provider,
+            "model",
+            &json!({}),
+            &[],
+            &json!({
+                "object":"chat.completion",
+                "id":"cmpl_1",
+                "choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],
+                "usage":usage
+            }),
+            &HeaderMap::new(),
+            vec![],
+            "run_1",
+        )
+        .expect("valid chat fixture")
+    }
+
+    fn anthropic_body(response: Value) -> Value {
+        generate_body(
+            AgentProvider::Native(WireKind::Anthropic),
+            "claude-sonnet-4-5",
+            &json!({}),
+            &[],
+            &response,
+            &HeaderMap::new(),
+            vec![],
+            "run_1",
+        )
+        .expect("valid anthropic fixture")
+    }
+
+    #[test]
+    fn openrouter_without_usage_stays_unreported() {
+        let body = chat_body(AgentProvider::Chat(ChatProvider::OpenRouter), Value::Null);
+        let usage = &body["usage"];
+        assert!(usage["inputTokens"].is_null());
+        assert!(usage["outputTokens"].is_null());
+        assert!(usage["totalTokens"].is_null());
+        assert_eq!(body["totalUsage"], body["usage"]);
+    }
+
+    #[test]
+    fn empty_usage_object_stays_unreported() {
+        let body = chat_body(AgentProvider::Chat(ChatProvider::Together), json!({}));
+        assert_eq!(body["usage"], json!({}));
+    }
+
+    #[test]
+    fn partial_counters_and_provider_total_survive() {
+        let body = chat_body(
+            AgentProvider::Chat(ChatProvider::OpenRouter),
+            json!({"prompt_tokens":10,"completion_tokens":5,"total_tokens":99}),
+        );
+        let usage = &body["usage"];
+        assert_eq!(usage["inputTokens"], json!(10));
+        assert_eq!(usage["outputTokens"], json!(5));
+        assert_eq!(usage["totalTokens"], json!(99));
+        assert_eq!(usage["raw"]["raw"]["total_tokens"], json!(99));
+    }
+
+    #[test]
+    fn anthropic_missing_usage_stays_unreported() {
+        let body = anthropic_body(json!({
+            "id":"msg_1","content":[],"usage":Value::Null,"stop_reason":"end_turn"
+        }));
+        assert_eq!(body["usage"], json!({}));
+    }
+
+    #[test]
+    fn anthropic_measured_zero_usage_stays_reported() {
+        let body = anthropic_body(json!({
+            "id":"msg_1",
+            "content":[{"type":"text","text":"hi"}],
+            "usage":{"input_tokens":0,"output_tokens":0},
+            "stop_reason":"end_turn"
+        }));
+        assert_eq!(body["usage"]["inputTokens"], json!(0));
+        assert_eq!(body["usage"]["totalTokens"], json!(0));
     }
 }
