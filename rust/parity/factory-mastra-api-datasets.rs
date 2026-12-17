@@ -25,6 +25,9 @@ const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_datase
 const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
 const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
+const EXPERIMENT_SCORER_JOBS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_scorer_jobs (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, attempt INTEGER NOT NULL CHECK (attempt >= 0), \"resultId\" TEXT NOT NULL, \"scorerIds\" JSONB NOT NULL, \"scorerVersions\" JSONB, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')), \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL, UNIQUE (\"experimentId\",\"itemId\",attempt), FOREIGN KEY (\"resultId\",\"experimentId\",\"itemId\",attempt) REFERENCES mastra_experiment_results(id,\"experimentId\",\"itemId\",attempt) ON DELETE CASCADE)";
+const EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_experiment_scorer_jobs_claim_idx ON mastra_experiment_scorer_jobs(status,\"createdAt\",id)";
+const EXPERIMENT_SCORER_JOB_RESULT_INDEX_DDL: &str = "CREATE UNIQUE INDEX IF NOT EXISTS mastra_experiment_results_scorer_job_fk_idx ON mastra_experiment_results(id,\"experimentId\",\"itemId\",attempt)";
 
 async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
     let present = sqlx::query_scalar::<_, bool>(
@@ -37,7 +40,7 @@ async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
     .fetch_one(pool)
     .await?;
     if present {
-        return Ok(());
+        return migrate_scorer_jobs(pool).await;
     }
     initialize_storage(pool).await
 }
@@ -52,9 +55,37 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
         VERSIONS_DDL,
         EXPERIMENTS_DDL,
         EXPERIMENT_RESULTS_DDL,
+        EXPERIMENT_SCORER_JOB_RESULT_INDEX_DDL,
+        EXPERIMENT_SCORER_JOBS_DDL,
+        EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL,
     ] {
         sqlx::query(ddl).execute(&mut *transaction).await?;
     }
+    transaction.commit().await
+}
+
+async fn migrate_scorer_jobs(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let present = sqlx::query_scalar::<_, bool>(
+        "SELECT to_regclass('mastra_experiment_scorer_jobs') IS NOT NULL
+           AND to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL
+           AND to_regclass('mastra_experiment_results_scorer_job_fk_idx') IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    if present {
+        return Ok(());
+    }
+    let mut transaction = pool.begin().await?;
+    crate::fresh_schema::lock_schema_initialization(&mut transaction).await?;
+    sqlx::query(EXPERIMENT_SCORER_JOB_RESULT_INDEX_DDL)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query(EXPERIMENT_SCORER_JOBS_DDL)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query(EXPERIMENT_SCORER_JOBS_CLAIM_INDEX_DDL)
+        .execute(&mut *transaction)
+        .await?;
     transaction.commit().await
 }
 

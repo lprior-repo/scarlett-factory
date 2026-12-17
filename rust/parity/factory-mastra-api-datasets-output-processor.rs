@@ -42,7 +42,7 @@ tokio::task_local! {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum ProcessorError {
+pub(crate) enum ProcessorError {
     #[error("{0}")]
     Input(&'static str),
     #[error("Workflow tripwire: {0}")]

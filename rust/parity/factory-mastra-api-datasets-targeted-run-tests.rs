@@ -1,6 +1,7 @@
 use super::*;
 use crate::units::factory_mastra_api_datasets::analysis::{
     output_processor::REPLY_CONTEXT,
+    targeted_results::{Execution, RunKey},
     targeted_run::{BEFORE_SETTLEMENT, BeforeSettlement},
 };
 use std::{cell::RefCell, error::Error, time::Duration};
@@ -391,6 +392,126 @@ async fn race_after_execution(
 }
 
 #[tokio::test]
+async fn targeted_result_settlement_admits_one_durable_job_per_exact_attempt() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
+    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[]}})).await?;
+    create(&router).await?;
+    sqlx::query(r#"UPDATE mastra_experiments SET "scorerIds"='["score-a","score-b"]',"scorerVersions"='{"score-a":"v1"}' WHERE id='targeted'"#)
+        .execute(&pool)
+        .await?;
+    sqlx::query("DROP TABLE mastra_experiment_scorer_jobs")
+        .execute(&pool)
+        .await?;
+    sqlx::query("DROP INDEX mastra_experiment_results_scorer_job_fk_idx")
+        .execute(&pool)
+        .await?;
+    let claim_index_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if claim_index_exists {
+        sqlx::query("DROP INDEX mastra_experiment_scorer_jobs_claim_idx")
+            .execute(&pool)
+            .await?;
+    }
+    assert_eq!(results(&router).await?["results"], json!([]));
+    let table_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('mastra_experiment_scorer_jobs') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(table_exists, "dataset readiness must migrate the durable scorer-job table");
+    let claim_index_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('mastra_experiment_scorer_jobs_claim_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(claim_index_exists, "dataset readiness must install the pending-job claim index");
+    let result_index_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('mastra_experiment_results_scorer_job_fk_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(result_index_exists, "dataset readiness must install the scorer-job result identity index");
+
+    let key = RunKey { dataset: "ds", experiment: "targeted", item: &item };
+    let execution = || Execution {
+        started_at: chrono::Utc::now(),
+        completed_at: chrono::Utc::now(),
+        outcome: Some(Ok(json!({"value":"processor output"}))),
+    };
+    let mut result_ids = Vec::new();
+    let mut attempt_results = std::collections::HashMap::new();
+    for attempt in [0, 0, 1] {
+        let capture = targeted_results::capture(&pool, key).await?;
+        let capture = match capture {
+            Ok(capture) => capture,
+            Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
+        };
+        let result = targeted_results::settle(&pool, key, attempt, capture, execution()).await?;
+        let result = match result {
+            Ok(result) => result,
+            Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
+        };
+        let id = result["id"].as_str().ok_or("missing result id")?.to_owned();
+        result_ids.push(id.clone());
+        attempt_results.entry(attempt).or_insert(id);
+    }
+    assert_eq!(result_ids[0], result_ids[1], "same exact attempt reuses its result");
+    assert_ne!(result_ids[0], result_ids[2], "distinct attempts persist distinct results");
+
+    let jobs: Vec<(String, i32, String, Value, Option<Value>, String)> = sqlx::query_as(
+        r#"SELECT "resultId",attempt,"itemId","scorerIds","scorerVersions",status
+           FROM mastra_experiment_scorer_jobs WHERE "experimentId"='targeted'
+           ORDER BY attempt"#,
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(jobs.len(), 2);
+    for (index, (result_id, attempt, job_item, scorer_ids, scorer_versions, status)) in
+        jobs.into_iter().enumerate()
+    {
+        assert_eq!(attempt, index as i32);
+        assert_eq!(job_item, item);
+        assert_eq!(result_id, attempt_results[&attempt]);
+        assert_eq!(scorer_ids, json!(["score-a", "score-b"]));
+        assert_eq!(scorer_versions, Some(json!({"score-a":"v1"})));
+        assert_eq!(status, "pending");
+    }
+
+    sqlx::raw_sql(
+        r#"CREATE FUNCTION reject_scorer_job_insert() RETURNS trigger AS $$
+           BEGIN RAISE EXCEPTION 'scorer admission unavailable'; END;
+           $$ LANGUAGE plpgsql;
+           CREATE TRIGGER reject_scorer_job BEFORE INSERT ON mastra_experiment_scorer_jobs
+           FOR EACH ROW EXECUTE FUNCTION reject_scorer_job_insert();"#,
+    )
+    .execute(&pool)
+    .await?;
+    let capture = targeted_results::capture(&pool, key).await?;
+    let capture = match capture {
+        Ok(capture) => capture,
+        Err(rejection) => return Err(format!("unexpected targeted-result rejection: {rejection:?}").into()),
+    };
+    assert!(
+        targeted_results::settle(&pool, key, 2, capture, execution())
+            .await
+            .is_err(),
+        "failed durable admission must fail result settlement"
+    );
+    let (result_count, job_count): (i64, i64) = sqlx::query_as(
+        r#"SELECT (SELECT count(*) FROM mastra_experiment_results WHERE "experimentId"='targeted'),
+                  (SELECT count(*) FROM mastra_experiment_scorer_jobs WHERE "experimentId"='targeted')"#,
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((result_count, job_count), (2, 2));
+    Ok(())
+}
+
+#[tokio::test]
 async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;
@@ -434,9 +555,15 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
     }
     sqlx::query(r#"UPDATE mastra_experiments SET "targetId"=$1 WHERE id='targeted'"#).bind(TARGET).execute(&pool).await?;
     sqlx::query(r#"UPDATE mastra_datasets SET "scorerIds"='["configured-scorer"]' WHERE id='ds'"#).execute(&pool).await?;
-    assert_eq!(send(&router, Method::POST, &path, "{}", None).await?,
-        (StatusCode::NOT_IMPLEMENTED, json!({"error":"Native targeted experiment scoring is not supported"})));
-    assert_eq!(effects(&pool).await?, (0, 0, 0, 0));
+    let scored = ok(&router, Method::POST, &path, json!({})).await?;
+    assert_eq!(scored["scores"], json!([]), "admission stays pending without a stored judge gateway");
+    assert_eq!(effects(&pool).await?, (1, 0, 0, 0));
+    let pending_jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mastra_experiment_scorer_jobs WHERE \"experimentId\"='targeted' AND status='pending'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(pending_jobs, 1);
     let explicit_empty = ok(&router, Method::POST, &item_run(&unscored), json!({})).await?;
     assert!(explicit_empty["result"]["output"].is_object());
     assert_eq!(explicit_empty["scores"], json!([]));
@@ -459,5 +586,76 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         (StatusCode::INTERNAL_SERVER_ERROR,json!({"error":"Error running experiment item"})));
     assert_eq!(results(&router).await?, before);
     assert_eq!(effects(&pool).await?, (3, 0, 0, 0));
+    Ok(())
+}
+
+type JudgeCalls = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+
+async fn judge_handler(
+    axum::extract::State(calls): axum::extract::State<JudgeCalls>,
+    axum::Json(body): axum::Json<Value>,
+) -> axum::Json<Value> {
+    calls.lock().unwrap().push(body);
+    axum::Json(json!({
+        "choices":[{"message":{"content":json!({"score":0.73,"reason":"Faithful final answer."}).to_string()},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":21,"completion_tokens":11,"total_tokens":32}
+    }))
+}
+
+#[tokio::test]
+async fn targeted_run_scores_admitted_items_through_the_stored_judge() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
+    let calls: JudgeCalls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(judge_handler))
+        .with_state(calls.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let router = router.layer(axum::Extension(
+        crate::units::factory_stored_judge_runtime::StoredJudgeConfig::gateway(&base, "targeted-judge-key")?,
+    ));
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definitions (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+           VALUES ('judge-live','published','ver-targeted-judge','local','local',NULL,now(),now())"#,
+    ).execute(&pool).await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_scorer_definition_versions (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"createdAt")
+           VALUES ('ver-targeted-judge','judge-live',1,'Targeted output judge','llm-judge','{"provider":"mastra","name":"openai/fixture-judge"}','Judge the targeted experiment output against its input.',now())"#,
+    ).execute(&pool).await?;
+    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[]}})).await?;
+    create(&router).await?;
+    sqlx::query(r#"UPDATE mastra_experiments SET "scorerIds"='["judge-live"]' WHERE id='targeted'"#)
+        .execute(&pool).await?;
+    let body = ok(&router, Method::POST, &item_run(&item), json!({})).await?;
+    let scores = body["scores"].as_array().ok_or("missing scores")?;
+    assert_eq!(scores.len(), 1);
+    assert_eq!(scores[0]["scorerId"], json!("judge-live"));
+    assert_eq!(scores[0]["score"], json!(0.73));
+    assert_eq!(scores[0]["reason"], json!("Faithful final answer."));
+    let row: (String, String, String, String, String, String, f64, String, String) = sqlx::query_as(
+        r#"SELECT "runId","entityId","userId","organizationId",source,"entityType",score,"datasetId","datasetItemId"
+           FROM mastra_scorers WHERE "runId"='targeted'"#,
+    ).fetch_one(&pool).await?;
+    assert_eq!(row.0, "targeted");
+    assert_eq!(row.1, item);
+    assert_eq!(row.2, "local");
+    assert_eq!(row.3, "local");
+    assert_eq!(row.4, "EVAL");
+    assert_eq!(row.5, "DATASET_ITEM");
+    assert_eq!(row.6, 0.73);
+    assert_eq!(row.7, "ds");
+    assert_eq!(row.8, item);
+    let job_status: String = sqlx::query_scalar(
+        r#"SELECT status FROM mastra_experiment_scorer_jobs WHERE "experimentId"='targeted'"#,
+    ).fetch_one(&pool).await?;
+    assert_eq!(job_status, "completed");
+    let calls_guard = calls.lock().unwrap();
+    assert_eq!(calls_guard.len(), 1);
+    let prompt = calls_guard[0]["messages"][1]["content"]
+        .as_str().ok_or("missing judge prompt")?;
+    assert!(prompt.contains("outputStep"), "judge prompt must carry item input: {prompt}");
+    drop(calls_guard);
+    server.abort();
     Ok(())
 }

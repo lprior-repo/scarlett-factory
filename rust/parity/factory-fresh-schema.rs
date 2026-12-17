@@ -156,7 +156,7 @@ mod sources;
 
 use crate::{mastra_schemas, units::factory_pg_collection as pg_collection};
 
-pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 274;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]

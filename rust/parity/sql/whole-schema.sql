@@ -642,6 +642,24 @@ CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
     "completedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS "mastra_experiment_results_scorer_job_fk_idx"
+    ON "mastra_experiment_results" ("id","experimentId","itemId","attempt");
+CREATE TABLE IF NOT EXISTS "mastra_experiment_scorer_jobs" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "experimentId" TEXT NOT NULL,
+    "itemId" TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK (attempt >= 0),
+    "resultId" TEXT NOT NULL REFERENCES "mastra_experiment_results"("id") ON DELETE CASCADE,
+    "scorerIds" JSONB NOT NULL,
+    "scorerVersions" JSONB,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')),
+    "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL,
+    "updatedAt" TIMESTAMP WITH TIME ZONE NOT NULL,
+    UNIQUE ("experimentId","itemId",attempt),
+    FOREIGN KEY ("resultId","experimentId","itemId",attempt) REFERENCES "mastra_experiment_results"("id","experimentId","itemId","attempt") ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "mastra_experiment_scorer_jobs_claim_idx"
+    ON "mastra_experiment_scorer_jobs" (status,"createdAt",id);
 CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "mastra_dataset_items" ("datasetId", "validTo");
 CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "mastra_dataset_items" ("datasetId", "datasetVersion");
 CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "mastra_dataset_items" ("datasetId", "externalId", "datasetVersion");

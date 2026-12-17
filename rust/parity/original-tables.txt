@@ -46,6 +46,7 @@ mastra_dataset_items
 mastra_dataset_versions
 mastra_datasets
 mastra_experiment_results
+mastra_experiment_scorer_jobs
 mastra_experiments
 mastra_favorites
 mastra_mcp_client_versions

@@ -604,6 +604,237 @@ async fn persist(
     .await
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ExperimentScore<'a> {
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub experiment_id: &'a str,
+    pub item_id: &'a str,
+    pub dataset_id: &'a str,
+    pub attempt: i32,
+    pub target_id: &'a str,
+    pub input: &'a Value,
+    pub output: &'a Value,
+}
+
+pub(super) struct ExperimentScoreRow {
+    pub scorer_id: String,
+    pub score: f64,
+    pub reason: String,
+}
+
+pub(super) async fn score_experiment_item(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    experiment: &ExperimentScore<'_>,
+    scorer_ids: &[String],
+) -> Vec<ExperimentScoreRow> {
+    let Some(gateway) = &config.0 else {
+        return Vec::new();
+    };
+    if scorer_ids.len() > MAX_REFERENCES {
+        tracing::warn!("experiment judges skipped: too many scorer references");
+        return Vec::new();
+    }
+    let Ok(_permit) = ADMISSION.try_acquire() else {
+        tracing::warn!("experiment judges skipped: evaluation capacity exhausted");
+        return Vec::new();
+    };
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let database = Database { pool, deadline };
+    let mut rows = Vec::new();
+    if timeout_at(
+        deadline,
+        score_experiment(database, gateway, experiment, scorer_ids, &mut rows),
+    )
+    .await
+    .is_err()
+    {
+        tracing::warn!("experiment judge budget expired; an in-flight write may have committed");
+    }
+    rows
+}
+
+async fn score_experiment(
+    database: Database<'_>,
+    gateway: &Gateway,
+    experiment: &ExperimentScore<'_>,
+    scorer_ids: &[String],
+    rows: &mut Vec<ExperimentScoreRow>,
+) {
+    let sampling_key = format!(
+        "{}:{}:{}",
+        experiment.experiment_id, experiment.item_id, experiment.attempt
+    );
+    let mut seen = HashSet::new();
+    let mut payload: Option<String> = None;
+    for scorer_id in scorer_ids {
+        let reference = scorer_id.as_str();
+        if reference.is_empty() || reference.len() > 256 {
+            continue;
+        }
+        let definition = match database
+            .run(async |connection| resolve(connection, experiment.org_id, reference).await)
+            .await
+        {
+            Ok(Some(definition)) => definition,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, "experiment judge lookup failed");
+                break;
+            }
+        };
+        if !sampled(None, definition.default_sampling.as_ref(), &sampling_key) {
+            continue;
+        }
+        let (Some(model), Some(range)) = (definition.model(), definition.range()) else {
+            tracing::warn!("experiment judge skipped: unsupported model or score range");
+            continue;
+        };
+        if definition.instructions.trim().is_empty() {
+            continue;
+        }
+        if !seen.insert(definition.id.clone()) {
+            continue;
+        }
+        if payload.is_none() {
+            payload = scoring_prompt(experiment.input, &[experiment.output.clone()]).ok();
+        }
+        let Some(user) = payload.as_deref() else {
+            tracing::warn!(
+                "experiment judges skipped: cannot encode scoring input/output within prompt budget"
+            );
+            break;
+        };
+        score_experiment_one(
+            database,
+            gateway,
+            experiment,
+            &definition,
+            model,
+            range,
+            user,
+            rows,
+        )
+        .await;
+        if seen.len() == MAX_JUDGES {
+            break;
+        }
+    }
+}
+
+async fn score_experiment_one(
+    database: Database<'_>,
+    gateway: &Gateway,
+    experiment: &ExperimentScore<'_>,
+    definition: &Definition,
+    model: &str,
+    range: (f64, f64),
+    user: &str,
+    rows: &mut Vec<ExperimentScoreRow>,
+) {
+    let id = experiment_score_id(experiment, &definition.id);
+    let exists = database
+        .run(async |connection| {
+            sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(SELECT 1 FROM public.mastra_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3)"#,
+            )
+            .bind(&id)
+            .bind(&experiment.user_id)
+            .bind(&experiment.org_id)
+            .fetch_one(connection)
+            .await
+        })
+        .await;
+    match exists {
+        Ok(true) => return,
+        Ok(false) => (),
+        Err(error) => {
+            tracing::warn!(%error, score_id = id, "experiment judge skipped: cannot check score identity");
+            return;
+        }
+    }
+    let judged = match evaluate(gateway, model, definition.instructions.trim(), user, range).await {
+        Ok(judged) => judged,
+        Err(reason) => {
+            tracing::warn!(reason, score_id = id, "experiment judge evaluation failed");
+            return;
+        }
+    };
+    let evidence = json!({"score": judged.0.score, "reason": judged.0.reason.trim()});
+    match database
+        .run(async |connection| {
+            persist_experiment(connection, &id, experiment, definition, &judged, &evidence).await
+        })
+        .await
+    {
+        Ok(result) if result.rows_affected() == 1 => {
+            tracing::debug!(score_id = id, "experiment judge score committed");
+            rows.push(ExperimentScoreRow {
+                scorer_id: definition.id.clone(),
+                score: judged.0.score,
+                reason: judged.0.reason.trim().to_owned(),
+            });
+        }
+        Ok(_) => tracing::debug!(score_id = id, "experiment judge write did not insert a row"),
+        Err(error) => tracing::warn!(%error, score_id = id, "experiment judge score not confirmed"),
+    }
+}
+
+fn experiment_score_id(experiment: &ExperimentScore<'_>, scorer_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    for field in [
+        "stored-experiment-judge-v1",
+        experiment.org_id,
+        experiment.user_id,
+        experiment.experiment_id,
+        experiment.item_id,
+        experiment.attempt.to_string().as_str(),
+        scorer_id,
+    ] {
+        hasher.update((field.len() as u64).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    Builder::from_custom_bytes(bytes).into_uuid().to_string()
+}
+
+async fn persist_experiment(
+    connection: &mut PgConnection,
+    id: &str,
+    experiment: &ExperimentScore<'_>,
+    definition: &Definition,
+    judged: &(JudgeOutput, Option<Value>),
+    evidence: &Value,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    let now = chrono::Utc::now();
+    sqlx::query(
+        r#"INSERT INTO public.mastra_scorers (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,reason,input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult","createdAt","updatedAt","createdAtZ","updatedAtZ")
+           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$14,$15,$16,$16,$17,$17)
+           ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(id)
+    .bind(&experiment.user_id)
+    .bind(&experiment.org_id)
+    .bind(&definition.id)
+    .bind(experiment.item_id)
+    .bind(experiment.experiment_id)
+    .bind(definition.score_metadata())
+    .bind(judged.0.score)
+    .bind(judged.0.reason.trim())
+    .bind(Json(experiment.input))
+    .bind(Json(experiment.output))
+    .bind(json!({"id": experiment.target_id}))
+    .bind(experiment.dataset_id)
+    .bind(experiment.item_id)
+    .bind(evidence)
+    .bind(now.naive_utc())
+    .bind(now)
+    .execute(connection)
+    .await
+}
 #[cfg(test)]
 mod tests {
     use super::*;

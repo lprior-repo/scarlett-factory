@@ -6,6 +6,10 @@ use super::super::super::{
     factory_mastra_api_scores::scorer_is_registered,
     factory_mastra_api_workflows::workflow_is_registered,
 };
+use super::super::super::factory_request_auth::{RequestAuth, resolve_request_auth};
+use super::super::super::factory_stored_judge_runtime::{
+    ExperimentScore, StoredJudgeConfig, score_experiment_item,
+};
 use super::output_processor;
 use super::targeted_results::{self, Capture, Execution, Rejected, RunKey};
 use super::*;
@@ -18,6 +22,8 @@ pub(in super::super) async fn run_experiment_item(
     item_id: &str,
 ) -> Response {
     let headers = request.headers().clone();
+    let judge = request.extensions().get::<StoredJudgeConfig>().cloned();
+    let auth = resolve_request_auth(&request).ok();
     let Some(RunOptions { attempt, mut context }) = RunOptions::parse(request).await else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
     };
@@ -51,15 +57,119 @@ pub(in super::super) async fn run_experiment_item(
         hook.captured.notify_one();
         hook.resume.notified().await;
     }
+    let target_id = capture.binding.target_id.clone().unwrap_or_default();
     match targeted_results::settle(pool, key, attempt, capture, execution).await {
-        Ok(Ok(result)) => native_json(
-            StatusCode::OK,
-            json!({"result":result,"scores":[]}),
-            &headers,
-        ),
+        Ok(Ok(result)) => {
+            let scores = score_settled_item(pool, judge.as_ref(), auth.as_ref(), &key, attempt, &target_id, &result)
+                .await;
+            native_json(
+                StatusCode::OK,
+                json!({"result":result,"scores":scores}),
+                &headers,
+            )
+        }
         Ok(Err(rejection)) => rejected(&headers, key, rejection),
         Err(error) => storage_error(&headers, error),
     }
+}
+
+async fn score_settled_item(
+    pool: &PgPool,
+    judge: Option<&StoredJudgeConfig>,
+    auth: Option<&RequestAuth>,
+    key: &RunKey<'_>,
+    attempt: i32,
+    target_id: &str,
+    result: &Value,
+) -> Vec<Value> {
+    let Some(config) = judge.filter(|config| config.enabled()) else {
+        return Vec::new();
+    };
+    let Some(auth) = auth else {
+        return Vec::new();
+    };
+    let Some(result_id) = result.get("id").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let claim = sqlx::query_as::<_, (Value, Option<String>)>(
+        r#"UPDATE mastra_experiment_scorer_jobs
+           SET status='running',"updatedAt"=now()
+           WHERE "experimentId"=$1 AND "itemId"=$2 AND attempt=$3 AND status='pending'
+           RETURNING "scorerIds","resultId""#,
+    )
+    .bind(key.experiment)
+    .bind(key.item)
+    .bind(attempt)
+    .fetch_optional(pool)
+    .await;
+    let Ok(Some((scorer_ids_json, result_id_returned))) = claim else {
+        return Vec::new();
+    };
+    if result_id_returned.as_deref() != Some(result_id) {
+        return Vec::new();
+    }
+    let Some(scorer_ids_array) = scorer_ids_json.as_array() else {
+        return Vec::new();
+    };
+    let scorer_ids: Vec<String> = scorer_ids_array
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if scorer_ids.is_empty() {
+        mark_job_completed(pool, key, attempt).await;
+        return Vec::new();
+    }
+    let output = match result.get("output") {
+        Some(value) if !value.is_null() => value,
+        _ => {
+            mark_job_failed(pool, key, attempt).await;
+            return Vec::new();
+        }
+    };
+    let experiment = ExperimentScore {
+        org_id: &auth.org_id,
+        user_id: &auth.user_id,
+        experiment_id: key.experiment,
+        item_id: key.item,
+        dataset_id: key.dataset,
+        attempt,
+        target_id,
+        input: result.get("input").unwrap_or(&Value::Null),
+        output,
+    };
+    let rows = score_experiment_item(pool, config, &experiment, &scorer_ids).await;
+    mark_job_completed(pool, key, attempt).await;
+    rows.into_iter()
+        .map(|row| json!({"scorerId":row.scorer_id,"score":row.score,"reason":row.reason}))
+        .collect()
+}
+
+async fn mark_job_completed(pool: &PgPool, key: &RunKey<'_>, attempt: i32) {
+    let _ = sqlx::query(
+        r#"UPDATE mastra_experiment_scorer_jobs
+           SET status='completed',"updatedAt"=now()
+           WHERE "experimentId"=$1 AND "itemId"=$2 AND attempt=$3 AND status='running'"#,
+    )
+    .bind(key.experiment)
+    .bind(key.item)
+    .bind(attempt)
+    .execute(pool)
+    .await;
+}
+
+async fn mark_job_failed(pool: &PgPool, key: &RunKey<'_>, attempt: i32) {
+    let _ = sqlx::query(
+        r#"UPDATE mastra_experiment_scorer_jobs
+           SET status='failed',"updatedAt"=now()
+           WHERE "experimentId"=$1 AND "itemId"=$2 AND attempt=$3 AND status='running'"#,
+    )
+    .bind(key.experiment)
+    .bind(key.item)
+    .bind(attempt)
+    .execute(pool)
+    .await;
 }
 
 #[cfg(test)]
@@ -144,20 +254,6 @@ fn admit(capture: &Capture) -> Result<(), (StatusCode, String)> {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
             "Native output processor requires outputStep with empty messages and systemMessages".to_owned(),
-        ));
-    }
-    let scorer_ids = [
-        capture.binding.scorer_ids.as_ref(),
-        capture.revision.scorer_ids.as_ref(),
-        capture.dataset_scorer_ids.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|value| !value.is_null());
-    if scorer_ids.is_some_and(|ids| !ids.as_array().is_some_and(Vec::is_empty)) {
-        return Err((
-            StatusCode::NOT_IMPLEMENTED,
-            "Native targeted experiment scoring is not supported".to_owned(),
         ));
     }
     Ok(())

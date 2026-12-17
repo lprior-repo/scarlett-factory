@@ -5,14 +5,14 @@ use super::super::lock_dataset;
 use super::{PgPool, Value, output_processor::ProcessorError};
 
 #[derive(Clone, Copy)]
-pub(super) struct RunKey<'a> {
+pub(crate) struct RunKey<'a> {
     pub dataset: &'a str,
     pub experiment: &'a str,
     pub item: &'a str,
 }
 
 #[derive(PartialEq, sqlx::FromRow)]
-pub(super) struct Binding {
+pub(crate) struct Binding {
     pub target_type: Option<String>,
     pub target_id: Option<String>,
     pub pin: Option<i32>,
@@ -36,7 +36,7 @@ struct Parent {
 }
 
 #[derive(PartialEq, sqlx::FromRow)]
-pub(super) struct Revision {
+pub(crate) struct Revision {
     version: i32,
     pub input: Value,
     ground_truth: Option<Value>,
@@ -45,7 +45,7 @@ pub(super) struct Revision {
     pub scorer_ids: Option<Value>,
 }
 
-pub(super) struct Capture {
+pub(crate) struct Capture {
     pub binding: Binding,
     pub revision: Revision,
     pub dataset_scorer_ids: Option<Value>,
@@ -53,7 +53,7 @@ pub(super) struct Capture {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Rejected {
+pub(crate) enum Rejected {
     DatasetMissing,
     ExperimentMissing,
     Targetless,
@@ -141,20 +141,20 @@ async fn load_revision(
     .await
 }
 
-pub(super) async fn capture(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
+pub(crate) async fn capture(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
     let mut tx = pool.begin().await?;
     let captured = inspect(&mut tx, key).await?;
     tx.commit().await?;
     Ok(captured)
 }
 
-pub(super) struct Execution {
+pub(crate) struct Execution {
     pub started_at: DateTime<Utc>,
     pub completed_at: DateTime<Utc>,
     pub outcome: Option<Result<Value, ProcessorError>>,
 }
 
-pub(super) async fn settle(
+pub(crate) async fn settle(
     pool: &PgPool,
     key: RunKey<'_>,
     attempt: i32,
@@ -180,7 +180,9 @@ pub(super) async fn settle(
         return Ok(Err(Rejected::Changed));
     }
     drop(captured);
+    let scorer_job = scorer_job_spec(&current)?;
     let result = write_result(&mut tx, key, attempt, current, execution).await?;
+    enqueue_scorer_job(&mut tx, key, attempt, &result, scorer_job).await?;
     tx.commit().await?;
     Ok(Ok(result))
 }
@@ -204,6 +206,72 @@ fn utc_result_date(column: &str) -> String {
             THEN r."{column}Z"::timestamptz AT TIME ZONE 'UTC'
             ELSE r."{column}Z"::timestamp END,r."{column}"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#
     )
+}
+
+fn scorer_job_spec(capture: &Capture) -> sqlx::Result<Option<(Value, Option<Value>)>> {
+    if capture.purge_metadata.is_some() {
+        return Ok(None);
+    }
+    let scorer_ids = [
+        capture.binding.scorer_ids.as_ref(),
+        capture.revision.scorer_ids.as_ref(),
+        capture.dataset_scorer_ids.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|ids| !ids.is_null());
+    let Some(scorer_ids) = scorer_ids else {
+        return Ok(None);
+    };
+    let Some(items) = scorer_ids.as_array() else {
+        return Err(sqlx::Error::Protocol(
+            "Targeted experiment scorerIds are not an array".to_owned(),
+        ));
+    };
+    if items.iter().any(|item| !item.is_string()) {
+        return Err(sqlx::Error::Protocol(
+            "Targeted experiment scorerIds contain a non-string value".to_owned(),
+        ));
+    }
+    if items.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((
+        scorer_ids.clone(),
+        capture.binding.scorer_versions.clone(),
+    )))
+}
+
+async fn enqueue_scorer_job(
+    tx: &mut Transaction<'_, Postgres>,
+    key: RunKey<'_>,
+    attempt: i32,
+    result: &Value,
+    scorer_job: Option<(Value, Option<Value>)>,
+) -> sqlx::Result<()> {
+    let Some((scorer_ids, scorer_versions)) = scorer_job else {
+        return Ok(());
+    };
+    let Some(result_id) = result.get("id").and_then(Value::as_str) else {
+        return Err(sqlx::Error::Protocol(
+            "Targeted result has no id for scorer admission".to_owned(),
+        ));
+    };
+    sqlx::query(
+        r#"INSERT INTO mastra_experiment_scorer_jobs
+           (id,"experimentId","itemId",attempt,"resultId","scorerIds","scorerVersions",status,"createdAt","updatedAt")
+           VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,'pending',now(),now())
+           ON CONFLICT ("experimentId","itemId",attempt) DO NOTHING"#,
+    )
+    .bind(key.experiment)
+    .bind(key.item)
+    .bind(attempt)
+    .bind(result_id)
+    .bind(Json(scorer_ids))
+    .bind(scorer_versions.map(Json))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn write_result(
