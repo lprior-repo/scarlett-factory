@@ -11,7 +11,7 @@ use super::{Original, native_json, observability_numeric_aggregate::Signal};
 #[path = "factory-observability-media.rs"]
 pub(super) mod media;
 
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
+pub(super) const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 pub(super) const QUERY_BODY_LIMIT: usize = 262_144;
 
 pub(super) async fn handle(
@@ -28,6 +28,9 @@ pub(super) async fn handle(
         let local = local_enabled(&request);
         let trace_auth = (path == "/api/observability/traces/query")
             .then(|| super::factory_request_auth::resolve_request_auth(&request));
+        let span_auth = (path == "/api/observability/spans/query")
+            .then(|| super::factory_request_auth::resolve_request_auth(&request).ok())
+            .flatten();
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
@@ -55,6 +58,16 @@ pub(super) async fn handle(
                 );
             };
             return completed_trace_query(&storage.pool, &headers, body, local, &auth).await;
+        }
+        if path == "/api/observability/spans/query" {
+            return super::factory_mastra_api_observability_span_query::spans_query(
+                &storage.pool,
+                &body,
+                span_auth.as_ref(),
+                local,
+                &headers,
+            )
+            .await;
         }
         let numeric = match path.as_str() {
             "/api/observability/metrics/aggregate" => Some(Signal::Metric),
