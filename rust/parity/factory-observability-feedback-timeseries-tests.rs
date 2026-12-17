@@ -841,6 +841,33 @@ async fn day_interval_buckets_at_utc_midnight() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn values_outside_float8_range_are_excluded_before_measure_cast() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.event("finite", "2026-02-10T10:00:00Z", fb(3.0)).await?;
+    sqlx::query(
+        "INSERT INTO scarlett_observability_events (kind,id,timestamp,payload) \
+         SELECT 'feedback', id, '2026-02-10T10:00:00Z'::timestamptz, \
+                jsonb_build_object('feedbackType','judge','value', value::numeric) \
+         FROM (VALUES ('too-large-positive','1e400'), ('too-large-negative','-1e400')) AS oversized(id,value)",
+    )
+    .execute(&f.pool)
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"feedbackType":"judge","interval":"1h","aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[{"name":"judge","points":[
+            {"timestamp":"2026-02-10T10:00:00.000Z","value":3}
+        ]}]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn nullable_string_feedback_is_excluded_by_measure_gate() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
