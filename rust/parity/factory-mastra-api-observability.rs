@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{Original, native_json, observability_numeric_aggregate::Signal};
 
 #[path = "factory-observability-media.rs"]
-mod media;
+pub(super) mod media;
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 pub(super) const QUERY_BODY_LIMIT: usize = 262_144;

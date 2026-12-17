@@ -41,6 +41,8 @@ pub enum MemoryThreadError {
         "Thread {thread_id} already exists and belongs to a different resource. Use updateThreadResourceId to move a thread and its messages to another resource."
     )]
     ResourceMismatch { thread_id: String },
+    #[error("Access denied: thread belongs to a different resource")]
+    ResourceDenied,
     #[error("Thread {thread_id} not found")]
     NotFound { thread_id: String },
     #[error("{0}")]
@@ -210,6 +212,45 @@ pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryT
     sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
+}
+
+pub async fn delete_thread_locked(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: Option<&str>,
+) -> Result<bool, MemoryThreadError> {
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    let sql = format!(r#"SELECT "resourceId" FROM {THREADS} WHERE id = $1 FOR UPDATE"#);
+    let locked = sqlx::query_scalar::<_, Option<String>>(&sql)
+        .bind(thread_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(owner) = locked else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    if let (Some(caller), Some(owner)) = (resource_id, owner.as_deref())
+        && !owner.is_empty()
+        && caller != owner
+    {
+        tx.rollback().await?;
+        return Err(MemoryThreadError::ResourceDenied);
+    }
+    let sql = format!("DELETE FROM {THREADS} WHERE id = $1");
+    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");
+    sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    for table in vector_tables(&mut tx).await? {
+        let sql = format!(
+            "DELETE FROM public.{} WHERE metadata->>'thread_id' = $1",
+            quote_ident(&table)
+        );
+        sqlx::query(&sql).bind(thread_id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn vector_tables(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<String>, sqlx::Error> {

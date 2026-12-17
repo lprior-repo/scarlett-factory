@@ -347,10 +347,10 @@ async fn source_control_settings_write_or_original(
     factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
 
+pub(super) const BODY_LIMIT: usize = 4_718_592;
+
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
     use factory_project_patch::ProjectPatch;
-
-    const BODY_LIMIT: usize = 4_718_592;
     let (parts, body) = request.into_parts();
     let invalid = |status, message| native_json(status, json!({"error": message}), &parts.headers);
     if body

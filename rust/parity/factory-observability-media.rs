@@ -7,7 +7,10 @@ use serde_json::{Map, Value, json};
 
 use super::super::{factory_js_text, native_json};
 
-pub(super) async fn parse(headers: &HeaderMap, body: Bytes) -> Result<Option<Value>, String> {
+pub(in super::super) async fn parse(
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Result<Option<Value>, String> {
     let content_type = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -133,7 +136,7 @@ async fn multipart_object(content_type: &str, body: Bytes) -> Result<Value, Stri
     Ok(Value::Object(fields))
 }
 
-pub(super) fn bad_request(headers: &HeaderMap, message: String) -> Response {
+pub(in super::super) fn bad_request(headers: &HeaderMap, message: String) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),

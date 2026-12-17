@@ -7,7 +7,7 @@ use crate::memory_threads::MemoryThreadError;
 
 static COLLATION_BLOB: &[u8] = include_bytes!("collation_data/root.postcard");
 
-pub(crate) fn id_collator() -> Result<Collator, MemoryThreadError> {
+pub fn id_collator() -> Result<Collator, MemoryThreadError> {
     let blob = BlobDataProvider::try_new_from_static_blob(COLLATION_BLOB)
         .map_err(|e| MemoryThreadError::Collation(e.to_string()))?;
     Collator::try_new_unstable(
