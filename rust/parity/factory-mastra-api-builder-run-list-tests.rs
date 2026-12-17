@@ -182,6 +182,8 @@ async fn runs_list_reads_legacy_text_and_missing_optional_v1_columns() -> TestRe
     seed_dual_origin(&pool).await?;
     sqlx::raw_sql(r#"
         DELETE FROM public.mastra_workflow_snapshot;
+        DROP INDEX public.mastra_workflow_snapshot_name_status_createdat_idx,
+            public.mastra_workflow_snapshot_threadid_idx;
         ALTER TABLE public.mastra_workflow_snapshot
             DROP COLUMN "resourceId", DROP COLUMN "createdAtZ", DROP COLUMN "updatedAtZ",
             ALTER COLUMN snapshot TYPE text USING snapshot::text;
