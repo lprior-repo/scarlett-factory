@@ -444,6 +444,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    units::ScoringRuntime::ensure_schema(&pool).await?;
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let dispatch_enabled = native_features;
@@ -641,6 +642,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let notifications = (dispatch_enabled && projects.gitlab.is_some())
         .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
+    let stored_judge = units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env();
+    let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
+    let experiment_scorers = tokio::spawn(
+        experiment_scoring.clone().run(projects.pool.clone(), stop.subscribe()),
+    );
     let schedule_wake = units::ScheduleWake::default();
     let schedules = dispatch_enabled.then(|| {
         tokio::spawn(units::run_schedules(
@@ -664,9 +670,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .layer(axum::Extension(schedule_wake))
         .layer(axum::Extension(background_task_reads))
         .layer(axum::Extension(Arc::clone(&custom_providers)))
-        .layer(axum::Extension(
-            units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env(),
-        ));
+        .layer(axum::Extension(experiment_scoring))
+        .layer(axum::Extension(stored_judge));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
@@ -701,6 +706,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         intake_result,
         notification_result,
         schedule_result,
+        experiment_scoring_result,
         custom_provider_result,
         dispatch_result,
     ) = tokio::join!(
@@ -708,6 +714,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("route-again", route_again, Duration::from_secs(5)),
         drain_dispatch_worker("notification", notifications, Duration::from_secs(5)),
         drain_dispatch_worker("schedule", schedules, units::SCHEDULE_DRAIN_BUDGET),
+        drain_dispatch_worker(
+            "experiment-scoring",
+            Some(experiment_scorers),
+            units::ScoringRuntime::DRAIN_BUDGET,
+        ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", dispatcher, Duration::from_secs(5)),
     );
@@ -716,6 +727,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     intake_result?;
     notification_result?;
     schedule_result?;
+    experiment_scoring_result?;
     custom_provider_result??;
     dispatch_result?;
     Ok(())

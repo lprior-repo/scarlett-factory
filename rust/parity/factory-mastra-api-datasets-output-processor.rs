@@ -7,7 +7,7 @@ use factory_turn::{
 };
 use serde_json::{Map, Value, json};
 
-pub(super) const TARGET_ID: &str = "code-agent-output-processor";
+pub(in super::super) const TARGET_ID: &str = "code-agent-output-processor";
 
 pub(super) fn supports_input(input: &Value) -> bool {
     let has_messages = input

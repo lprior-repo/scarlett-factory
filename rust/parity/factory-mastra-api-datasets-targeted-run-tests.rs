@@ -5,6 +5,9 @@ use crate::units::factory_mastra_api_datasets::analysis::{
 };
 use std::{cell::RefCell, error::Error, time::Duration};
 
+#[path = "factory-mastra-api-datasets-targeted-scoring-tests.rs"]
+mod scoring;
+
 const EXPERIMENT: &str = "/api/datasets/ds/experiments/targeted";
 const TARGET: &str = "code-agent-output-processor";
 const RECEIPT_OUTPUT: &str = include_str!("factory-mastra-api-datasets-targeted-output.fixture.json");

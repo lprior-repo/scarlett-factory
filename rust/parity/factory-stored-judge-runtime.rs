@@ -16,6 +16,13 @@ use uuid::Builder;
 use super::factory_mastra_api_agent_generate::scoring::ScoringInput;
 use super::factory_request_auth::RequestAuth;
 
+#[path = "factory-stored-judge-experiment.rs"]
+mod experiment;
+pub(super) use experiment::{
+    ExperimentJudges, ExperimentJudgment, ExperimentScore, judge_experiment,
+    published_experiment_pins, resolve_experiment_judges,
+};
+
 const MAX_REFERENCES: usize = 8;
 const MAX_JUDGES: usize = 4;
 const MAX_PROMPT_BYTES: usize = 64 * 1024;
@@ -111,6 +118,7 @@ fn completion_endpoint(base: &str) -> Option<Url> {
 #[derive(sqlx::FromRow)]
 struct Definition {
     id: String,
+    version_id: String,
     name: String,
     description: Option<String>,
     model: Value,
@@ -204,19 +212,30 @@ impl Database<'_> {
     }
 }
 
+enum VersionSelection<'a> {
+    ActiveOrPinned(Option<&'a Value>),
+    Exact(&'a str),
+}
+
 async fn resolve(
     connection: &mut PgConnection,
     org: &str,
     reference: &str,
+    selection: VersionSelection<'_>,
 ) -> Result<Option<Definition>, sqlx::Error> {
+    let (pins, exact_version) = match selection {
+        VersionSelection::ActiveOrPinned(pins) => (pins, None),
+        VersionSelection::Exact(version) => (None, Some(version)),
+    };
     let mut matches = sqlx::query_as::<_, Definition>(
-        r#"SELECT d.id, v.name, v.description, v.model, v.instructions, v."scoreRange" AS score_range,
+        r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.model, v.instructions, v."scoreRange" AS score_range,
                   v."defaultSampling" AS default_sampling
            FROM public.mastra_scorer_definitions d
            JOIN public.mastra_scorer_definition_versions v
-             ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
+             ON v.id = COALESCE($4::text, $3::jsonb->>d.id, $3::jsonb->>$2::text, d."activeVersionId")
+             AND v."scorerDefinitionId" = d.id
            WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
-             AND v.type = 'llm-judge' AND (d.id = $2 OR v.name = $2)
+             AND v.type = 'llm-judge' AND (d.id = $2 OR ($4::text IS NULL AND v.name = $2))
              AND v.model->>'provider' = 'mastra' AND octet_length(v.model::text) <= 2048
              AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
              AND coalesce(octet_length(v.description), 0) <= 4096
@@ -228,6 +247,8 @@ async fn resolve(
     )
     .bind(org)
     .bind(reference)
+    .bind(pins)
+    .bind(exact_version)
     .fetch_all(connection)
     .await?
     .into_iter();
@@ -288,7 +309,9 @@ async fn score_requested(
             continue;
         };
         let definition = match database
-            .run(async |connection| resolve(connection, &run.auth.org_id, reference).await)
+            .run(async |connection| {
+                resolve(connection, &run.auth.org_id, reference, VersionSelection::ActiveOrPinned(None)).await
+            })
             .await
         {
             Ok(Some(definition)) => definition,
@@ -382,12 +405,12 @@ impl Write for Prompt {
     }
 }
 
-fn scoring_prompt(input: &impl serde::Serialize, output: &[Value]) -> io::Result<String> {
+fn scoring_prompt(input: &impl serde::Serialize, output: &(impl serde::Serialize + ?Sized)) -> io::Result<String> {
     let mut prompt = Prompt::default();
     prompt.write_all(b"Input: ")?;
     serde_json::to_writer(&mut prompt, input)?;
     prompt.write_all(b"\nOutput: ")?;
-    serde_json::to_writer(&mut prompt, output)?;
+    serde_json::to_writer(&mut prompt, &output)?;
     String::from_utf8(prompt.0).map_err(io::Error::other)
 }
 
@@ -636,12 +659,12 @@ mod tests {
         let input = |size| "a".repeat(size);
         let framing = "Input: \"\"\nOutput: []".len();
         assert_eq!(
-            scoring_prompt(&input(MAX_PROMPT_BYTES - framing), &[])
+            scoring_prompt(&input(MAX_PROMPT_BYTES - framing), &[] as &[Value])
                 .unwrap()
                 .len(),
             MAX_PROMPT_BYTES
         );
-        assert!(scoring_prompt(&input(MAX_PROMPT_BYTES - framing + 1), &[]).is_err());
+        assert!(scoring_prompt(&input(MAX_PROMPT_BYTES - framing + 1), &[] as &[Value]).is_err());
     }
 
     #[test]

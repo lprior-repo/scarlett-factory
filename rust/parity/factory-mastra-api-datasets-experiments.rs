@@ -5,6 +5,8 @@ use sqlx::types::Json;
 mod input;
 
 use input::{create_experiment_version, missing_scorer_ids, target_exists};
+use super::super::{factory_request_auth::resolve_request_auth, factory_stored_judge_runtime::published_experiment_pins};
+use targeted_scoring::ScoringRuntime;
 
 const SETTLED_RESULT_ECHO_ROW_LIMIT: i64 = 512;
 
@@ -15,6 +17,8 @@ pub(super) async fn create_experiment(
     dataset_id: &str,
 ) -> Response {
     let headers = request.headers().clone();
+    let scoring_auth = request.extensions().get::<ScoringRuntime>().filter(|runtime| runtime.enabled())
+        .and_then(|_| resolve_request_auth(&request).ok());
     let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -282,7 +286,20 @@ pub(super) async fn create_experiment(
             }
         }
     }
-    let missing = missing_scorer_ids(&value);
+    let mut missing = missing_scorer_ids(&value);
+    let pins = match scoring_auth {
+        Some(auth) if !missing.is_empty() && (target_type, target_id) == (Some("workflow"), Some(super::analysis::output_processor::TARGET_ID)) => {
+            match published_experiment_pins(pool, &auth.org_id, &missing).await {
+                Ok(pins) => pins,
+                Err(error) => {
+                    tracing::error!(%error, "Could not resolve stored scorer versions");
+                    return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error creating experiment"}), &headers);
+                }
+            }
+        }
+        _ => serde_json::Map::new(),
+    };
+    missing.retain(|id| !pins.contains_key(*id));
     if !missing.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -359,7 +376,7 @@ pub(super) async fn create_experiment(
     let (locked_version, locked_organization_id, locked_project_id) = pin;
     let version = requested_version.map_or(locked_version, |version| version);
     let result = sqlx::query_as::<_, (String, String)>(
-        "INSERT INTO mastra_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now()) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+        "INSERT INTO mastra_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\",\"scorerVersions\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now(),$18) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
     .bind(id)
     .bind(value.get("name").and_then(Value::as_str))
@@ -378,6 +395,7 @@ pub(super) async fn create_experiment(
     .bind(experiment_item_count)
     .bind(locked_organization_id)
     .bind(locked_project_id)
+    .bind((!pins.is_empty()).then_some(Json(pins)))
     .fetch_one(&mut *transaction)
     .await;
     match result {
@@ -656,6 +674,7 @@ pub(super) async fn delete_experiment(
         if row.is_none() {
             return Ok::<_, sqlx::Error>(false);
         }
+        targeted_scoring::discard(&mut transaction, None, Some(experiment_id), None).await?;
         sqlx::query(r#"DELETE FROM mastra_experiment_results WHERE "experimentId"=$1"#)
             .bind(experiment_id)
             .execute(&mut *transaction)

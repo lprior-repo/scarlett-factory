@@ -14,6 +14,8 @@ mod structured;
 mod idempotency;
 #[path = "factory-mastra-api-datasets-item-writes.rs"]
 mod item_writes;
+#[path = "factory-mastra-api-datasets-targeted-scoring.rs"]
+pub(super) mod targeted_scoring;
 use analysis::*;
 use experiments::*;
 use item_writes::{add_item, batch_add_items};
@@ -37,7 +39,7 @@ async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
     .fetch_one(pool)
     .await?;
     if present {
-        return Ok(());
+        return targeted_scoring::ScoringRuntime::ensure_schema(pool).await;
     }
     initialize_storage(pool).await
 }
@@ -55,6 +57,7 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
     ] {
         sqlx::query(ddl).execute(&mut *transaction).await?;
     }
+    targeted_scoring::install(&mut transaction).await?;
     transaction.commit().await
 }
 
@@ -519,7 +522,8 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
             headers,
         );
     }
-    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+    if targeted_scoring::discard(&mut transaction, Some(id), None, None).await.is_err()
+        || sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
         .bind(id)
         .execute(&mut *transaction)
         .await
@@ -770,6 +774,7 @@ async fn purge_item(
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
         || sqlx::query("UPDATE mastra_experiment_results SET input='null'::jsonb,output=NULL,\"groundTruth\"=NULL,error=NULL,\"toolMockReport\"=NULL,tags=NULL,comment=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) WHERE \"itemId\"=$1 AND \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$2)")
             .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
+        || targeted_scoring::discard(&mut transaction, Some(dataset_id), None, Some(item_id)).await.is_err()
         || transaction.commit().await.is_err() {
         return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error purging dataset item data"}), headers);
     }

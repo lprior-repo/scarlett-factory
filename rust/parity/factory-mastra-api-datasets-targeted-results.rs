@@ -2,6 +2,11 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{Postgres, Transaction, types::Json};
 
 use super::super::lock_dataset;
+use super::super::targeted_scoring::{self, Admission, ItemAttempt};
+use super::super::super::{
+    factory_request_auth::RequestAuth,
+    factory_stored_judge_runtime::resolve_experiment_judges,
+};
 use super::{PgPool, Value, output_processor::ProcessorError};
 
 #[derive(Clone, Copy)]
@@ -60,6 +65,7 @@ pub(super) enum Rejected {
     Terminal(&'static str),
     ItemMissing(Option<i32>),
     Changed,
+    UnsupportedScoring,
 }
 
 type Inspection<T> = sqlx::Result<Result<T, Rejected>>;
@@ -154,13 +160,30 @@ pub(super) struct Execution {
     pub outcome: Option<Result<Value, ProcessorError>>,
 }
 
+pub(super) struct Settled {
+    pub result: Value,
+    pub job_id: Option<String>,
+}
+
+impl Capture {
+    pub(super) fn scorer_ids(&self) -> Option<&Value> {
+        if self.purge_metadata.is_some() {
+            return None;
+        }
+        [self.binding.scorer_ids.as_ref(), self.revision.scorer_ids.as_ref(), self.dataset_scorer_ids.as_ref()]
+            .into_iter().flatten().find(|value| !value.is_null())
+            .filter(|value| !value.as_array().is_some_and(Vec::is_empty))
+    }
+}
+
 pub(super) async fn settle(
     pool: &PgPool,
     key: RunKey<'_>,
     attempt: i32,
     captured: Capture,
     execution: Execution,
-) -> Inspection<Value> {
+    auth: Option<&RequestAuth>,
+) -> Inspection<Settled> {
     let mut tx = pool.begin().await?;
     let current = match inspect(&mut tx, key).await? {
         Ok(current) => current,
@@ -179,10 +202,28 @@ pub(super) async fn settle(
         tx.rollback().await?;
         return Ok(Err(Rejected::Changed));
     }
-    drop(captured);
-    let result = write_result(&mut tx, key, attempt, current, execution).await?;
+    let admission = if let Some(references) = current.scorer_ids() {
+        let Some((auth, target_id)) = auth.zip(current.binding.target_id.as_deref()) else {
+            tx.rollback().await?;
+            return Ok(Err(Rejected::UnsupportedScoring));
+        };
+        let judges = resolve_experiment_judges(
+            &mut tx, &auth.org_id, references, current.binding.scorer_versions.as_ref(),
+        ).await?;
+        let Some(judges) = judges else {
+            tx.rollback().await?;
+            return Ok(Err(Rejected::UnsupportedScoring));
+        };
+        Some(Admission { auth, judges, target_id })
+    } else {
+        None
+    };
+    let result = write_result(&mut tx, key, attempt, &current, execution).await?;
+    let job_id = targeted_scoring::reconcile(&mut tx, ItemAttempt {
+        dataset: key.dataset, experiment: key.experiment, item: key.item, attempt,
+    }, &result, admission).await?;
     tx.commit().await?;
-    Ok(Ok(result))
+    Ok(Ok(Settled { result, job_id }))
 }
 
 pub(in super::super) fn experiment_result_projection(target: &str) -> String {
@@ -210,7 +251,7 @@ async fn write_result(
     tx: &mut Transaction<'_, Postgres>,
     key: RunKey<'_>,
     attempt: i32,
-    current: Capture,
+    current: &Capture,
     execution: Execution,
 ) -> sqlx::Result<Value> {
     sqlx::query("SET LOCAL TIME ZONE 'UTC'").execute(&mut **tx).await?;
@@ -239,9 +280,9 @@ async fn write_result(
         ) SELECT {projection} FROM (SELECT * FROM updated UNION ALL SELECT * FROM inserted) r"#,
     );
     let purged = current.purge_metadata.is_some();
-    let revision = current.revision;
-    let (input, output, ground_truth, metadata, error) = match current.purge_metadata {
-        Some(purge) => (Value::Null, None, None, Some(purge), None),
+    let revision = &current.revision;
+    let (input, output, ground_truth, metadata, error) = match &current.purge_metadata {
+        Some(purge) => (&Value::Null, None, None, Some(purge), None),
         None => {
             let (output, error) = match execution.outcome {
                 Some(Ok(output)) => (Some(output), None),
@@ -253,10 +294,10 @@ async fn write_result(
                 }
             };
             (
-                revision.input,
+                &revision.input,
                 output,
-                revision.ground_truth,
-                revision.metadata,
+                revision.ground_truth.as_ref(),
+                revision.metadata.as_ref(),
                 error,
             )
         }
@@ -275,9 +316,10 @@ async fn write_result(
             current
                 .binding
                 .organization_id
-                .or(current.binding.dataset_organization_id),
+                .as_deref()
+                .or(current.binding.dataset_organization_id.as_deref()),
         )
-        .bind(current.binding.project_id.or(current.binding.dataset_project_id))
+        .bind(current.binding.project_id.as_deref().or(current.binding.dataset_project_id.as_deref()))
         .bind(execution.started_at)
         .bind(execution.completed_at)
         .bind(purged)

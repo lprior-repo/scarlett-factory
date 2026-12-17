@@ -5,10 +5,14 @@ use super::super::super::{
     factory_mastra_api_agents::agent_is_registered,
     factory_mastra_api_scores::scorer_is_registered,
     factory_mastra_api_workflows::workflow_is_registered,
+    factory_request_auth::{RequestAuth, resolve_request_auth},
 };
+use super::super::targeted_scoring::ScoringRuntime;
 use super::output_processor;
-use super::targeted_results::{self, Capture, Execution, Rejected, RunKey};
+use super::targeted_results::{self, Capture, Execution, Rejected, RunKey, Settled};
 use super::*;
+
+const UNSUPPORTED_SCORING: &str = "Native targeted experiment scoring is not supported";
 
 pub(in super::super) async fn run_experiment_item(
     pool: &PgPool,
@@ -18,6 +22,9 @@ pub(in super::super) async fn run_experiment_item(
     item_id: &str,
 ) -> Response {
     let headers = request.headers().clone();
+    let scoring = request.extensions().get::<ScoringRuntime>().cloned();
+    let auth = scoring.as_ref().filter(|runtime| runtime.enabled())
+        .and_then(|_| resolve_request_auth(&request).ok());
     let Some(RunOptions { attempt, mut context }) = RunOptions::parse(request).await else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
     };
@@ -31,7 +38,7 @@ pub(in super::super) async fn run_experiment_item(
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
     };
-    if let Err((status, message)) = admit(&capture) {
+    if let Err((status, message)) = admit(&capture, auth.as_ref()) {
         return failure(&headers, status, message);
     }
     let started_at = Utc::now();
@@ -51,15 +58,45 @@ pub(in super::super) async fn run_experiment_item(
         hook.captured.notify_one();
         hook.resume.notified().await;
     }
-    match targeted_results::settle(pool, key, attempt, capture, execution).await {
-        Ok(Ok(result)) => native_json(
-            StatusCode::OK,
-            json!({"result":result,"scores":[]}),
-            &headers,
-        ),
+    match targeted_results::settle(pool, key, attempt, capture, execution, auth.as_ref()).await {
+        Ok(Ok(settled)) => respond(pool, &headers, scoring.as_ref(), settled).await,
         Ok(Err(rejection)) => rejected(&headers, key, rejection),
         Err(error) => storage_error(&headers, error),
     }
+}
+
+async fn respond(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    scoring: Option<&ScoringRuntime>,
+    settled: Settled,
+) -> Response {
+    let scores = match (&settled.job_id, scoring) {
+        (Some(job), Some(scoring)) => match scoring.wait(pool, job).await {
+            Ok(Some(scores)) => scores,
+            Ok(None) => {
+                return failure(
+                    headers,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Experiment scores are unavailable",
+                );
+            }
+            Err(error) => return storage_error(headers, error),
+        },
+        (Some(_), None) => {
+            return failure(
+                headers,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Experiment scoring runtime unavailable",
+            );
+        }
+        (None, _) => json!([]),
+    };
+    native_json(
+        StatusCode::OK,
+        json!({"result":settled.result,"scores":scores}),
+        headers,
+    )
 }
 
 #[cfg(test)]
@@ -109,7 +146,7 @@ fn parse_attempt(value: &Value) -> Option<i32> {
     }
 }
 
-fn admit(capture: &Capture) -> Result<(), (StatusCode, String)> {
+fn admit(capture: &Capture, auth: Option<&RequestAuth>) -> Result<(), (StatusCode, String)> {
     let (Some(target_type), Some(target_id)) = (
         capture.binding.target_type.as_deref(),
         capture.binding.target_id.as_deref(),
@@ -146,19 +183,8 @@ fn admit(capture: &Capture) -> Result<(), (StatusCode, String)> {
             "Native output processor requires outputStep with empty messages and systemMessages".to_owned(),
         ));
     }
-    let scorer_ids = [
-        capture.binding.scorer_ids.as_ref(),
-        capture.revision.scorer_ids.as_ref(),
-        capture.dataset_scorer_ids.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|value| !value.is_null());
-    if scorer_ids.is_some_and(|ids| !ids.as_array().is_some_and(Vec::is_empty)) {
-        return Err((
-            StatusCode::NOT_IMPLEMENTED,
-            "Native targeted experiment scoring is not supported".to_owned(),
-        ));
+    if auth.is_none() && capture.scorer_ids().is_some() {
+        return Err((StatusCode::NOT_IMPLEMENTED, UNSUPPORTED_SCORING.to_owned()));
     }
     Ok(())
 }
@@ -179,6 +205,7 @@ fn rejected(headers: &HeaderMap, key: RunKey<'_>, rejection: Rejected) -> Respon
             (StatusCode::NOT_FOUND, format!("Item {item} not found in dataset {dataset} at version {version}"))
         }
         Rejected::Changed => (StatusCode::CONFLICT, "Experiment or pinned dataset item changed during execution".to_owned()),
+        Rejected::UnsupportedScoring => (StatusCode::NOT_IMPLEMENTED, UNSUPPORTED_SCORING.to_owned()),
     };
     failure(headers, status, message)
 }

@@ -219,6 +219,7 @@ mod factory_mastra_api_background_tasks;
 mod factory_mastra_api_builder;
 #[path = "factory-mastra-api-datasets.rs"]
 mod factory_mastra_api_datasets;
+pub(crate) use factory_mastra_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-mastra-api-gate.rs"]
 mod factory_mastra_api_gate;
 #[path = "factory-mastra-api-knowledge.rs"]
