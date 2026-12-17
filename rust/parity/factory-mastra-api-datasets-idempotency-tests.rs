@@ -1,0 +1,778 @@
+use super::*;
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Method,
+};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use std::{error::Error, sync::Arc};
+use tokio::sync::{Notify, watch};
+use tower::ServiceExt;
+
+const CONFLICT_MESSAGE: &str =
+    "One or more dataset item identities conflict with previously accepted items.";
+const EXTERNAL_ID_MESSAGE: &str = "Dataset item externalId must be a non-empty string.";
+const EXTERNAL_ID_TYPE_MESSAGE: &str = "Dataset item externalId must be a string or null.";
+const REQUEST_CONTEXT_TYPE_MESSAGE: &str = "Dataset item requestContext must be an object.";
+const TOOL_POLICY_MESSAGE: &str = "Dataset item unmockedToolPolicy must be 'allow' or 'deny'.";
+const SCORER_IDS_MESSAGE: &str = "Dataset item scorerIds must be an array of strings.";
+const NONFINITE_MESSAGE: &str = "Dataset item payload must be JSON-serializable: non-finite number would become null.";
+
+async fn dataset_request(
+    router: &Router,
+    method: Method,
+    suffix: &str,
+    body: Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    dataset_request_raw(router, method, suffix, &body.to_string()).await
+}
+
+async fn dataset_request_raw(
+    router: &Router,
+    method: Method,
+    suffix: &str,
+    raw: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    send_request(router, &format!("/api/datasets/ds/items{suffix}"), method, raw).await
+}
+
+async fn send_request(
+    router: &Router,
+    uri: &str,
+    method: Method,
+    raw: &str,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .body(Body::from(raw.to_owned()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let data = to_bytes(response.into_body(), 4_000_000).await?;
+    Ok((status, serde_json::from_slice(&data)?))
+}
+
+async fn counts(pool: &PgPool) -> Result<(i32, i64, i64), Box<dyn Error>> {
+    let version: Option<i32> = sqlx::query_scalar("SELECT version FROM mastra_datasets WHERE id='ds'")
+        .fetch_optional(pool)
+        .await?;
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM mastra_dataset_items")
+        .fetch_one(pool)
+        .await?;
+    let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM mastra_dataset_versions")
+        .fetch_one(pool)
+        .await?;
+    Ok((version.unwrap_or(0), items, versions))
+}
+
+async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
+    let storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let pool = storage.pool.clone();
+    let (_stop, shutdown) = watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
+    let router = crate::units::router(
+        storage,
+        Arc::default(),
+        Arc::new(Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    );
+    ready(&pool).await?;
+    sqlx::query("INSERT INTO mastra_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
+        .execute(&pool)
+        .await?;
+    Ok((router, pool))
+}
+
+fn default_request_context_value() -> Value {
+    serde_json::from_str(DEFAULT_REQUEST_CONTEXT).unwrap_or(Value::Null)
+}
+
+fn stored_payload(input: Value, request_context: Option<Value>) -> Value {
+    json!({
+        "input": input,
+        "groundTruth": null,
+        "expectedTrajectory": null,
+        "toolMocks": null,
+        "unmockedToolPolicy": null,
+        "scorerIds": null,
+        "requestContext": request_context.unwrap_or(Value::Null),
+        "metadata": null,
+        "source": null,
+    })
+}
+
+fn replayed(external_id: &str, first_id: &str) -> ItemResolution {
+    ItemResolution::Replayed {
+        first_id: first_id.to_owned(),
+        external_id: external_id.to_owned(),
+    }
+}
+
+fn group(
+    external_id: &str,
+    first_id: &str,
+    first_payload: Value,
+    current_id: Option<&str>,
+    id_count: i64,
+    row_count: i64,
+) -> HistoryGroup {
+    HistoryGroup {
+        external_id: external_id.to_owned(),
+        id_count,
+        row_count,
+        first_id: first_id.to_owned(),
+        first_payload,
+        current_id: current_id.map(str::to_owned),
+        current_projection: current_id.map(|id| json!({"id": id})),
+    }
+}
+
+async fn seed_item(
+    pool: &PgPool,
+    id: &str,
+    external_id: &str,
+    version: i32,
+    input: Value,
+) -> Result<(), Box<dyn Error>> {
+    sqlx::query("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"requestContext\",\"createdAt\",\"updatedAt\") VALUES($1,'ds',$2,$3,false,$4::jsonb,$5::jsonb,now(),now())")
+        .bind(id)
+        .bind(version)
+        .bind(external_id)
+        .bind(input.to_string())
+        .bind(default_request_context_value().to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[test]
+fn plan_exact_replay_resolves_existing_current_item() {
+    let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
+    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+    assert!(plan.inserts.is_empty());
+}
+
+#[test]
+fn plan_payload_comparison_ignores_object_key_order() {
+    let items = [json!({"externalId":"ext-1","input":{"a":1,"b":2}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"b":2,"a":1}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
+    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+}
+
+#[test]
+fn plan_payload_comparison_treats_integral_float_equal_to_integer() {
+    let items = [json!({"externalId":"ext-1","input":{"q":1}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":1.0}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
+    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+}
+
+#[test]
+fn plan_payload_mismatch_conflicts_with_indexed_reason() {
+    let items = [json!({"externalId":"ext-1","input":{"q":"b"}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
+    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan conflicts");
+    let PlanFailure::Conflicts(conflicts) = failure else {
+        panic!("expected conflicts");
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].index, 0);
+    assert_eq!(conflicts[0].external_id, "ext-1");
+    assert_eq!(conflicts[0].reason, IdentityConflictReason::PayloadMismatch);
+}
+
+#[test]
+fn plan_deleted_current_item_conflicts() {
+    let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), None, 1, 1)];
+    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan conflicts");
+    let PlanFailure::Conflicts(conflicts) = failure else {
+        panic!("expected conflicts");
+    };
+    assert_eq!(conflicts[0].reason, IdentityConflictReason::Deleted);
+}
+
+#[test]
+fn plan_corrupt_history_fails_without_resolving_any_item() {
+    let items = [
+        json!({"externalId":"ext-1","input":{"q":"a"}}),
+        json!({"externalId":"ext-2","input":{"q":"b"}}),
+    ];
+    let groups = [
+        group("ext-1", "row-a", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-a"), 2, 2),
+        group("ext-2", "row-b", stored_payload(json!({"q":"b"}), Some(default_request_context_value())), Some("row-b"), 1, 1),
+    ];
+    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan corrupt");
+    let PlanFailure::Corrupt(external_id) = failure else {
+        panic!("expected corruption");
+    };
+    assert_eq!(external_id, "ext-1");
+}
+
+#[test]
+fn plan_history_overflow_fails_before_payload_comparison() {
+    let items = [json!({"externalId":"ext-cap","input":{"q":"a"}})];
+    let groups = [group("ext-cap", "row-cap", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-cap"), 1, HISTORY_ROW_CAP + 1)];
+    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan overflow");
+    assert_eq!(failure, PlanFailure::Overflow);
+    let identical = plan_dataset_items(&items, &groups, true).expect_err("plan overflow");
+    assert_eq!(identical, PlanFailure::Overflow);
+}
+
+#[test]
+fn plan_request_local_identical_duplicates_resolve_one_insert() {
+    let items = [
+        json!({"externalId":"ext-1","input":{"q":"a"}}),
+        json!({"externalId":"ext-1","input":{"q":"a"}}),
+    ];
+    let plan = plan_dataset_items(&items, &[], false).expect("plan succeeds");
+    assert_eq!(plan.inserts.len(), 1);
+    assert_eq!(
+        plan.resolutions,
+        vec![ItemResolution::Inserted(0), ItemResolution::Inserted(0)]
+    );
+}
+
+#[test]
+fn plan_request_local_mismatch_conflicts() {
+    let items = [
+        json!({"externalId":"ext-1","input":{"q":"a"}}),
+        json!({"externalId":"ext-1","input":{"q":"b"}}),
+    ];
+    let failure = plan_dataset_items(&items, &[], false).expect_err("plan conflicts");
+    let PlanFailure::Conflicts(conflicts) = failure else {
+        panic!("expected conflicts");
+    };
+    assert_eq!(conflicts[0].index, 1);
+    assert_eq!(conflicts[0].reason, IdentityConflictReason::PayloadMismatch);
+}
+
+#[test]
+fn plan_missing_external_id_always_inserts() {
+    let items = [json!({"input":{"q":"a"}})];
+    let plan = plan_dataset_items(&items, &[], false).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![ItemResolution::Inserted(0)]);
+}
+
+#[test]
+fn plan_batch_route_stored_null_context_replays_without_injection() {
+    let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
+    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), None), Some("row-1"), 1, 1)];
+    let plan = plan_dataset_items(&items, &groups, false).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+}
+
+#[test]
+fn reject_item_enforces_external_id_type_and_context_shape() {
+    assert_eq!(reject_item(&json!({"externalId":7,"input":{"q":1}})), Some(ItemRejection::ExternalIdType));
+    assert_eq!(reject_item(&json!({"externalId":"ok","input":{"q":1},"requestContext":null})), Some(ItemRejection::RequestContextType));
+    assert_eq!(reject_item(&json!({"externalId":null,"input":{"q":1}})), None);
+    assert_eq!(reject_item(&json!({"input":{"q":1}})), None);
+    assert_eq!(reject_item(&json!({"externalId":"ok","input":{"q":1},"unmockedToolPolicy":"maybe"})), Some(ItemRejection::ToolPolicyInvalid));
+    assert_eq!(reject_item(&json!({"externalId":"ok","input":{"q":1},"scorerIds":["a",1]})), Some(ItemRejection::ScorerIdsInvalid));
+    let inf_item: Value = serde_json::from_str(r#"{"externalId":"ok","input":{"q":1e400}}"#).expect("parses");
+    assert_eq!(reject_item(&inf_item), Some(ItemRejection::NonFinitePayload));
+    let nested_inf: Value = serde_json::from_str(r#"{"externalId":"ok","input":{"q":1,"nested":{"deep":[1,2e999]}}}"#).expect("parses");
+    assert_eq!(reject_item(&nested_inf), Some(ItemRejection::NonFinitePayload));
+}
+
+#[tokio::test]
+async fn single_fresh_insert_then_exact_replay_keeps_version() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({"externalId":"ext-1","input":{"q":"a"}});
+    let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    assert_eq!(inserted["datasetVersion"], json!(1));
+    assert_eq!(inserted["externalId"], json!("ext-1"));
+    let item_id = inserted["id"].clone();
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    let (status, replayed) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["id"], item_id);
+    assert_eq!(replayed["datasetVersion"], json!(1));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_replay_payload_mismatch_is_conflict_without_bump() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, _) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-1","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, conflicted) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-1","input":{"q":"b"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_empty_context_object_replays_with_effective_context() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, inserted) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-ctx","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    assert_eq!(inserted["requestContext"], default_request_context_value());
+    let item_id = inserted["id"].clone();
+    let (status, replayed) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-ctx","input":{"q":"a"},"requestContext":{}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["id"], item_id);
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_context_override_conflicts_with_stored_default() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, _) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-ctx","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, conflicted) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-ctx","input":{"q":"a"},"requestContext":{"factoryInteractive":false}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_closed_current_item_conflicts_as_deleted() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    seed_item(&pool, "row-closed", "ext-closed", 0, json!({"q":"a"})).await?;
+    sqlx::query("UPDATE mastra_dataset_items SET \"validTo\"=1 WHERE id='row-closed'")
+        .execute(&pool)
+        .await?;
+    let (status, conflicted) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-closed","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflicted}");
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (0, 1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_replay_after_purge_conflicts_and_never_restores() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({
+        "externalId":"ext-p",
+        "input":{"prompt":"erase"},
+        "groundTruth":{"answer":"erase"},
+    });
+    let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    let item_id = inserted["id"].as_str().expect("item id present").to_owned();
+    let (status, purged) = dataset_request(&router, Method::DELETE, &format!("/{item_id}/purge"), json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{purged}");
+    assert_eq!(purged["success"], json!(true));
+    let (status, conflicted) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    let (status, item) = dataset_request(&router, Method::GET, &format!("/{item_id}"), json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["metadata"]["__purged"], json!(true));
+    assert_eq!(item["input"], json!(null));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_replay_after_delete_conflicts() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({"externalId":"ext-d","input":{"q":"a"}});
+    let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    let item_id = inserted["id"].as_str().expect("item id present").to_owned();
+    let (status, deleted) = dataset_request(&router, Method::DELETE, &format!("/{item_id}"), json!({})).await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (status, conflicted) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleted_dataset_recreation_inserts_fresh_without_orphan_history() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({"externalId":"ext-re","input":{"q":"a"}});
+    let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    let first_id = inserted["id"].clone();
+    let (status, deleted) = send_request(&router, "/api/datasets/ds", Method::DELETE, "{}").await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    sqlx::query("INSERT INTO mastra_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
+        .execute(&pool)
+        .await?;
+    let (status, recreated) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!(status, StatusCode::OK, "{recreated}");
+    assert_ne!(recreated["id"], first_id);
+    assert_eq!(recreated["datasetVersion"], json!(1));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn nested_and_explicit_nulls_survive_insert_and_replay() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({
+        "externalId":"ext-null",
+        "input":{"answer":null,"deep":{"x":null}},
+        "groundTruth":null,
+    });
+    let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    assert_eq!(inserted["input"], json!({"answer":null,"deep":{"x":null}}));
+    assert_eq!(inserted["groundTruth"], json!(null));
+    let item_id = inserted["id"].clone();
+    let (status, replayed) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["id"], item_id);
+    assert_eq!(replayed["input"], json!({"answer":null,"deep":{"x":null}}));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn nonfinite_payload_is_rejected_before_any_write() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let raw = r#"{"externalId":"ext-nf","input":{"n":1e400}}"#;
+    let (status, body) = dataset_request_raw(&router, Method::POST, "", raw).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], json!(NONFINITE_MESSAGE));
+    let batch = r#"{"items":[{"externalId":"ext-nf","input":{"n":1e400}}]}"#;
+    let (status, body) = dataset_request_raw(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], json!(NONFINITE_MESSAGE));
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_tool_policy_and_scorer_ids_are_rejected() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-pol","input":{"q":1},"unmockedToolPolicy":"maybe"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!(TOOL_POLICY_MESSAGE));
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-pol","input":{"q":1},"scorerIds":["a",1]}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!(SCORER_IDS_MESSAGE));
+    let valid = json!({"externalId":"ext-pol","input":{"q":1},"unmockedToolPolicy":"allow","scorerIds":["s1"]});
+    let (status, inserted) = dataset_request(&router, Method::POST, "", valid.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{inserted}");
+    let item_id = inserted["id"].clone();
+    let (status, replayed) = dataset_request(&router, Method::POST, "", valid).await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["id"], item_id);
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn numeric_external_id_is_rejected_on_both_routes() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":7,"input":{"q":1}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], json!(EXTERNAL_ID_TYPE_MESSAGE));
+    let batch = json!({"items":[{"externalId":7,"input":{"q":1}}]});
+    let (status, body) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], json!(EXTERNAL_ID_TYPE_MESSAGE));
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_request_context_null_is_rejected() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let batch = json!({"items":[{"externalId":"ext-rc","input":{"q":1},"requestContext":null}]});
+    let (status, body) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], json!(REQUEST_CONTEXT_TYPE_MESSAGE));
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_mixed_fresh_and_replay_bumps_once_and_keeps_order() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let seed = json!({"items":[{"externalId":"ext-b","input":{"p":"b"}}]});
+    let (status, seeded) = dataset_request(&router, Method::POST, "/batch", seed).await?;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    let existing_id = seeded["items"][0]["id"].clone();
+    let batch = json!({"items":[
+        {"externalId":"ext-b","input":{"p":"b"}},
+        {"externalId":"ext-new","input":{"p":"n"}}
+    ]});
+    let (status, response) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["count"], json!(2));
+    assert_eq!(response["items"][0]["id"], existing_id);
+    assert_eq!(response["items"][0]["datasetVersion"], json!(1));
+    assert_eq!(response["items"][1]["datasetVersion"], json!(2));
+    assert_eq!(response["items"][1]["externalId"], json!("ext-new"));
+    assert_eq!(counts(&pool).await?, (2, 2, 2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_all_replay_keeps_version_and_resolves_existing_items() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({"externalId":"ext-r","input":{"p":"r"}});
+    let seed = json!({"items":[body.clone()]});
+    let (status, seeded) = dataset_request(&router, Method::POST, "/batch", seed).await?;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    let existing_id = seeded["items"][0]["id"].clone();
+    let (status, response) = dataset_request(&router, Method::POST, "/batch", json!({"items":[body]})).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["count"], json!(1));
+    assert_eq!(response["items"][0]["id"], existing_id);
+    assert_eq!(response["items"][0]["datasetVersion"], json!(1));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_of_4097_items_inserts_once_and_replays_without_bump() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let items: Vec<Value> = (0..4097)
+        .map(|index| json!({"externalId":format!("ext-{index}"),"input":{"p":index}}))
+        .collect();
+    let body = json!({"items":items});
+    let (status, first) = dataset_request(&router, Method::POST, "/batch", body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["count"], json!(4097));
+    assert_eq!(first["items"][0]["datasetVersion"], json!(1));
+    let first_ids: Vec<Value> = first["items"].as_array().expect("items array")
+        .iter()
+        .map(|item| item["id"].clone())
+        .collect();
+    let (status, second) = dataset_request(&router, Method::POST, "/batch", body).await?;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["count"], json!(4097));
+    assert_eq!(second["items"][0]["datasetVersion"], json!(1));
+    let second_ids: Vec<Value> = second["items"].as_array().expect("items array")
+        .iter()
+        .map(|item| item["id"].clone())
+        .collect();
+    assert_eq!(first_ids, second_ids);
+    assert_eq!(counts(&pool).await?, (1, 4097, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_overflow_rejects_fresh_and_identical_retry_consistently() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    sqlx::query("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"requestContext\",\"createdAt\",\"updatedAt\") SELECT 'cap','ds',g,'ext-cap',false,'{\"q\":1}'::jsonb,$1::jsonb,now(),now() FROM generate_series(0,4096) g")
+        .bind(default_request_context_value().to_string())
+        .execute(&pool)
+        .await?;
+    let body = json!({"items":[{"externalId":"ext-cap","input":{"q":1}}]});
+    let (status, first) = dataset_request(&router, Method::POST, "/batch", body.clone()).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{first}");
+    let (status, retry) = dataset_request(&router, Method::POST, "/batch", body).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{retry}");
+    assert_eq!(retry["error"], first["error"]);
+    assert_eq!(counts(&pool).await?, (0, 4097, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_identity_conflict_rejects_whole_batch_atomically() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let seed = json!({"items":[{"externalId":"ext-c1","input":{"p":"c1"}}]});
+    let (status, _) = dataset_request(&router, Method::POST, "/batch", seed).await?;
+    assert_eq!(status, StatusCode::OK);
+    let batch = json!({"items":[
+        {"externalId":"ext-c1","input":{"p":"other"}},
+        {"externalId":"ext-c2","input":{"p":"c2"}}
+    ]});
+    let (status, conflicted) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_replay_of_single_route_row_without_context_conflicts() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, _) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-x","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let batch = json!({"items":[{"externalId":"ext-x","input":{"q":"a"}}]});
+    let (status, conflicted) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn corrupt_identity_history_fails_without_returning_rows() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    seed_item(&pool, "row-a", "ext-c", 0, json!({"q":"a"})).await?;
+    seed_item(&pool, "row-b", "ext-c", 1, json!({"q":"a"})).await?;
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-c","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body["error"],
+        json!("Dataset item identity history is corrupt for externalId: ext-c")
+    );
+    assert_eq!(counts(&pool).await?, (0, 2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn identity_history_overflow_fails_before_writes() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    sqlx::query("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"requestContext\",\"createdAt\",\"updatedAt\") SELECT 'cap','ds',g,'ext-cap',false,'{\"q\":1}'::jsonb,$1::jsonb,now(),now() FROM generate_series(0,4096) g")
+        .bind(default_request_context_value().to_string())
+        .execute(&pool)
+        .await?;
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"ext-cap","input":{"q":1}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body["error"],
+        json!("Dataset identity history overflow for dataset: ds")
+    );
+    assert_eq!(counts(&pool).await?, (0, 4097, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_external_id_is_rejected_on_both_routes() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, body) = dataset_request(
+        &router,
+        Method::POST,
+        "",
+        json!({"externalId":"","input":{"q":"a"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!(EXTERNAL_ID_MESSAGE));
+    let batch = json!({"items":[{"externalId":"","input":{"p":1}}]});
+    let (status, body) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!(EXTERNAL_ID_MESSAGE));
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_input_is_rejected_on_both_routes() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let (status, body) = dataset_request(&router, Method::POST, "", json!({"externalId":"ext-x"})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!("input is required"));
+    let batch = json!({"items":[{"input":{"p":1}},{"externalId":"ext-y"}]});
+    let (status, body) = dataset_request(&router, Method::POST, "/batch", batch).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], json!("input is required"));
+    assert_eq!(counts(&pool).await?, (0, 0, 0));
+    Ok(())
+}
