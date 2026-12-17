@@ -10,12 +10,18 @@ mod analysis;
 mod experiments;
 #[path = "factory-mastra-api-datasets-structured.rs"]
 mod structured;
+#[path = "factory-mastra-api-datasets-idempotency.rs"]
+mod idempotency;
+#[path = "factory-mastra-api-datasets-item-writes.rs"]
+mod item_writes;
 use analysis::*;
 use experiments::*;
+use item_writes::{add_item, batch_add_items};
 
 const BODY_LIMIT: usize = 4_718_592;
 const DATASET_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, metadata JSONB, \"inputSchema\" JSONB, \"groundTruthSchema\" JSONB, \"requestContextSchema\" JSONB, tags JSONB, \"targetType\" TEXT, \"targetIds\" JSONB, \"scorerIds\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"candidateKey\" TEXT, \"candidateId\" TEXT, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL)";
 const ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_items (id TEXT NOT NULL, \"datasetId\" TEXT NOT NULL, \"datasetVersion\" INTEGER NOT NULL, \"externalId\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"validTo\" INTEGER, \"isDeleted\" BOOLEAN NOT NULL DEFAULT FALSE, input JSONB NOT NULL, \"groundTruth\" JSONB, \"requestContext\" JSONB, metadata JSONB, source JSONB, \"expectedTrajectory\" JSONB, \"toolMocks\" JSONB, \"unmockedToolPolicy\" TEXT, \"scorerIds\" JSONB, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL, PRIMARY KEY (id, \"datasetVersion\"))";
+const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_dataset_items_identity_idx ON mastra_dataset_items(\"datasetId\", \"externalId\")";
 const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
 const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
@@ -42,6 +48,7 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
     for ddl in [
         DATASET_DDL,
         ITEMS_DDL,
+        ITEMS_IDENTITY_INDEX_DDL,
         VERSIONS_DDL,
         EXPERIMENTS_DDL,
         EXPERIMENT_RESULTS_DDL,
@@ -315,7 +322,7 @@ pub(super) async fn handle(
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,
         (Method::POST, []) => create_dataset(&storage.pool, request).await,
         (Method::PATCH, [id]) => update_dataset(&storage.pool, request, id).await,
-        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id).await,
+        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id, query_value(&query, "organizationId").as_deref(), query_value(&query, "projectId").as_deref()).await,
         (Method::GET, [id, "items"]) => {
             dataset_items(&storage.pool, request.headers(), id, &query).await
         }
@@ -464,78 +471,122 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     }
 }
 
-async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
-    match sqlx::query("DELETE FROM mastra_datasets WHERE id=$1 RETURNING id")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-    {
-        Ok(Some(_)) => native_json(StatusCode::OK, json!({"success":true}), headers),
-        Ok(None) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Dataset not found"}),
-            headers,
-        ),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error deleting dataset"}),
-            headers,
-        ),
-    }
-}
-
-async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response {
-    let (headers, value) = match parse_body(request).await {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
-    };
-    let Some(input) = json_field(&value, "input") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"input is required"}),
-            &headers,
-        );
-    };
+async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organization_id: Option<&str>, project_id: Option<&str>) -> Response {
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error adding item to dataset"}),
-                &headers,
+                json!({"error":"Error deleting dataset"}),
+                headers,
             );
         }
     };
-    let version = match sqlx::query_scalar::<_,i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
-        Ok(Some(version)) => version, Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers), Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers),
-    };
-    let request_context = match json_field(&value, "requestContext") {
-        Some(value) => value,
-        None => "{\"factoryInteractive\":true,\"mastra__messageAuthor\":{\"id\":\"local\",\"name\":\"Local user\"},\"user\":{\"id\":\"local\",\"name\":\"Local user\",\"organizationId\":\"local\",\"organizationMembershipIds\":[\"local\"]}}".to_owned(),
-    };
-    let result = sqlx::query("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING (jsonb_strip_nulls(to_jsonb(mastra_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\"))")
-        .bind(dataset_id).bind(version).bind(value.get("externalId").and_then(Value::as_str)).bind(input).bind(json_field(&value,"groundTruth")).bind(request_context).bind(json_field(&value,"metadata")).bind(json_field(&value,"source")).bind(json_field(&value,"expectedTrajectory")).bind(json_field(&value,"toolMocks")).bind(value.get("unmockedToolPolicy").and_then(Value::as_str)).bind(json_field(&value,"scorerIds")).fetch_one(&mut *transaction).await;
-    let row = match result {
-        Ok(row) => row,
+    let scoped = organization_id.is_some() || project_id.is_some();
+    let in_scope = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_datasets WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3) FOR UPDATE)",
+    )
+    .bind(id)
+    .bind(organization_id)
+    .bind(project_id)
+    .fetch_one(&mut *transaction)
+    .await
+    {
+        Ok(exists) => exists,
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error adding item to dataset"}),
-                &headers,
+                json!({"error":"Error deleting dataset"}),
+                headers,
             );
         }
     };
-    if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers);
+    if !in_scope {
+        if scoped {
+            return native_json(StatusCode::OK, json!({"success":true}), headers);
+        }
+        return native_json(StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}), headers);
+    }
+    if sqlx::query("SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE")
+        .bind(id)
+        .fetch_all(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("UPDATE mastra_experiments SET \"datasetId\"=NULL,\"datasetVersion\"=NULL WHERE \"datasetId\"=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_dataset_items WHERE \"datasetId\"=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_dataset_versions WHERE \"datasetId\"=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
+    }
+    if sqlx::query("DELETE FROM mastra_datasets WHERE id=$1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .is_err()
+    {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error deleting dataset"}),
+            headers,
+        );
     }
     if transaction.commit().await.is_err() {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error adding item to dataset"}),
-            &headers,
+            json!({"error":"Error deleting dataset"}),
+            headers,
         );
     }
-    native_json(StatusCode::OK, row.get::<Value, _>(0), &headers)
+    native_json(StatusCode::OK, json!({"success":true}), headers)
 }
 
 async fn get_item(pool: &PgPool, headers: &HeaderMap, dataset_id: &str, item_id: &str) -> Response {
@@ -832,80 +883,6 @@ async fn item_version(
         Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item {item_id} not found at version {version}")}), headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error getting item version"}), headers),
     }
-}
-
-async fn insert_item(
-    connection: &mut sqlx::PgConnection,
-    dataset_id: &str,
-    version: i32,
-    item: &Value,
-) -> Result<Value, sqlx::Error> {
-    let Some(input) = json_field(item, "input") else {
-        return Ok(json!({"error":"input is required"}));
-    };
-    let request_context = json_field(item, "requestContext");
-    sqlx::query_scalar::<_, Value>("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING jsonb_strip_nulls(to_jsonb(mastra_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\")")
-        .bind(dataset_id).bind(version).bind(item.get("externalId").and_then(Value::as_str)).bind(input).bind(json_field(item,"groundTruth")).bind(request_context).bind(json_field(item,"metadata")).bind(json_field(item,"source")).bind(json_field(item,"expectedTrajectory")).bind(json_field(item,"toolMocks")).bind(item.get("unmockedToolPolicy").and_then(Value::as_str)).bind(json_field(item,"scorerIds")).fetch_one(connection).await
-}
-
-async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> Response {
-    let (headers, value) = match parse_body(request).await {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
-    };
-    let Some(items) = value.get("items").and_then(Value::as_array) else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"items is required"}),
-            &headers,
-        );
-    };
-    if items.is_empty() {
-        return native_json(StatusCode::OK, json!({"items":[],"count":0}), &headers);
-    }
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(_) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error batch inserting items"}),
-                &headers,
-            );
-        }
-    };
-    let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
-        Ok(Some(version)) => version,
-        Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
-        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
-    };
-    let mut added = Vec::with_capacity(items.len());
-    for item in items {
-        match insert_item(&mut transaction, dataset_id, version, item).await {
-            Ok(result) if result.get("error").is_none() => added.push(result),
-            Ok(_) => {
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"input is required"}),
-                    &headers,
-                );
-            }
-            Err(_) => {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error batch inserting items"}),
-                    &headers,
-                );
-            }
-        }
-    }
-    if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() || transaction.commit().await.is_err() {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers);
-    }
-    native_json(
-        StatusCode::OK,
-        json!({"count":added.len(),"items":added}),
-        &headers,
-    )
 }
 
 async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -> Response {

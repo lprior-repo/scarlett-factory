@@ -175,7 +175,9 @@ async fn targeted_run_uses_pinned_processor_data_and_keeps_the_same_receipt_on_r
     let observed = context.ok_or("reply processor did not receive a request context")?;
     assert_eq!(observed.data.map(Value::Object), Some(json!({
         "workflowData":{"pinned":true}, "revisionOnly":"old", "callerOnly":"caller",
-        "user":{"organizationId":"item-forgery"}, "projectId":"request-project"
+        "user":{"id":"local","name":"Local user","organizationId":"local","organizationMembershipIds":[]},
+        "projectId":"request-project", "factoryInteractive":true,
+        "mastra__messageAuthor":{"id":"local","name":"Local user"}
     })));
     assert!(!observed.has_user);
     assert!(!observed.has_controller);

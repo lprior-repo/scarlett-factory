@@ -51,13 +51,13 @@ pub(super) async fn create_experiment(
     let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
     let target_type = value.get("targetType").and_then(Value::as_str);
     let target_id = value.get("targetId").and_then(Value::as_str);
-    let dataset = sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
-        "SELECT version,\"organizationId\",\"projectId\" FROM mastra_datasets WHERE id=$1",
+    let dataset = sqlx::query_scalar::<_, i32>(
+        "SELECT version FROM mastra_datasets WHERE id=$1",
     )
     .bind(dataset_id)
     .fetch_optional(pool)
     .await;
-    let (current_version, organization_id, project_id) = match dataset {
+    let current_version = match dataset {
         Ok(Some(dataset)) => dataset,
         Ok(None) => {
             return native_json(
@@ -321,6 +321,43 @@ pub(super) async fn create_experiment(
             &headers,
         );
     };
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error creating experiment"}),
+                &headers,
+            );
+        }
+    };
+    let pin = match sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
+        "SELECT version,\"organizationId\",\"projectId\" FROM mastra_datasets WHERE id=$1 FOR UPDATE",
+    )
+    .bind(dataset_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(pin)) => pin,
+        Ok(None) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Dataset not found"}),
+                &headers,
+            );
+        }
+        Err(_) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error creating experiment"}),
+                &headers,
+            );
+        }
+    };
+    let (locked_version, locked_organization_id, locked_project_id) = pin;
+    let version = requested_version.map_or(locked_version, |version| version);
     let result = sqlx::query_as::<_, (String, String)>(
         "INSERT INTO mastra_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now()) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
     )
@@ -339,31 +376,43 @@ pub(super) async fn create_experiment(
     .bind(value.get("targetId").and_then(Value::as_str))
     .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Json))
     .bind(experiment_item_count)
-    .bind(organization_id)
-    .bind(project_id)
-    .fetch_one(pool)
+    .bind(locked_organization_id)
+    .bind(locked_project_id)
+    .fetch_one(&mut *transaction)
     .await;
     match result {
-        Ok((experiment_id, started_at)) => native_json(
-            StatusCode::OK,
-            json!({
-                "experimentId":experiment_id,
-                "status":"running",
-                "totalItems":item_count,
-                "datasetVersion":version,
-                "succeededCount":0,
-                "failedCount":0,
-                "startedAt":started_at,
-                "completedAt":null,
-                "results":[]
-            }),
-            &headers,
-        ),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error creating experiment"}),
-            &headers,
-        ),
+        Ok((experiment_id, started_at)) => {
+            if transaction.commit().await.is_err() {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error creating experiment"}),
+                    &headers,
+                );
+            }
+            native_json(
+                StatusCode::OK,
+                json!({
+                    "experimentId":experiment_id,
+                    "status":"running",
+                    "totalItems":item_count,
+                    "datasetVersion":version,
+                    "succeededCount":0,
+                    "failedCount":0,
+                    "startedAt":started_at,
+                    "completedAt":null,
+                    "results":[]
+                }),
+                &headers,
+            )
+        }
+        Err(_) => {
+            transaction.rollback().await.ok();
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error creating experiment"}),
+                &headers,
+            )
+        }
     }
 }
 pub(super) async fn list_experiment_results(
