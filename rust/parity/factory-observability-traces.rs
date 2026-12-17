@@ -18,7 +18,7 @@ pub(super) async fn read_delta(
     delta::read(pool, query, light).await
 }
 
-const SCOPE: &str = "(\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
+pub(super) const SCOPE: &str = "(\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
 const FIELDS: &str = r#"to_jsonb(s) - 'createdAtZ' - 'updatedAtZ' - 'startedAtZ' - 'endedAtZ' || jsonb_build_object('createdAt',(s."createdAt" AT TIME ZONE 'UTC'),'updatedAt',(s."updatedAt" AT TIME ZONE 'UTC'),'startedAt',(s."startedAt" AT TIME ZONE 'UTC'),'endedAt',(s."endedAt" AT TIME ZONE 'UTC'))"#;
 
 /// Native PostgreSQL-backed trace read routes. `path` is the decoded URI path;

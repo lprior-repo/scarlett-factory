@@ -255,6 +255,8 @@ mod observability_signal_delta;
 pub(crate) mod observability_store;
 #[path = "factory-observability-trace-delete.rs"]
 mod observability_trace_delete;
+#[path = "factory-observability-trace-query.rs"]
+mod observability_trace_query;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
 pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
