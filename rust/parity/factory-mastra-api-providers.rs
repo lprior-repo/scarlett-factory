@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::path::PathBuf;
 
-use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
@@ -775,13 +775,25 @@ async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Respo
     };
     let provider_id = super::hono_decode_component(provider_id).into_owned();
     let connection_id = super::hono_decode_component(connection_id).into_owned();
-    let toolkit = query_value(&request, "toolkit");
+    let toolkit = match find_owned_connection_toolkit(
+        pool,
+        &auth,
+        &provider_id,
+        &connection_id,
+        query_value(&request, "toolkit").as_deref(),
+    )
+    .await
+    {
+        Ok(Some(toolkit)) => toolkit,
+        Ok(None) => return connection_not_found(&headers),
+        Err(()) => return connection_delete_failed(&headers),
+    };
     match delete_tool_provider_connection(
         pool,
         ToolProviderConnectionKey {
             author_id: &auth.user_id,
             provider_id: &provider_id,
-            toolkit: toolkit.as_deref(),
+            toolkit: &toolkit,
             connection_id: &connection_id,
         },
     )
@@ -791,6 +803,27 @@ async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Respo
         Ok(false) => connection_not_found(&headers),
         Err(_) => connection_delete_failed(&headers),
     }
+}
+
+async fn find_owned_connection_toolkit(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    provider_id: &str,
+    connection_id: &str,
+    requested_toolkit: Option<&str>,
+) -> Result<Option<String>, ()> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT toolkit FROM mastra_tool_provider_connections
+         WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND \"connectionId\" = $3
+           AND ($4::text IS NULL OR toolkit = $4)",
+    )
+    .bind(&auth.user_id)
+    .bind(provider_id)
+    .bind(connection_id)
+    .bind(requested_toolkit)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ())
 }
 
 fn request_auth_error(auth_error: RequestAuthError, headers: &HeaderMap) -> Response {

@@ -192,3 +192,105 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
         json!({"error": "You do not have permission to disconnect this connection"})
     );
 }
+
+#[tokio::test]
+async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let url = db.url();
+    let storage = storage_at(&url);
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS mastra_tool_provider_connections (\
+         \"authorId\" TEXT NOT NULL, \
+         \"providerId\" TEXT NOT NULL, \
+         \"connectionId\" TEXT NOT NULL, \
+         toolkit TEXT, \
+         label TEXT, \
+         scope TEXT, \
+         \"createdAt\" TIMESTAMP NOT NULL, \
+         \"updatedAt\" TIMESTAMP NOT NULL, \
+         \"createdAtZ\" TIMESTAMPTZ DEFAULT now(), \
+         \"updatedAtZ\" TIMESTAMPTZ DEFAULT now(), \
+         PRIMARY KEY (\"authorId\", \"providerId\", \"connectionId\"))",
+    )
+    .execute(&storage.pool)
+    .await
+    .expect("create disconnect fixture table");
+    sqlx::query(
+        "INSERT INTO mastra_tool_provider_connections \
+         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
+         VALUES ('local', 'disconnect-fixture', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
+                ('peer-author', 'disconnect-fixture', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
+                ('local', 'disconnect-fixture-other', 'conn-owned', 'disconnect-toolkit', 'per-author', now(), now()), \
+                ('local', 'disconnect-fixture', 'conn-other', 'disconnect-toolkit', 'shared', now(), now())",
+    )
+    .execute(&storage.pool)
+    .await
+    .expect("seed disconnect fixture rows");
+    let router = mounted(&url, ProviderRegistryConfig::default());
+    let disconnect = |uri: &'static str| {
+        let router = router.clone();
+        async move {
+            router
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(Method::DELETE)
+                        .uri(uri)
+                        .header("host", "localhost")
+                        .body(Body::empty())
+                        .expect("valid disconnect request"),
+                )
+                .await
+                .expect("mounted disconnect route responds")
+        }
+    };
+    let response = disconnect("/api/tool-providers/disconnect-fixture/connections/conn-owned").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1_048_576)
+        .await
+        .expect("bounded disconnect response");
+    let body: Value = serde_json::from_slice(&body).expect("JSON disconnect response");
+    assert_eq!(body, json!({"ok": true, "revoked": false}));
+
+    let remaining: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT \"authorId\", \"providerId\", \"connectionId\" \
+         FROM mastra_tool_provider_connections \
+         WHERE \"providerId\" IN ('disconnect-fixture', 'disconnect-fixture-other') \
+         ORDER BY \"authorId\", \"providerId\", \"connectionId\"",
+    )
+    .fetch_all(&storage.pool)
+    .await
+    .expect("read remaining disconnect fixture rows");
+    assert_eq!(
+        remaining,
+        vec![
+            (
+                "local".to_owned(),
+                "disconnect-fixture".to_owned(),
+                "conn-other".to_owned()
+            ),
+            (
+                "local".to_owned(),
+                "disconnect-fixture-other".to_owned(),
+                "conn-owned".to_owned()
+            ),
+            (
+                "peer-author".to_owned(),
+                "disconnect-fixture".to_owned(),
+                "conn-owned".to_owned()
+            ),
+        ]
+    );
+
+    let missing = disconnect("/api/tool-providers/disconnect-fixture/connections/conn-missing").await;
+    assert_eq!(missing.status(), StatusCode::FORBIDDEN);
+    let body = to_bytes(missing.into_body(), 1_048_576)
+        .await
+        .expect("bounded disconnect response");
+    let body: Value = serde_json::from_slice(&body).expect("JSON disconnect response");
+    assert_eq!(
+        body,
+        json!({"error": "You do not have permission to disconnect this connection"})
+    );
+}

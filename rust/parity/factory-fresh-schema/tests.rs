@@ -620,3 +620,121 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
         .await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> Result<(), Box<dyn Error>> {
+    let (Ok(database_url), Ok("yes")) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+    ) else {
+        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        return Ok(());
+    };
+    let (mut admin, options, scratch) = scratch_database(&database_url, "compositepk").await?;
+    let pool = PgPool::connect_with(options).await?;
+
+    ensure_collection(&pool, &crate::mastra_schemas::MASTRA_FAVORITES).await?;
+    ensure_collection(&pool, &crate::mastra_schemas::MASTRA_TOOL_PROVIDER_CONNECTIONS).await?;
+
+    for (table, expected) in [
+        ("mastra_favorites", vec!["userId", "entityType", "entityId"]),
+        (
+            "mastra_tool_provider_connections",
+            vec!["authorId", "providerId", "connectionId"],
+        ),
+    ] {
+        let constraints: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM information_schema.table_constraints
+             WHERE table_schema = 'public' AND table_name = $1 AND constraint_type = 'PRIMARY KEY'",
+        )
+        .bind(table)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(constraints, 1, "{table} must carry exactly one primary key");
+
+        let key: Vec<String> = sqlx::query_scalar(
+            "SELECT array_agg(k.column_name::text ORDER BY k.ordinal_position)
+             FROM information_schema.table_constraints tc
+             JOIN information_schema.key_column_usage k
+               ON k.constraint_schema = tc.constraint_schema
+              AND k.constraint_name = tc.constraint_name
+             WHERE tc.table_schema = 'public' AND tc.table_name = $1
+               AND tc.constraint_type = 'PRIMARY KEY'",
+        )
+        .bind(table)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(key, expected, "{table} composite key columns");
+    }
+
+    sqlx::query(
+        "INSERT INTO mastra_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
+         VALUES ('u1', 'skill', 'entity-a', now()), ('u1', 'skill', 'entity-b', now())",
+    )
+    .execute(&pool)
+    .await?;
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM mastra_favorites WHERE \"userId\" = 'u1'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(shared, 2, "rows sharing one key component must both land");
+
+    let duplicate = sqlx::query(
+        "INSERT INTO mastra_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
+         VALUES ('u1', 'skill', 'entity-a', now())",
+    )
+    .execute(&pool)
+    .await;
+    match duplicate {
+        Err(sqlx::Error::Database(db)) => assert_eq!(
+            db.code().as_deref(),
+            Some("23505"),
+            "full duplicate composite key must be rejected"
+        ),
+        Err(other) => return Err(format!("unexpected favorites duplicate failure: {other:?}").into()),
+        Ok(_) => return Err("full duplicate composite key insert must fail".into()),
+    }
+
+    sqlx::query(
+        "INSERT INTO mastra_tool_provider_connections
+            (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
+         VALUES ('author-1', 'provider-1', 'conn-a', 'toolkit', 'scope', now(), now()),
+                ('author-1', 'provider-1', 'conn-b', 'toolkit', 'scope', now(), now())",
+    )
+    .execute(&pool)
+    .await?;
+    let shared_connections: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM mastra_tool_provider_connections
+         WHERE \"authorId\" = 'author-1' AND \"providerId\" = 'provider-1'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(shared_connections, 2, "connections sharing one key component must both land");
+
+    let duplicate_connection = sqlx::query(
+        "INSERT INTO mastra_tool_provider_connections
+            (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
+         VALUES ('author-1', 'provider-1', 'conn-a', 'toolkit', 'scope', now(), now())",
+    )
+    .execute(&pool)
+    .await;
+    match duplicate_connection {
+        Err(sqlx::Error::Database(db)) => assert_eq!(
+            db.code().as_deref(),
+            Some("23505"),
+            "full duplicate composite key must be rejected"
+        ),
+        Err(other) => {
+            return Err(format!("unexpected connections duplicate failure: {other:?}").into())
+        }
+        Ok(_) => return Err("full duplicate composite key insert must fail".into()),
+    }
+
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {scratch} WITH (FORCE)"))
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}
