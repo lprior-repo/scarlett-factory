@@ -2,8 +2,8 @@ use std::{borrow::Cow, collections::HashSet};
 
 use mastra_contracts::{
     workflow_journal::{
-        StateDraft, StateRef, StateVersion, WorkflowJournalError, WorkflowRunEntry, materialize_state,
-        state_base_of,
+        StateDraft, StateRef, StateVersion, WorkflowJournalError, WorkflowRunEntry,
+        materialize_state, state_base_of,
     },
     workflow_projection::pick_state_keys,
     workflow_state::OwnedPatchOp,
@@ -126,7 +126,14 @@ async fn state_at(
             });
         }
         if let Some(budget) = &mut budget {
-            budget.admit(tx, &current.workflow_name, &current.run_id, seq_as_int(current.seq)?).await?;
+            budget
+                .admit(
+                    tx,
+                    &current.workflow_name,
+                    &current.run_id,
+                    seq_as_int(current.seq)?,
+                )
+                .await?;
         }
         let Some(rows) = fetch_state_entries(tx, &current, keys).await? else {
             break None;
@@ -224,7 +231,10 @@ impl JournalReadBudget {
             let ops = match entry {
                 WorkflowRunEntry::StepPatch { ops, .. }
                 | WorkflowRunEntry::StatePatch { ops, .. }
-                | WorkflowRunEntry::StateDraft { draft: StateDraft::Patch { ops, .. }, .. } => ops,
+                | WorkflowRunEntry::StateDraft {
+                    draft: StateDraft::Patch { ops, .. },
+                    ..
+                } => ops,
                 _ => return false,
             };
             ops.iter().any(|op| match op {
@@ -238,7 +248,11 @@ impl JournalReadBudget {
     }
 
     pub(super) fn new(page_rows: i64, bytes: i64) -> Self {
-        Self { reads: page_rows + 256, entries: 16_384, bytes }
+        Self {
+            reads: page_rows + 256,
+            entries: 16_384,
+            bytes,
+        }
     }
 
     pub(super) async fn admit(

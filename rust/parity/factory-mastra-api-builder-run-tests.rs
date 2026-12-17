@@ -3,8 +3,13 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, StatusCode},
 };
+use mastra_pg::{
+    workflow_owner_leases::claim_run_ownership,
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
+};
 use replay_db_rs::{ReplayDb, ToolPaths};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
 use std::{error::Error, sync::Arc};
 use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
@@ -72,56 +77,111 @@ async fn raw_request(
 }
 
 async fn seed_run(
-    pool: &sqlx::PgPool,
+    pool: &PgPool,
     workflow: &str,
     run_id: &str,
     status: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let snapshot = json!({
+    let header = json!({
         "runId": run_id,
         "status": status,
         "timestamp": 0,
-        "value": {},
-        "context": {}
+        "result": {"seeded": true},
+        "activeStepsPath": {},
+        "serializedStepGraph": [],
+        "suspendedPaths": {},
+        "resumeLabels": {},
+        "waitingPaths": {}
     });
-    sqlx::query(
-        "INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") VALUES ($1, $2, $3, now(), now(), now(), now())",
+    let steps = Map::new();
+    write_workflow_run_checkpoint(
+        pool,
+        WorkflowRunCheckpointRequest {
+            workflow_name: workflow,
+            run_id,
+            resource_id: Some("seed-resource"),
+            thread_id: None,
+            header: &header,
+            steps: &steps,
+            state: None,
+            state_base: None,
+            state_patch: None,
+            expected_status: None,
+            fence: None,
+        },
     )
-    .bind(workflow)
-    .bind(run_id)
-    .bind(snapshot)
-    .execute(pool)
-    .await?;
+    .await?
+    .ok_or("seed checkpoint was not written")?;
     Ok(())
 }
 
-async fn stored_status(
-    pool: &sqlx::PgPool,
+async fn stored_journal_state(
+    pool: &PgPool,
     workflow: &str,
     run_id: &str,
-) -> Result<Option<String>, Box<dyn Error>> {
-    let status = sqlx::query_scalar::<_, String>(
-        "SELECT snapshot->>'status' FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+) -> Result<Option<Value>, Box<dyn Error>> {
+    Ok(sqlx::query_scalar::<_, Value>(
+        "SELECT payload FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2 AND kind = 'state' ORDER BY seq DESC LIMIT 1",
     )
     .bind(workflow)
     .bind(run_id)
     .fetch_optional(pool)
-    .await?;
-    Ok(status)
+    .await?)
 }
 
-async fn run_count(pool: &sqlx::PgPool, workflow: &str) -> Result<i64, Box<dyn Error>> {
-    let count = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM mastra_workflow_snapshot WHERE workflow_name = $1",
+async fn stored_checkpoint_marker(
+    pool: &PgPool,
+    workflow: &str,
+    run_id: &str,
+) -> Result<(i32, String), Box<dyn Error>> {
+    Ok(sqlx::query_as::<_, (i32, String)>(
+        "SELECT \"lastSeq\", \"runToken\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn stored_checkpoint_header(
+    pool: &PgPool,
+    workflow: &str,
+    run_id: &str,
+) -> Result<Value, Box<dyn Error>> {
+    Ok(sqlx::query_scalar::<_, Value>(
+        "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn stored_status(
+    pool: &PgPool,
+    workflow: &str,
+    run_id: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT status FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+async fn run_count(pool: &PgPool, workflow: &str) -> Result<i64, Box<dyn Error>> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = $1",
     )
     .bind(workflow)
     .fetch_one(pool)
-    .await?;
-    Ok(count)
+    .await?)
 }
 
 #[tokio::test]
-async fn create_run_persists_pending_snapshot_and_cancel_persists_canceled()
+async fn create_run_persists_pending_checkpoint_and_cancel_persists_canceled()
 -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
@@ -136,11 +196,18 @@ async fn create_run_persists_pending_snapshot_and_cancel_persists_canceled()
     assert_eq!(status, StatusCode::OK);
     let run_id = body["runId"].as_str().expect("runId string");
     assert!(!run_id.is_empty());
+    assert_eq!(body, json!({"runId": run_id}));
+    let original_marker = stored_checkpoint_marker(&pool, TEMPLATE_WORKFLOW, run_id).await?;
 
     assert_eq!(
         stored_status(&pool, TEMPLATE_WORKFLOW, run_id).await?,
         Some("pending".to_owned())
     );
+    let header = stored_checkpoint_header(&pool, TEMPLATE_WORKFLOW, run_id).await?;
+    assert_eq!(header["runId"], run_id);
+    assert_eq!(header["status"], "pending");
+    assert_eq!(header["serializedStepGraph"][0]["step"]["id"], "clone-template");
+    assert_eq!(stored_journal_state(&pool, TEMPLATE_WORKFLOW, run_id).await?, Some(json!({})));
 
     let (status, body) = request(
         &router,
@@ -168,13 +235,18 @@ async fn create_run_persists_pending_snapshot_and_cancel_persists_canceled()
         Some(json!({})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["message"], json!("Workflow run cancelled"));
+    assert_eq!((status, body), (StatusCode::OK, json!({"message":"Workflow run cancelled"})));
 
     assert_eq!(
         stored_status(&pool, TEMPLATE_WORKFLOW, run_id).await?,
         Some("canceled".to_owned())
     );
+    let header = stored_checkpoint_header(&pool, TEMPLATE_WORKFLOW, run_id).await?;
+    assert_eq!(header["runId"], run_id);
+    assert_eq!(header["status"], "canceled");
+    assert_eq!(header["serializedStepGraph"][0]["step"]["id"], "clone-template");
+    assert_eq!(stored_journal_state(&pool, TEMPLATE_WORKFLOW, run_id).await?, Some(json!({})));
+    assert_eq!(stored_checkpoint_marker(&pool, TEMPLATE_WORKFLOW, run_id).await?, original_marker);
     assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);
 
     let (status, body) = request(
@@ -224,23 +296,43 @@ async fn create_run_accepts_custom_run_id_and_read_back() -> Result<(), Box<dyn 
 #[tokio::test]
 async fn create_run_with_existing_run_id_does_not_duplicate_row() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let pool = PgPool::connect(&db.url()).await?;
     seed_run(&pool, TEMPLATE_WORKFLOW, "run-dup", "running").await?;
+    let original_marker = stored_checkpoint_marker(&pool, TEMPLATE_WORKFLOW, "run-dup").await?;
+    let original_header = stored_checkpoint_header(&pool, TEMPLATE_WORKFLOW, "run-dup").await?;
+    let original_state = stored_journal_state(&pool, TEMPLATE_WORKFLOW, "run-dup").await?;
 
     let (status, body) = request(
         &router,
         Method::POST,
         &format!("/api/agent-builder/{TEMPLATE_ACTION}/create-run?runId=run-dup"),
-        Some(json!({})),
+        Some(json!({"resourceId":"replacement-resource"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["runId"], json!("run-dup"));
+    assert_eq!((status, body), (StatusCode::OK, json!({"runId":"run-dup"})));
     assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);
     assert_eq!(
         stored_status(&pool, TEMPLATE_WORKFLOW, "run-dup").await?,
         Some("running".to_owned())
     );
+    assert_eq!(stored_journal_state(&pool, TEMPLATE_WORKFLOW, "run-dup").await?, original_state);
+    assert_eq!(stored_checkpoint_marker(&pool, TEMPLATE_WORKFLOW, "run-dup").await?, original_marker);
+    assert_eq!(stored_checkpoint_header(&pool, TEMPLATE_WORKFLOW, "run-dup").await?, original_header);
+    let (status, detail) = request(
+        &router,
+        Method::GET,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/run-dup"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["runId"], "run-dup");
+    assert_eq!(detail["workflowName"], TEMPLATE_WORKFLOW);
+    assert_eq!(detail["resourceId"], "seed-resource");
+    assert_eq!(detail["status"], "running");
+    assert_eq!(detail["result"], json!({"seeded":true}));
+    assert!(detail.get("initialState").is_none());
+    assert_eq!(detail["steps"], json!({}));
     Ok(())
 }
 
@@ -267,7 +359,7 @@ async fn duplicate_create_run_query_is_rejected_without_writing() -> Result<(), 
 }
 
 #[tokio::test]
-async fn concurrent_create_run_converges_on_the_same_snapshot() -> Result<(), Box<dyn Error>> {
+async fn concurrent_create_run_converges_on_the_same_checkpoint() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;
     const PATH: &str = "/api/agent-builder/merge-template/create-run?runId=shared";
@@ -285,6 +377,11 @@ async fn concurrent_create_run_converges_on_the_same_snapshot() -> Result<(), Bo
             .as_deref(),
         Some("pending")
     );
+    let header = stored_checkpoint_header(&pool, TEMPLATE_WORKFLOW, "shared").await?;
+    assert_eq!(header["runId"], "shared");
+    assert_eq!(header["status"], "pending");
+    assert_eq!(header["serializedStepGraph"][0]["step"]["id"], "clone-template");
+    assert_eq!(stored_journal_state(&pool, TEMPLATE_WORKFLOW, "shared").await?, Some(json!({})));
     Ok(())
 }
 
@@ -300,6 +397,13 @@ async fn builder_accepts_body_identity_and_persists_resource() -> Result<(), Box
     )
     .await?;
     assert_eq!(created, (StatusCode::OK, json!({"runId":"body+id"})));
+    assert_eq!(run_count(&pool, BUILDER_ACTION).await?, 1);
+    assert_eq!(stored_status(&pool, BUILDER_ACTION, "body+id").await?, Some("pending".to_owned()));
+    let header = stored_checkpoint_header(&pool, BUILDER_ACTION, "body+id").await?;
+    assert_eq!(header["runId"], "body+id");
+    assert_eq!(header["status"], "pending");
+    assert_eq!(header["serializedStepGraph"][0]["step"]["id"], "workflow-discovery");
+    assert_eq!(stored_journal_state(&pool, BUILDER_ACTION, "body+id").await?, Some(json!({})));
     let (status, row) = request(
         &router,
         Method::GET,
@@ -308,6 +412,8 @@ async fn builder_accepts_body_identity_and_persists_resource() -> Result<(), Box
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{row}");
+    assert_eq!(row["runId"], "body+id");
+    assert_eq!(row["workflowName"], BUILDER_ACTION);
     assert_eq!(row["resourceId"], "resource");
     assert_eq!(
         row["serializedStepGraph"][0]["step"]["id"],
@@ -517,11 +623,13 @@ async fn workflow_builder_create_run_persists_under_its_workflow() -> Result<(),
     assert_eq!(status, StatusCode::OK);
     let run_id = body["runId"].as_str().expect("runId string");
     assert!(!run_id.is_empty());
+    assert_eq!(body, json!({"runId": run_id}));
 
     assert_eq!(
         stored_status(&pool, BUILDER_ACTION, run_id).await?,
         Some("pending".to_owned())
     );
+    assert_eq!(stored_journal_state(&pool, BUILDER_ACTION, run_id).await?, Some(json!({})));
     let (status, body) = request(
         &router,
         Method::GET,
@@ -532,5 +640,46 @@ async fn workflow_builder_create_run_persists_under_its_workflow() -> Result<(),
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["workflowName"], json!(BUILDER_ACTION));
     assert_eq!(body["status"], json!("pending"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn builder_cancel_rejects_an_active_v2_owner_without_changing_the_run() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    let (status, body) = request(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{BUILDER_ACTION}/create-run?runId=owned-builder-run"),
+        Some(json!({"resourceId":"builder-resource"})),
+    )
+    .await?;
+    assert_eq!((status, body), (StatusCode::OK, json!({"runId":"owned-builder-run"})));
+    let claim = claim_run_ownership(&pool, "owned-builder-run", "builder-test-owner", 60_000, false, Some(0)).await?;
+    assert!(claim.acquired);
+
+    let (status, body) = request(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{BUILDER_ACTION}/runs/owned-builder-run/cancel"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(
+        (status, body),
+        (StatusCode::CONFLICT, json!({"error":"Workflow run is currently owned by another executor"}))
+    );
+    assert_eq!(stored_status(&pool, BUILDER_ACTION, "owned-builder-run").await?, Some("pending".to_owned()));
+    assert_eq!(stored_journal_state(&pool, BUILDER_ACTION, "owned-builder-run").await?, Some(json!({})));
+    let (status, detail) = request(
+        &router,
+        Method::GET,
+        &format!("/api/agent-builder/{BUILDER_ACTION}/runs/owned-builder-run"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["status"], "pending");
+    assert_eq!(detail["resourceId"], "builder-resource");
     Ok(())
 }

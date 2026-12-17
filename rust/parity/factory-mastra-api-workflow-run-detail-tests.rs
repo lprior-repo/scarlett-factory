@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc};
+use std::{error::Error, num::NonZeroU32, sync::Arc};
 
 use axum::{
     Router,
@@ -7,7 +7,9 @@ use axum::{
 };
 use mastra_pg::{
     workflow_append::{WorkflowAppendRequest, append_workflow_run_entries},
-    workflow_legacy_snapshot::{PersistWorkflowSnapshot, persist_workflow_snapshot},
+    workflow_history_import::{
+        WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
+    },
     workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
@@ -149,6 +151,25 @@ async fn journal_fixture(pool: &PgPool, workflow: &str, run: &str) -> TestResult
     set_journal_times(pool, workflow, run).await
 }
 
+async fn complete_fixture_run(pool: &PgPool, workflow: &str, run: &str) -> TestResult {
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='success', header=jsonb_set(header, '{status}', '\"success\"'::jsonb) WHERE workflow_name=$1 AND run_id=$2")
+        .bind(workflow).bind(run).execute(pool).await?;
+    Ok(())
+}
+
+fn expected_completed_journal(workflow: &str, run: &str) -> Value {
+    let mut expected = expected_journal(workflow, run);
+    expected["status"] = json!("success");
+    expected
+}
+
+async fn unshared_journal_fixture(pool: &PgPool, workflow: &str, run: &str) -> TestResult {
+    let state = json!({"base":"as of reference", "obsolete":1});
+    checkpoint(pool, workflow, run, Some(&state), None).await?;
+    append_changes(pool, workflow, run).await?;
+    set_journal_times(pool, workflow, run).await
+}
+
 #[tokio::test]
 async fn journal_only_list_clickthrough_materializes_exact_detail_on_both_routes() -> TestResult {
     let (_db, pool, router) = mounted().await?;
@@ -159,6 +180,12 @@ async fn journal_only_list_clickthrough_materializes_exact_detail_on_both_routes
         assert_eq!(summary["runs"][0]["runId"], run);
         let id = summary["runs"][0]["runId"].as_str().ok_or("missing listed runId")?;
         assert_eq!(get(&router, &format!("{list}/{id}"), StatusCode::OK).await?, expected_journal(workflow, run));
+        let full = get(&router, list, StatusCode::OK).await?;
+        assert_eq!(full["total"], 1);
+        assert_eq!(full["runs"][0]["runId"], run);
+        let snapshot = &full["runs"][0]["snapshot"];
+        assert_eq!(snapshot["context"]["build"]["output"]["answer"], 42);
+        assert!(snapshot.get("__scarlettNativeProcessor").is_none());
     }
     assert_eq!(get(&router, "/api/agent-builder/workflow-builder/runs/builder-v2", StatusCode::NOT_FOUND).await?, json!({"error":"Workflow run not found"}));
     assert_eq!(get(&router, "/api/workflows/code-agent-output-processor/runs/generic-v2", StatusCode::NOT_FOUND).await?, json!({"error":"Workflow run not found"}));
@@ -206,19 +233,32 @@ async fn detail_decodes_fields_before_scope_lookup_and_projects_exact_keys() -> 
     Ok(())
 }
 
+async fn legacy_source(pool: &PgPool) -> TestResult {
+    sqlx::query(r#"
+        CREATE TABLE IF NOT EXISTS public.mastra_workflow_snapshot (
+            workflow_name text NOT NULL, run_id text NOT NULL, "resourceId" text,
+            snapshot jsonb NOT NULL, "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
+            "createdAtZ" timestamptz, "updatedAtZ" timestamptz,
+            PRIMARY KEY (workflow_name, run_id)
+        )
+    "#).execute(pool).await?;
+    Ok(())
+}
+
 async fn seed_legacy(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> TestResult {
-    let written = persist_workflow_snapshot(pool, "public", PersistWorkflowSnapshot {
-        workflow_name: workflow,
-        run_id: run,
-        resource_id: Some("legacy-owner"),
-        snapshot: &json!({"status":"success","value":{"legacy":true},"context":{"input":{"from":"legacy"}},"result":"legacy-won"}),
-        created_at: Some("2035-01-01T00:00:00Z"),
-        updated_at: Some("2035-01-02T00:00:00Z"),
-        expected_status: None,
-    }, None).await?;
-    assert!(written);
-    sqlx::query(r#"UPDATE public.mastra_workflow_snapshot SET "createdAt"=$3::text::timestamp WHERE workflow_name=$1 AND run_id=$2"#)
-        .bind(workflow).bind(run).bind(stamp).execute(pool).await?;
+    sqlx::query(r#"
+        INSERT INTO public.mastra_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot,
+            "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        VALUES ($1, $2, 'legacy-owner', $3, $4::text::timestamp,
+            '2035-01-02', '2035-01-01T00:00:00Z', '2035-01-02T00:00:00Z')
+    "#).bind(workflow).bind(run).bind(json!({
+        "status":"success", "value":{"legacy":true}, "result":"legacy-won",
+        "__scarlettNativeProcessor":true,
+        "context":{
+            "input":{"from":"legacy"},
+            "build":{"status":"success","output":"imported step","__state":{"private":1}}
+        }
+    })).bind(stamp).execute(pool).await?;
     Ok(())
 }
 
@@ -227,39 +267,113 @@ fn expected_legacy(workflow: &str, run: &str) -> Value {
         "runId":run,"workflowName":workflow,"resourceId":"legacy-owner",
         "createdAt":"2035-01-01T00:00:00.000Z","updatedAt":"2035-01-02T00:00:00.000Z",
         "status":"success","initialState":{"legacy":true},"payload":{"from":"legacy"},
-        "result":"legacy-won","steps":{}
+        "result":"legacy-won","steps":{"build":{"status":"success","output":"imported step"}}
     })
 }
 
 #[tokio::test]
-async fn detail_chooses_newer_raw_timestamp_and_prefers_legacy_on_equal_raw_time() -> TestResult {
+async fn detail_arbitrates_overlap_by_raw_timestamp_only_at_startup_import() -> TestResult {
     let (_db, pool, router) = mounted().await?;
-    for (list, workflow) in [(BUILDER_RUNS, TEMPLATE), (GENERIC_RUNS, PROCESSOR)] {
-        for (run, stamp, journal_wins) in [
-            ("journal-wins", "2026-01-01 00:00:00.000200", true),
-            ("legacy-wins", "2026-01-01 00:00:00.000600", false),
-            ("tie", "2026-01-01 00:00:00.000400", false),
-        ] {
-            journal_fixture(&pool, workflow, run).await?;
+    legacy_source(&pool).await?;
+    let routes = [(BUILDER_RUNS, TEMPLATE), (GENERIC_RUNS, PROCESSOR)];
+    let overlaps = [
+        ("journal-wins", "2026-01-01 00:00:00.000200", true),
+        ("legacy-wins", "2026-01-01 00:00:00.000600", false),
+        ("tie", "2026-01-01 00:00:00.000400", false),
+    ];
+    for (list, workflow) in routes {
+        for (run, stamp, _) in overlaps {
+            unshared_journal_fixture(&pool, workflow, run).await?;
+            complete_fixture_run(&pool, workflow, run).await?;
             seed_legacy(&pool, workflow, run, stamp).await?;
-            let expected = if journal_wins { expected_journal(workflow, run) } else { expected_legacy(workflow, run) };
+            assert_eq!(get(&router, &format!("{list}/{run}"), StatusCode::OK).await?, expected_completed_journal(workflow, run));
+        }
+        seed_legacy(&pool, workflow, "legacy-only", "2026-01-01 00:00:00").await?;
+        assert_eq!(
+            get(&router, &format!("{list}/legacy-only"), StatusCode::NOT_FOUND).await?,
+            json!({"error":"Workflow run not found"})
+        );
+    }
+    let page_size = NonZeroU32::new(4).ok_or("invalid import page size")?;
+    assert_eq!(
+        import_workflow_history_v1_page(&pool, page_size).await?,
+        WorkflowHistoryImportPage::Progress { retired: page_size }
+    );
+    assert_eq!(import_workflow_history_v1_page(&pool, page_size).await?, WorkflowHistoryImportPage::Progress { retired: page_size });
+    assert_eq!(import_workflow_history_v1_page(&pool, page_size).await?, WorkflowHistoryImportPage::Complete);
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
+        .fetch_one(&pool).await?;
+    assert_eq!(remaining, 0);
+    for (list, workflow) in routes {
+        for (run, _, journal_wins) in overlaps {
+            let expected = if journal_wins { expected_completed_journal(workflow, run) } else { expected_legacy(workflow, run) };
             assert_eq!(get(&router, &format!("{list}/{run}"), StatusCode::OK).await?, expected);
         }
-        seed_legacy(&pool, workflow, "v1-only", "2026-01-01 00:00:00").await?;
-        assert_eq!(get(&router, &format!("{list}/v1-only"), StatusCode::OK).await?, expected_legacy(workflow, "v1-only"));
+        assert_eq!(get(&router, &format!("{list}/legacy-only"), StatusCode::OK).await?, expected_legacy(workflow, "legacy-only"));
+        let summary = get(&router, &format!("{list}?summary=true"), StatusCode::OK).await?;
+        assert_eq!(summary["total"], 4, "{list}");
+        let mut ids = summary["runs"].as_array().ok_or("missing runs")?.iter().map(|entry| {
+            assert_eq!(entry["storageVersion"], 2, "{entry}");
+            entry["runId"].as_str().ok_or("missing runId")
+        }).collect::<Result<Vec<_>, _>>()?;
+        ids.sort_unstable();
+        assert_eq!(ids, ["journal-wins", "legacy-only", "legacy-wins", "tie"]);
+        let full = get(&router, list, StatusCode::OK).await?;
+        let imported = full["runs"].as_array().ok_or("missing runs")?.iter()
+            .find(|entry| entry["runId"] == "legacy-wins").ok_or("missing imported run")?;
+        assert_eq!(imported["snapshot"], json!({
+            "status":"success", "value":{"legacy":true}, "result":"legacy-won",
+            "context":{
+                "input":{"from":"legacy"},
+                "build":{"status":"success","output":"imported step","__state":{"private":1}}
+            }
+        }));
     }
     Ok(())
 }
 
 #[tokio::test]
-async fn oversized_winning_snapshot_is_not_replaced_by_other_origin() -> TestResult {
+async fn startup_import_refuses_to_replace_referenced_history() -> TestResult {
     let (_db, pool, router) = mounted().await?;
+    legacy_source(&pool).await?;
+    journal_fixture(&pool, TEMPLATE, "dependent").await?;
+    complete_fixture_run(&pool, TEMPLATE, "dependent").await?;
+    seed_legacy(&pool, TEMPLATE, "dependent", "2026-01-01 00:00:00.000600").await?;
+    seed_legacy(&pool, TEMPLATE, "before-dependent", "2026-01-01 00:00:00").await?;
+    let page_size = NonZeroU32::new(2).ok_or("invalid import page size")?;
+    assert!(matches!(
+        import_workflow_history_v1_page(&pool, page_size).await,
+        Err(WorkflowHistoryImportError::SharedState { workflow_name, run_id })
+            if workflow_name == TEMPLATE && run_id == "dependent"
+    ));
+    assert_eq!(
+        get(&router, &format!("{BUILDER_RUNS}/dependent"), StatusCode::OK).await?,
+        expected_completed_journal(TEMPLATE, "dependent")
+    );
+    let retained: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_snapshot WHERE workflow_name=$1",
+    ).bind(TEMPLATE).fetch_one(&pool).await?;
+    assert_eq!(retained, 2);
+    assert_eq!(
+        get(&router, &format!("{BUILDER_RUNS}/before-dependent"), StatusCode::NOT_FOUND).await?,
+        json!({"error":"Workflow run not found"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_legacy_match() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    legacy_source(&pool).await?;
     journal_fixture(&pool, TEMPLATE, "large").await?;
-    seed_legacy(&pool, TEMPLATE, "large", "2026-01-01 00:00:00.000200").await?;
+    seed_legacy(&pool, TEMPLATE, "large", "2026-01-01 00:00:00.000600").await?;
+    let path = format!("{BUILDER_RUNS}/large");
     sqlx::query(r#"UPDATE public.mastra_workflow_runs SET header=header || jsonb_build_object('x', repeat('x', 8388609)) WHERE workflow_name=$1 AND run_id='large'"#).bind(TEMPLATE).execute(&pool).await?;
-    let path = format!("{BUILDER_RUNS}/large?fields=result");
-    assert_eq!(get(&router, &path, StatusCode::SERVICE_UNAVAILABLE).await?, json!({"error":"Workflow run detail exceeds the read budget"}));
-    sqlx::query(r#"UPDATE public.mastra_workflow_snapshot SET "createdAt"='2026-01-01 00:00:00.000600' WHERE workflow_name=$1 AND run_id='large'"#).bind(TEMPLATE).execute(&pool).await?;
-    assert_eq!(get(&router, &format!("{BUILDER_RUNS}/large"), StatusCode::OK).await?, expected_legacy(TEMPLATE, "large"));
+    assert_eq!(get(&router, &format!("{path}?fields=result"), StatusCode::SERVICE_UNAVAILABLE).await?, json!({"error":"Workflow run detail exceeds the read budget"}));
+    sqlx::query("UPDATE public.mastra_workflow_runs SET header=header - 'x' WHERE workflow_name=$1 AND run_id='large'")
+        .bind(TEMPLATE).execute(&pool).await?;
+    assert_eq!(get(&router, &path, StatusCode::OK).await?, expected_journal(TEMPLATE, "large"));
+    sqlx::query("DROP TABLE public.mastra_workflow_run_entries").execute(&pool).await?;
+    assert_eq!(get(&router, &path, StatusCode::INTERNAL_SERVER_ERROR).await?, json!({"error":"Error getting agent builder action run"}));
     Ok(())
 }

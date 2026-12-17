@@ -11,6 +11,7 @@ use crate::{
         AppendWrite, HeaderlessAppend, WorkflowAppendError, WorkflowAppendResult,
         append_without_header_in_transaction, checkpoint_after_append,
     },
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_snapshot_compat::{WorkflowSnapshotCompatError, load_v2_snapshot_in_transaction},
     workflow_state_reads::js_truthy,
@@ -129,6 +130,7 @@ async fn append_guarded_in_transaction(
     request: WorkflowGuardedAppendRequest<'_>,
     step_id: &str,
 ) -> Result<Option<AppendWrite>, WorkflowGuardedAppendError> {
+    lock_run_ownership_claim(tx, request.run_id).await?;
     if let Some(fence) = request.fence {
         assert_write_fence(tx, fence, "appendWorkflowRunEntries").await?;
     }

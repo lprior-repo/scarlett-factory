@@ -187,7 +187,7 @@ async fn cron_schedule_ticks_through_worker_and_publishes_processor_run_snapshot
     assert_eq!(snapshot["runId"], run_id);
     assert_eq!(snapshot["status"], "success");
     assert_eq!(
-        snapshot["context"]["scheduleTrigger"],
+        snapshot["scheduleTrigger"],
         json!({
             "scheduleId": "schedule_cron-worker-fixture",
             "scheduledFireAt": first_slot,
@@ -195,7 +195,7 @@ async fn cron_schedule_ticks_through_worker_and_publishes_processor_run_snapshot
         })
     );
     assert_eq!(
-        snapshot["steps"]["input"],
+        snapshot["context"]["input"],
         json!({"phase": "input", "messages": []})
     );
 

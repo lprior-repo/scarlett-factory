@@ -224,40 +224,69 @@ async fn background_task_reads_filters_order_dates_and_zero_based_pages_in_stora
     Ok(())
 }
 
+const TERMINAL_WORKFLOW_ROWS: &str = r#"
+    INSERT INTO public.mastra_workflow_runs
+        (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+         "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
+         "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+    VALUES
+        ('code-agent-input-processor', 'run-a', 'resource-b', 'thread-a', 'success',
+         '{"status":"success","result":{"revision":"workflow-output"}}',
+         2, 0, false, 0, 0, 0, 'token-a', '2026-01-01', '2026-01-05',
+         '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
+        ('code-agent-output-processor', 'run-a', 'resource-a', 'thread-b', 'failed',
+         '{"status":"failed","error":{"message":"workflow failed"}}',
+         0, 0, false, 0, 0, 0, 'token-b', '2026-01-02', '2026-01-04',
+         '2026-01-02T00:00:00Z', '2026-01-04T00:00:00Z');
+    INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+    VALUES
+        ('code-agent-input-processor', 'run-a', 1, 'step', 'input', '{"phase":"input","messages":[]}'),
+        ('code-agent-input-processor', 'run-a', 2, 'step', 'processor:task-state',
+         '{"status":"success","output":{"revision":"workflow-output"}}');
+"#;
+
 #[tokio::test]
 async fn background_task_reads_select_run_and_scope_from_task_rows_only() -> TestResult {
     let (db, reader, _serial) = fixture(TASK_ROWS).await?;
-    db.apply(r#"
-        INSERT INTO public.mastra_workflow_snapshot
-            (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
-        VALUES ('flow-a', 'run-a', 'legacy-resource', '{"status":"running"}', now(), now());
-        INSERT INTO public.mastra_workflow_runs
-            (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
-             "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
-             "runToken", "createdAt", "updatedAt")
-        VALUES
-            ('flow-a', 'run-a', 'resource-b', 'thread-a', 'running', '{}',
-             0, 0, false, 0, 0, 0, 'token-a', now(), now()),
-            ('flow-b', 'run-a', 'resource-a', 'thread-b', 'running', '{}',
-             0, 0, false, 0, 0, 0, 'token-b', now(), now());
-        GRANT SELECT ON public.mastra_workflow_snapshot, public.mastra_workflow_runs TO task_http_reader;
-    "#).await?;
+    db.apply(TERMINAL_WORKFLOW_ROWS).await?;
+    let workflow_path = "/api/workflows/code-agent-input-processor/runs/run-a";
+    let task_path = "/api/background-tasks/archived%2Ftask";
     let (_, router) = mounted_router(&reader, Some("yes"));
+    assert_eq!(get(&router, workflow_path, StatusCode::INTERNAL_SERVER_ERROR).await?,
+        json!({"error":"Error getting workflow run"}));
+    let task_scope = "?runId=run-a&resourceId=resource-a&threadId=thread-a";
+    assert_list(&router, task_scope, &["archived/task"], 1).await?;
+    let task = get(&router, task_path, StatusCode::OK).await?;
+    assert_eq!(task["runId"], "run-a");
+    assert_eq!(task["resourceId"], "resource-a");
+    assert_eq!(task["threadId"], "thread-a");
+    assert_eq!(task["status"], "completed");
+    assert_eq!(task["result"], json!({"revision":"abc"}));
+
+    db.apply("GRANT SELECT ON public.mastra_workflow_runs, public.mastra_workflow_run_entries TO task_http_reader;").await?;
+    assert_eq!(get(&router, workflow_path, StatusCode::OK).await?, json!({
+        "workflowName":"code-agent-input-processor", "runId":"run-a", "resourceId":"resource-b",
+        "createdAt":"2026-01-01T00:00:00.000Z", "updatedAt":"2026-01-05T00:00:00.000Z",
+        "status":"success", "result":{"revision":"workflow-output"},
+        "payload":{"phase":"input","messages":[]},
+        "steps":{"processor:task-state":{"status":"success","output":{"revision":"workflow-output"}}}
+    }));
+    let resume = request(&router, Method::POST,
+        "/api/workflows/code-agent-input-processor/resume-async?runId=run-a", Some("{}")).await?;
+    assert_eq!(json_response(resume, StatusCode::CONFLICT).await?,
+        json!({"code":"WORKFLOW_RUN_NOT_SUSPENDED","error":"This workflow run was not suspended"}));
     for (query, ids, total) in [
         ("?runId=run-a&perPage=1&page=1", &["cancelled"][..], 2),
-        ("?runId=run-a&resourceId=resource-a&threadId=thread-a", &["archived/task"], 1),
+        (task_scope, &["archived/task"], 1),
         ("?runId=run-a&resourceId=resource-b&threadId=thread-b", &["cancelled"], 1),
         ("?runId=run-a&resourceId=resource-b&threadId=thread-a", &[], 0),
-        ("?runId=run-a&resourceId=legacy-resource", &[], 0),
+        ("?runId=run-a&resourceId=resource-a&threadId=thread-b", &[], 0),
         ("?runId=run-b", &["failed", "unscoped"], 2),
         ("?runId=run-b&resourceId=resource-a&threadId=thread-a", &["failed"], 1),
     ] {
         assert_list(&router, query, ids, total).await?;
     }
-    let task = get(&router, "/api/background-tasks/archived%2Ftask", StatusCode::OK).await?;
-    assert_eq!(task["runId"], "run-a");
-    assert_eq!(task["resourceId"], "resource-a");
-    assert_eq!(task["threadId"], "thread-a");
+    assert_eq!(get(&router, task_path, StatusCode::OK).await?, task);
     Ok(())
 }
 

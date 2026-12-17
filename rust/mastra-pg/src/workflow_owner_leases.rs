@@ -76,6 +76,20 @@ async fn read_in_transaction(
         .transpose()
 }
 
+pub(crate) async fn lock_run_ownership_claim(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"SELECT pg_advisory_xact_lock(hashtextextended(
+            jsonb_build_array('mastra:workflow-owner'::text, $1::text)::text, 0))"#,
+    )
+    .bind(run_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn claim_run_ownership(
     pool: &PgPool,
     run_id: &str,
@@ -98,14 +112,35 @@ async fn claim_inner(
     expected_generation: Option<i64>,
 ) -> Result<ClaimRunOwnershipResult, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let result = claim_run_ownership_in_tx(
+        &mut tx,
+        run_id,
+        owner_id,
+        lease_ms,
+        force,
+        expected_generation,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn claim_run_ownership_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    owner_id: &str,
+    lease_ms: i64,
+    force: bool,
+    expected_generation: Option<i64>,
+) -> Result<ClaimRunOwnershipResult, sqlx::Error> {
+    lock_run_ownership_claim(tx, run_id).await?;
     let lock_sql = format!("SELECT 1 FROM {TABLE} WHERE \"runId\" = $1 FOR UPDATE");
     let found = sqlx::query(&lock_sql)
         .bind(run_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .is_some();
     if !found && expected_generation.is_some_and(|generation| generation != 0) {
-        tx.commit().await?;
         return Ok(ClaimRunOwnershipResult {
             acquired: false,
             record: None,
@@ -121,11 +156,10 @@ async fn claim_inner(
             .bind(run_id)
             .bind(owner_id)
             .bind(lease_ms)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?;
         if let Some(row) = inserted {
             let record = decode_record(run_id.to_owned(), &row)?;
-            tx.commit().await?;
             return Ok(ClaimRunOwnershipResult {
                 acquired: true,
                 record: Some(record),
@@ -133,8 +167,7 @@ async fn claim_inner(
         }
     }
     let update_sql = format!(
-        "UPDATE {TABLE} SET generation = generation + 1, \"ownerId\" = $2, \
-         \"leaseExpiresAt\" = {NOW_MS} + $3, \"updatedAt\" = {NOW_MS} \
+        "UPDATE {TABLE} SET generation = generation + 1, \"ownerId\" = $2, \"leaseExpiresAt\" = {NOW_MS} + $3, \"updatedAt\" = {NOW_MS} \
          WHERE \"runId\" = $1 AND ($4::bigint IS NULL OR generation = $4) \
          AND ($5::boolean OR \"leaseExpiresAt\" IS NULL OR \"leaseExpiresAt\" <= {NOW_MS}) \
          RETURNING {OWNER_COLUMNS}"
@@ -145,9 +178,9 @@ async fn claim_inner(
         .bind(lease_ms)
         .bind(expected_generation)
         .bind(force)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
-    let result = if let Some(row) = claimed {
+    Ok(if let Some(row) = claimed {
         ClaimRunOwnershipResult {
             acquired: true,
             record: Some(decode_record(run_id.to_owned(), &row)?),
@@ -155,11 +188,9 @@ async fn claim_inner(
     } else {
         ClaimRunOwnershipResult {
             acquired: false,
-            record: read_in_transaction(&mut tx, run_id).await?,
+            record: read_in_transaction(tx, run_id).await?,
         }
-    };
-    tx.commit().await?;
-    Ok(result)
+    })
 }
 
 pub async fn renew_run_ownership(
@@ -175,24 +206,32 @@ pub async fn renew_run_ownership(
          AND \"leaseExpiresAt\" IS NOT NULL RETURNING {OWNER_COLUMNS}"
     );
     let result = async {
+        let mut tx = pool.begin().await?;
+        lock_run_ownership_claim(&mut tx, run_id).await?;
         let renewed = sqlx::query(&sql)
             .bind(run_id)
             .bind(generation)
             .bind(owner_id)
             .bind(lease_ms)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
         match renewed {
-            Some(row) => Ok(RenewRunOwnershipResult {
-                renewed: true,
-                record: Some(decode_record(run_id.to_owned(), &row)?),
-            }),
-            None => Ok(RenewRunOwnershipResult {
-                renewed: false,
-                record: get_run_ownership(pool, run_id)
-                    .await
-                    .map_err(|error| error.source)?,
-            }),
+            Some(row) => {
+                let record = decode_record(run_id.to_owned(), &row)?;
+                tx.commit().await?;
+                Ok(RenewRunOwnershipResult {
+                    renewed: true,
+                    record: Some(record),
+                })
+            }
+            None => {
+                let record = read_in_transaction(&mut tx, run_id).await?;
+                tx.commit().await?;
+                Ok(RenewRunOwnershipResult {
+                    renewed: false,
+                    record,
+                })
+            }
         }
     }
     .await;
@@ -205,18 +244,37 @@ pub async fn release_run_ownership(
     generation: i64,
     owner_id: &str,
 ) -> Result<bool, WorkflowOwnerLeaseError> {
+    let result = async {
+        let mut tx = pool.begin().await?;
+        let released = release_run_ownership_in_tx(&mut tx, run_id, generation, owner_id, false).await?;
+        tx.commit().await?;
+        Ok(released)
+    }
+    .await;
+    result.map_err(|error| WorkflowOwnerLeaseError::new("release", run_id, error))
+}
+
+pub(crate) async fn release_run_ownership_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    generation: i64,
+    owner_id: &str,
+    retire_generation: bool,
+) -> Result<bool, sqlx::Error> {
+    lock_run_ownership_claim(tx, run_id).await?;
     let sql = format!(
-        "UPDATE {TABLE} SET \"leaseExpiresAt\" = NULL, \"updatedAt\" = {NOW_MS} \
+        "UPDATE {TABLE} SET generation = generation + ($4::boolean)::int, \
+         \"leaseExpiresAt\" = NULL, \"updatedAt\" = {NOW_MS} \
          WHERE \"runId\" = $1 AND generation = $2 AND \"ownerId\" = $3 RETURNING \"runId\""
     );
-    sqlx::query(&sql)
+    Ok(sqlx::query(&sql)
         .bind(run_id)
         .bind(generation)
         .bind(owner_id)
-        .fetch_optional(pool)
-        .await
-        .map(|row| row.is_some())
-        .map_err(|error| WorkflowOwnerLeaseError::new("release", run_id, error))
+        .bind(retire_generation)
+        .fetch_optional(&mut **tx)
+        .await?
+        .is_some())
 }
 
 pub async fn get_run_ownership(

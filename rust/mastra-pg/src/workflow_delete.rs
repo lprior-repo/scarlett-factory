@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::{
     WorkflowStorageVersion,
     workflow_json::{WorkflowJsonError, encode_pg_json},
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_state_reads::{WorkflowStateReadError, load_referenced_state},
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
@@ -32,6 +33,7 @@ pub async fn delete_workflow_run_by_id(
     fence: Option<RunWriteFence<'_>>,
 ) -> Result<(), WorkflowDeleteError> {
     let mut tx = pool.begin().await?;
+    lock_run_ownership_claim(&mut tx, run_id).await?;
     if let Some(fence) = fence {
         assert_write_fence(&mut tx, fence, "deleteWorkflowRunById").await?;
     }

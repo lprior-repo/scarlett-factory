@@ -70,7 +70,8 @@ async fn materialize_in_snapshot(
     header: Option<Map<String, Value>>,
     budget: Option<&mut JournalReadBudget>,
 ) -> Result<Option<Value>, WorkflowFullRunError> {
-    let Some(run) = read_run(tx, workflow_name, run_id, SuccessfulSteps::Full, budget).await? else {
+    let Some(run) = read_run(tx, workflow_name, run_id, SuccessfulSteps::Full, budget).await?
+    else {
         return Ok(None);
     };
     Ok(Some(materialize_workflow_snapshot(
@@ -131,7 +132,9 @@ async fn read_run(
         JournalReadBudget::check_paths(&entries)?;
     }
     let state_base = match (state_base_of(&entries, None)?, budget) {
-        (Some(reference), Some(budget)) => load_referenced_state_bounded(tx, reference, budget).await?,
+        (Some(reference), Some(budget)) => {
+            load_referenced_state_bounded(tx, reference, budget).await?
+        }
         (Some(reference), None) => load_referenced_state(tx, reference).await?,
         (None, _) => None,
     };

@@ -20,6 +20,7 @@ mod http1_serve;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
 mod studio_assets;
+mod workflow_import_boot;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -476,6 +477,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
+    let retired = workflow_import_boot::complete(&pool).await?;
+    eprintln!("workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)");
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     launch_root::report_fallbacks();

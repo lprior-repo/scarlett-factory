@@ -6,6 +6,9 @@ BEGIN
   IF to_regclass('mastra_workflow_snapshot') IS NULL THEN
     RAISE EXCEPTION 'start the server once so the Factory schema exists before loading fixtures';
   END IF;
+  IF to_regclass('mastra_workflow_run_entries') IS NOT NULL THEN
+    DELETE FROM mastra_workflow_run_entries WHERE run_id LIKE 'ts-glm-%';
+  END IF;
 END
 $$;
 DELETE FROM mastra_thread_state WHERE "threadId" LIKE 'ts-glm-%';

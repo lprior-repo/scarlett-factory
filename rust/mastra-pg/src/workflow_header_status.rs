@@ -3,11 +3,10 @@ use sqlx::{PgPool, Row};
 use thiserror::Error;
 
 const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
-const SNAPSHOT_TABLE: &str = "\"public\".\"mastra_workflow_snapshot\"";
 
 #[derive(Debug, Error)]
 pub enum WorkflowHeaderStatusError {
-    #[error("PostgreSQL query failed while reading workflow run header or status")]
+    #[error("PostgreSQL query failed while reading workflow run header")]
     Database(#[from] sqlx::Error),
 }
 
@@ -65,38 +64,4 @@ pub async fn load_workflow_run_header(
     })
     .transpose()
     .map_err(WorkflowHeaderStatusError::from)
-}
-
-pub async fn load_workflow_run_status(
-    pool: &PgPool,
-    workflow_name: &str,
-    run_id: &str,
-) -> Result<Option<String>, WorkflowHeaderStatusError> {
-    let snapshot_type: Option<String> = sqlx::query_scalar(
-        "SELECT data_type FROM information_schema.columns \
-         WHERE table_schema = 'public' AND table_name = 'mastra_workflow_snapshot' \
-           AND column_name = 'snapshot'",
-    )
-    .fetch_optional(pool)
-    .await?;
-    let status_expression = match snapshot_type.as_deref() {
-        Some("jsonb") => "snapshot ->> 'status'",
-        _ => {
-            "regexp_replace(snapshot::text, '\\\\u(0000|[Dd][89A-Fa-f][0-9A-Fa-f]{2})', '', 'g')::jsonb ->> 'status'"
-        }
-    };
-    let query = format!(
-        "SELECT COALESCE( \
-           (SELECT status FROM {RUNS_TABLE} WHERE workflow_name = $1 AND run_id = $2), \
-           (SELECT {status_expression} FROM {SNAPSHOT_TABLE} \
-            WHERE \"workflow_name\" = $1 AND \"run_id\" = $2 \
-            ORDER BY \"createdAt\" DESC LIMIT 1) \
-         ) AS status"
-    );
-    sqlx::query_scalar::<_, Option<String>>(&query)
-        .bind(workflow_name)
-        .bind(run_id)
-        .fetch_one(pool)
-        .await
-        .map_err(WorkflowHeaderStatusError::from)
 }

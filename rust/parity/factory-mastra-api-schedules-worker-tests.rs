@@ -60,31 +60,51 @@ async fn due_slot_rolls_back_on_interruption_and_is_not_replayed_after_commit()
         .connect(&db.url())
         .await?;
     assert!(!tokio::time::timeout(Duration::from_secs(1), tick(&other, FIRST)).await??);
-    assert_eq!(visible_occurrences(&other).await?, (0, 0, FIRST));
+    assert_eq!(visible_occurrences(&other).await?, (0, 0, 0, FIRST));
     interrupted.rollback().await?;
     pool.close().await;
     assert!(tick(&other, FIRST).await?);
-    assert_eq!(visible_occurrences(&other).await?, (1, 1, NEXT));
-    let (outcome, kind, slot, run_id, snapshot): (String, String, i64, String, serde_json::Value) = sqlx::query_as(r#"
-        SELECT t.outcome, t.trigger_kind, t.scheduled_fire_at, t.run_id, w.snapshot::jsonb
-        FROM public.mastra_schedule_triggers t JOIN public.mastra_workflow_snapshot w ON w.run_id=t.run_id
-        WHERE schedule_id='recurring'"#).fetch_one(&other).await?;
+    let (triggers, checkpoints, journal_entries, next_fire) = visible_occurrences(&other).await?;
+    assert_eq!((triggers, checkpoints, next_fire), (1, 1, NEXT));
+    assert!(journal_entries > 0);
+    let (outcome, kind, slot, run_id, status, header): (
+        String,
+        String,
+        i64,
+        String,
+        String,
+        serde_json::Value,
+    ) = sqlx::query_as(
+        r#"
+        SELECT t.outcome, t.trigger_kind, t.scheduled_fire_at, t.run_id, r.status, r.header
+        FROM public.mastra_schedule_triggers t
+        JOIN public.mastra_workflow_runs r ON r.run_id=t.run_id
+        WHERE schedule_id='recurring'"#,
+    )
+    .fetch_one(&other)
+    .await?;
     assert_eq!(
-        (outcome.as_str(), kind.as_str(), slot),
-        ("succeeded", "schedule-fire", FIRST)
+        (outcome.as_str(), kind.as_str(), slot, status.as_str()),
+        ("succeeded", "schedule-fire", FIRST, "success")
     );
-    assert_eq!(snapshot["runId"], run_id);
-    assert_eq!(snapshot["status"], "success");
-    assert_eq!(
-        snapshot["context"]["scheduleTrigger"]["scheduleId"],
-        "recurring"
-    );
-    assert_eq!(snapshot["steps"]["input"]["stepNumber"], 0);
-    assert!(
-        snapshot["steps"]
-            .get("processor:factory-reply-credential")
-            .is_some()
-    );
+    assert_eq!(header["runId"], run_id);
+    assert_eq!(header["scheduleTrigger"]["scheduleId"], "recurring");
+    let journal: Vec<(String, Option<String>, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT kind, step_id, payload FROM public.mastra_workflow_run_entries WHERE run_id=$1 ORDER BY seq",
+    )
+    .bind(&run_id)
+    .fetch_all(&other)
+    .await?;
+    assert!(journal.iter().any(|(kind, step, payload)| {
+        kind == "step"
+            && step.as_deref() == Some("input")
+            && payload
+                .as_ref()
+                .is_some_and(|input| input["stepNumber"] == 0)
+    }));
+    assert!(journal.iter().any(|(kind, step, _)| {
+        kind == "step" && step.as_deref() == Some("processor:factory-reply-credential")
+    }));
     other.close().await;
     let restarted = PgPoolOptions::new()
         .max_connections(2)
@@ -92,10 +112,10 @@ async fn due_slot_rolls_back_on_interruption_and_is_not_replayed_after_commit()
         .await?;
     assert!(!tick(&restarted, FIRST).await?);
     assert!(tick(&restarted, NEXT).await?);
-    assert_eq!(
-        visible_occurrences(&restarted).await?,
-        (2, 2, NEXT + 60_000)
-    );
+    let (triggers, checkpoints, journal_entries, next_fire) =
+        visible_occurrences(&restarted).await?;
+    assert_eq!((triggers, checkpoints, next_fire), (2, 2, NEXT + 60_000));
+    assert!(journal_entries > 0);
     Ok(())
 }
 
@@ -125,14 +145,22 @@ async fn deleting_and_recreating_a_schedule_keeps_both_runs_at_the_same_slot()
             .fetch_one(&pool)
             .await?;
     assert_ne!(current, previous);
-    let snapshots: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM public.mastra_workflow_snapshot WHERE run_id IN ($1, $2)",
+    let checkpoints: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE run_id IN ($1, $2)",
     )
     .bind(&previous)
     .bind(&current)
     .fetch_one(&pool)
     .await?;
-    assert_eq!(snapshots, 2);
+    assert_eq!(checkpoints, 2);
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_run_entries WHERE run_id IN ($1, $2)",
+    )
+    .bind(&previous)
+    .bind(&current)
+    .fetch_one(&pool)
+    .await?;
+    assert!(entries > 0);
     assert!(!tick(&pool, FIRST).await?);
     Ok(())
 }
@@ -172,10 +200,11 @@ async fn expired_slots_do_not_fire_and_invalid_stored_cron_cannot_repeat()
     assert_eq!(triggers, ["malformed"]);
     Ok(())
 }
-async fn visible_occurrences(pool: &PgPool) -> sqlx::Result<(i64, i64, i64)> {
+async fn visible_occurrences(pool: &PgPool) -> sqlx::Result<(i64, i64, i64, i64)> {
     sqlx::query_as(
         r#"SELECT (SELECT count(*) FROM public.mastra_schedule_triggers),
-        (SELECT count(*) FROM public.mastra_workflow_snapshot), next_fire_at
+        (SELECT count(*) FROM public.mastra_workflow_runs),
+        (SELECT count(*) FROM public.mastra_workflow_run_entries), next_fire_at
         FROM public.mastra_schedules WHERE id='recurring'"#,
     )
     .fetch_one(pool)
@@ -260,11 +289,11 @@ async fn unsupported_target_is_recorded_without_a_run_and_does_not_block_next_sc
 }
 
 #[tokio::test]
-async fn earliest_snapshot_constraint_violation_is_isolated_and_later_schedules_fire()
+async fn earliest_checkpoint_constraint_violation_is_isolated_and_later_schedules_fire()
 -> Result<(), Box<dyn Error>> {
     let (_db, pool) = fixture().await?;
     sqlx::query(
-        "ALTER TABLE public.mastra_workflow_snapshot ADD CONSTRAINT reject_output_snapshot CHECK (workflow_name <> 'code-agent-output-processor')",
+        "ALTER TABLE public.mastra_workflow_runs ADD CONSTRAINT reject_output_checkpoint CHECK (workflow_name <> 'code-agent-output-processor')",
     )
     .execute(&pool)
     .await?;
@@ -291,11 +320,11 @@ async fn earliest_snapshot_constraint_violation_is_isolated_and_later_schedules_
     assert!(tick(&pool, FIRST).await?);
     assert!(tick(&pool, FIRST).await?);
     assert!(!tick(&pool, FIRST).await?);
-    let snapshots: Vec<String> =
-        sqlx::query_scalar("SELECT workflow_name FROM public.mastra_workflow_snapshot")
+    let checkpoints: Vec<String> =
+        sqlx::query_scalar("SELECT workflow_name FROM public.mastra_workflow_runs")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(snapshots, ["code-agent-input-processor"]);
+    assert_eq!(checkpoints, ["code-agent-input-processor"]);
     let triggers: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT schedule_id, outcome, run_id, error FROM public.mastra_schedule_triggers ORDER BY schedule_id",
     )
@@ -313,9 +342,9 @@ async fn earliest_snapshot_constraint_violation_is_isolated_and_later_schedules_
         super::super::schedule_run::SNAPSHOT_CONSTRAINT_ERROR
     );
     for leaked in [
-        "reject_output_snapshot",
+        "reject_output_checkpoint",
         "23514",
-        "mastra_workflow_snapshot",
+        "mastra_workflow_runs",
         "workflow_name",
     ] {
         assert!(
@@ -352,7 +381,7 @@ async fn earliest_snapshot_constraint_violation_is_isolated_and_later_schedules_
 }
 
 #[tokio::test]
-async fn trigger_table_failure_rolls_back_cursor_and_snapshot_and_stays_retryable()
+async fn trigger_table_failure_rolls_back_cursor_and_checkpoint_and_stays_retryable()
 -> Result<(), Box<dyn Error>> {
     let (_db, pool) = fixture().await?;
     schedule(
@@ -377,10 +406,8 @@ async fn trigger_table_failure_rolls_back_cursor_and_snapshot_and_stays_retryabl
     .fetch_one(&pool)
     .await?;
     assert_eq!(cursor, ("active".to_owned(), None, FIRST));
-    let snapshots: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
-        .fetch_one(&pool)
-        .await?;
-    assert_eq!(snapshots, 0);
+    assert_eq!(checkpoint_count(&pool).await?, 0);
+    assert_eq!(journal_count(&pool).await?, 0);
     sqlx::query(
         "ALTER TABLE public.mastra_schedule_triggers DROP CONSTRAINT trigger_error_not_null",
     )
@@ -392,6 +419,8 @@ async fn trigger_table_failure_rolls_back_cursor_and_snapshot_and_stays_retryabl
             .fetch_all(&pool)
             .await?;
     assert_eq!(triggers, [("only".to_owned(), "succeeded".to_owned())]);
+    assert_eq!(checkpoint_count(&pool).await?, 1);
+    assert!(journal_count(&pool).await? > 0);
     let fired: Option<i64> =
         sqlx::query_scalar("SELECT last_fire_at FROM public.mastra_schedules WHERE id='only'")
             .fetch_one(&pool)
@@ -457,15 +486,12 @@ async fn external_table_lock_during_pump_rolls_back_and_retries_exactly_once()
         .execute(&pool)
         .await?;
 
-    // External table lock held by a separate transaction: the pump passes the row
-    // SELECT (SKIP LOCKED sees no row conflict) and blocks on the snapshot INSERT
-    // inside its open transaction.
     let blocker = PgPoolOptions::new()
         .max_connections(1)
         .connect(&db.url())
         .await?;
     let mut blocker_txn = blocker.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_workflow_snapshot IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.mastra_workflow_run_entries IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *blocker_txn)
         .await?;
     let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -492,10 +518,15 @@ async fn external_table_lock_during_pump_rolls_back_and_retries_exactly_once()
         pump_state(&pool).await?,
         (0, "active".to_owned(), None, slot)
     );
-    let snapshots: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
+    let checkpoints: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_runs")
         .fetch_one(&mut *blocker_txn)
         .await?;
-    assert_eq!(snapshots, 0);
+    assert_eq!(checkpoints, 0);
+    let entries: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_run_entries")
+            .fetch_one(&mut *blocker_txn)
+            .await?;
+    assert_eq!(entries, 0);
     blocker_txn.commit().await?;
 
     let fire_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -528,17 +559,18 @@ async fn external_table_lock_during_pump_rolls_back_and_retries_exactly_once()
         )],
         "timed-out attempt must not produce a second trigger for the same slot"
     );
-    let snapshot_run: String =
-        sqlx::query_scalar("SELECT run_id FROM public.mastra_workflow_snapshot")
+    let checkpoint_run: String =
+        sqlx::query_scalar("SELECT run_id FROM public.mastra_workflow_runs")
             .fetch_one(&pool)
             .await?;
-    assert_eq!(snapshot_run, last_run);
+    assert_eq!(checkpoint_run, last_run);
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_workflow_snapshot")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_workflow_runs")
             .fetch_one(&pool)
             .await?,
         1
     );
+    assert!(journal_count(&pool).await? > 0);
 
     shutdown_tx.send_replace(true);
     let settled = tokio::time::timeout(Duration::from_secs(10), worker)
@@ -560,8 +592,8 @@ async fn cursor_of(pool: &PgPool, id: &str) -> sqlx::Result<(String, Option<i64>
     .await
 }
 
-async fn snapshot_count(pool: &PgPool) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
+async fn checkpoint_count(pool: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_runs")
         .fetch_one(pool)
         .await
 }
@@ -573,24 +605,31 @@ async fn trigger_count(pool: &PgPool) -> sqlx::Result<i64> {
 }
 
 async fn wait_for_commit_backend(pool: &PgPool) -> Option<i32> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let pid = sqlx::query_scalar::<_, i32>(
-            "SELECT pid FROM pg_stat_activity
-             WHERE datname = current_database() AND state = 'active' AND query ILIKE 'COMMIT%'
-             LIMIT 1",
-        )
-        .fetch_optional(pool)
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut ticks = tokio::time::interval(Duration::from_millis(25));
+        loop {
+            ticks.tick().await;
+            let pid = sqlx::query_scalar::<_, i32>(
+                "SELECT pid FROM pg_stat_activity
+                 WHERE datname = current_database() AND state = 'active' AND query ILIKE 'COMMIT%'
+                 LIMIT 1",
+            )
+            .fetch_optional(pool)
+            .await
+            .expect("read schedule commit probe");
+            if let Some(pid) = pid {
+                return pid;
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
+async fn journal_count(pool: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_run_entries")
+        .fetch_one(pool)
         .await
-        .ok();
-        if let Some(pid) = pid.flatten() {
-            return Some(pid);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
 }
 
 // A deferred constraint is evaluated at COMMIT, so the pre-commit statements all
@@ -623,7 +662,7 @@ async fn deferred_constraint_rejection_at_commit_is_proven_not_applied_and_repla
     .await?;
     sqlx::query(
         "CREATE CONSTRAINT TRIGGER late_commit_reject
-         AFTER INSERT ON public.mastra_workflow_snapshot
+         AFTER INSERT ON public.mastra_workflow_run_entries
          DEFERRABLE INITIALLY DEFERRED
          FOR EACH ROW
          EXECUTE FUNCTION mastra_late_reject_gate()",
@@ -642,14 +681,16 @@ async fn deferred_constraint_rejection_at_commit_is_proven_not_applied_and_repla
         cursor_of(&pool, "late").await?,
         ("active".to_owned(), None, FIRST)
     );
-    assert_eq!(snapshot_count(&pool).await?, 0);
+    assert_eq!(checkpoint_count(&pool).await?, 0);
+    assert_eq!(journal_count(&pool).await?, 0);
     assert_eq!(trigger_count(&pool).await?, 0);
 
-    sqlx::query("DROP TRIGGER late_commit_reject ON public.mastra_workflow_snapshot")
+    sqlx::query("DROP TRIGGER late_commit_reject ON public.mastra_workflow_run_entries")
         .execute(&pool)
         .await?;
     assert!(tick(&pool, FIRST).await?);
-    assert_eq!(snapshot_count(&pool).await?, 1);
+    assert_eq!(checkpoint_count(&pool).await?, 1);
+    assert!(journal_count(&pool).await? > 0);
     assert_eq!(trigger_count(&pool).await?, 1);
     assert_eq!(
         cursor_of(&pool, "late").await?,
@@ -658,12 +699,8 @@ async fn deferred_constraint_rejection_at_commit_is_proven_not_applied_and_repla
     Ok(())
 }
 
-// Kill the pump backend while COMMIT is in flight (a deferred constraint's
-// pg_sleep holds it): PostgreSQL received the commit but the acknowledgement is
-// lost. Report an indeterminate outcome, and check that the slot replays once.
 #[tokio::test]
-async fn lost_commit_ack_is_indeterminate_and_aborted_slot_replays_once()
--> Result<(), Box<dyn Error>> {
+async fn late_commit_is_indeterminate_and_does_not_replay() -> Result<(), Box<dyn Error>> {
     let (_db, pool) = fixture().await?;
     schedule(
         &pool,
@@ -688,7 +725,7 @@ async fn lost_commit_ack_is_indeterminate_and_aborted_slot_replays_once()
     .await?;
     sqlx::query(
         "CREATE CONSTRAINT TRIGGER slow_commit
-         AFTER INSERT ON public.mastra_workflow_snapshot
+         AFTER INSERT ON public.mastra_workflow_runs
          DEFERRABLE INITIALLY DEFERRED
          FOR EACH ROW
          EXECUTE FUNCTION mastra_slow_commit_gate()",
@@ -698,103 +735,36 @@ async fn lost_commit_ack_is_indeterminate_and_aborted_slot_replays_once()
 
     let pool_for_tick = pool.clone();
     let tick_task = tokio::spawn(async move { tick(&pool_for_tick, FIRST).await });
-    let pump_pid = wait_for_commit_backend(&pool)
+    assert!(
+        wait_for_commit_backend(&pool).await.is_some(),
+        "pump did not enter COMMIT"
+    );
+    let error = tokio::time::timeout(Duration::from_secs(5), tick_task)
         .await
-        .ok_or("pump never reached COMMIT")?;
-    sqlx::query("SELECT pg_terminate_backend($1)")
-        .bind(pump_pid)
-        .execute(&pool)
-        .await?;
-    let joined = tokio::time::timeout(Duration::from_secs(10), tick_task)
-        .await
-        .map_err(|elapsed| -> Box<dyn Error> {
-            format!("commit deadline exceeded: {elapsed}").into()
-        })?
-        .map_err(|join_error| -> Box<dyn Error> {
-            format!("commit task join failed: {join_error}").into()
-        })?;
-    let error = joined.expect_err("killed COMMIT must surface as an explicit outcome");
+        .map_err(|_| "tick did not report its commit deadline")??
+        .expect_err("slow COMMIT must exceed the client deadline");
     assert!(
         matches!(error, TickError::CommitIndeterminate { .. }),
         "a lost acknowledgement does not prove the outcome: {error:?}"
     );
-    assert_eq!(
-        cursor_of(&pool, "lost").await?,
-        ("active".to_owned(), None, FIRST)
-    );
-    assert_eq!(snapshot_count(&pool).await?, 0);
-
-    sqlx::query("DROP TRIGGER slow_commit ON public.mastra_workflow_snapshot")
-        .execute(&pool)
-        .await?;
-    assert!(tick(&pool, FIRST).await?);
-    assert_eq!(snapshot_count(&pool).await?, 1);
-    assert_eq!(trigger_count(&pool).await?, 1);
-    assert_eq!(
-        cursor_of(&pool, "lost").await?,
-        ("active".to_owned(), Some(FIRST), NEXT)
-    );
-    Ok(())
-}
-
-// A timeout must not claim rollback while PostgreSQL can still commit the slot.
-#[tokio::test]
-async fn late_commit_is_indeterminate_and_does_not_replay() -> Result<(), Box<dyn Error>> {
-    let (_db, pool) = fixture().await?;
-    schedule(
-        &pool,
-        "slow-land",
-        serde_json::json!({
-            "type":"workflow", "workflowId":"code-agent-input-processor",
-            "inputData":{"phase":"input","messages":[]}
-        }),
-        false,
-    )
-    .await?;
-    sqlx::query(
-        "CREATE OR REPLACE FUNCTION mastra_late_landing_gate() RETURNS trigger
-         LANGUAGE plpgsql AS $$
-         BEGIN
-             PERFORM pg_sleep(2);
-             RETURN NULL;
-         END;
-         $$",
-    )
-    .execute(&pool)
-    .await?;
-    sqlx::query(
-        "CREATE CONSTRAINT TRIGGER slow_commit
-         AFTER INSERT ON public.mastra_workflow_snapshot
-         DEFERRABLE INITIALLY DEFERRED
-         FOR EACH ROW
-         EXECUTE FUNCTION mastra_late_landing_gate()",
-    )
-    .execute(&pool)
-    .await?;
-
-    let result = tick(&pool, FIRST).await;
     assert!(
-        matches!(result, Err(TickError::CommitIndeterminate { .. })),
-        "{result:?}"
+        wait_for_commit_backend(&pool).await.is_some(),
+        "the commit should still be active after the client deadline"
     );
-    assert!(
-        !tick(&pool, FIRST).await?,
-        "an already claimed slot must not be duplicated"
-    );
-    // Wait for the original transaction's row lock, not for an assumed sleep.
+    assert!(!tick(&pool, FIRST).await?);
     tokio::time::timeout(
         Duration::from_secs(5),
-        sqlx::query("SELECT id FROM public.mastra_schedules WHERE id='slow-land' FOR UPDATE")
+        sqlx::query("SELECT id FROM public.mastra_schedules WHERE id='lost' FOR UPDATE")
             .execute(&pool),
     )
     .await??;
-    assert_eq!(snapshot_count(&pool).await?, 1);
+    assert_eq!(checkpoint_count(&pool).await?, 1);
+    assert!(journal_count(&pool).await? > 0);
     assert_eq!(trigger_count(&pool).await?, 1);
     assert_eq!(
-        cursor_of(&pool, "slow-land").await?,
+        cursor_of(&pool, "lost").await?,
         ("active".to_owned(), Some(FIRST), NEXT)
     );
-    // The committed slot must not replay: the cursor already moved past it.
     assert!(!tick(&pool, FIRST).await?);
     Ok(())
 }

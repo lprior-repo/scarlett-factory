@@ -13,6 +13,7 @@ use crate::{
         AppendWrite, HeaderlessAppend, WorkflowAppendError, append_without_header_in_transaction,
         checkpoint_after_append,
     },
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_step_reads::{WorkflowStepReadError, load_steps_in_transaction},
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
@@ -52,6 +53,7 @@ pub async fn merge_workflow_run_step_result(
     request: WorkflowStepMergeRequest<'_>,
 ) -> Result<Option<WorkflowStepMergeResult>, WorkflowStepMergeError> {
     let mut tx = pool.begin().await?;
+    lock_run_ownership_claim(&mut tx, request.run_id).await?;
     if let Some(fence) = request.fence {
         assert_write_fence(&mut tx, fence, "mergeWorkflowRunStepResult").await?;
     }

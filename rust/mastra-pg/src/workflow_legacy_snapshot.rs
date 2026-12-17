@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::{
     workflow_json::{WorkflowJsonError, encode_pg_json},
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
 
@@ -63,9 +64,16 @@ pub async fn persist_workflow_snapshot(
          RETURNING 1 AS written"
     );
     match fence {
-        None => run_upsert(pool, &query, &input, &snapshot).await,
+        None => {
+            let mut tx = pool.begin().await?;
+            lock_run_ownership_claim(&mut tx, input.run_id).await?;
+            let written = run_upsert_in_transaction(&mut tx, &query, &input, &snapshot).await?;
+            tx.commit().await?;
+            Ok(written)
+        }
         Some(fence) => {
             let mut tx = pool.begin().await?;
+            lock_run_ownership_claim(&mut tx, input.run_id).await?;
             assert_write_fence(&mut tx, fence, "persistWorkflowSnapshot").await?;
             let written = run_upsert_in_transaction(&mut tx, &query, &input, &snapshot).await?;
             tx.commit().await?;
@@ -98,44 +106,6 @@ pub async fn load_workflow_snapshot_v1(
             .transpose()
             .map_err(WorkflowLegacySnapshotError::from),
     }
-}
-
-pub async fn load_suspended_snapshots_by_run_id(
-    pool: &PgPool,
-    schema: &str,
-    run_id: &str,
-) -> Result<Vec<(String, Value)>, WorkflowLegacySnapshotError> {
-    let snapshot_type = snapshot_column_type(pool, schema).await?;
-    let table = qualified_table(schema, "mastra_workflow_snapshot");
-    let status = status_expression("snapshot", &snapshot_type);
-    let rows = sqlx::query(&format!(
-        "SELECT workflow_name, snapshot::text AS snapshot FROM {table} \
-         WHERE run_id = $1 AND {status} = 'suspended' \
-         ORDER BY \"createdAt\" ASC"
-    ))
-    .bind(run_id)
-    .fetch_all(pool)
-    .await?;
-    rows.iter()
-        .map(|row| {
-            let workflow_name: String = row.try_get("workflow_name")?;
-            let raw: String = row.try_get("snapshot")?;
-            Ok((workflow_name, decode_snapshot(&raw)?))
-        })
-        .collect()
-}
-
-async fn run_upsert(
-    pool: &PgPool,
-    query: &str,
-    input: &PersistWorkflowSnapshot<'_>,
-    snapshot: &str,
-) -> Result<bool, WorkflowLegacySnapshotError> {
-    let row = bind_upsert(sqlx::query(query), input, snapshot)
-        .bind_if(input.expected_status.as_ref())
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.is_some())
 }
 
 async fn run_upsert_in_transaction(
@@ -189,7 +159,7 @@ async fn snapshot_column_type(pool: &PgPool, schema: &str) -> Result<String, sql
     .await
 }
 
-pub(crate) fn status_expression(column: &str, snapshot_type: &str) -> String {
+fn status_expression(column: &str, snapshot_type: &str) -> String {
     if snapshot_type == "jsonb" {
         format!("{column} ->> 'status'")
     } else {

@@ -9,6 +9,7 @@ use sqlx::{PgPool, Row, types::Json};
 use thiserror::Error;
 
 use crate::{
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_state_reads::{WorkflowStateReadError, load_workflow_run_state},
     workflow_write_fence::{WorkflowWriteFenceError, assert_write_fence},
@@ -73,6 +74,7 @@ pub async fn write_state_checkpoint(
         None => return Err(WorkflowStateWriteError::StateSizeOutOfRange(u64::MAX)),
     };
     let mut tx = pool.begin().await?;
+    lock_run_ownership_claim(&mut tx, run_id).await?;
     lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     sqlx::query(
         r#"WITH h AS (
@@ -108,6 +110,7 @@ pub async fn append_workflow_run_state_draft(
     draft: WorkflowRunStateDraft<'_>,
 ) -> Result<u64, WorkflowStateWriteError> {
     let mut tx = pool.begin().await?;
+    lock_run_ownership_claim(&mut tx, run_id).await?;
     if let Some(fence) = fence {
         assert_write_fence(&mut tx, fence, "appendWorkflowRunStateDraft").await?;
     }

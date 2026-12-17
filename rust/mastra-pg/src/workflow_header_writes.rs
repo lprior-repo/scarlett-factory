@@ -2,7 +2,10 @@ use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 
-use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence};
+use crate::{
+    workflow_owner_leases::lock_run_ownership_claim,
+    workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
+};
 
 const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
 
@@ -44,6 +47,7 @@ async fn update_in_transaction(
     expected_status: Option<&[&str]>,
     fence: Option<RunWriteFence<'_>>,
 ) -> Result<Option<Value>, WorkflowHeaderWriteError> {
+    lock_run_ownership_claim(tx, run_id).await?;
     if let Some(fence) = fence {
         assert_write_fence(tx, fence, "updateWorkflowRunHeader").await?;
     }

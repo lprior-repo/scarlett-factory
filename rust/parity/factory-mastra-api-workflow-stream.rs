@@ -1,23 +1,12 @@
 use axum::{
-    body::{Body, Bytes},
+    body::Body,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
-use std::convert::Infallible;
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use sha2::{Digest, Sha256};
 
-const RECORD_SEPARATOR: char = '\u{1e}';
-
-type EventCache = HashMap<(String, String), Vec<String>>;
-
-static EVENT_CACHE: LazyLock<Mutex<EventCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn event_cache() -> MutexGuard<'static, EventCache> {
-    EVENT_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
-}
+pub(super) const RECORD_SEPARATOR: char = '\u{1e}';
 
 fn framed(event: &str) -> String {
     let mut framed = String::with_capacity(event.len() + 1);
@@ -58,7 +47,21 @@ fn step_result(id: &str, call_id: &str, record: &Value, named: bool) -> Value {
     Value::Object(payload)
 }
 
-fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
+fn step_call_id(workflow_id: &str, run_id: &str, step: &str, record: &Value, index: usize) -> String {
+    let mut digest = Sha256::new();
+    for value in [workflow_id, run_id, step] {
+        digest.update(value.len().to_le_bytes());
+        digest.update(value.as_bytes());
+    }
+    digest.update(record["startedAt"].as_i64().unwrap_or_default().to_le_bytes());
+    digest.update(index.to_le_bytes());
+    let bytes: [u8; 32] = digest.finalize().into();
+    let mut id = [0; 16];
+    id.copy_from_slice(&bytes[..16]);
+    uuid::Builder::from_custom_bytes(id).into_uuid().to_string()
+}
+
+fn new_events(workflow_id: &str, run_id: &str, run: &Value, start_index: usize) -> Vec<String> {
     let mut events = vec![
         json!({
             "type": "workflow-start",
@@ -68,8 +71,8 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
         })
         .to_string(),
     ];
-    for (id, record) in executed_steps(run) {
-        let call_id = uuid::Uuid::new_v4().to_string();
+    for (index, (id, record)) in executed_steps(run).enumerate().skip(start_index) {
+        let call_id = step_call_id(workflow_id, run_id, id, record, index);
         events.push(
             json!({
                 "type": "workflow-step-start",
@@ -95,6 +98,9 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
             .to_string(),
         );
     }
+    if matches!(run["status"].as_str(), Some("pending" | "running" | "suspended")) {
+        return events;
+    }
     let mut payload = json!({
         "workflowStatus": run["status"],
         "metadata": {},
@@ -102,6 +108,8 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
     });
     if run["status"] == "success" {
         payload["finalWorkflowResult"] = run["result"].clone();
+    } else if let Some(error) = run.get("error") {
+        payload["metadata"]["error"] = error.clone();
     }
     events.push(
         json!({
@@ -115,39 +123,55 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
     events
 }
 
-fn legacy_events(run_id: &str, run: &Value) -> Vec<String> {
-    let mut events = vec![json!({"type": "start", "payload": {"runId": run_id}}).to_string()];
-    for (id, record) in executed_steps(run) {
-        let call_id = uuid::Uuid::new_v4().to_string();
-        events.push(
-            json!({
-                "type": "step-start",
-                "payload": {
-                    "id": id,
-                    "stepCallId": call_id,
-                    "startedAt": record["startedAt"],
-                    "status": "running",
-                    "request": {}
-                }
-            })
-            .to_string(),
-        );
-        events.push(
-            json!({
-                "type": "step-result",
-                "payload": step_result(id, &call_id, record, false)
-            })
-            .to_string(),
-        );
-        events.push(
-            json!({
-                "type": "step-finish",
-                "payload": {"id": id, "stepCallId": call_id, "metadata": {}}
-            })
-            .to_string(),
-        );
+pub(super) fn legacy_start(run_id: &str) -> String {
+    json!({"type": "start", "payload": {"runId": run_id}}).to_string()
+}
+
+pub(super) fn legacy_step_events(
+    workflow_id: &str,
+    run_id: &str,
+    id: &str,
+    record: &Value,
+    index: usize,
+) -> [String; 3] {
+    let call_id = step_call_id(workflow_id, run_id, id, record, index);
+    [
+        json!({
+            "type": "step-start",
+            "payload": {
+                "id": id,
+                "stepCallId": call_id,
+                "startedAt": record["startedAt"],
+                "status": "running",
+                "request": {}
+            }
+        })
+        .to_string(),
+        json!({
+            "type": "step-result",
+            "payload": step_result(id, &call_id, record, false)
+        })
+        .to_string(),
+        json!({
+            "type": "step-finish",
+            "payload": {"id": id, "stepCallId": call_id, "metadata": {}}
+        })
+        .to_string(),
+    ]
+}
+
+pub(super) fn legacy_finish(run_id: &str) -> String {
+    json!({"type": "finish", "payload": {"runId": run_id}}).to_string()
+}
+
+fn legacy_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
+    let mut events = vec![legacy_start(run_id)];
+    for (index, (id, record)) in executed_steps(run).enumerate() {
+        events.extend(legacy_step_events(workflow_id, run_id, id, record, index));
     }
-    events.push(json!({"type": "finish", "payload": {"runId": run_id}}).to_string());
+    if !matches!(run["status"].as_str(), Some("pending" | "running" | "suspended")) {
+        events.push(legacy_finish(run_id));
+    }
     events
 }
 
@@ -158,7 +182,7 @@ pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     response
 }
 
-pub(super) fn record_run(
+pub(super) fn respond_run(
     workflow_id: &str,
     run_id: &str,
     run: &Value,
@@ -166,35 +190,19 @@ pub(super) fn record_run(
     headers: &HeaderMap,
 ) -> Response {
     let events = if legacy {
-        legacy_events(run_id, run)
+        legacy_events(workflow_id, run_id, run)
     } else {
-        new_events(workflow_id, run_id, run)
+        new_events(workflow_id, run_id, run, 0)
     };
-    let body = frame(&events);
-    event_cache()
-        .entry((workflow_id.to_owned(), run_id.to_owned()))
-        .or_default()
-        .extend(events);
-    respond(Body::from(body), headers)
+    respond(Body::from(frame(&events)), headers)
 }
 
-pub(super) fn observe(
+pub(super) fn respond_run_from(
     workflow_id: &str,
     run_id: &str,
-    keep_open: bool,
+    run: &Value,
+    start_index: usize,
     headers: &HeaderMap,
 ) -> Response {
-    let events = event_cache()
-        .get(&(workflow_id.to_owned(), run_id.to_owned()))
-        .cloned()
-        .unwrap_or_default();
-    if keep_open {
-        let replay = stream::iter(
-            events
-                .into_iter()
-                .map(|event| Ok::<Bytes, Infallible>(Bytes::from(framed(&event)))),
-        );
-        return respond(Body::from_stream(replay.chain(stream::pending())), headers);
-    }
-    respond(Body::from(frame(&events)), headers)
+    respond(Body::from(frame(&new_events(workflow_id, run_id, run, start_index))), headers)
 }

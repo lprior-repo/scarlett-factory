@@ -1,41 +1,45 @@
+use std::{
+    error::Error,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
 use ::factory_board_workflow::RunStore;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use std::error::Error;
-
 use mastra_contracts::factory_board_run::{FACTORY_BOARD_WORKFLOW_ID, RunState, board_run_id};
 use serde::Deserialize;
-use serde_json::{Value, json};
-use sqlx::PgPool;
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 
 use crate::{
-    WorkflowStorageVersion::V1,
-    workflow_delete::{WorkflowDeleteError, delete_workflow_run_by_id},
     workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
-    workflow_legacy_snapshot::{
-        PersistWorkflowSnapshot, WorkflowLegacySnapshotError, load_workflow_snapshot_v1,
-        persist_workflow_snapshot,
-    },
+    workflow_lifecycle::{WorkflowLifecycleError, delete_claimed_v2_workflow_run},
     workflow_owner_leases::WorkflowOwnerLeaseError,
-    workflow_state_compat::{UpdateWorkflowState, WorkflowStateCompatError, update_workflow_state},
+    workflow_run_checkpoints::{
+        WorkflowRunCheckpointError, WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
+        write_workflow_run_checkpoint_in_tx,
+    },
+    workflow_snapshot_compat::{
+        WorkflowRunDetailError, read_v2_workflow_run_detail, read_v2_workflow_run_detail_in_tx,
+    },
+    workflow_state_reads::begin_read_snapshot,
     workflow_write_fence::RunWriteFence,
 };
 
 const WORKFLOW: &str = FACTORY_BOARD_WORKFLOW_ID;
-const SCHEMA: &str = "public";
 const SUSPENDED: &str = "suspended";
 
 #[derive(Debug, Error)]
 pub enum FactoryBoardWorkflowError {
     #[error(transparent)]
-    Delete(#[from] WorkflowDeleteError),
+    Database(#[from] sqlx::Error),
     #[error(transparent)]
     Lease(#[from] WorkflowOwnerLeaseError),
     #[error(transparent)]
-    Snapshot(#[from] WorkflowLegacySnapshotError),
+    Checkpoint(#[from] WorkflowRunCheckpointError),
     #[error(transparent)]
-    State(#[from] WorkflowStateCompatError),
+    Detail(#[from] WorkflowRunDetailError),
+    #[error(transparent)]
+    Lifecycle(#[from] WorkflowLifecycleError),
     #[error(transparent)]
     Decode(#[from] serde_json::Error),
     #[error("another driver owns this board workflow run")]
@@ -44,6 +48,8 @@ pub enum FactoryBoardWorkflowError {
     AlreadyExists,
     #[error("the board workflow run is not suspended")]
     NotSuspended,
+    #[error("the board workflow run cannot be modified because its state is shared")]
+    SharedState,
     #[error("the stored board workflow does not have a usable phase step")]
     InvalidPhase,
     #[error("the board input could not be applied")]
@@ -70,26 +76,32 @@ impl<'a> FactoryBoardWorkflow<'a> {
         let run =
             with_workflow_run_lease(self.pool, lease_request(&run_id, owner_id), async |fence| {
                 let phase = suspended_phase(input, 1, now_ms(), None, &now_ms);
-                let snapshot = initial_snapshot(&run_id, input, phase, now_ms());
-                let written = persist_workflow_snapshot(
-                    self.pool,
-                    SCHEMA,
-                    PersistWorkflowSnapshot {
+                let header = initial_header(&run_id, now_ms());
+                let steps = Map::from_iter([
+                    ("input".to_owned(), json!(input)),
+                    ("phase".to_owned(), phase),
+                ]);
+                let mut tx = self.pool.begin().await?;
+                let result = checkpoint_result(
+                    &mut tx,
+                    WorkflowRunCheckpointRequest {
                         workflow_name: WORKFLOW,
                         run_id: &run_id,
                         resource_id: None,
-                        snapshot: &snapshot,
-                        created_at: None,
-                        updated_at: None,
-                        expected_status: Some(Vec::new()),
+                        thread_id: None,
+                        header: &header,
+                        steps: &steps,
+                        state: None,
+                        state_base: None,
+                        state_patch: None,
+                        expected_status: Some(&[]),
+                        fence: Some(fence),
                     },
-                    Some(fence),
                 )
-                .await?;
-                if !written {
-                    return Err(FactoryBoardWorkflowError::AlreadyExists);
-                }
-                suspended_result(snapshot)
+                .await?
+                .ok_or(FactoryBoardWorkflowError::AlreadyExists)?;
+                tx.commit().await?;
+                Ok(result)
             })
             .await?;
         settled(run)
@@ -111,11 +123,8 @@ impl<'a> FactoryBoardWorkflow<'a> {
         let run_id = board_run_id(work_item_id);
         let run =
             with_workflow_run_lease(self.pool, lease_request(&run_id, owner_id), async |fence| {
-                let snapshot = self
-                    .load_by_run_id(&run_id)
-                    .await?
-                    .ok_or(FactoryBoardWorkflowError::NotSuspended)?;
-                let (current, iteration) = phase_to_resume(&snapshot)?;
+                let stored = read_to_resume(self.pool, &run_id).await?;
+                let (current, iteration) = phase_to_resume(&stored.snapshot)?;
                 let resumed_at = now_ms();
                 let next = apply(input_id, work_item_id, &current, fence).await?;
                 let phase = suspended_phase(
@@ -125,9 +134,7 @@ impl<'a> FactoryBoardWorkflow<'a> {
                     Some(resumed_at),
                     &now_ms,
                 );
-                let snapshot =
-                    persist_resumed(self.pool, &run_id, snapshot, phase, now_ms(), fence).await?;
-                suspended_result(snapshot)
+                persist_resumed(self.pool, stored, phase, now_ms(), fence).await
             })
             .await?;
         settled(run)
@@ -137,14 +144,10 @@ impl<'a> FactoryBoardWorkflow<'a> {
         &self,
         work_item_id: &str,
     ) -> Result<Option<Value>, FactoryBoardWorkflowError> {
-        self.load_by_run_id(&board_run_id(work_item_id)).await
-    }
-
-    async fn load_by_run_id(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<Value>, FactoryBoardWorkflowError> {
-        Ok(load_workflow_snapshot_v1(self.pool, SCHEMA, WORKFLOW, run_id).await?)
+        let run_id = board_run_id(work_item_id);
+        Ok(read_v2_workflow_run_detail(self.pool, WORKFLOW, &run_id)
+            .await?
+            .map(|run| run.snapshot))
     }
 
     pub async fn delete(
@@ -155,10 +158,7 @@ impl<'a> FactoryBoardWorkflow<'a> {
         let run_id = board_run_id(work_item_id);
         let run =
             with_workflow_run_lease(self.pool, lease_request(&run_id, owner_id), async |fence| {
-                Ok(
-                    delete_workflow_run_by_id(self.pool, WORKFLOW, &run_id, Some(V1), Some(fence))
-                        .await?,
-                )
+                delete_run(self.pool, fence).await
             })
             .await?;
         settled(run)
@@ -223,10 +223,9 @@ fn suspended_phase(
     phase
 }
 
-fn initial_snapshot(run_id: &str, input: &RunState, phase: Value, timestamp: u64) -> Value {
+fn initial_header(run_id: &str, timestamp: u64) -> Value {
     json!({
-        "runId": run_id, "status": SUSPENDED, "value": {},
-        "context": { "input": input, "phase": phase },
+        "runId": run_id, "status": SUSPENDED,
         "activePaths": [0], "activeStepsPath": {}, "stepExecutionPath": [],
         "serializedStepGraph": [{
             "type": "loop", "loopType": "dountil",
@@ -238,40 +237,174 @@ fn initial_snapshot(run_id: &str, input: &RunState, phase: Value, timestamp: u64
     })
 }
 
-async fn persist_resumed(
+#[derive(PartialEq, Eq)]
+struct BoardRunRevision {
+    run_token: String,
+    row_version: String,
+}
+
+struct BoardRunRow {
+    status: String,
+    revision: BoardRunRevision,
+    thread_id: Option<String>,
+    shared: bool,
+}
+
+impl BoardRunRow {
+    fn require_unshared(&self) -> Result<(), FactoryBoardWorkflowError> {
+        if self.shared {
+            return Err(FactoryBoardWorkflowError::SharedState);
+        }
+        Ok(())
+    }
+}
+
+struct BoardResume {
+    revision: BoardRunRevision,
+    snapshot: Value,
+}
+
+async fn board_run_row(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    lock: bool,
+) -> Result<Option<BoardRunRow>, FactoryBoardWorkflowError> {
+    macro_rules! select_run {
+        ($suffix:literal) => {
+            concat!(
+                r#"SELECT r.status, r."runToken", r.xmin::text AS revision, r."threadId",
+                          r."stateShared" OR EXISTS (
+                              SELECT 1 FROM public.mastra_workflow_run_entries e
+                              WHERE e.kind = 'state-base'
+                                AND ((e.payload ->> 'workflowName', e.payload ->> 'runId') = ($1, $2)
+                                  OR (e.workflow_name, e.run_id) = ($1, $2))
+                          ) AS shared
+                   FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"#,
+                $suffix,
+            )
+        };
+    }
+    let sql = if lock {
+        select_run!(" FOR UPDATE OF r")
+    } else {
+        select_run!("")
+    };
+    let row = sqlx::query(sql)
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    Ok(Some(BoardRunRow {
+        status: row.try_get("status")?,
+        revision: BoardRunRevision {
+            run_token: row.try_get("runToken")?,
+            row_version: row.try_get("revision")?,
+        },
+        thread_id: row.try_get("threadId")?,
+        shared: row.try_get("shared")?,
+    }))
+}
+
+async fn read_to_resume(
     pool: &PgPool,
     run_id: &str,
-    snapshot: Value,
+) -> Result<BoardResume, FactoryBoardWorkflowError> {
+    let mut tx = begin_read_snapshot(pool).await?;
+    let row = board_run_row(&mut tx, run_id, false)
+        .await?
+        .filter(|row| row.status == SUSPENDED)
+        .ok_or(FactoryBoardWorkflowError::NotSuspended)?;
+    row.require_unshared()?;
+    let run = read_v2_workflow_run_detail_in_tx(&mut tx, WORKFLOW, run_id)
+        .await?
+        .ok_or(FactoryBoardWorkflowError::NotSuspended)?;
+    tx.commit().await?;
+    Ok(BoardResume {
+        revision: row.revision,
+        snapshot: run.snapshot,
+    })
+}
+
+async fn persist_resumed(
+    pool: &PgPool,
+    stored: BoardResume,
     next: Value,
     timestamp: u64,
     fence: RunWriteFence<'_>,
 ) -> Result<Value, FactoryBoardWorkflowError> {
-    let Value::Object(mut snapshot) = snapshot else {
+    let Value::Object(mut header) = stored.snapshot else {
         return Err(FactoryBoardWorkflowError::InvalidPhase);
     };
-    let Some(Value::Object(mut context)) = snapshot.remove("context") else {
+    let Some(Value::Object(mut steps)) = header.remove("context") else {
         return Err(FactoryBoardWorkflowError::InvalidPhase);
     };
-    context.insert("phase".to_owned(), next);
-    let patch = serde_json::Map::from_iter([
-        ("context".to_owned(), Value::Object(context)),
-        ("timestamp".to_owned(), Value::from(timestamp)),
-    ]);
+    let state = header.remove("value");
+    header.insert("timestamp".to_owned(), Value::from(timestamp));
+    steps.insert("phase".to_owned(), next);
+    let header = Value::Object(header);
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    lock_workflow_run_checkpoint(&mut tx, WORKFLOW, fence.run_id, Some(fence)).await?;
+    let row = board_run_row(&mut tx, fence.run_id, true)
+        .await?
+        .filter(|row| row.status == SUSPENDED)
+        .ok_or(FactoryBoardWorkflowError::NotSuspended)?;
+    row.require_unshared()?;
+    if row.revision != stored.revision {
+        return Err(FactoryBoardWorkflowError::NotSuspended);
+    }
     let expected_status = [SUSPENDED.to_owned()];
-    update_workflow_state(
-        pool,
-        SCHEMA,
-        UpdateWorkflowState {
+    let result = checkpoint_result(
+        &mut tx,
+        WorkflowRunCheckpointRequest {
             workflow_name: WORKFLOW,
-            run_id,
-            patch: &patch,
+            run_id: fence.run_id,
+            resource_id: None,
+            thread_id: row.thread_id.as_deref(),
+            header: &header,
+            steps: &steps,
+            state: state.as_ref(),
+            state_base: None,
+            state_patch: None,
             expected_status: Some(&expected_status),
-            storage_version: Some(V1),
+            fence: Some(fence),
         },
-        Some(fence),
     )
     .await?
-    .ok_or(FactoryBoardWorkflowError::NotSuspended)
+    .ok_or(FactoryBoardWorkflowError::NotSuspended)?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn checkpoint_result(
+    tx: &mut Transaction<'_, Postgres>,
+    request: WorkflowRunCheckpointRequest<'_>,
+) -> Result<Option<Value>, FactoryBoardWorkflowError> {
+    if write_workflow_run_checkpoint_in_tx(tx, request)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let detail = read_v2_workflow_run_detail_in_tx(tx, request.workflow_name, request.run_id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    suspended_result(detail.snapshot).map(Some)
+}
+
+async fn delete_run(
+    pool: &PgPool,
+    fence: RunWriteFence<'_>,
+) -> Result<(), FactoryBoardWorkflowError> {
+    match delete_claimed_v2_workflow_run(pool, WORKFLOW, fence).await {
+        Ok(_) => Ok(()),
+        Err(WorkflowLifecycleError::SharedLineage { .. }) => {
+            Err(FactoryBoardWorkflowError::SharedState)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn suspended_result(snapshot: Value) -> Result<Value, FactoryBoardWorkflowError> {

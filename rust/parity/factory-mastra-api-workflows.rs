@@ -7,56 +7,37 @@ use axum::{
 };
 use chrono::Utc;
 use mastra_pg::{
-    workflow_run_guard::lock_workflow_run,
-    workflow_snapshot_compat::MAX_WORKFLOW_RUN_DETAIL_BYTES,
+    workflow_lifecycle::{
+        CancelV2WorkflowRunOutcome, WorkflowLifecycleError, WorkflowRunResourceScope,
+        cancel_v2_workflow_run, delete_v2_workflow_run, load_v2_workflow_run_status,
+    },
+    workflow_snapshot_compat::{WorkflowRunDetailError, read_v2_workflow_run_detail},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Postgres, Transaction};
-use std::collections::BTreeSet;
-use std::sync::{LazyLock, Mutex};
+use sqlx::PgPool;
 
-static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
-    LazyLock::new(|| Mutex::new(BTreeSet::new()));
-
-fn ephemeral_runs() -> &'static Mutex<BTreeSet<(String, String)>> {
-    &EPHEMERAL_RUNS
-}
-
-fn ephemeral_run_exists(workflow_id: &str, run_id: &str) -> bool {
-    ephemeral_runs()
-        .lock()
-        .is_ok_and(|runs| runs.contains(&(workflow_id.to_owned(), run_id.to_owned())))
-}
-
-fn forget_ephemeral_run(workflow_id: &str, run_id: &str) -> bool {
-    ephemeral_runs()
-        .lock()
-        .is_ok_and(|mut runs| runs.remove(&(workflow_id.to_owned(), run_id.to_owned())))
-}
-
-pub(crate) async fn run_exists(
+async fn run_status(
     pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-) -> Result<bool, sqlx::Error> {
-    let exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(exists || ephemeral_run_exists(workflow_id, run_id))
+    workflow: &str,
+    run: &str,
+) -> Result<Option<String>, WorkflowLifecycleError> {
+    load_v2_workflow_run_status(pool, workflow, run, WorkflowRunResourceScope::Unscoped).await
 }
 
-use super::factory_mastra_api_workflow_resume;
-use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
 };
 
 const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
+
+#[path = "factory-mastra-api-workflows-execution.rs"]
+mod execution;
+pub(super) use execution::{NATIVE_ORIGIN, StartError, persist_scheduled_processor};
+use execution::{MountedRun, handle_replay, handle_start, handle_stream, observe_run, persist_prepared_run};
+
+#[path = "factory-mastra-api-workflow-follow.rs"]
+mod follow;
 
 #[path = "factory-mastra-api-workflow-run-detail.rs"]
 pub(super) mod run_detail;
@@ -138,16 +119,14 @@ fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<
     Ok(body)
 }
 
-async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<Value> {
-    sqlx::query_scalar::<_, Value>(
-        "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
+async fn snapshot_for(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<Option<Value>, WorkflowRunDetailError> {
+    Ok(read_v2_workflow_run_detail(pool, workflow_id, run_id)
+        .await?
+        .map(|run| run.snapshot))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -194,33 +173,16 @@ async fn cancel_workflow_run(
     run_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    let found = sqlx::query_scalar::<_, bool>(
-        r#"WITH target AS MATERIALIZED (
-               SELECT workflow_name, run_id, snapshot->>'status' AS status
-                 FROM mastra_workflow_snapshot
-                WHERE workflow_name = $1 AND run_id = $2
-                  FOR NO KEY UPDATE
-           ), canceled AS (
-               UPDATE mastra_workflow_snapshot AS run
-                  SET snapshot = jsonb_set(run.snapshot, '{status}', '"canceled"'::jsonb),
-                      "updatedAt" = now() AT TIME ZONE 'UTC', "updatedAtZ" = now()
-                 FROM target
-                WHERE run.workflow_name = target.workflow_name AND run.run_id = target.run_id
-                  AND coalesce(target.status, '') NOT IN ('success', 'failed', 'canceled', 'tripwire', 'bailed')
-           )
-           SELECT EXISTS(SELECT 1 FROM target)"#,
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_one(pool)
-    .await;
-    match found {
-        Ok(found) if found || ephemeral_run_exists(workflow_id, run_id) => native_json(
-            StatusCode::OK,
-            json!({"message":"Workflow run cancelled"}),
-            headers,
-        ),
+    match cancel_v2_workflow_run(pool, workflow_id, run_id, WorkflowRunResourceScope::Unscoped).await {
+        Ok(CancelV2WorkflowRunOutcome::Canceled | CancelV2WorkflowRunOutcome::Preserved) => {
+            native_json(
+                StatusCode::OK,
+                json!({"message":"Workflow run cancelled"}),
+                headers,
+            )
+        }
         Ok(_) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+        Err(WorkflowLifecycleError::ActiveOwner { .. }) => owner_conflict(headers),
         Err(cause) => {
             tracing::warn!(%cause, "Could not cancel workflow run");
             error(
@@ -231,221 +193,63 @@ async fn cancel_workflow_run(
         }
     }
 }
-async fn resume_async_conflict(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
+
+fn owner_conflict(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "Workflow run is currently owned by another executor",
+        headers,
+    )
+}
+
+pub(super) fn run_state_conflict(
+    route: &str,
+    status: Option<&str>,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    let status = sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await;
-    match status {
-        Ok(Some(status)) if status == "suspended" => None,
-        Ok(Some(_)) => Some(native_json(
+    match (route, status) {
+        ("resume-async", None) => Some(error(
+            StatusCode::NOT_FOUND, "Workflow run not found", headers,
+        )),
+        ("resume-async", Some(status)) if status != "suspended" => Some(native_json(
             StatusCode::CONFLICT,
-            json!({
-                "code":"WORKFLOW_RUN_NOT_SUSPENDED",
-                "error":"This workflow run was not suspended"
-            }),
+            json!({"code":"WORKFLOW_RUN_NOT_SUSPENDED","error":"This workflow run was not suspended"}),
             headers,
         )),
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
+        ("restart-async", Some("suspended")) => Some(error(
+            StatusCode::INTERNAL_SERVER_ERROR, "This workflow run was not active", headers,
+        )),
+        ("time-travel-async", Some("running")) => Some(native_json(
+            StatusCode::CONFLICT,
+            json!({"code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING","error":"This workflow run is still running, cannot time travel"}),
             headers,
         )),
-        Err(_) => Some(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error getting workflow run",
-            headers,
-        )),
-    }
-}
-
-async fn restart_async_terminal_result(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let snapshot = sqlx::query_scalar::<_, Value>(
-        "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await;
-    match snapshot {
-        Ok(Some(snapshot)) if snapshot.get("status").and_then(Value::as_str) == Some("success") => {
-            let input = snapshot
-                .get("context")
-                .and_then(|context| context.get("input"))
-                .cloned();
-            let mut result = Map::new();
-            result.insert("runId".to_owned(), json!(run_id));
-            result.insert("status".to_owned(), json!("success"));
-            result.insert(
-                "steps".to_owned(),
-                input
-                    .as_ref()
-                    .map_or(json!({}), |input| json!({"input":input})),
-            );
-            if let Some(input) = input {
-                result.insert("input".to_owned(), input);
-            }
-            if let Some(value) = snapshot.get("result") {
-                result.insert("result".to_owned(), value.clone());
-            }
-            Some(native_json(StatusCode::OK, Value::Object(result), headers))
-        }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
-        Err(_) => Some(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error getting workflow run",
-            headers,
-        )),
-    }
-}
-
-async fn terminal_stream_error(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let status = sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await;
-    match status {
-        Ok(Some(status))
-            if ["success", "failed", "canceled", "tripwire"].contains(&status.as_str()) =>
-        {
-            Some(error(
-                StatusCode::CONFLICT,
-                &format!(
-                    "Workflow run {run_id} already finished with status \"{status}\". Use /observe to read its stream back, or stream a new runId."
-                ),
-                headers,
-            ))
-        }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
-        Err(_) => Some(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error getting workflow run",
-            headers,
-        )),
-    }
-}
-
-async fn run_state_conflict(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-    segment: Option<&str>,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let (rejected_status, response) = match segment {
-        Some("restart-async") => (
-            "suspended",
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "This workflow run was not active",
-                headers,
-            ),
-        ),
-        Some("time-travel-async") => (
-            "running",
-            native_json(
-                StatusCode::CONFLICT,
-                json!({
-                    "code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING",
-                    "error":"This workflow run is still running, cannot time travel"
-                }),
-                headers,
-            ),
-        ),
-        _ => return None,
-    };
-    let status = sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await;
-    match status {
-        Ok(Some(status)) if status == rejected_status => Some(response),
-        Ok(_) => None,
-        Err(_) => Some(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error getting workflow run",
-            headers,
-        )),
+        _ => None,
     }
 }
 
 async fn create_run(
     pool: &PgPool,
     workflow_id: &str,
+    workflow: &Value,
     requested_run_id: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
-    let run_id = match requested_run_id {
-        Some(run_id) => run_id.to_owned(),
-        None => match sqlx::query_scalar::<_, String>("SELECT gen_random_uuid()::text")
-            .fetch_one(pool)
-            .await
-        {
-            Ok(run_id) => run_id,
-            Err(_) => {
-                return error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Error creating workflow run",
-                    headers,
-                );
-            }
-        },
+    let generated;
+    let run_id = if let Some(run_id) = requested_run_id.filter(|id| !id.is_empty()) {
+        run_id
+    } else {
+        generated = uuid::Uuid::new_v4().to_string();
+        &generated
     };
-    match run_exists(pool, workflow_id, &run_id).await {
-        Ok(true) => return native_json(StatusCode::OK, json!({"runId":run_id}), headers),
-        Ok(false) => {}
-        Err(_) => {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Error creating workflow run",
-                headers,
-            );
+    let run = MountedRun { pool, workflow_id, workflow, run_id };
+    match persist_prepared_run(run).await {
+        Ok(()) => native_json(StatusCode::OK, json!({"runId":run_id}), headers),
+        Err(cause) => {
+            tracing::warn!(%cause, "Could not create workflow run");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "Error creating workflow run", headers)
         }
     }
-    if let Ok(mut runs) = ephemeral_runs().lock() {
-        runs.insert((workflow_id.to_owned(), run_id.clone()));
-    } else {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Error creating workflow run",
-            headers,
-        );
-    }
-    native_json(StatusCode::OK, json!({"runId":run_id}), headers)
 }
 
 pub(super) struct WorkflowRunStart<'a> {
@@ -458,7 +262,7 @@ pub(super) struct WorkflowRunStart<'a> {
     pub(super) schedule_trigger: Option<Value>,
 }
 
-const INPUT_PROCESSOR_STEP_IDS: [&str; 9] = [
+pub(super) const INPUT_PROCESSOR_STEP_IDS: [&str; 9] = [
     "processor:task-state",
     "processor:goal-state",
     "processor:factory-environment",
@@ -469,7 +273,7 @@ const INPUT_PROCESSOR_STEP_IDS: [&str; 9] = [
     "processor:agents-md-injector",
     "processor:mastracode-account-start-notice",
 ];
-const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
+pub(super) const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
     "processor:cyber-refusal-handler",
     "processor:factory-reply-credential",
 ];
@@ -618,261 +422,6 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
     dev::workflow::engine::response(run_id, run)
 }
 
-pub(super) async fn persist_scheduled_processor(
-    conn: &mut sqlx::PgConnection,
-    start: WorkflowRunStart<'_>,
-    timestamp: chrono::DateTime<Utc>,
-) -> Result<Value, sqlx::Error> {
-    let result = processor_run(start.workflow_id, start.run_id, start.input_data.clone());
-    let initial_state = start.initial_state.clone().unwrap_or_else(|| json!({}));
-    let mut context = Map::new();
-    for (key, value) in [
-        ("input", start.input_data),
-        ("initialState", start.initial_state),
-        ("requestContext", start.request_context),
-        ("scheduleTrigger", start.schedule_trigger),
-    ] {
-        if let Some(value) = value {
-            context.insert(key.to_owned(), value);
-        }
-    }
-    let mut snapshot = result
-        .as_object()
-        .cloned()
-        .map_or_else(Map::new, |fields| fields);
-    snapshot.insert("timestamp".to_owned(), json!(timestamp.timestamp_millis()));
-    snapshot.insert("value".to_owned(), initial_state);
-    snapshot.insert("context".to_owned(), Value::Object(context));
-    sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_snapshot
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1, $2, $3, $4, $5, $5, $6, $6)"#,
-    )
-    .bind(start.workflow_id)
-    .bind(start.run_id)
-    .bind(start.resource_id)
-    .bind(Value::Object(snapshot))
-    .bind(timestamp.naive_utc())
-    .bind(timestamp)
-    .execute(conn)
-    .await?;
-    Ok(result)
-}
-
-fn start_snapshot(
-    result: &Value,
-    body: &Value,
-    workflow: &Value,
-    timestamp: chrono::DateTime<Utc>,
-) -> Value {
-    let mut request_context = body["requestContext"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    request_context.retain(|key, _| !key.starts_with("mastra__") && !key.starts_with("__mastra_"));
-    let state = body.get("initialState").filter(|state| !state.is_null());
-    let last_step = result["stepExecutionPath"]
-        .as_array()
-        .and_then(|path| path.len().checked_sub(1));
-    let mut snapshot = json!({
-        "runId": result["runId"],
-        "status": result["status"],
-        "timestamp": timestamp.timestamp_millis(),
-        "value": state.cloned().unwrap_or_else(|| json!({})),
-        "context": result["steps"],
-        "requestContext": request_context,
-        "stepExecutionPath": result["stepExecutionPath"],
-        "activePaths": last_step.into_iter().collect::<Vec<_>>(),
-        "activeStepsPath": {},
-        "serializedStepGraph": workflow["stepGraph"],
-        "suspendedPaths": {},
-        "resumeLabels": {},
-        "waitingPaths": {},
-    });
-    for key in ["result", "error"] {
-        if let Some(value) = result.get(key) {
-            snapshot[key] = value.clone();
-        }
-    }
-    snapshot
-}
-
-#[derive(Debug, thiserror::Error)]
-enum StartError {
-    #[error(transparent)]
-    Database(#[from] sqlx::Error),
-    #[error("Native workflow start does not support journal-backed runs")]
-    JournalRun,
-    #[error("Workflow snapshot exceeds the run read budget")]
-    SnapshotBudget,
-}
-
-async fn start_workflow_run(
-    pool: &PgPool,
-    workflow_id: &str,
-    workflow: &Value,
-    run_id: &str,
-    body: &Value,
-    existing_only: bool,
-) -> Result<Option<Value>, StartError> {
-    let mut tx = pool
-        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-        .await?;
-    lock_workflow_run(&mut tx, workflow_id, run_id).await?;
-    let has_journal = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2)",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if has_journal {
-        return Err(StartError::JournalRun);
-    }
-    if existing_only {
-        let stored = sqlx::query_scalar::<_, String>(
-            "SELECT run_id FROM public.mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE",
-        )
-        .bind(workflow_id)
-        .bind(run_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if stored.is_none() && !ephemeral_run_exists(workflow_id, run_id) {
-            return Ok(None);
-        }
-    }
-    let resource_id = if existing_only {
-        None
-    } else {
-        body["resourceId"].as_str()
-    };
-    let result = processor_run(workflow_id, run_id, body.get("inputData").cloned());
-    let timestamp = Utc::now();
-    let snapshot = start_snapshot(&result, body, workflow, timestamp);
-    let written = sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_snapshot AS run
-           (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1, $2, $3, $4, $5, $5, $6, $6)
-           ON CONFLICT (workflow_name, run_id) DO UPDATE SET
-               "resourceId" = COALESCE(EXCLUDED."resourceId", run."resourceId"),
-               snapshot = EXCLUDED.snapshot,
-               "updatedAt" = EXCLUDED."updatedAt", "updatedAtZ" = EXCLUDED."updatedAtZ""#,
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .bind(resource_id)
-    .bind(snapshot)
-    .bind(timestamp.naive_utc())
-    .bind(timestamp)
-    .execute(&mut *tx)
-    .await?;
-    if written.rows_affected() == 0 {
-        return Err(sqlx::Error::RowNotFound.into());
-    }
-    check_start_snapshot_budget(&mut tx, workflow_id, run_id).await?;
-    tx.commit().await?;
-    forget_ephemeral_run(workflow_id, run_id);
-    Ok(Some(result))
-}
-
-async fn check_start_snapshot_budget(
-    tx: &mut Transaction<'_, Postgres>,
-    workflow_id: &str,
-    run_id: &str,
-) -> Result<(), StartError> {
-    let oversized: bool = sqlx::query_scalar(
-        r#"SELECT CASE WHEN pg_column_size(snapshot) > remaining THEN true
-                  ELSE octet_length(snapshot::text) > remaining END
-           FROM public.mastra_workflow_snapshot
-           CROSS JOIN LATERAL (SELECT $3::bigint - COALESCE(octet_length("resourceId"), 0) AS remaining) budget
-           WHERE workflow_name = $1 AND run_id = $2"#,
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .bind(MAX_WORKFLOW_RUN_DETAIL_BYTES)
-    .fetch_one(&mut **tx)
-    .await?;
-    if oversized {
-        return Err(StartError::SnapshotBudget);
-    }
-    Ok(())
-}
-
-async fn workflow_execution_body(
-    request: Request,
-    headers: &HeaderMap,
-    allow_empty: bool,
-) -> Result<Value, Response> {
-    let bytes = match to_bytes(request.into_body(), 1_048_576).await {
-        Ok(bytes) => bytes,
-        Err(_) => return Err(error(StatusCode::BAD_REQUEST, "Invalid body", headers)),
-    };
-    if allow_empty && bytes.is_empty() {
-        return Ok(json!({}));
-    }
-    match serde_json::from_slice::<Value>(&bytes) {
-        Ok(body) if body.is_object() => Ok(body),
-        _ => Err(invalid_body("root", "Invalid input", headers)),
-    }
-}
-
-async fn handle_start(
-    pool: &PgPool,
-    workflow_id: &str,
-    workflow: &Value,
-    run_id: Option<&str>,
-    existing_only: bool,
-    request: Request,
-    headers: &HeaderMap,
-) -> Response {
-    let generated;
-    let run_id = match run_id.filter(|run_id| !run_id.is_empty()) {
-        Some(run_id) => run_id,
-        None if !existing_only => {
-            generated = uuid::Uuid::new_v4().to_string();
-            &generated
-        }
-        None => {
-            return invalid_query(
-                "runId",
-                "Invalid input: expected string, received undefined",
-                headers,
-            );
-        }
-    };
-    let body = match workflow_execution_body(request, headers, true).await {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    match start_workflow_run(pool, workflow_id, workflow, run_id, &body, existing_only).await {
-        Ok(Some(_)) if existing_only => native_json(
-            StatusCode::OK,
-            json!({"message":"Workflow run started"}),
-            headers,
-        ),
-        Ok(Some(result)) => native_json(StatusCode::OK, result, headers),
-        Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-        Err(StartError::JournalRun) => error(
-            StatusCode::CONFLICT,
-            "Native workflow start does not support journal-backed runs",
-            headers,
-        ),
-        Err(StartError::SnapshotBudget) => error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Workflow snapshot exceeds the run read budget",
-            headers,
-        ),
-        Err(cause) => {
-            tracing::warn!(%cause, "Could not persist workflow start");
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Error starting workflow run",
-                headers,
-            )
-        }
-    }
-}
-
 pub(super) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -934,7 +483,7 @@ pub(super) async fn handle(
             .cloned()
             .collect::<Vec<_>>();
         let rows = sqlx::query_as::<_, (String, i64, i64)>(
-            "SELECT workflow_name, COUNT(*) FILTER (WHERE snapshot->>'status' = 'running'), COUNT(*) FILTER (WHERE snapshot->>'status' = 'suspended') FROM mastra_workflow_snapshot WHERE workflow_name = ANY($1) GROUP BY workflow_name",
+            "SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'), COUNT(*) FILTER (WHERE status = 'suspended') FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1) GROUP BY workflow_name",
         )
         .bind(&workflow_ids)
         .fetch_all(&storage.pool)
@@ -991,49 +540,7 @@ pub(super) async fn handle(
                         | Some(&"restart-all-active-workflow-runs-async")
                 )
             {
-                return native_json(
-                    StatusCode::OK,
-                    json!({"message":"All active workflow runs restarted"}),
-                    headers,
-                );
-            }
-            if request.method() == Method::POST && segments.get(1) == Some(&"time-travel") {
-                let run_id = match params.run_id.as_deref() {
-                    Some(run_id) => run_id,
-                    None => {
-                        return invalid_query(
-                            "runId",
-                            "Invalid input: expected string, received undefined",
-                            headers,
-                        );
-                    }
-                };
-                let is_json = request
-                    .headers()
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|value| value.to_str().ok())
-                    .is_some_and(|value| value.starts_with("application/json"));
-                let bytes = match to_bytes(request.into_body(), 1_048_576).await {
-                    Ok(bytes) => bytes,
-                    Err(_) => return invalid_body("root", "Invalid input", headers),
-                };
-                if let Err(response) = time_travel_body(&bytes, is_json, headers) {
-                    return response;
-                }
-                let exists = run_exists(&storage.pool, workflow_id, run_id).await;
-                return match exists {
-                    Ok(true) => native_json(
-                        StatusCode::OK,
-                        json!({"message":"Workflow run time travel started"}),
-                        headers,
-                    ),
-                    Ok(false) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-                    Err(_) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Error getting workflow run",
-                        headers,
-                    ),
-                };
+                return error(StatusCode::NOT_IMPLEMENTED, "Bulk restart is not supported by the native workflow executor", headers);
             }
             if request.method() == Method::POST
                 && segments.len() == 2
@@ -1052,26 +559,20 @@ pub(super) async fn handle(
                 return create_run(
                     &storage.pool,
                     workflow_id,
+                    workflow,
                     params.run_id.as_deref(),
                     headers,
                 )
                 .await;
             }
-            let run_requirement = match segments.get(1).copied() {
-                Some("stream" | "stream-legacy") => Some("runId required to stream workflow"),
-                Some("resume-stream" | "resume-async" | "resume-no-wait" | "resume") => {
-                    Some("runId required to resume workflow")
-                }
-                Some("observe" | "observe-stream-legacy") => {
-                    Some("runId required to observe workflow stream")
-                }
-                Some("restart" | "restart-async") => Some("runId required to restart workflow"),
-                Some("time-travel" | "time-travel-async" | "time-travel-stream") => {
-                    Some("runId required to time travel workflow")
-                }
-                _ => None,
-            };
-            if run_requirement.is_some() {
+            if request.method() == Method::POST
+                && let [_, route @ (
+                    "stream" | "stream-legacy" | "resume-stream" | "resume-async"
+                    | "resume-no-wait" | "resume" | "observe" | "observe-stream-legacy"
+                    | "restart" | "restart-async" | "time-travel" | "time-travel-async"
+                    | "time-travel-stream"
+                )] = segments.as_slice()
+            {
                 let run_id = match params.run_id.as_deref() {
                     Some(run_id) => run_id,
                     None => {
@@ -1082,201 +583,56 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                let mut exists = run_exists(&storage.pool, workflow_id, run_id).await;
-                if matches!(exists, Ok(false))
-                    && matches!(segments.get(1).copied(), Some("stream" | "stream-legacy"))
-                {
-                    exists = match ephemeral_runs().lock() {
-                        Ok(mut runs) => {
-                            runs.insert((String::from(*workflow_id), String::from(run_id)));
-                            Ok(true)
-                        }
-                        Err(_) => Err(sqlx::Error::PoolClosed),
-                    };
-                }
-                match exists {
-                    Ok(true) => {
-                        if segments.get(1) == Some(&"stream")
-                            && let Some(response) =
-                                terminal_stream_error(&storage.pool, workflow_id, run_id, headers)
-                                    .await
-                        {
-                            return response;
-                        }
-                        if segments.get(1) == Some(&"resume-no-wait") {
-                            return native_json(StatusCode::OK, json!({"runId":run_id}), headers);
-                        }
-                        if segments.get(1) == Some(&"resume-async")
-                            && let Some(response) =
-                                resume_async_conflict(&storage.pool, workflow_id, run_id, headers)
-                                    .await
-                        {
-                            return response;
-                        }
-                        if segments.get(1) == Some(&"restart-async")
-                            && let Some(response) = restart_async_terminal_result(
-                                &storage.pool,
-                                workflow_id,
-                                run_id,
-                                headers,
-                            )
-                            .await
-                        {
-                            return response;
-                        }
-                        if let Some(response) = run_state_conflict(
-                            &storage.pool,
-                            workflow_id,
-                            run_id,
-                            segments.get(1).copied(),
-                            headers,
-                        )
-                        .await
-                        {
-                            return response;
-                        }
-                        if let Some(
-                            route @ ("resume-async" | "resume-stream" | "time-travel-async"
-                            | "time-travel-stream" | "restart-async"),
-                        ) = segments.get(1).copied()
-                            && let Some(snapshot) =
-                                snapshot_for(&storage.pool, workflow_id, run_id).await
-                            && factory_mastra_api_workflow_resume::handles(route, &snapshot)
-                        {
-                            let is_json = request
-                                .headers()
-                                .get(header::CONTENT_TYPE)
-                                .and_then(|value| value.to_str().ok())
-                                .is_some_and(|value| value.starts_with("application/json"));
-                            let bytes = match to_bytes(request.into_body(), 1_048_576).await {
-                                Ok(bytes) => bytes,
-                                Err(_) => return invalid_body("root", "Invalid input", headers),
-                            };
-                            let body = match route {
-                                "time-travel-async" | "time-travel-stream" => {
-                                    match time_travel_body(&bytes, is_json, headers) {
-                                        Ok(body) => Some(body),
-                                        Err(response) => return response,
-                                    }
-                                }
-                                "resume-async" | "resume-stream" if !bytes.is_empty() => {
-                                    match serde_json::from_slice::<Value>(&bytes) {
-                                        Ok(body) if body.is_object() => Some(body),
-                                        _ => return invalid_body("root", "Invalid input", headers),
-                                    }
-                                }
-                                _ => None,
-                            };
-                            return factory_mastra_api_workflow_resume::native_response(
-                                route,
-                                workflow_id,
-                                run_id,
-                                &snapshot,
-                                body.as_ref(),
-                                Utc::now().timestamp_millis(),
-                                headers,
-                            );
-                        }
-                        if let Some(route @ ("stream" | "stream-legacy")) = segments.get(1).copied() {
-                            let body =
-                                match workflow_execution_body(request, headers, false).await {
-                                    Ok(body) => body,
-                                    Err(response) => return response,
-                                };
-                            let result =
-                                processor_run(workflow_id, run_id, body.get("inputData").cloned());
-                            return factory_mastra_api_workflow_stream::record_run(
-                                workflow_id,
-                                run_id,
-                                &result,
-                                route == "stream-legacy",
-                                headers,
-                            );
-                        }
-                        if let Some("observe" | "observe-stream-legacy") = segments.get(1).copied()
-                        {
-                            return factory_mastra_api_workflow_stream::observe(
-                                workflow_id,
-                                run_id,
-                                segments.get(1) == Some(&"observe-stream-legacy"),
-                                headers,
-                            );
-                        }
-                    }
-                    Ok(false) => {
-                        return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
-                    }
-                    Err(_) => {
-                        return error(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Error getting workflow run",
-                            headers,
-                        );
-                    }
-                }
-            }
-            if request.method() == Method::POST {
-                let message = match segments.get(1).copied() {
-                    Some("resume") => Some("Workflow run resumed"),
-                    Some("restart") => Some("Workflow run restarted"),
-                    Some("time-travel") => Some("Workflow run time travel started"),
-                    _ => None,
+                let run = MountedRun {
+                    pool: &storage.pool,
+                    workflow_id,
+                    workflow,
+                    run_id,
                 };
-                if let Some(message) = message {
-                    return native_json(StatusCode::OK, json!({"message":message}), headers);
+                let route = *route;
+                if matches!(route, "stream" | "stream-legacy") {
+                    return handle_stream(run, route == "stream-legacy", request, headers).await;
                 }
+                if route == "observe" {
+                    return observe_run(run, false, headers).await;
+                }
+                if route == "observe-stream-legacy" {
+                    return follow::observe_run(run, headers).await;
+                }
+                return handle_replay(run, route, request, headers).await;
             }
             if request.method() == Method::DELETE
                 && let [_, "runs", run_id] = segments.as_slice()
             {
-                let deleted = sqlx::query_scalar::<_, String>(
-                        "DELETE FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 RETURNING run_id",
-                    )
-                    .bind(*workflow_id)
-                    .bind(*run_id)
-                    .fetch_optional(&storage.pool)
-                    .await;
-                return match deleted {
-                    Ok(Some(_)) => native_json(
+                let run_id = run_detail::decode_segment(run_id);
+                return match delete_v2_workflow_run(
+                    &storage.pool, workflow_id, &run_id, WorkflowRunResourceScope::Unscoped,
+                ).await {
+                    Ok(true) => native_json(
                         StatusCode::OK,
                         json!({"message":"Workflow run deleted"}),
                         headers,
                     ),
-                    Ok(None) if forget_ephemeral_run(workflow_id, run_id) => native_json(
-                        StatusCode::OK,
-                        json!({"message":"Workflow run deleted"}),
+                    Ok(false) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(WorkflowLifecycleError::ActiveOwner { .. }) => owner_conflict(headers),
+                    Err(WorkflowLifecycleError::SharedLineage { .. }) => error(
+                        StatusCode::CONFLICT,
+                        "Workflow run is retained because other runs depend on its state",
                         headers,
                     ),
-                    Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-                    Err(_) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Error deleting workflow run",
-                        headers,
-                    ),
+                    Err(cause) => {
+                        tracing::warn!(%cause, "Could not delete workflow run");
+                        error(StatusCode::INTERNAL_SERVER_ERROR, "Error deleting workflow run", headers)
+                    }
                 };
             }
-            if let [_, "runs", run_id, "cancel"] = segments.as_slice() {
-                return cancel_workflow_run(&storage.pool, workflow_id, run_id, headers).await;
+            if request.method() == Method::POST
+                && let [_, "runs", run_id, "cancel"] = segments.as_slice()
+            {
+                return cancel_workflow_run(
+                    &storage.pool, workflow_id, &run_detail::decode_segment(run_id), headers,
+                ).await;
             }
-        }
-        if request.method() == Method::POST
-            && segments.len() == 2
-            && matches!(
-                segments.get(1).copied(),
-                Some(
-                    "resume-stream"
-                        | "resume-async"
-                        | "restart-async"
-                        | "time-travel-async"
-                        | "time-travel-stream"
-                )
-            )
-        {
-            return native_json(
-                StatusCode::NOT_IMPLEMENTED,
-                json!({"error":"native_route_unavailable"}),
-                headers,
-            );
         }
         return plain_not_found(headers);
     }

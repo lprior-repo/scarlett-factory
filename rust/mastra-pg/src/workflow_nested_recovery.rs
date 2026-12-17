@@ -8,11 +8,12 @@ use sqlx::PgPool;
 use thiserror::Error;
 
 use crate::{
-    WorkflowStorageVersion,
     workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
-    workflow_header_status::{WorkflowHeaderStatusError, load_workflow_run_status},
+    workflow_header_writes::{WorkflowHeaderWriteError, update_workflow_run_header},
+    workflow_lifecycle::{
+        WorkflowLifecycleError, WorkflowRunResourceScope, load_v2_workflow_run_status,
+    },
     workflow_owner_leases::WorkflowOwnerLeaseError,
-    workflow_state_compat::{UpdateWorkflowState, WorkflowStateCompatError, update_workflow_state},
 };
 
 pub struct NestedRunCandidate {
@@ -33,35 +34,31 @@ pub enum NestedRunRecoveryOutcome {
 #[derive(Debug, Error)]
 pub enum NestedRunRecoveryError {
     #[error(transparent)]
-    ParentStatus(Arc<WorkflowHeaderStatusError>),
+    ParentStatus(Arc<WorkflowLifecycleError>),
     #[error(transparent)]
-    StateUpdate(#[from] WorkflowStateCompatError),
+    StateUpdate(#[from] WorkflowHeaderWriteError),
     #[error(transparent)]
     Lease(#[from] WorkflowOwnerLeaseError),
 }
 
-type ParentDecision = Result<NestedRunRecoveryAction, Arc<WorkflowHeaderStatusError>>;
+type ParentDecision = Result<NestedRunRecoveryAction, Arc<WorkflowLifecycleError>>;
 type ParentDecisions = HashMap<String, HashMap<String, ParentDecision>>;
 
 pub async fn recover_nested_runs(
     pool: &PgPool,
-    storage_version: Option<WorkflowStorageVersion>,
     owner_id: &str,
     candidates: &[NestedRunCandidate],
 ) -> Vec<Result<NestedRunRecoveryOutcome, NestedRunRecoveryError>> {
     let mut decisions = ParentDecisions::new();
     let mut results = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        results.push(
-            recover_candidate(pool, storage_version, owner_id, candidate, &mut decisions).await,
-        );
+        results.push(recover_candidate(pool, owner_id, candidate, &mut decisions).await);
     }
     results
 }
 
 async fn recover_candidate(
     pool: &PgPool,
-    storage_version: Option<WorkflowStorageVersion>,
     owner_id: &str,
     candidate: &NestedRunCandidate,
     decisions: &mut ParentDecisions,
@@ -75,9 +72,7 @@ async fn recover_candidate(
     match action {
         NestedRunRecoveryAction::Restart => Ok(NestedRunRecoveryOutcome::Restart),
         NestedRunRecoveryAction::Skip => Ok(NestedRunRecoveryOutcome::Skip),
-        NestedRunRecoveryAction::Cancel => {
-            cancel_candidate(pool, storage_version, owner_id, candidate).await
-        }
+        NestedRunRecoveryAction::Cancel => cancel_candidate(pool, owner_id, candidate).await,
     }
 }
 
@@ -93,10 +88,15 @@ async fn parent_decision(
     {
         return decision.clone();
     }
-    let decision = load_workflow_run_status(pool, workflow_name, run_id)
-        .await
-        .map(|status| nested_run_recovery_action(status.map(Value::String).as_ref()))
-        .map_err(Arc::new);
+    let decision = load_v2_workflow_run_status(
+        pool,
+        workflow_name,
+        run_id,
+        WorkflowRunResourceScope::Unscoped,
+    )
+    .await
+    .map(|status| nested_run_recovery_action(status.map(Value::String).as_ref()))
+    .map_err(Arc::new);
     decisions
         .entry(workflow_name.to_owned())
         .or_default()
@@ -106,13 +106,10 @@ async fn parent_decision(
 
 async fn cancel_candidate(
     pool: &PgPool,
-    storage_version: Option<WorkflowStorageVersion>,
     owner_id: &str,
     candidate: &NestedRunCandidate,
 ) -> Result<NestedRunRecoveryOutcome, NestedRunRecoveryError> {
-    let listed_status = nested_run_status_of(&candidate.snapshot)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let listed_status = nested_run_status_of(&candidate.snapshot).and_then(Value::as_str);
     let expected_status = listed_status.as_ref().map(std::slice::from_ref);
     let patch = Map::from_iter([("status".to_owned(), Value::String("canceled".to_owned()))]);
     let operation = with_workflow_run_lease(
@@ -125,16 +122,12 @@ async fn cancel_candidate(
             back_off: false,
         },
         async |fence| {
-            update_workflow_state(
+            update_workflow_run_header(
                 pool,
-                "public",
-                UpdateWorkflowState {
-                    workflow_name: &candidate.workflow_name,
-                    run_id: &candidate.run_id,
-                    patch: &patch,
-                    expected_status,
-                    storage_version,
-                },
+                &candidate.workflow_name,
+                &candidate.run_id,
+                &patch,
+                expected_status,
                 Some(fence),
             )
             .await

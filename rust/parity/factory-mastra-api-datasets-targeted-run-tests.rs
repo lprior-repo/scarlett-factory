@@ -66,11 +66,30 @@ async fn effects(pool: &PgPool) -> sqlx::Result<(i64, i64, i64, i64)> {
     sqlx::query_as(
         "SELECT (SELECT count(*) FROM mastra_experiment_results),
                 (SELECT count(*) FROM mastra_scorers),
-                (SELECT count(*) FROM mastra_workflow_snapshot),
-                (SELECT count(*) FROM mastra_schedule_triggers)",
+                (SELECT count(*) FROM mastra_workflow_runs)
+                    + (SELECT count(*) FROM mastra_workflow_run_entries)
+                    + (SELECT count(*) FROM mastra_workflow_run_owners),
+                (SELECT count(*) FROM mastra_schedule_triggers)
+                    + (SELECT count(*) FROM mastra_background_tasks)
+                    + (SELECT count(*) FROM factory_pending_starts)
+                    + (SELECT count(*) FROM factory_deferred_decisions)",
     )
     .fetch_one(pool)
     .await
+}
+
+async fn assert_no_scoring_jobs(pool: &PgPool) -> sqlx::Result<()> {
+    let has_jobs: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mastra_experiment_scorer_jobs)")
+        .fetch_one(pool)
+        .await?;
+    assert!(!has_jobs, "unscored targeting enqueued a scoring job");
+    Ok(())
+}
+
+async fn assert_unscored_effects(pool: &PgPool, receipts: i64) -> sqlx::Result<()> {
+    assert_eq!(effects(pool).await?, (receipts, 0, 0, 0),
+        "expected only experiment receipts, without scores, workflow rows or unrelated jobs");
+    assert_no_scoring_jobs(pool).await
 }
 
 #[tokio::test]
@@ -111,7 +130,7 @@ async fn targeted_run_executes_old_pin_and_replaces_same_attempt() -> TestResult
         "comment":null,"toolMockReport":null,"targetType":"workflow"
     }}));
     assert_eq!(results(&router).await?["results"], json!([first["result"]]));
-    assert_eq!(effects(&pool).await?, (1, 0, 0, 0));
+    assert_unscored_effects(&pool, 1).await?;
     let before_finalize = ok(&router, Method::GET, EXPERIMENT, Value::Null).await?;
     assert_eq!(before_finalize["status"], "running");
     for count in ["succeededCount", "failedCount", "skippedCount"] {
@@ -131,13 +150,14 @@ async fn targeted_run_executes_old_pin_and_replaces_same_attempt() -> TestResult
     }
     assert_eq!(retry["result"]["comment"], "keep me");
     assert_eq!(results(&router).await?["results"], json!([retry["result"]]));
+    assert_unscored_effects(&pool, 1).await?;
 
     let (left, right) = concurrent_attempts(&router, &path).await?;
     assert_eq!(left["result"]["id"], right["result"]["id"]);
     assert_eq!(left["result"]["createdAt"], right["result"]["createdAt"]);
     assert_ne!(left["result"]["id"], retry["result"]["id"]);
     assert_eq!(left["result"]["attempt"], 1);
-    assert_eq!(effects(&pool).await?, (2, 0, 0, 0));
+    assert_unscored_effects(&pool, 2).await?;
     let finalized = ok(&router, Method::POST, &format!("{EXPERIMENT}/finalize"), json!({})).await?;
     assert_eq!(finalized["succeededCount"], 1);
     assert_eq!(finalized["failedCount"], 0);
@@ -145,7 +165,7 @@ async fn targeted_run_executes_old_pin_and_replaces_same_attempt() -> TestResult
     assert_eq!(send(&router, Method::POST, &item_run(&other), "{}", None).await?, (
         StatusCode::CONFLICT, json!({"error":"Experiment targeted is already completed; no further items can be run"})
     ));
-    assert_eq!(effects(&pool).await?, (2, 0, 0, 0));
+    assert_unscored_effects(&pool, 2).await?;
     Ok(())
 }
 
@@ -203,7 +223,7 @@ async fn targeted_run_uses_pinned_processor_data_and_keeps_the_same_receipt_on_r
     expected_review["comment"] = json!("checked output");
     assert_eq!(reviewed, expected_review);
     assert_eq!(results(&router).await?["results"], json!([reviewed]));
-    assert_eq!(effects(&pool).await?, (1, 0, 0, 0));
+    assert_unscored_effects(&pool, 1).await?;
     Ok(())
 }
 
@@ -247,6 +267,11 @@ async fn check_utc_dates(full_schema: bool) -> TestResult {
     assert_eq!(reviewed["completedAt"], "2026-02-10T08:02:00.456Z");
     assert_eq!(reviewed["createdAt"], "2026-02-10T08:01:00.789Z");
     assert_eq!(results(&router).await?["results"], json!([reviewed]));
+    if full_schema {
+        assert_unscored_effects(&pool, 1).await?;
+    } else {
+        assert_no_scoring_jobs(&pool).await?;
+    }
     Ok(())
 }
 
@@ -317,7 +342,7 @@ async fn targeted_run_settlement_observes_mounted_finalize_and_purge() -> TestRe
     assert_eq!((status, late), (StatusCode::CONFLICT,
         json!({"error":"Experiment targeted is already completed; no further items can be run"})));
     assert_eq!(results(&router).await?, snapshot);
-    assert_eq!(effects(&pool).await?, (1, 0, 0, 0));
+    assert_unscored_effects(&pool, 1).await?;
     Ok(())
 }
 
@@ -344,8 +369,9 @@ async fn targeted_run_rechecks_experiment_pin_even_if_the_same_item_is_visible()
     assert_eq!(updated?.rows_affected(), 1);
     assert_eq!(run?, (StatusCode::CONFLICT,
         json!({"error":"Experiment or pinned dataset item changed during execution"})));
-    assert_eq!(effects(&pool).await?, (0, 0, 0, 0));
+    assert_unscored_effects(&pool, 0).await?;
     assert_eq!(ok(&router, Method::POST, &path, json!({})).await?["result"]["itemDatasetVersion"], 1);
+    assert_unscored_effects(&pool, 1).await?;
     Ok(())
 }
 
@@ -371,6 +397,7 @@ async fn targeted_run_legacy_null_pin_uses_only_the_live_revision() -> TestResul
         StatusCode::NOT_FOUND, json!({"error":format!("Item {item} not found in dataset ds at version undefined")}),
     ));
     assert_eq!(results(&router).await?["results"], json!([result["result"]]));
+    assert_unscored_effects(&pool, 1).await?;
     Ok(())
 }
 
@@ -439,7 +466,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
     sqlx::query(r#"UPDATE mastra_datasets SET "scorerIds"='["configured-scorer"]' WHERE id='ds'"#).execute(&pool).await?;
     assert_eq!(send(&router, Method::POST, &path, "{}", None).await?,
         (StatusCode::NOT_IMPLEMENTED, json!({"error":"Native targeted experiment scoring is not supported"})));
-    assert_eq!(effects(&pool).await?, (0, 0, 0, 0));
+    assert_unscored_effects(&pool, 0).await?;
     let explicit_empty = ok(&router, Method::POST, &item_run(&unscored), json!({})).await?;
     assert!(explicit_empty["result"]["output"].is_object());
     assert_eq!(explicit_empty["scores"], json!([]));
@@ -453,7 +480,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         assert_eq!(failed["scores"], json!([]));
         assert!(results(&router).await?["results"].as_array().ok_or("missing rows")?.contains(&failed["result"]));
     }
-    assert_eq!(effects(&pool).await?, (3, 0, 0, 0));
+    assert_unscored_effects(&pool, 3).await?;
 
     let before = results(&router).await?;
     sqlx::raw_sql("CREATE TRIGGER failed_trial BEFORE INSERT OR UPDATE ON mastra_experiment_results
@@ -461,6 +488,6 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
     assert_eq!(send(&router, Method::POST, &item_run(&unscored), r#"{"attempt":2}"#, None).await?,
         (StatusCode::INTERNAL_SERVER_ERROR,json!({"error":"Error running experiment item"})));
     assert_eq!(results(&router).await?, before);
-    assert_eq!(effects(&pool).await?, (3, 0, 0, 0));
+    assert_unscored_effects(&pool, 3).await?;
     Ok(())
 }

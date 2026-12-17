@@ -3,8 +3,14 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
-use serde_json::{Value, json};
+use mastra_pg::{
+    workflow_lifecycle::{CancelV2WorkflowRunOutcome, WorkflowRunResourceScope, cancel_v2_workflow_run},
+    workflow_run_checkpoints::{
+        WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
+        write_workflow_run_checkpoint_in_tx,
+    },
+};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::{
@@ -210,35 +216,59 @@ async fn builder_create_run(
             headers,
         );
     };
-    let timestamp = Utc::now();
-    let snapshot = json!({
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let header = json!({
         "runId": run_id,
         "status": "pending",
-        "value": {},
-        "context": {},
         "activePaths": [],
         "serializedStepGraph": graph,
         "activeStepsPath": {},
         "suspendedPaths": {},
         "resumeLabels": {},
         "waitingPaths": {},
-        "timestamp": timestamp.timestamp_millis()
+        "timestamp": timestamp
     });
-    match sqlx::query(
-        r#"INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-           VALUES ($1, $2, $3, $4, $5, $5, $6, $6)
-           ON CONFLICT (workflow_name, run_id) DO NOTHING"#,
-    )
-    .bind(workflow_id)
-    .bind(&run_id)
-    .bind(resource_id)
-    .bind(snapshot)
-    .bind(timestamp.naive_utc())
-    .bind(timestamp)
-    .execute(pool)
-    .await
-    {
-        Ok(_) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+    let steps = Map::new();
+    let request = WorkflowRunCheckpointRequest {
+        workflow_name: workflow_id,
+        run_id: &run_id,
+        resource_id,
+        thread_id: None,
+        header: &header,
+        steps: &steps,
+        state: None,
+        state_base: None,
+        state_patch: None,
+        expected_status: None,
+        fence: None,
+    };
+    let result = async {
+        let mut tx = pool.begin().await.map_err(|_| ())?;
+        lock_workflow_run_checkpoint(&mut tx, workflow_id, &run_id, None)
+            .await
+            .map_err(|_| ())?;
+        let exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2)",
+        )
+        .bind(workflow_id)
+        .bind(&run_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ())?;
+        if !exists {
+            let checkpoint = write_workflow_run_checkpoint_in_tx(&mut tx, request)
+                .await
+                .map_err(|_| ())?;
+            if checkpoint.is_none() {
+                return Err(());
+            }
+        }
+        tx.commit().await.map_err(|_| ())?;
+        Ok::<(), ()>(())
+    }
+    .await;
+    match result {
+        Ok(()) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": CREATE_RUN_ERROR}),
@@ -253,37 +283,33 @@ async fn builder_cancel_run(
     run_id: &str,
     headers: &HeaderMap,
 ) -> Response {
-    let found = sqlx::query_scalar::<_, bool>(
-        r#"WITH target AS MATERIALIZED (
-               SELECT workflow_name, run_id, snapshot->>'status' AS status
-                 FROM mastra_workflow_snapshot
-                WHERE workflow_name = $1 AND run_id = $2
-                  FOR NO KEY UPDATE
-           ), canceled AS (
-               UPDATE mastra_workflow_snapshot AS run
-                  SET snapshot = jsonb_set(run.snapshot, '{status}', '"canceled"'::jsonb),
-                      "updatedAt" = now() AT TIME ZONE 'UTC', "updatedAtZ" = now()
-                 FROM target
-                WHERE run.workflow_name = target.workflow_name AND run.run_id = target.run_id
-                  AND coalesce(target.status, '') NOT IN ('success', 'failed', 'canceled', 'tripwire', 'bailed')
-           )
-           SELECT EXISTS(SELECT 1 FROM target)"#,
+    match cancel_v2_workflow_run(
+        pool,
+        workflow_id,
+        run_id,
+        WorkflowRunResourceScope::Unscoped,
     )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_one(pool)
-    .await;
-    match found {
-        Ok(true) => native_json(
-            StatusCode::OK,
-            json!({"message": "Workflow run cancelled"}),
-            headers,
-        ),
-        Ok(false) => native_json(
+    .await
+    {
+        Ok(CancelV2WorkflowRunOutcome::Canceled | CancelV2WorkflowRunOutcome::Preserved) => {
+            native_json(
+                StatusCode::OK,
+                json!({"message": "Workflow run cancelled"}),
+                headers,
+            )
+        }
+        Ok(CancelV2WorkflowRunOutcome::Missing) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Workflow run not found"}),
             headers,
         ),
+        Err(mastra_pg::workflow_lifecycle::WorkflowLifecycleError::ActiveOwner { .. }) => {
+            native_json(
+                StatusCode::CONFLICT,
+                json!({"error": "Workflow run is currently owned by another executor"}),
+                headers,
+            )
+        }
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": CANCEL_RUN_ERROR}),
@@ -450,3 +476,7 @@ fn not_found() -> Response {
 #[cfg(test)]
 #[path = "factory-mastra-api-builder-run-tests.rs"]
 mod run_tests;
+
+#[cfg(test)]
+#[path = "factory-mastra-api-builder-lifecycle-tests.rs"]
+mod lifecycle_tests;

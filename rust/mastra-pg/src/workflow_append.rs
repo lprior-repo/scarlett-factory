@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::{
     workflow_json::{WorkflowJsonError, encode_pg_json},
+    workflow_owner_leases::lock_run_ownership_claim,
     workflow_run_guard::lock_workflow_run,
     workflow_state_writes::checkpoint_state_if_due,
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
@@ -93,7 +94,17 @@ pub async fn append_workflow_run_entries(
         expected_status: request.expected_status,
     };
     let mut tx = pool.begin().await?;
+    lock_run_ownership_claim(&mut tx, request.run_id).await?;
     if let Some(fence) = request.fence {
+        if fence.run_id != request.run_id {
+            return Err(WorkflowWriteFenceError::Conflict {
+                run_id: request.run_id.to_owned(),
+                generation: fence.generation,
+                owner_id: fence.owner_id.to_owned(),
+                operation: "appendWorkflowRunEntries",
+            }
+            .into());
+        }
         assert_write_fence(&mut tx, fence, "appendWorkflowRunEntries").await?;
     }
     lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
@@ -200,6 +211,7 @@ macro_rules! append_sql {
             "updatedAt" = statement_timestamp(), "updatedAtZ" = statement_timestamp()
             WHERE r.workflow_name = $1 AND r.run_id = $2
                 AND ($11::text[] IS NULL OR r.status = ANY($11::text[]))
+                AND r.header -> '__scarlettNativeProcessor' IS DISTINCT FROM 'true'::jsonb
             RETURNING "lastSeq", "runToken", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes"
         ), entries AS (
             SELECT elem, ord FROM jsonb_array_elements($10::jsonb) WITH ORDINALITY AS e(elem, ord)

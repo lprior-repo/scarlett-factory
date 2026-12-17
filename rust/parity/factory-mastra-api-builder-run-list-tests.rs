@@ -1,29 +1,25 @@
 use super::{BUILDER_ACTION, TEMPLATE_ACTION, TEMPLATE_WORKFLOW, mounted_router, request};
 use axum::{Router, body::{Body, to_bytes}, http::{Method, Request, StatusCode}};
+use mastra_pg::workflow_history_import::{WorkflowHistoryImportPage, import_workflow_history_v1_page};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::{error::Error, process::Command};
+use std::{error::Error, num::NonZeroU32, process::Command};
 use tower::ServiceExt;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const TEMPLATE_PATH: &str = "/api/agent-builder/merge-template/runs";
 
-async fn seed_dual_origin(pool: &PgPool) -> TestResult {
+async fn seed_journals(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(r#"
-        INSERT INTO public.mastra_workflow_snapshot
-            (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-        SELECT 'agent-builder-template', run, resource, snapshot::jsonb, stamp::timestamp,
-            stamp::timestamp + interval '1 second', NULL, NULL
-        FROM (VALUES
-            ('new-v1', 'other', '{"status":"running","timestamp":51,"extra":"v1"}', '2023-11-14 22:14:00'),
-            ('shared', 'selected', '{"status":"running","timestamp":41,"context":{"v1":true},"parentWorkflow":{"workflowId":"parent-flow","runId":"parent"}}', '2023-11-14 22:13:20'),
-            ('scalar', NULL, '"not-json"', '2023-11-14 22:12:00')) AS s(run,resource,snapshot,stamp);
         INSERT INTO public.mastra_workflow_runs
             (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
         SELECT workflow, run, resource, status, header::jsonb, seq, 0, true, seq, 0, 0, 'fixture',
             stamp::timestamp, stamp::timestamp + interval '1 second', display::timestamptz, NULL
         FROM (VALUES
+            ('agent-builder-template', 'new-run', 'other', 'running', '{"status":"running","timestamp":51}', 0, '2023-11-14 22:14:00', NULL),
+            ('agent-builder-template', 'base-time', 'selected', 'running', '{"status":"running","timestamp":41}', 0, '2023-11-14 22:13:20', NULL),
+            ('agent-builder-template', 'no-resource', NULL, 'pending', '{"status":"pending","timestamp":null}', 0, '2023-11-14 22:12:00', NULL),
             ('agent-builder-template', 'shared', 'selected', 'running', '{"status":"running","timestamp":42,"parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},"value":{"stale":true},"context":{"stale":true}}', 9, '2023-11-14 22:13:20.000400', '2021-01-01 00:00:00Z'),
             ('agent-builder-template', 'other-status', 'selected', 'failed', '{"status":"running","timestamp":43}', 0, '2023-11-14 22:13:19', NULL),
             ('agent-builder-template', 'zzz-tied-resource', 'other', 'running', '{"status":"running","timestamp":44}', 0, '2023-11-14 22:13:20', NULL),
@@ -56,23 +52,24 @@ async fn get(router: &Router, path: &str) -> TestResult<Value> {
     Ok(body)
 }
 
-fn runs_list(body: &Value) -> TestResult<Vec<(&str, Option<u64>)>> {
+fn run_ids(body: &Value) -> TestResult<Vec<&str>> {
     body["runs"].as_array().ok_or("missing runs array")?.iter().map(|run| {
-        Ok((run["runId"].as_str().ok_or("missing runId")?, run["storageVersion"].as_u64()))
+        assert_eq!(run["storageVersion"], 2, "{run}");
+        run["runId"].as_str().ok_or_else(|| "missing runId".into())
     }).collect()
 }
 
 #[tokio::test]
-async fn runs_list_merges_before_paging_and_orders_by_raw_created_at() -> TestResult {
-    if running_in_zone("runs_list_merges_before_paging_and_orders_by_raw_created_at", "UTC")? {
+async fn runs_list_pages_checkpoint_headers_by_raw_created_at() -> TestResult {
+    if running_in_zone("runs_list_pages_checkpoint_headers_by_raw_created_at", "UTC")? {
         return Ok(());
     }
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     let first = get(&router, &format!("{TEMPLATE_PATH}?summary=true&page=0&perPage=2")).await?;
     assert_eq!(first["total"], 6);
-    assert_eq!(runs_list(&first)?, [("new-v1", None), ("shared", Some(2))]);
+    assert_eq!(run_ids(&first)?, ["new-run", "shared"]);
     assert_eq!(first["runs"][1], json!({
         "workflowName":TEMPLATE_WORKFLOW,"runId":"shared","resourceId":"selected",
         "snapshot":{"status":"running","timestamp":42},"createdAt":"2021-01-01T00:00:00.000Z",
@@ -80,25 +77,22 @@ async fn runs_list_merges_before_paging_and_orders_by_raw_created_at() -> TestRe
     }));
     let second = get(&router, &format!("{TEMPLATE_PATH}?summary=true&perPage=0x2&limit=1&offset=3")).await?;
     assert_eq!(second["total"], 6);
-    assert_eq!(runs_list(&second)?, [("shared", None), ("zzz-tied-resource", Some(2))]);
+    assert_eq!(run_ids(&second)?, ["base-time", "zzz-tied-resource"]);
     assert_eq!(second["runs"][0]["snapshot"], json!({"status":"running","timestamp":41}));
     assert_eq!(second["runs"][0]["createdAt"], "2023-11-14T22:13:20.000Z");
     let empty = get(&router, &format!("{TEMPLATE_PATH}?summary=true&page=3&perPage=2")).await?;
     assert_eq!(empty, json!({"runs":[],"total":6}));
     let whole = get(&router, &format!("{TEMPLATE_PATH}?summary=true&limit=1&resourceId=")).await?;
     assert_eq!(whole["total"], 6);
-    assert_eq!(runs_list(&whole)?, [
-        ("new-v1", None), ("shared", Some(2)), ("shared", None),
-        ("zzz-tied-resource", Some(2)), ("other-status", Some(2)), ("scalar", None),
-    ]);
-    assert_eq!(whole["runs"][5]["snapshot"], json!({}));
+    assert_eq!(run_ids(&whole)?, ["new-run", "shared", "base-time", "zzz-tied-resource", "other-status", "no-resource"]);
+    assert_eq!(whole["runs"][5]["snapshot"], json!({"status":"pending"}));
     assert_eq!(whole["runs"][5].get("resourceId"), Some(&Value::Null));
     let left = get(&router, &format!("{TEMPLATE_PATH}?summary=true&page=0&perPage=3")).await?;
     let right = get(&router, &format!("{TEMPLATE_PATH}?summary=true&page=1&perPage=3")).await?;
-    assert_eq!(runs_list(&left)?, [("new-v1", None), ("shared", Some(2)), ("shared", None)]);
-    assert_eq!(runs_list(&right)?, [("zzz-tied-resource", Some(2)), ("other-status", Some(2)), ("scalar", None)]);
+    assert_eq!(run_ids(&left)?, ["new-run", "shared", "base-time"]);
+    assert_eq!(run_ids(&right)?, ["zzz-tied-resource", "other-status", "no-resource"]);
     let builder = get(&router, &format!("/api/agent-builder/{BUILDER_ACTION}/runs?summary=true")).await?;
-    assert_eq!(runs_list(&builder)?, [("foreign", Some(2))]);
+    assert_eq!(run_ids(&builder)?, ["foreign"]);
     Ok(())
 }
 
@@ -109,7 +103,7 @@ async fn runs_list_composes_filters_and_compares_untruncated_dates() -> TestResu
     }
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     let filtered = format!("{TEMPLATE_PATH}?summary=true&status=running&resourceId=selected&fromDate=Nov%2014%202023%20GMT");
     let request = Request::builder().method(Method::GET).uri(&filtered)
         .header("host", "localhost").header("origin", "http://localhost")
@@ -118,25 +112,28 @@ async fn runs_list_composes_filters_and_compares_untruncated_dates() -> TestResu
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
     assert_eq!(body["total"], 2);
-    assert_eq!(runs_list(&body)?, [("shared", Some(2)), ("shared", None)]);
+    assert_eq!(run_ids(&body)?, ["shared", "base-time"]);
     let exact = get(&router, &format!("{filtered}&toDate=2023-11-14T22:13:20.000900Z")).await?;
     assert_eq!(exact["total"], 1);
-    assert_eq!(runs_list(&exact)?, [("shared", None)]);
-    let above = get(&router, &format!("{TEMPLATE_PATH}?fromDate=2023-11-14T22:13:20.000900Z&status=running&resourceId=selected&summary=true")).await?;
-    assert_eq!(above["total"], 2);
-    assert_eq!(runs_list(&above)?, [("shared", Some(2)), ("shared", None)]);
+    assert_eq!(run_ids(&exact)?, ["base-time"]);
+    let from = format!("{TEMPLATE_PATH}?status=running&resourceId=selected&summary=true&fromDate=2023-11-14T22:13:20");
+    let exact = get(&router, &format!("{from}.000900Z")).await?;
+    assert_eq!(exact["total"], 2);
+    assert_eq!(run_ids(&exact)?, ["shared", "base-time"]);
+    let above = get(&router, &format!("{from}.001Z")).await?;
+    assert_eq!(above, json!({"runs":[],"total":0}));
     let generic = get(&router, "/api/workflows/code-agent-input-processor/runs?summary=true&status=running").await?;
-    assert_eq!(runs_list(&generic)?, [("generic", Some(2))]);
+    assert_eq!(run_ids(&generic)?, ["generic"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn runs_list_materializes_v2_journal_and_state_base_without_touching_v1() -> TestResult {
+async fn runs_list_materializes_checkpoint_patches_and_referenced_draft() -> TestResult {
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     let body = get(&router, &format!("{TEMPLATE_PATH}?resourceId=selected&status=running&summary=false")).await?;
-    assert_eq!(runs_list(&body)?, [("shared", Some(2)), ("shared", None)]);
+    assert_eq!(run_ids(&body)?, ["shared", "base-time"]);
     assert_eq!(body["total"], 2);
     assert_eq!(body["runs"][0]["snapshot"], json!({
         "status":"running", "timestamp":42, "parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},
@@ -144,8 +141,6 @@ async fn runs_list_materializes_v2_journal_and_state_base_without_touching_v1() 
             "build":{"status":"success","output":{"keep":"latest","answer":42}}},
         "value":{"base":"as-of","draftBase":true,"count":2}
     }));
-    assert_eq!(body["runs"][1]["snapshot"], json!({"status":"running","timestamp":41,
-        "context":{"v1":true},"parentWorkflow":{"workflowId":"parent-flow","runId":"parent"}}));
     let mut tx = pool.begin().await?;
     sqlx::raw_sql(r#"
         INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, payload)
@@ -158,14 +153,14 @@ async fn runs_list_materializes_v2_journal_and_state_base_without_touching_v1() 
     tx.commit().await?;
     let success = format!("{TEMPLATE_PATH}?resourceId=selected&status=success");
     let summary = get(&router, &format!("{success}&summary=true")).await?;
-    assert_eq!(runs_list(&summary)?, [("shared", Some(2))]);
+    assert_eq!(run_ids(&summary)?, ["shared"]);
     assert_eq!(summary["runs"][0]["snapshot"], json!({"status":"success","timestamp":45}));
     let current = get(&router, &success).await?;
-    assert_eq!(runs_list(&current)?, [("shared", Some(2))]);
+    assert_eq!(run_ids(&current)?, ["shared"]);
     assert_eq!(current["runs"][0]["snapshot"]["value"], json!({"base":"as-of","draftBase":true,"count":3}));
-    let v1 = get(&router, &format!("{TEMPLATE_PATH}?resourceId=selected&status=running")).await?;
-    assert_eq!(runs_list(&v1)?, [("shared", None)]);
-    assert_eq!(v1["runs"][0]["snapshot"], body["runs"][1]["snapshot"]);
+    let still_running = get(&router, &format!("{TEMPLATE_PATH}?resourceId=selected&status=running")).await?;
+    assert_eq!(run_ids(&still_running)?, ["base-time"]);
+    assert_eq!(still_running["runs"][0]["snapshot"], body["runs"][1]["snapshot"]);
     Ok(())
 }
 
@@ -206,44 +201,54 @@ async fn runs_list_invalid_queries_fail_before_unknown_action() -> TestResult {
 }
 
 #[tokio::test]
-async fn runs_list_reads_legacy_text_and_missing_optional_v1_columns() -> TestResult {
-    if running_in_zone("runs_list_reads_legacy_text_and_missing_optional_v1_columns", "UTC")? {
+async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestResult {
+    if running_in_zone("runs_list_reads_older_text_rows_only_after_explicit_import", "UTC")? {
         return Ok(());
     }
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
     sqlx::raw_sql(r#"
-        DELETE FROM public.mastra_workflow_snapshot;
-        DROP INDEX public.mastra_workflow_snapshot_name_status_createdat_idx,
-            public.mastra_workflow_snapshot_threadid_idx;
-        ALTER TABLE public.mastra_workflow_snapshot
-            DROP COLUMN "resourceId", DROP COLUMN "createdAtZ", DROP COLUMN "updatedAtZ",
-            ALTER COLUMN snapshot TYPE text USING snapshot::text;
+        DROP TABLE IF EXISTS public.mastra_workflow_snapshot;
+        CREATE TABLE public.mastra_workflow_snapshot (
+            workflow_name text NOT NULL, run_id text NOT NULL, snapshot text NOT NULL,
+            "createdAt" timestamp NOT NULL, "updatedAt" timestamp NOT NULL,
+            PRIMARY KEY (workflow_name, run_id)
+        );
         INSERT INTO public.mastra_workflow_snapshot
             (workflow_name, run_id, snapshot, "createdAt", "updatedAt") VALUES
-            ('agent-builder-template', 'legacy', '{"status":"running","timestamp":99,"context":{"legacy":true}}',
+            ('agent-builder-template', 'legacy', '{"status":"suspended","timestamp":99,"context":{"input":{"legacy":true}}}',
              '1969-12-31 23:59:59.999600', '1970-01-01');
     "#).execute(&pool).await?;
-    let summary = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=selected&status=running&toDate=1970-01-01")).await?;
-    assert_eq!(summary, json!({"total":1,"runs":[{
+    let query = format!("{TEMPLATE_PATH}?summary=true&status=suspended&toDate=1970-01-01");
+    assert_eq!(get(&router, &query).await?, json!({"total":0,"runs":[]}));
+    assert_eq!(
+        import_workflow_history_v1_page(&pool, NonZeroU32::MIN).await?,
+        WorkflowHistoryImportPage::Progress { retired: NonZeroU32::MIN }
+    );
+    assert_eq!(
+        import_workflow_history_v1_page(&pool, NonZeroU32::MIN).await?,
+        WorkflowHistoryImportPage::Complete
+    );
+    let source_count: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
+        .fetch_one(&pool).await?;
+    assert_eq!(source_count, 0);
+    sqlx::query("DROP TABLE public.mastra_workflow_snapshot").execute(&pool).await?;
+    assert_eq!(get(&router, &query).await?, json!({"total":1,"runs":[{
         "workflowName":TEMPLATE_WORKFLOW,"runId":"legacy","resourceId":null,
-        "snapshot":{"status":"running","timestamp":99},
-        "createdAt":"1969-12-31T23:59:59.999Z","updatedAt":"1970-01-01T00:00:00.000Z"
+        "snapshot":{"status":"suspended","timestamp":99},
+        "createdAt":"1969-12-31T23:59:59.999Z","updatedAt":"1970-01-01T00:00:00.000Z",
+        "storageVersion":2
     }]}));
+    let wrong_resource = get(&router, &format!("{query}&resourceId=selected")).await?;
+    assert_eq!(wrong_resource, json!({"total":0,"runs":[]}));
     let full = get(&router, &format!("{TEMPLATE_PATH}?toDate=1970-01-01")).await?;
-    assert_eq!(full["runs"][0]["snapshot"], json!({"status":"running","timestamp":99,"context":{"legacy":true}}));
+    assert_eq!(run_ids(&full)?, ["legacy"]);
+    assert_eq!(full["runs"][0]["snapshot"], json!({
+        "status":"suspended","timestamp":99,"context":{"input":{"legacy":true}},"value":{}
+    }));
     let (status, extreme) = request(&router, Method::GET, &format!("{TEMPLATE_PATH}?summary=true&toDate=-271821-04-20T00:00:00Z"), None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(extreme, json!({"error":"Error getting workflow runs"}));
-    sqlx::query(r#"
-        INSERT INTO public.mastra_workflow_snapshot (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
-        SELECT $1, 'extra-' || id, 'invalid JSON', '2020-01-01', '2020-01-01'
-        FROM generate_series(1, 497) AS id
-    "#).bind(TEMPLATE_WORKFLOW).execute(&pool).await?;
-    let (status, body) = request(&router, Method::GET, &format!("{TEMPLATE_PATH}?summary=true"), None).await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body, json!({"error":"Workflow run list exceeds the read budget"}));
     Ok(())
 }
 
@@ -267,13 +272,13 @@ async fn runs_list_uses_process_timezone_for_raw_timestamps() -> TestResult {
     }
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     sqlx::raw_sql(r#"
-        UPDATE public.mastra_workflow_snapshot SET "resourceId" = 'zone',
+        UPDATE public.mastra_workflow_runs SET "resourceId" = 'zone',
             "createdAt" = '2023-11-14 18:00:00', "updatedAt" = '2023-11-14 18:05:00'
-        WHERE workflow_name = 'agent-builder-template' AND run_id = 'shared';
-        UPDATE public.mastra_workflow_snapshot SET "resourceId" = 'zone', "createdAt" = '2023-11-14 17:00:00'
-        WHERE workflow_name = 'agent-builder-template' AND run_id = 'new-v1';
+        WHERE workflow_name = 'agent-builder-template' AND run_id = 'base-time';
+        UPDATE public.mastra_workflow_runs SET "resourceId" = 'zone', "createdAt" = '2023-11-14 17:00:00'
+        WHERE workflow_name = 'agent-builder-template' AND run_id = 'new-run';
         UPDATE public.mastra_workflow_runs SET "resourceId" = 'zone',
             "createdAt" = '2023-11-14 18:03:00', "updatedAt" = '2023-11-14 18:06:00'
         WHERE workflow_name = 'agent-builder-template' AND run_id = 'shared';
@@ -281,7 +286,7 @@ async fn runs_list_uses_process_timezone_for_raw_timestamps() -> TestResult {
     let query = format!("{TEMPLATE_PATH}?summary=true&resourceId=zone&fromDate=2023-11-14T22:13:20Z&toDate=2023-11-14T23:15:00Z");
     let body = get(&router, &query).await?;
     assert_eq!(body["total"], 2);
-    assert_eq!(runs_list(&body)?, [("shared", Some(2)), ("shared", None)]);
+    assert_eq!(run_ids(&body)?, ["shared", "base-time"]);
     assert_eq!(body["runs"][0]["createdAt"], "2021-01-01T00:00:00.000Z");
     assert_eq!(body["runs"][0]["updatedAt"], "2023-11-14T23:06:00.000Z");
     assert_eq!(body["runs"][1]["createdAt"], "2023-11-14T23:00:00.000Z");
@@ -293,10 +298,13 @@ async fn runs_list_uses_process_timezone_for_raw_timestamps() -> TestResult {
 async fn runs_list_rejects_oversize_results_and_journals_without_successful_truncation() -> TestResult {
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     sqlx::query(r#"
-        INSERT INTO public.mastra_workflow_snapshot (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
-        SELECT 'agent-builder-template', 'extra-' || id, '{"status":"pending"}'::jsonb, '2020-01-01', '2020-01-01'
+        INSERT INTO public.mastra_workflow_runs
+            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
+             "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+        SELECT 'agent-builder-template', 'extra-' || id, 'pending', '{"status":"pending"}'::jsonb,
+            0, 0, false, 0, 0, 0, 'extra-' || id, '2020-01-01', '2020-01-01'
         FROM generate_series(1, 495) AS id
     "#).execute(&pool).await?;
     let (status, body) = request(&router, Method::GET, &format!("{TEMPLATE_PATH}?summary=true"), None).await?;
@@ -304,7 +312,7 @@ async fn runs_list_rejects_oversize_results_and_journals_without_successful_trun
     assert_eq!(body, json!({"error":"Workflow run list exceeds the read budget"}));
     let paged = get(&router, &format!("{TEMPLATE_PATH}?summary=true&perPage=1&page=0")).await?;
     assert_eq!(paged["total"], 501);
-    assert_eq!(runs_list(&paged)?, [("new-v1", None)]);
+    assert_eq!(run_ids(&paged)?, ["new-run"]);
     sqlx::query(r#"UPDATE public.mastra_workflow_run_entries SET payload = jsonb_build_object('status', 'success', 'output', repeat('x', 8388608))
         WHERE workflow_name = $1 AND run_id = 'shared' AND seq = 2"#)
         .bind(TEMPLATE_WORKFLOW).execute(&pool).await?;
@@ -314,41 +322,46 @@ async fn runs_list_rejects_oversize_results_and_journals_without_successful_trun
     assert_eq!(body, json!({"error":"Workflow run list exceeds the read budget"}));
     let summary = get(&router, &format!("{filtered}&summary=true")).await?;
     assert_eq!(summary["total"], 2);
-    assert_eq!(runs_list(&summary)?, [("shared", Some(2)), ("shared", None)]);
-    sqlx::query(r#"UPDATE public.mastra_workflow_snapshot
-        SET snapshot = snapshot || jsonb_build_object('context', repeat('x', 8388608))
-        WHERE workflow_name = $1 AND run_id = 'shared'"#)
+    assert_eq!(run_ids(&summary)?, ["shared", "base-time"]);
+    let healthy_page = get(&router, &format!("{filtered}&page=1&perPage=1")).await?;
+    assert_eq!(healthy_page["total"], 2);
+    assert_eq!(run_ids(&healthy_page)?, ["base-time"]);
+    sqlx::query(r#"UPDATE public.mastra_workflow_runs
+        SET header = header || jsonb_build_object('large', repeat('x', 8388608))
+        WHERE workflow_name = $1 AND run_id = 'base-time'"#)
         .bind(TEMPLATE_WORKFLOW).execute(&pool).await?;
     let (status, body) = request(&router, Method::GET, &format!("{filtered}&page=1&perPage=1"), None).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, json!({"error":"Workflow run list exceeds the read budget"}));
     let summary = get(&router, &format!("{filtered}&summary=true&page=1&perPage=1")).await?;
     assert_eq!(summary["total"], 2);
-    assert_eq!(runs_list(&summary)?, [("shared", None)]);
+    assert_eq!(run_ids(&summary)?, ["base-time"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn runs_list_scope_and_storage_failures_are_not_reported_as_v1_only() -> TestResult {
+async fn runs_list_summary_uses_headers_but_full_list_requires_journal_storage() -> TestResult {
     let (db, router) = mounted_router().await?;
     let pool = PgPool::connect(&db.url()).await?;
-    seed_dual_origin(&pool).await?;
+    seed_journals(&pool).await?;
     let (status, created) = request(&router, Method::POST, &format!("/api/agent-builder/{TEMPLATE_ACTION}/create-run"),
         Some(json!({"runId":"newly-created","resourceId":"created-resource"}))).await?;
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["runId"], "newly-created");
     let new = get(&router, &format!("{TEMPLATE_PATH}?resourceId=created-resource")).await?;
-    assert_eq!(runs_list(&new)?, [("newly-created", None)]);
+    assert_eq!(run_ids(&new)?, ["newly-created"]);
     assert_eq!(new["runs"][0]["snapshot"]["status"], "pending");
     sqlx::query("DROP TABLE public.mastra_workflow_run_entries").execute(&pool).await?;
-    let first = get(&router, &format!("{TEMPLATE_PATH}?page=0&perPage=1")).await?;
+    for query in ["", "?page=0&perPage=1"] {
+        let (status, body) = request(&router, Method::GET, &format!("{TEMPLATE_PATH}{query}"), None).await?;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, json!({"error":"Error getting workflow runs"}));
+    }
+    let first = get(&router, &format!("{TEMPLATE_PATH}?summary=true&page=0&perPage=1")).await?;
     assert_eq!(first["total"], 7);
-    assert_eq!(runs_list(&first)?, [("newly-created", None)]);
-    let (status, body) = request(&router, Method::GET, TEMPLATE_PATH, None).await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body, json!({"error":"Error getting workflow runs"}));
+    assert_eq!(run_ids(&first)?, ["newly-created"]);
     let summary = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=selected&status=running")).await?;
-    assert_eq!(runs_list(&summary)?, [("shared", Some(2)), ("shared", None)]);
+    assert_eq!(run_ids(&summary)?, ["shared", "base-time"]);
     sqlx::query("DROP TABLE public.mastra_workflow_runs").execute(&pool).await?;
     let (status, body) = request(&router, Method::GET, &format!("{TEMPLATE_PATH}?summary=true"), None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);

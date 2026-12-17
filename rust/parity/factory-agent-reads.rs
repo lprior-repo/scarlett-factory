@@ -5,7 +5,10 @@ use axum::{
     response::Response,
 };
 use chrono::{DateTime, Utc};
-use futures_util::TryStreamExt;
+use mastra_pg::workflow_step_reads::{
+    SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,
+    load_suspended_workflow_metadata,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -186,6 +189,11 @@ pub(super) async fn suspended_runs(
     .await;
     match result {
         Ok(body) => native_json(StatusCode::OK, body, request.headers()),
+        Err(SuspendedWorkflowReadError::Budget) => native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Suspended workflow run list exceeds the read budget"}),
+            request.headers(),
+        ),
         Err(error) => storage_error(error, request.headers()),
     }
 }
@@ -199,27 +207,28 @@ async fn read_suspended(
     to_date: Option<DateTime<Utc>>,
     per_page: Option<usize>,
     page: Option<usize>,
-) -> Result<Value, sqlx::Error> {
-    // This mirrors Mastra's two standard agent-loop workflow names and its
-    // newest-first ordering. Snapshots are filtered by embedded agent id after retrieval.
-    let names = ["agentic-loop", "durable-agentic-loop"];
-    let mut rows = sqlx::query_as::<_, (String, Value, Option<String>, DateTime<Utc>)>(
-        r#"SELECT run_id, snapshot, "resourceId", COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC')
-           FROM mastra_workflow_snapshot
-           WHERE workflow_name = ANY($1) AND snapshot->>'status' = 'suspended'
-             AND ($2::timestamptz IS NULL OR COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC') >= $2)
-             AND ($3::timestamptz IS NULL OR COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC') <= $3)
-             AND ($4::text IS NULL OR "resourceId" = $4)
-           ORDER BY array_position($1, workflow_name), COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC') DESC, run_id"#,
+) -> Result<Value, SuspendedWorkflowReadError> {
+    let names = mastra_pg::thread_session_store::suspended_workflow_names(None);
+    let rows = load_suspended_workflow_metadata(
+        pool,
+        SuspendedWorkflowFilter {
+            workflow_names: &names,
+            thread_id,
+            from_us: from_date.map(|date| date.timestamp_micros()),
+            to_us: to_date.map(|date| date.timestamp_micros()),
+            resource: resource_id.map_or(SuspendedResource::Any, SuspendedResource::Exact),
+            ..Default::default()
+        },
     )
-    .bind(&names[..]).bind(from_date).bind(to_date).bind(resource_id).fetch(pool);
+    .await?;
     let range = per_page.zip(page).map(|(size, page)| {
         let start = page.saturating_mul(size);
         start..start.saturating_add(size)
     });
     let mut matches = Vec::new();
     let mut total = 0;
-    while let Some((run_id, snapshot, row_resource, updated)) = rows.try_next().await? {
+    for row in rows {
+        let snapshot = row.snapshot;
         if snapshot_agent_id(&snapshot) != Some(agent_id) {
             continue;
         }
@@ -227,12 +236,19 @@ async fn read_suspended(
         let run_thread = memory
             .and_then(|m| m.get("threadId"))
             .and_then(Value::as_str);
-        let run_resource = row_resource.as_deref().or_else(|| {
+        let run_resource = row.resource_id.as_deref().or_else(|| {
             memory
                 .and_then(|m| m.get("resourceId"))
                 .and_then(Value::as_str)
         });
-        if thread_id.is_some_and(|id| run_thread != Some(id))
+        let canonical_thread_id = row.thread_id.as_str();
+        if canonical_thread_id.is_empty() {
+            continue;
+        }
+        if thread_id
+            .filter(|id| !id.is_empty())
+            .is_some_and(|id| canonical_thread_id != id)
+            || run_thread.is_some_and(|snapshot_thread| snapshot_thread != canonical_thread_id)
             || resource_id.is_some_and(|id| run_resource != Some(id))
         {
             continue;
@@ -242,14 +258,16 @@ async fn read_suspended(
         if range.as_ref().is_some_and(|page| !page.contains(&index)) {
             continue;
         }
+        let updated = row
+            .updated_at_ms
+            .and_then(DateTime::from_timestamp_millis)
+            .ok_or(SuspendedWorkflowReadError::Timestamp)?;
         let mut run = json!({
-            "runId":run_id, "status":"suspended",
+            "runId":row.run_id, "status":"suspended",
             "suspendedAt":updated.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             "toolCalls":suspended_tool_calls(&snapshot)
         });
-        if let Some(id) = run_thread {
-            run["threadId"] = json!(id);
-        }
+        run["threadId"] = json!(canonical_thread_id);
         if let Some(id) = run_resource {
             run["resourceId"] = json!(id);
         }
@@ -516,7 +534,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         Ok(())
     }
 
-    async fn seed_snapshot(
+    async fn seed_journal_run(
         pool: &PgPool,
         workflow: &str,
         run_id: &str,
@@ -525,19 +543,33 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         created_at: DateTime<Utc>,
         updated_at: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
+        let thread_id = snapshot_memory_info(&snapshot)
+            .and_then(|memory| memory.get("threadId"))
+            .and_then(Value::as_str);
         sqlx::query(
-            r#"INSERT INTO mastra_workflow_snapshot
-(workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
+            r#"WITH inserted AS (
+                INSERT INTO public.mastra_workflow_runs
+                    (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
+                     "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
+                     "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+                VALUES ($1, $2, $3, $9, $4::jsonb->>'status', $4::jsonb - 'context', 1, 0, false, 0, 0, 0, 'test-token',
+                        $5, $6, $7, $8)
+                RETURNING workflow_name, run_id
+            )
+            INSERT INTO public.mastra_workflow_run_entries
+                (workflow_name, run_id, seq, kind, step_id, payload)
+            SELECT workflow_name, run_id, step.ord::integer, 'step', step.key, step.value
+            FROM inserted CROSS JOIN LATERAL jsonb_each($4->'context') WITH ORDINALITY step(key, value, ord)"#,
         )
         .bind(workflow)
         .bind(run_id)
         .bind(resource_id)
-        .bind(sqlx::types::Json(snapshot))
+        .bind(sqlx::types::Json(&snapshot))
         .bind(created_at.naive_utc())
         .bind(updated_at.naive_utc())
         .bind(created_at)
         .bind(updated_at)
+        .bind(thread_id)
         .execute(pool)
         .await?;
         Ok(())
@@ -677,7 +709,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
         let created_f = DateTime::parse_from_rfc3339("2026-12-15T11:00:00Z")?.with_timezone(&Utc);
         let updated_f = DateTime::parse_from_rfc3339("2026-12-15T11:01:00Z")?.with_timezone(&Utc);
 
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "agentic-loop",
             "run-a",
@@ -695,7 +727,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             updated_a,
         )
         .await?;
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "durable-agentic-loop",
             "run-b",
@@ -713,7 +745,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             updated_b,
         )
         .await?;
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "agentic-loop",
             "run-foreign",
@@ -731,7 +763,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             updated_f,
         )
         .await?;
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "agentic-loop",
             "run-other-thread",
@@ -749,7 +781,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             updated_b,
         )
         .await?;
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "agentic-loop",
             "run-other-resource",
@@ -767,7 +799,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             updated_b,
         )
         .await?;
-        seed_snapshot(
+        seed_journal_run(
             &pool,
             "agentic-loop",
             "run-success",
@@ -778,6 +810,31 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             created_b,
             updated_b,
         )
+        .await?;
+
+        sqlx::query(
+            r#"INSERT INTO public.mastra_workflow_snapshot
+                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+            VALUES ('agentic-loop', 'legacy-only', 'local', $1, now(), now())"#,
+        )
+        .bind(suspended_snapshot(
+            "code-agent", "thread-1", "local", "legacy-call", "ask_user", "legacy?", false,
+        ))
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO public.mastra_workflow_run_entries
+                (workflow_name, run_id, seq, kind, step_id, payload)
+            VALUES ('agentic-loop', 'run-a', 2, 'step-patch', 'step-1',
+                '[{"op":"set","path":["suspendPayload","__workflow_meta","foreachOutput",1,"suspendPayload","toolCallSuspended","question"],"value":"updated question?"}]')"#,
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            r#"UPDATE public.mastra_workflow_runs SET "lastSeq" = 2
+               WHERE workflow_name = 'agentic-loop' AND run_id = 'run-a'"#,
+        )
+        .execute(&pool)
         .await?;
 
         let (status, body) = get_json(
@@ -800,7 +857,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
                 "requiresApproval": false,
                 "toolCallId": "call-1",
                 "toolName": "ask_user",
-                "suspendPayload": {"question": "approve deploy?"}
+                "suspendPayload": {"question": "updated question?"}
             }])
         );
         let suspended_at = run["suspendedAt"].as_str().ok_or("suspendedAt missing")?;
@@ -830,6 +887,39 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             vec!["run-a", "run-other-resource", "run-other-thread", "run-b"]
         );
 
+        let stored = mastra_pg::thread_session_store::suspended_runs_for_thread(
+            &pool,
+            "code-agent",
+            None,
+            Some("thread-1"),
+            Some("local"),
+        )
+        .await?;
+        let ids: Vec<_> = stored.iter().map(|run| run.run_id.as_str()).collect();
+        assert_eq!(ids, ["run-a", "run-b"]);
+        let canonical_thread: Option<String> = sqlx::query_scalar(
+            "SELECT \"threadId\" FROM public.mastra_workflow_runs \
+             WHERE workflow_name = 'agentic-loop' AND run_id = 'run-a'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(canonical_thread.as_deref(), Some("thread-1"));
+        assert_eq!(
+            stored[0].snapshot.pointer(
+                "/context/step-1/suspendPayload/__workflow_meta/foreachOutput/1/suspendPayload/toolCallSuspended/question"
+            ),
+            Some(&json!("updated question?"))
+        );
+
+        let (status, dated) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=local&fromDate=2026-12-15T10:04:00Z&toDate=2026-12-15T10:04:00Z",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(dated["total"], 1);
+        assert_eq!(dated["runs"][0]["runId"], "run-a");
+
         let (status, body) = get_json(
             &router,
             "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=foreign-res",
@@ -857,6 +947,37 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
             json!({"error": "Invalid query parameters",
                 "issues": [{"field": "perPage", "message": "Too small: expected number to be >0"}]})
         );
+
+        sqlx::query(
+            r#"INSERT INTO public.mastra_workflow_runs
+               (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
+                "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
+                "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+               SELECT 'agentic-loop', 'extra-' || n, 'local', 'unrelated-thread', 'suspended', '{}', 0, 0,
+                      false, 0, 0, 0, 'test-token', now(), now(), now(), now()
+               FROM generate_series(1, 501) AS seq(n)"#,
+        )
+        .execute(&pool)
+        .await?;
+        let (status, body) = get_json(
+            &router,
+            "/api/agents/code-agent/suspended-runs?threadId=thread-1&resourceId=local&perPage=1&page=0",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["total"], 2);
+        assert_eq!(body["runs"][0]["runId"], "run-a");
+
+        let stored = mastra_pg::thread_session_store::suspended_runs_for_thread(
+            &pool,
+            "code-agent",
+            None,
+            Some("thread-1"),
+            Some("local"),
+        )
+        .await?;
+        let ids: Vec<_> = stored.iter().map(|run| run.run_id.as_str()).collect();
+        assert_eq!(ids, ["run-a", "run-b"]);
         Ok(())
     }
 }

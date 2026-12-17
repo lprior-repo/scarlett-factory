@@ -2,10 +2,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mastra_pg::workflow_run_checkpoints::{
     RunWriteFence, WorkflowRunCheckpointError, WorkflowRunCheckpointRequest,
-    write_workflow_run_checkpoint,
+    write_workflow_run_checkpoint, write_workflow_run_checkpoint_in_tx,
 };
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Acquire, PgPool, Row};
 
 mod support;
 
@@ -303,14 +303,33 @@ async fn checkpoint_rejects_wrong_status_and_base_version_without_partial_writes
         write_workflow_run_checkpoint(&pool, missing_request).await,
         Err(WorkflowRunCheckpointError::MissingBase { seq: 2, .. })
     ));
+
+    let mut tx = pool.begin().await?;
+    let mut caller_savepoint = tx.begin().await?;
+    sqlx::query(
+        "UPDATE public.mastra_workflow_runs SET \"threadId\" = 'caller-write' \
+         WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind("checkpoint-rollback")
+    .bind(&target_id)
+    .execute(&mut *caller_savepoint)
+    .await?;
+    assert!(matches!(
+        write_workflow_run_checkpoint_in_tx(&mut caller_savepoint, base_request).await,
+        Err(WorkflowRunCheckpointError::MissingBase { seq: 99, .. })
+    ));
+    caller_savepoint.commit().await?;
+    tx.commit().await?;
+
     let row = sqlx::query(
-        "SELECT \"lastSeq\", header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT \"lastSeq\", header, \"threadId\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind("checkpoint-rollback")
     .bind(&target_id)
     .fetch_one(&pool)
     .await?;
     assert_eq!(row.try_get::<i32, _>("lastSeq")?, 3);
+    assert_eq!(row.try_get::<String, _>("threadId")?, "caller-write");
     assert_eq!(
         row.try_get::<Value, _>("header")?,
         json!({"status": "paused", "marker": "original"})

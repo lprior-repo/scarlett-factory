@@ -1,12 +1,19 @@
 use mastra_contracts::{
     workflow_checkpoint::{StateColumnsWrite, state_columns_write_json},
+    workflow_recovery::DEFAULT_LEASE_TTL_MS,
     workflow_write_inputs::{WorkflowWriteState, journal_entries},
 };
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{Acquire, PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 
-use crate::{workflow_run_guard::lock_workflow_run, workflow_write_fence::assert_write_fence};
+use crate::{
+    workflow_owner_leases::{
+        claim_run_ownership_in_tx, lock_run_ownership_claim, release_run_ownership_in_tx,
+    },
+    workflow_run_guard::lock_workflow_run,
+    workflow_write_fence::assert_write_fence,
+};
 pub use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError};
 
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +50,12 @@ pub enum WorkflowRunCheckpointError {
         workflow_name: String,
         run_id: String,
         seq: i32,
+    },
+    #[error("workflow checkpoint failed and its savepoint could not be rolled back: {rollback}")]
+    Rollback {
+        #[source]
+        write: Box<WorkflowRunCheckpointError>,
+        rollback: sqlx::Error,
     },
 }
 
@@ -174,7 +187,9 @@ async fn upsert_run(
           \"statePatchBytes\" = CASE WHEN $8::boolean THEN 0 ELSE r.\"statePatchBytes\" END + $11, \
           \"stateBytes\" = CASE WHEN $8::boolean THEN $9 ELSE r.\"stateBytes\" END, \
           \"updatedAt\" = EXCLUDED.\"updatedAt\", \"updatedAtZ\" = EXCLUDED.\"updatedAtZ\" \
-         WHERE $12::text[] IS NULL OR r.status = ANY($12) \
+         WHERE ($12::text[] IS NULL OR r.status = ANY($12)) \
+           AND (r.header -> '__scarlettNativeProcessor' IS DISTINCT FROM 'true'::jsonb \
+                OR ($13::boolean AND EXCLUDED.header -> '__scarlettNativeProcessor' = 'true'::jsonb)) \
          RETURNING \"lastSeq\", \"stateShared\", \"runToken\"",
     )
     .bind(request.workflow_name)
@@ -189,6 +204,7 @@ async fn upsert_run(
     .bind(patch_count)
     .bind(patch_bytes)
     .bind(request.expected_status)
+    .bind(request.fence.is_some())
     .fetch_optional(&mut **tx)
     .await
 }
@@ -221,6 +237,91 @@ pub async fn write_workflow_run_checkpoint(
     pool: &PgPool,
     request: WorkflowRunCheckpointRequest<'_>,
 ) -> Result<Option<WorkflowRunCheckpointResult>, WorkflowRunCheckpointError> {
+    let mut tx = pool.begin().await?;
+    let result = write_workflow_run_checkpoint_in_tx(&mut tx, request).await?;
+    if result.is_some() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(result)
+}
+
+pub async fn write_workflow_run_checkpoint_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    request: WorkflowRunCheckpointRequest<'_>,
+) -> Result<Option<WorkflowRunCheckpointResult>, WorkflowRunCheckpointError> {
+    let mut savepoint = tx.begin().await?;
+    match write_checkpoint(&mut savepoint, request).await {
+        Ok(Some(result)) => {
+            savepoint.commit().await?;
+            Ok(Some(result))
+        }
+        Ok(None) => {
+            savepoint.rollback().await?;
+            Ok(None)
+        }
+        Err(write) => match savepoint.rollback().await {
+            Ok(()) => Err(write),
+            Err(rollback) => Err(WorkflowRunCheckpointError::Rollback {
+                write: Box::new(write),
+                rollback,
+            }),
+        },
+    }
+}
+
+pub async fn try_claim_workflow_checkpoint_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    owner_id: &str,
+) -> Result<Option<i64>, WorkflowRunCheckpointError> {
+    let claim = claim_run_ownership_in_tx(tx, run_id, owner_id, DEFAULT_LEASE_TTL_MS, false, None).await?;
+    Ok(claim.record.filter(|_| claim.acquired).map(|record| record.generation))
+}
+
+pub async fn release_workflow_checkpoint_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    fence: RunWriteFence<'_>,
+) -> Result<(), WorkflowRunCheckpointError> {
+    if release_run_ownership_in_tx(tx, fence.run_id, fence.generation, fence.owner_id, true).await? {
+        return Ok(());
+    }
+    Err(WorkflowWriteFenceError::Conflict {
+        run_id: fence.run_id.to_owned(),
+        generation: fence.generation,
+        owner_id: fence.owner_id.to_owned(),
+        operation: "releaseWorkflowCheckpoint",
+    }.into())
+}
+
+pub async fn lock_workflow_run_checkpoint(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    fence: Option<RunWriteFence<'_>>,
+) -> Result<(), WorkflowRunCheckpointError> {
+    lock_run_ownership_claim(tx, run_id).await?;
+    if let Some(fence) = fence {
+        let operation = "writeWorkflowRunCheckpoint";
+        if fence.run_id != run_id {
+            return Err(WorkflowWriteFenceError::Conflict {
+                run_id: run_id.to_owned(),
+                generation: fence.generation,
+                owner_id: fence.owner_id.to_owned(),
+                operation,
+            }.into());
+        }
+        assert_write_fence(tx, fence, operation).await?;
+    }
+    lock_workflow_run(tx, workflow_name, run_id).await?;
+    Ok(())
+}
+
+async fn write_checkpoint(
+    tx: &mut Transaction<'_, Postgres>,
+    request: WorkflowRunCheckpointRequest<'_>,
+) -> Result<Option<WorkflowRunCheckpointResult>, WorkflowRunCheckpointError> {
     let no_step_patches = Map::new();
     let entries = journal_entries(
         request.steps,
@@ -240,30 +341,31 @@ pub async fn write_workflow_run_checkpoint(
     let base = base_ref(request.state, request.state_base)?;
     let state_write =
         state_columns_write_json(request.state, base.is_some(), request.state_patch, true);
-    let mut tx = pool.begin().await?;
-    if let Some(fence) = request.fence {
-        assert_write_fence(&mut tx, fence, "writeWorkflowRunCheckpoint").await?;
+    if let Some(base) = base.filter(|base| base.run_id != request.run_id) {
+        let mut run_ids = [request.run_id, base.run_id];
+        run_ids.sort_unstable();
+        for run_id in run_ids {
+            lock_run_ownership_claim(tx, run_id).await?;
+        }
     }
-    lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
+    lock_workflow_run_checkpoint(tx, request.workflow_name, request.run_id, request.fence).await?;
     let base_last_seq = match base {
-        Some(base) => lock_base(&mut tx, base).await?,
+        Some(base) => lock_base(tx, base).await?,
         None => None,
     };
-    let row = upsert_run(&mut tx, request, entry_count, state_write).await?;
+    let row = upsert_run(tx, request, entry_count, state_write).await?;
     let Some(row) = row else {
-        tx.rollback().await?;
         return Ok(None);
     };
     let last_seq = row.try_get::<i32, _>("lastSeq")?;
     let state_shared = row.try_get::<bool, _>("stateShared")?;
     let run_token = row.try_get::<String, _>("runToken")?;
     if let Some(base) = base {
-        mark_base_shared(&mut tx, base).await?;
-        validate_base(&mut tx, base, base_last_seq).await?;
+        mark_base_shared(tx, base).await?;
+        validate_base(tx, base, base_last_seq).await?;
     }
-    clear_previous_entries(&mut tx, request, state_shared).await?;
-    insert_entries(&mut tx, request, &entries, last_seq, entry_count).await?;
-    tx.commit().await?;
+    clear_previous_entries(tx, request, state_shared).await?;
+    insert_entries(tx, request, &entries, last_seq, entry_count).await?;
     Ok(Some(WorkflowRunCheckpointResult {
         last_seq,
         run_token,

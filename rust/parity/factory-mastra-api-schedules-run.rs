@@ -5,12 +5,16 @@ use axum::{
     response::Response,
 };
 use chrono::Utc;
+use mastra_pg::{
+    workflow_run_checkpoints::WorkflowRunCheckpointError,
+    workflow_snapshot_compat::WorkflowRunDetailError,
+};
 use serde_json::{Value, json};
-use sqlx::{Acquire, PgConnection, PgPool};
+use sqlx::{Acquire, PgConnection, PgPool, postgres::PgTransaction};
 use uuid::Uuid;
 
 use super::super::factory_mastra_api_workflows::{
-    WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
+    StartError, WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
 };
 use super::{
     RequestAuth, ScheduleRow, database_error, lock_schedule, native_json, schedule_agent,
@@ -96,6 +100,9 @@ async fn manual(
         )
         .await?;
     } else {
+        sqlx::query(schedule_agent::STORE_PG_DEADLINE)
+            .execute(&mut *transaction)
+            .await?;
         settle_workflow(&mut transaction, &row, &claim_id, scheduled_fire_at, "manual").await?;
     }
     transaction.commit().await?;
@@ -132,7 +139,7 @@ struct Outcome<'a> {
 }
 
 pub(super) async fn settle_workflow(
-    conn: &mut PgConnection,
+    conn: &mut PgTransaction<'_>,
     row: &ScheduleRow,
     claim_id: &str,
     scheduled_fire_at: i64,
@@ -171,7 +178,7 @@ pub(super) async fn settle_workflow(
 }
 
 async fn settle_snapshot<'a>(
-    conn: &mut PgConnection,
+    conn: &mut PgTransaction<'_>,
     row: &ScheduleRow,
     claim_id: &'a str,
     scheduled_fire_at: i64,
@@ -205,21 +212,30 @@ async fn settle_snapshot<'a>(
                 error,
             })
         }
-        Err(error) => {
-            if row_local_snapshot_violation(&error) {
-                snapshot.rollback().await?;
-                tracing::warn!(
-                    schedule_id = %row.id,
-                    run_id = %claim_id,
-                    %error,
-                    "Row-local snapshot persistence violation isolated"
-                );
-                return Ok(Outcome {
-                    run_id: None,
-                    error: Some(SNAPSHOT_CONSTRAINT_ERROR.to_owned()),
-                });
+        Err(cause) => {
+            let error = match cause {
+                StartError::Database(error)
+                | StartError::Checkpoint(WorkflowRunCheckpointError::Database(error))
+                | StartError::Detail(WorkflowRunDetailError::Database(error)) => error,
+                StartError::SnapshotBudget => {
+                    snapshot.rollback().await?;
+                    return Ok(Outcome {
+                        run_id: None,
+                        error: Some("Scheduled workflow exceeds the run read budget".to_owned()),
+                    });
+                }
+                error => return Err(sqlx::Error::Io(std::io::Error::other(error))),
+            };
+            if !row_local_snapshot_violation(&error) {
+                return Err(error);
             }
-            Err(error)
+            snapshot.rollback().await?;
+            tracing::warn!(schedule_id = %row.id, run_id = %claim_id, %error,
+                "Row-local workflow checkpoint rejection isolated");
+            Ok(Outcome {
+                run_id: None,
+                error: Some(SNAPSHOT_CONSTRAINT_ERROR.to_owned()),
+            })
         }
     }
 }
@@ -228,7 +244,7 @@ fn row_local_snapshot_violation(error: &sqlx::Error) -> bool {
     let sqlx::Error::Database(database) = error else {
         return false;
     };
-    database.table() == Some("mastra_workflow_snapshot")
+    matches!(database.table(), Some("mastra_workflow_runs" | "mastra_workflow_run_entries"))
         && matches!(database.code().as_deref(), Some("23502" | "23514"))
 }
 

@@ -55,6 +55,7 @@ pub(super) async fn request(
 async fn schedule_lifecycle_is_durable_and_scoped_to_existing_records()
 -> Result<(), Box<dyn std::error::Error>> {
     let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
     db.apply(r#"
         INSERT INTO "mastra_schedules" (
             id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id,
@@ -189,6 +190,43 @@ async fn schedule_lifecycle_is_durable_and_scoped_to_existing_records()
         detail["result"]["systemMessages"],
         json!([{"role":"system","content":crate::units::factory_mastra_task_state::INPUT_NOTICE}])
     );
+    let (run_status, header, last_seq): (String, Value, i32) = sqlx::query_as(
+        r#"SELECT status, header, "lastSeq" FROM public.mastra_workflow_runs
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1"#,
+    )
+    .bind(claim)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(run_status, "success");
+    assert_eq!(header["status"], "success");
+    assert_eq!(header["result"], detail["result"]);
+    assert_eq!(
+        header["scheduleTrigger"],
+        json!({
+            "scheduleId":"lifecycle-fixture",
+            "scheduledFireAt":run["scheduledFireAt"],
+            "triggerKind":"manual"
+        })
+    );
+    let journal: Vec<(String, Option<String>, Option<Value>)> = sqlx::query_as(
+        r#"SELECT kind, step_id, payload FROM public.mastra_workflow_run_entries
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1 ORDER BY seq"#,
+    )
+    .bind(claim)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(i32::try_from(journal.len())?, last_seq);
+    assert!(journal.iter().any(|(kind, step, payload)| {
+        kind == "step" && step.as_deref() == Some("input")
+            && payload.as_ref().is_some_and(|payload| payload == &json!({"after":true,"phase":"input","messages":[]}))
+    }));
+    assert!(journal.iter().any(|(kind, step, payload)| {
+        kind == "step" && step.as_deref() == Some("processor:task-state")
+            && payload.as_ref().is_some_and(|payload| payload["status"] == "success")
+    }));
+    assert!(journal.iter().any(|(kind, _, payload)| {
+        kind == "state" && payload.as_ref().is_some_and(Value::is_object)
+    }));
     assert_eq!(triggers["triggers"][1]["runId"], "synthetic-run");
     let (status, after_run) = request(
         &router,
@@ -348,12 +386,48 @@ async fn concurrent_manual_claims_each_record_exactly_one_trigger()
             .all(|row| row["outcome"] == "succeeded" && row["triggerKind"] == "manual")
     );
 
-    let saved: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT run_id) FROM public.mastra_workflow_snapshot WHERE workflow_name = 'code-agent-input-processor'",
+    let saved: (i64, i64) = sqlx::query_as(
+        r#"SELECT count(*), count(*) FILTER (WHERE status = 'success')
+           FROM public.mastra_workflow_runs
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id = ANY($1)"#,
     )
+    .bind(claims.iter().cloned().collect::<Vec<_>>())
     .fetch_one(&pool)
     .await?;
-    assert_eq!(saved, 8);
+    assert_eq!(saved, (8, 8));
+    let claim_ids: Vec<String> = claims.iter().cloned().collect();
+    let journal_entries: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+        r#"SELECT run_id, count(*), count(*) FILTER (WHERE kind = 'state'),
+                  count(*) FILTER (WHERE kind = 'step' AND step_id = 'input'),
+                  count(*) FILTER (WHERE kind = 'step' AND step_id = 'processor:task-state')
+           FROM public.mastra_workflow_run_entries
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id = ANY($1)
+           GROUP BY run_id ORDER BY run_id"#,
+    )
+    .bind(&claim_ids)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(journal_entries.len(), 8);
+    assert!(journal_entries
+        .iter()
+        .all(|(run_id, count, states, inputs, processor)| {
+            claims.contains(run_id)
+                && (*count, *states, *inputs, *processor) == (11, 1, 1, 1)
+        }));
+    let headers: Vec<(String, Value)> = sqlx::query_as(
+        r#"SELECT run_id, header FROM public.mastra_workflow_runs
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id = ANY($1)
+           ORDER BY run_id"#,
+    )
+    .bind(&claim_ids)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(headers.len(), 8);
+    assert!(headers.iter().all(|(run_id, header)| {
+        claims.contains(run_id)
+            && header["scheduleTrigger"]["scheduleId"] == "concurrent-fixture"
+            && header["scheduleTrigger"]["triggerKind"] == "manual"
+    }));
     Ok(())
 }
 
@@ -444,7 +518,7 @@ async fn invalid_processor_and_unknown_workflow_fail_distinguishably_without_fak
         .as_str()
         .ok_or("manual claim missing")?;
     let stored: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM public.mastra_workflow_snapshot WHERE run_id = $1",
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE run_id = $1",
     )
     .bind(unknown_claim)
     .fetch_one(&pool)
@@ -500,10 +574,12 @@ async fn agent_targets_with_thread_bindings_record_failed_triggers_and_keep_the_
         assert_eq!(status, StatusCode::OK, "{schedule}");
         assert_eq!(schedule["status"], "active");
     }
-    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
-        .fetch_one(&pool)
-        .await?;
-    assert_eq!(saved, 0);
+    let saved: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM public.mastra_workflow_runs), (SELECT count(*) FROM public.mastra_workflow_run_entries)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(saved, (0, 0));
     Ok(())
 }
 
@@ -536,11 +612,18 @@ async fn trigger_insert_failure_rolls_back_the_saved_run_and_returns_500()
            ADD CONSTRAINT reject_succeeded_triggers CHECK (outcome <> 'succeeded') NOT VALID;"#,
     )
     .await?;
-    let runs_before: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
-            .fetch_one(&pool)
-            .await?;
+    let runs_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = 'code-agent-input-processor'",
+    )
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(runs_before, 1);
+    let entries_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_run_entries WHERE workflow_name = 'code-agent-input-processor'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(entries_before, 11);
 
     let (status, failed) = request(
         &router,
@@ -552,11 +635,33 @@ async fn trigger_insert_failure_rolls_back_the_saved_run_and_returns_500()
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
     assert_eq!(failed["error"], "Internal server error");
 
-    let runs_after: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
-            .fetch_one(&pool)
-            .await?;
+    let runs_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = 'code-agent-input-processor'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let entries_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_run_entries WHERE workflow_name = 'code-agent-input-processor'",
+    )
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(runs_after, runs_before);
+    assert_eq!(entries_after, entries_before);
+    let uncommitted_runs: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM public.mastra_workflow_runs
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id <> $1"#,
+    )
+    .bind(control["claimId"].as_str().ok_or("control claim missing")?)
+    .fetch_one(&pool)
+    .await?;
+    let uncommitted_entries: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM public.mastra_workflow_run_entries
+           WHERE workflow_name = 'code-agent-input-processor' AND run_id <> $1"#,
+    )
+    .bind(control["claimId"].as_str().ok_or("control claim missing")?)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((uncommitted_runs, uncommitted_entries), (0, 0));
     let (status, triggers) = request(
         &router,
         Method::GET,
@@ -567,6 +672,21 @@ async fn trigger_insert_failure_rolls_back_the_saved_run_and_returns_500()
     assert_eq!(status, StatusCode::OK, "{triggers}");
     assert_eq!(triggers["triggers"].as_array().map(Vec::len), Some(1));
     assert_eq!(triggers["triggers"][0]["runId"], control["claimId"]);
+    let control_claim = control["claimId"].as_str().ok_or("control claim missing")?;
+    let control_header: Value = sqlx::query_scalar(
+        "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1",
+    )
+    .bind(control_claim)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(control_header["scheduleTrigger"]["scheduleId"], "rollback-fixture");
+    let control_entries: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_run_entries WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1",
+    )
+    .bind(control_claim)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(control_entries, entries_before);
     Ok(())
 }
 
