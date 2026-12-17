@@ -20,14 +20,9 @@ use tower::ServiceExt as _;
 
 const PATH: &str = "/api/observability/scores/breakdown";
 const LIMIT: Duration = Duration::from_secs(8);
-/// Mirrors the native overflow issue text so the row/byte cap regressions
-/// assert the exact documented message rather than a re-derived string.
 const OVERFLOW_MESSAGE: &str = "Score breakdown result exceeds native limit";
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
-/// The native admission semaphore is process-wide and bounded to two
-/// concurrent reads, so these mounted regressions run one at a time to keep the
-/// happy-path assertions deterministic rather than racing for permits.
 static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 struct Fixture {
@@ -187,7 +182,6 @@ async fn null_and_empty_dimensions_map_to_null_and_score_renders_js_number_strin
     let f = Fixture::start().await?;
     let router = f.router(true);
     let time = "2026-02-10T12:00:00Z";
-    // Empty environment string and missing environment both render as null.
     for (id, env, value) in [
         ("empty", json!(""), 4.0),
         ("missing", Value::Null, 3.0),
@@ -202,7 +196,6 @@ async fn null_and_empty_dimensions_map_to_null_and_score_renders_js_number_strin
         json!({"scorerId":"judge","groupBy":["environment"],"aggregation":"sum"}),
     )
     .await?;
-    // prod(10) first; empty and missing both null and tie at 4/3, ordered by value.
     assert_eq!(
         group(&result, 0)["dimensions"]["environment"],
         json!("prod")
@@ -213,7 +206,6 @@ async fn null_and_empty_dimensions_map_to_null_and_score_renders_js_number_strin
     assert_eq!(group(&result, 2)["dimensions"]["environment"], Value::Null);
     assert_eq!(group(&result, 2)["value"], json!(3));
 
-    // Score dimension renders through String(Number(x)): integral drops the .0.
     let score_result = breakdown(
         &router,
         json!({"scorerId":"judge","groupBy":["score"],"aggregation":"sum"}),
@@ -233,23 +225,18 @@ async fn filters_combine_timestamp_range_execution_source_tags_and_metadata() ->
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // In-range, executionSource=offline, tags include release+review, metadata matches.
     f.event("score", "match", "2026-02-10T05:00:00Z", score(6.0))
         .await?;
-    // Out of range (before start).
     f.event("score", "too-old", "2026-02-09T05:00:00Z", score(100.0))
         .await?;
-    // Wrong execution source.
     let mut wrong_exec = score(100.0);
     wrong_exec["executionSource"] = json!("online");
     f.event("score", "wrong-exec", "2026-02-10T05:00:00Z", wrong_exec)
         .await?;
-    // Missing required tag.
     let mut wrong_tags = score(100.0);
     wrong_tags["tags"] = json!(["review"]);
     f.event("score", "wrong-tags", "2026-02-10T05:00:00Z", wrong_tags)
         .await?;
-    // Extra metadata key breaks equality.
     let mut wrong_meta = score(100.0);
     wrong_meta["metadata"]["detail"]["ok"] = json!(false);
     f.event("score", "wrong-meta", "2026-02-10T05:00:00Z", wrong_meta)
@@ -290,7 +277,6 @@ async fn invalid_group_by_key_reports_pinned_500_message() -> TestResult<()> {
     .await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(result["error"], "Invalid groupBy column(s): nope");
-    // The excluded complex columns also fail resolution.
     for key in ["tags", "metadata", "scope", "cursorId", "xactId"] {
         let (status, result) = send(
             &router,
@@ -389,7 +375,6 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
     prod["scoreSource"] = json!("prod");
     f.event("score", "prod-1", time, prod).await?;
 
-    // No body scoreSource: query scoreSource=prod filters to prod only.
     let request = Request::builder()
         .method(Method::POST)
         .uri(format!("{PATH}?scoreSource=prod"))
@@ -409,7 +394,6 @@ async fn query_score_source_falls_back_and_body_wins() -> TestResult<()> {
     );
     assert_eq!(group(&result, 0)["value"], json!(9));
 
-    // Body scoreSource wins over query scoreSource.
     let result = breakdown(
         &router,
         json!({"scorerId":"judge","scoreSource":"offline","groupBy":["scoreSource"],"aggregation":"sum"}),
@@ -428,12 +412,6 @@ async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
     let router = f.router(true);
-    // Legacy `source`-only rows (no promoted scoreSource/executionSource) must be
-    // resolved through the data-side COALESCE, and the timestamp bound must keep
-    // stored precision: a sub-millisecond instant falls outside the millisecond
-    // truncated bound but inside the next whole-millisecond bound. The explicit
-    // executionSource promotes over the legacy source so the conflicting row is
-    // filtered out by the resolved executionSource condition.
     let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
     f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
         .await?;
@@ -494,7 +472,6 @@ async fn disabled_store_reports_validation_400_before_domain_501() -> TestResult
     let router = f.router(false);
     f.event("score", "one", "2026-02-10T10:00:00Z", score(2.5))
         .await?;
-    // Valid body against a disabled store yields the pinned 501 domain error.
     let (status, result) = send(
         &router,
         Body::from(
@@ -508,7 +485,6 @@ async fn disabled_store_reports_validation_400_before_domain_501() -> TestResult
         result["error"],
         "Observability storage domain is not available"
     );
-    // Validation runs before the local gate, so a bad body still reports 400.
     let (status, result) = send(
         &router,
         Body::from(json!({"scorerId":"judge","groupBy":[],"aggregation":"sum"}).to_string()),
@@ -538,7 +514,6 @@ async fn last_and_count_aggregate_per_group_by_timestamp_and_score() -> TestResu
     f.event("score", "dev-1", "2026-02-10T09:00:00Z", dev)
         .await?;
 
-    // last: newest score per group ordered by timestamp desc.
     let last = breakdown(
         &router,
         json!({"scorerId":"judge","groupBy":["environment"],"aggregation":"last"}),
@@ -549,7 +524,6 @@ async fn last_and_count_aggregate_per_group_by_timestamp_and_score() -> TestResu
     assert_eq!(group(&last, 1)["dimensions"]["environment"], json!("dev"));
     assert_eq!(group(&last, 1)["value"], json!(2));
 
-    // count: number of score rows per group.
     let count = breakdown(
         &router,
         json!({"scorerId":"judge","groupBy":["environment"],"aggregation":"count"}),
@@ -576,7 +550,6 @@ async fn filters_scorer_id_array_intersects_and_empty_score_source_is_skipped() 
     other["scoreSource"] = json!("online");
     f.event("score", "other-1", time, other).await?;
 
-    // Top-level scorerId=judge plus filters.scorerId=["another"] intersect to empty.
     let empty = breakdown(
         &router,
         json!({
@@ -589,7 +562,6 @@ async fn filters_scorer_id_array_intersects_and_empty_score_source_is_skipped() 
     .await?;
     assert_eq!(empty["groups"].as_array().map(|a| a.len()), Some(0));
 
-    // filters.scorerId=["judge","another"] keeps the judge rows.
     let kept = breakdown(
         &router,
         json!({
@@ -606,7 +578,6 @@ async fn filters_scorer_id_array_intersects_and_empty_score_source_is_skipped() 
     );
     assert_eq!(group(&kept, 0)["value"], json!(4));
 
-    // Empty filters.scoreSource is falsy and skipped, so both score sources pass.
     let mut offline = score(1.0);
     offline["scoreSource"] = json!("offline");
     f.event("score", "offline-1", time, offline).await?;
@@ -642,9 +613,6 @@ async fn timestamp_group_by_renders_js_date_string_in_local_zone() -> TestResult
         json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}),
     )
     .await?;
-    // Independent oracle: the installed Node runtime renders Date.toString()
-    // for the same instant, so the assertion compares against the pinned wire
-    // format rather than a re-implementation of it.
     let expected = std::process::Command::new("node")
         .args(["-e", &format!("console.log(new Date('{time}').toString())")])
         .output()
@@ -852,8 +820,6 @@ async fn count_distinct_resolves_to_sum_like_the_pinned_handler() -> TestResult<
         json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"count_distinct"}),
     )
     .await?;
-    // Pinned aggregationSql resolves count_distinct to SUM, so 3+4=7 even
-    // though only one distinct spanId exists.
     assert_eq!(group(&result, 0)["value"], json!(7));
     Ok(())
 }
@@ -876,9 +842,6 @@ async fn cancelling_a_blocked_breakdown_leaves_shared_pool_usable_for_writes_and
         .await?;
     let request = json!({"scorerId":"judge","groupBy":["scoreSource"],"aggregation":"sum"});
     {
-        // The pending breakdown blocks on the exclusive lock; dropping it mid
-        // transaction mirrors the query deadline cancel. The close-on-drop mark
-        // must close the socket instead of rejoining the pool with an open txn.
         let mut pending = std::pin::pin!(breakdown(&router, request.clone()));
         tokio::select! {
             result = &mut pending => return Err(format!("breakdown finished before lock: {result:?}").into()),
@@ -923,176 +886,5 @@ async fn wait_for_breakdown_block(pool: &PgPool, blocker_pid: i32) -> TestResult
     Ok(())
 }
 
-#[tokio::test]
-async fn timestamp_group_by_merges_sub_millisecond_instants_and_renders_the_pinned_label()
--> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    f.event("score", "sub-a", "2026-02-10T00:00:00.123456Z", score(3.0))
-        .await?;
-    f.event("score", "sub-b", "2026-02-10T00:00:00.123999Z", score(4.0))
-        .await?;
-    let result = breakdown(
-        &router,
-        json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}),
-    )
-    .await?;
-    let groups = result["groups"].as_array();
-    assert_eq!(groups.map(|groups| groups.len()), Some(1));
-    assert_eq!(group(&result, 0)["value"], json!(7));
-    let time = "2026-02-10T00:00:00.123Z";
-    let expected = std::process::Command::new("node")
-        .args(["-e", &format!("console.log(new Date('{time}').toString())")])
-        .output()
-        .map_err(|err| format!("node oracle: {err}"))?;
-    assert!(expected.status.success(), "node oracle failed");
-    let expected_str =
-        String::from_utf8(expected.stdout).map_err(|err| format!("node oracle utf8: {err}"))?;
-    assert_eq!(
-        group(&result, 0)["dimensions"]["timestamp"],
-        json!(expected_str.trim())
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn infinity_timestamps_render_pinned_labels_ordered_by_value() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    f.event("score", "inf-high", "infinity", score(5.0)).await?;
-    f.event("score", "inf-low", "-infinity", score(2.0)).await?;
-    let result = breakdown(
-        &router,
-        json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}),
-    )
-    .await?;
-    assert_eq!(
-        group(&result, 0)["dimensions"]["timestamp"],
-        json!("Infinity")
-    );
-    assert_eq!(group(&result, 0)["value"], json!(5));
-    assert_eq!(
-        group(&result, 1)["dimensions"]["timestamp"],
-        json!("-Infinity")
-    );
-    assert_eq!(group(&result, 1)["value"], json!(2));
-    Ok(())
-}
-
-#[tokio::test]
-async fn non_iso_date_style_reports_explicit_unavailable() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    sqlx::query("ALTER DATABASE current_database() SET DateStyle = 'Postgres, MDY'")
-        .execute(&f.pool)
-        .await?;
-    let pool = PgPool::connect(&f.db.url()).await?;
-    let router = f.router_with_pool(true, pool);
-    f.event("score", "gate-1", "2026-02-10T12:00:00Z", score(3.0))
-        .await?;
-    let (status, value) = send(
-        &router,
-        Body::from(
-            json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}).to_string(),
-        ),
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        value["error"],
-        json!("Score breakdown timestamp rendering requires ISO DateStyle")
-    );
-    sqlx::query("ALTER DATABASE current_database() RESET DateStyle")
-        .execute(&f.pool)
-        .await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn postgres_max_timestamp_reports_domain_unavailable() -> TestResult<()> {
-    let _serial = SERIAL.lock().await;
-    let f = Fixture::start().await?;
-    let router = f.router(true);
-    f.event("score", "extreme", "294276-01-10T00:00:00Z", score(1.0))
-        .await?;
-    let (status, value) = send(
-        &router,
-        Body::from(
-            json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}).to_string(),
-        ),
-        None,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        value["error"],
-        json!("Score breakdown date is outside the supported range")
-    );
-    Ok(())
-}
-
-#[test]
-fn date_parser_replicates_pinned_postgres_date_semantics() -> TestResult<()> {
-    use crate::units::observability_score_breakdown::date::{
-        TimestampGroup, parse_timestamp_text, render_group,
-    };
-    use mastra_om::observe::observer_datetime::parse_zone;
-
-    assert_eq!(parse_timestamp_text("infinity"), TimestampGroup::Infinity);
-    assert_eq!(
-        parse_timestamp_text("-infinity"),
-        TimestampGroup::NegativeInfinity
-    );
-    assert_eq!(
-        parse_timestamp_text("not a timestamp"),
-        TimestampGroup::Null
-    );
-
-    let feb_roll = chrono::NaiveDate::from_ymd_opt(2026, 3, 2)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_utc()
-        .timestamp_millis();
-    assert_eq!(
-        parse_timestamp_text("2026-02-30 00:00:00+00"),
-        TimestampGroup::Instant(feb_roll)
-    );
-
-    let year_99 = chrono::NaiveDate::from_ymd_opt(99, 3, 1)
-        .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_utc()
-        .timestamp_millis();
-    assert_eq!(
-        parse_timestamp_text("0099-02-29 00:00:00+00"),
-        TimestampGroup::Instant(year_99)
-    );
-
-    let bc_year = chrono::NaiveDate::from_ymd_opt(-3, 2, 10)
-        .unwrap()
-        .and_hms_opt(12, 0, 0)
-        .unwrap()
-        .and_utc()
-        .timestamp_millis();
-    assert_eq!(
-        parse_timestamp_text("0004-02-10 12:00:00+00 BC"),
-        TimestampGroup::Instant(bc_year)
-    );
-
-    assert_eq!(
-        parse_timestamp_text("2026-02-10 00:00:00.290000+00"),
-        TimestampGroup::Instant(1_770_681_600_289)
-    );
-
-    let utc = parse_zone("UTC").unwrap();
-    assert_eq!(
-        render_group(&TimestampGroup::Instant(1_769_904_450_000), utc).unwrap(),
-        Some("Sun Feb 01 2026 00:07:30 GMT+0000 (Coordinated Universal Time)".to_owned())
-    );
-    Ok(())
-}
+#[path = "factory-observability-score-breakdown/date-tests.rs"]
+mod date_tests;

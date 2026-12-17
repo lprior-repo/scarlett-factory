@@ -153,15 +153,10 @@ pub(super) async fn handle(
                 Err(error) => return media::bad_request(&headers, error),
             };
             let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone
-                .as_ref()
-                .map(|zone| zone.to_str().unwrap_or(""));
+            let process_time_zone = process_time_zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
             #[cfg(test)]
-            let process_time_zone = parts
-                .extensions
-                .get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
-                .map(|zone| zone.0)
-                .or(process_time_zone);
+            let process_time_zone = parts.extensions.get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
+                .map(|zone| zone.0).or(process_time_zone);
             return match super::observability_score_timeseries::handle(
                 &storage.pool,
                 parts.uri.query(),

@@ -1,4 +1,4 @@
-use chrono::{Local, NaiveDateTime, TimeZone};
+use chrono::{DateTime, Local, TimeZone};
 use mastra_om::observe::observer_datetime::{
     ObserverDateError, ObserverZone, format_js_date_string_in_zone,
 };
@@ -10,23 +10,6 @@ pub enum TimestampGroup {
     NegativeInfinity,
     InvalidDate,
     Instant(i64),
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-pub enum MergeKey {
-    Null,
-    Text(String),
-    Instant(i64),
-}
-
-pub fn merge_key(group: &TimestampGroup) -> MergeKey {
-    match group {
-        TimestampGroup::Null => MergeKey::Null,
-        TimestampGroup::Infinity => MergeKey::Text("Infinity".to_owned()),
-        TimestampGroup::NegativeInfinity => MergeKey::Text("-Infinity".to_owned()),
-        TimestampGroup::InvalidDate => MergeKey::Text("Invalid Date".to_owned()),
-        TimestampGroup::Instant(ms) => MergeKey::Instant(*ms),
-    }
 }
 
 pub fn parse_timestamp_text(text: &str) -> TimestampGroup {
@@ -47,9 +30,9 @@ pub fn parse_timestamp_text(text: &str) -> TimestampGroup {
             } else {
                 adjusted
             };
-            let (month, day) = normalize_month_day(constructed, parsed.month, parsed.day);
-            let wall_ms =
-                days_from_civil(adjusted, month, day) * 86_400_000 + parsed.time_of_day_ms();
+            let (year, month, day) =
+                normalized_date(adjusted, constructed, parsed.month, parsed.day);
+            let wall_ms = days_from_civil(year, month, day) * 86_400_000 + parsed.time_of_day_ms();
             match parsed.offset_ms {
                 Some(offset_ms) => TimestampGroup::Instant(wall_ms - offset_ms),
                 None => local_instant(wall_ms),
@@ -63,8 +46,8 @@ pub fn parse_timestamp_text(text: &str) -> TimestampGroup {
                 } else {
                     adjusted
                 };
-                let (month, day) = normalize_month_day(constructed, month, day);
-                let wall_ms = days_from_civil(adjusted, month, day) * 86_400_000;
+                let (year, month, day) = normalized_date(adjusted, constructed, month, day);
+                let wall_ms = days_from_civil(year, month, day) * 86_400_000;
                 local_instant(wall_ms)
             }
             None => TimestampGroup::Null,
@@ -124,9 +107,13 @@ fn match_at(bytes: &[u8], start: usize) -> Option<ParsedDateTime> {
     if pos == year_start {
         return None;
     }
-    let year: i64 = String::from_utf8_lossy(&bytes[year_start..pos])
+    let year: i64 = std::str::from_utf8(bytes.get(year_start..pos)?)
+        .ok()?
         .parse()
-        .unwrap_or(i64::MAX);
+        .ok()?;
+    if year > 300_000 {
+        return None;
+    }
     pos = expect_bytes(bytes, pos, b"-")?;
     let month = expect_pair(bytes, pos)?;
     pos += 2;
@@ -164,7 +151,7 @@ fn match_at(bytes: &[u8], start: usize) -> Option<ParsedDateTime> {
     } else {
         None
     };
-    let offset_ms = time_zone_offset(&text[pos..]);
+    let offset_ms = time_zone_offset(bytes.get(pos..)?);
     Some(ParsedDateTime {
         year,
         month,
@@ -200,8 +187,7 @@ fn expect_pair(bytes: &[u8], pos: usize) -> Option<i64> {
     Some((bytes[pos] - b'0') as i64 * 10 + (bytes[pos + 1] - b'0') as i64)
 }
 
-fn time_zone_offset(part: &str) -> Option<i64> {
-    let bytes = part.as_bytes();
+fn time_zone_offset(bytes: &[u8]) -> Option<i64> {
     let mut index = 0usize;
     while index < bytes.len() {
         let byte = bytes[index];
@@ -253,9 +239,13 @@ fn parse_date_only(text: &str) -> Option<(i64, i64, i64, bool)> {
     if pos == year_start {
         return None;
     }
-    let year: i64 = String::from_utf8_lossy(&bytes[year_start..pos])
+    let year: i64 = std::str::from_utf8(bytes.get(year_start..pos)?)
+        .ok()?
         .parse()
-        .unwrap_or(i64::MAX);
+        .ok()?;
+    if year > 300_000 {
+        return None;
+    }
     pos = expect_bytes(bytes, pos, b"-")?;
     let month = expect_pair(bytes, pos)?;
     pos += 2;
@@ -273,9 +263,14 @@ fn parse_date_only(text: &str) -> Option<(i64, i64, i64, bool)> {
     Some((year, month, day, bc))
 }
 
-fn normalize_month_day(year: i64, month: i64, day: i64) -> (i64, i64) {
-    let mut year = year;
-    let mut month = month;
+fn normalized_date(
+    actual_year: i64,
+    constructed_year: i64,
+    month: i64,
+    day: i64,
+) -> (i64, i64, i64) {
+    let mut year = constructed_year;
+    let mut month = month - 1;
     while month < 0 {
         month += 12;
         year -= 1;
@@ -302,7 +297,12 @@ fn normalize_month_day(year: i64, month: i64, day: i64) -> (i64, i64) {
         }
         day += days_in_month(year, month);
     }
-    (month + 1, day)
+    let year = if actual_year == constructed_year {
+        year
+    } else {
+        actual_year
+    };
+    (year, month + 1, day)
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
@@ -314,7 +314,7 @@ fn days_in_month(year: i64, month: i64) -> i64 {
                 28
             }
         }
-        3 | 5 | 7 | 8 | 10 | 12 => 31,
+        0 | 2 | 4 | 6 | 7 | 9 | 11 => 31,
         _ => 30,
     }
 }
@@ -333,14 +333,13 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 fn local_instant(wall_ms: i64) -> TimestampGroup {
-    let naive = match NaiveDateTime::from_timestamp_opt(
-        wall_ms.div_euclid(1000),
-        wall_ms.rem_euclid(1000) * 1000,
-    ) {
-        Some(naive) => naive,
-        None => return TimestampGroup::InvalidDate,
+    let Ok(nanos) = u32::try_from(wall_ms.rem_euclid(1000) * 1_000_000) else {
+        return TimestampGroup::InvalidDate;
     };
-    match Local.from_local_datetime(&naive).single() {
+    let Some(utc) = DateTime::from_timestamp(wall_ms.div_euclid(1000), nanos) else {
+        return TimestampGroup::InvalidDate;
+    };
+    match Local.from_local_datetime(&utc.naive_utc()).earliest() {
         Some(local) => {
             TimestampGroup::Instant(local.with_timezone(&chrono::Utc).timestamp_millis())
         }
