@@ -10,6 +10,45 @@ use std::path::Path;
 use super::native_json;
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
+#[cfg(test)]
+static REGISTRY_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(test)]
+static REGISTRY_PATH_OVERRIDE: std::sync::RwLock<Option<Option<std::path::PathBuf>>> =
+    std::sync::RwLock::new(None);
+
+#[cfg(test)]
+struct RegistryPathOverrideGuard;
+
+#[cfg(test)]
+impl Drop for RegistryPathOverrideGuard {
+    fn drop(&mut self) {
+        if let Ok(mut path) = REGISTRY_PATH_OVERRIDE.write() {
+            *path = None;
+        }
+    }
+}
+
+#[cfg(test)]
+fn override_registry_path(path: Option<std::path::PathBuf>) -> RegistryPathOverrideGuard {
+    if let Ok(mut current) = REGISTRY_PATH_OVERRIDE.write() {
+        *current = Some(path);
+    }
+    RegistryPathOverrideGuard
+}
+
+#[cfg(test)]
+fn registry_path() -> Option<String> {
+    if let Ok(path) = REGISTRY_PATH_OVERRIDE.read()
+        && let Some(path) = path.as_ref()
+    {
+        return path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
+    }
+    crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY")
+}
+
 fn registry_value() -> Result<Value, serde_json::Error> {
     serde_json::from_str(REGISTRY_SNAPSHOT)
 }
@@ -43,6 +82,23 @@ fn validate_registry(value: Value) -> Result<Value, String> {
 
 async fn configured_registry() -> Result<Option<Value>, String> {
     let Some(path) = crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY") else {
+        return Ok(None);
+    };
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return Err("SCARLETT_PROVIDER_REGISTRY must be an absolute path".into());
+    }
+    let raw = tokio::fs::read_to_string(path)
+        .await
+        .map_err(|e| format!("Unable to read provider registry: {e}"))?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid provider registry JSON: {e}"))?;
+    Ok(Some(validate_registry(value)?))
+}
+
+#[cfg(test)]
+async fn configured_registry() -> Result<Option<Value>, String> {
+    let Some(path) = registry_path() else {
         return Ok(None);
     };
     let path = Path::new(&path);
@@ -815,5 +871,128 @@ mod configured_registry_tests {
         assert!(validate_registry(sample.clone()).is_ok());
         sample["toolProviders"]["sample-tools"]["info"]["id"] = json!("other");
         assert!(validate_registry(sample).is_err());
+    }
+
+    #[tokio::test]
+    async fn mounted_tool_provider_reads_distinguish_disabled_from_fixture_readiness() {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            middleware::from_fn,
+            routing::any,
+        };
+        use tower::ServiceExt;
+
+        let _serial = REGISTRY_TEST_LOCK.lock().await;
+        for path in [
+            "/api/tool-providers",
+            "/api/tool-providers/sample-tools/health",
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+        ] {
+            assert!(super::super::factory_route_registry::is_registered(
+                &Method::GET,
+                path
+            ));
+        }
+        let _override = override_registry_path(None);
+        let router = Router::new()
+            .route("/api/tool-providers", any(handle))
+            .route("/api/tool-providers/{*rest}", any(handle))
+            .layer(from_fn(super::super::factory_mastra_api_gate::handle));
+
+        async fn get(
+            router: &Router,
+            origin: &str,
+            path: &str,
+            bearer: bool,
+        ) -> (StatusCode, Value) {
+            let mut builder = axum::http::Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header("host", "localhost")
+                .header("origin", origin);
+            if bearer {
+                builder = builder.header("authorization", "Bearer fixture-scoped-token");
+            }
+            let request = builder
+                .body(Body::empty())
+                .expect("valid request");
+            let response = router
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("mounted route responds");
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1_048_576)
+                .await
+                .expect("bounded response body");
+            (status, serde_json::from_slice(&bytes).expect("JSON response"))
+        }
+
+        let (status, body) = get(
+            &router,
+            "http://localhost",
+            "/api/tool-providers/sample-tools/health",
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, json!({"error":"Editor is not configured"}));
+
+        let fixture = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tools/fixtures/provider-registry.json"
+        ));
+        let _fixture_override = override_registry_path(Some(fixture));
+        let (status, body) = get(
+            &router,
+            "http://localhost",
+            "/api/tool-providers",
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["providers"][0]["id"], "sample-tools");
+        assert_eq!(body["providers"][0]["capabilities"]["oauth"], false);
+
+        let (status, body) = get(
+            &router,
+            "http://localhost",
+            "/api/tool-providers/sample-tools/health",
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok":true}));
+
+        let (status, body) = get(
+            &router,
+            "http://localhost",
+            "/api/tool-providers/sample-tools/health",
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok":true}));
+
+        let (status, body) = get(
+            &router,
+            "http://localhost",
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"status":"complete"}));
+
+        let (status, body) = get(
+            &router,
+            "https://foreign.example",
+            "/api/tool-providers/sample-tools/health",
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, json!({"error":"unauthorized"}));
     }
 }
