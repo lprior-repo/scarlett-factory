@@ -6,6 +6,140 @@ use tokio::time::Instant;
 use super::while_pending;
 
 #[tokio::test]
+async fn shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot() {
+    use crate::dispatcher::Dispatcher;
+    use crate::effects::SystemClock;
+    use crate::serve::{PendingHandler, PendingStartDisposition, spawn_settlements};
+    use crate::slots::SlotsLedger;
+    use factory_run_start::pending_start::PendingStart;
+    use mastra_contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse};
+    use mastra_contracts::factory_dispatch_settle::AttemptError;
+    use mastra_pg::factory_dispatch_cycle::CycleClaims;
+    use mastra_pg::factory_dispatch_leases::PendingStartRow;
+    use mastra_pg::factory_dispatch_settle::{Admission, DecisionEffects};
+    use std::future::Future;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Notify;
+    use tokio::task::JoinSet;
+
+    #[derive(Clone)]
+    struct BlockingHandler {
+        started: Arc<Notify>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl PendingHandler for BlockingHandler {
+        fn run(
+            &self,
+            _record: PendingStart,
+            _owner: &str,
+        ) -> impl Future<Output = Result<PendingStartDisposition, factory_run_start::StartError>> + Send
+        {
+            let started = self.started.clone();
+            let dropped = self.dropped.clone();
+            async move {
+                struct MarkDropped(Arc<AtomicBool>);
+                impl Drop for MarkDropped {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _mark_dropped = MarkDropped(dropped);
+                started.notify_one();
+                std::future::pending().await
+            }
+        }
+    }
+
+    #[derive(Clone)]
+    struct Effects;
+    impl DecisionEffects for Effects {
+        fn admit(
+            &self,
+            _row: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+        ) -> impl Future<Output = Result<Admission, AttemptError>> + Send {
+            std::future::ready(Ok(Admission::Execute))
+        }
+
+        fn prepare(
+            &self,
+            _row: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+        ) -> impl Future<Output = Result<(), AttemptError>> + Send {
+            std::future::ready(Ok(()))
+        }
+
+        fn execute(
+            &self,
+            _row: &mastra_pg::factory_dispatch_leases::DeferredDecisionRow,
+            _cycle_now_ms: i64,
+        ) -> impl Future<Output = Result<(), AttemptError>> + Send {
+            std::future::ready(Ok(()))
+        }
+    }
+
+    let now = SystemClock::now_ms();
+    let ledger = SlotsLedger::new();
+    ledger.add_claims(SlotsInUse {
+        run: 1,
+        interactive: 0,
+        bookkeeping: 0,
+    });
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/dispatcher_unit")
+        .expect("lazy PostgreSQL pool is valid");
+    let dispatcher =
+        Dispatcher::with_ledger("owner-a", pool, DispatchLimits::DEFAULT, ledger.clone());
+    let handler = BlockingHandler {
+        started: Arc::new(Notify::new()),
+        dropped: Arc::new(AtomicBool::new(false)),
+    };
+    let mut in_flight = JoinSet::new();
+    let wake = Arc::new(Notify::new());
+    spawn_settlements(
+        &mut in_flight,
+        CycleClaims {
+            pending_starts: vec![PendingStartRow {
+                id: "start-1".to_owned(),
+                org_id: "org-1".to_owned(),
+                factory_project_id: "project-1".to_owned(),
+                binding_id: "binding-1".to_owned(),
+                kickoff_key: "kickoff-1".to_owned(),
+                message: Some("start".to_owned()),
+                status: "leased".to_owned(),
+                attempts: 1,
+                available_at_ms: now,
+                lease_owner: Some("owner-a".to_owned()),
+                lease_expires_at_ms: Some(now + super::LEASE_MS),
+                created_at_ms: now,
+                updated_at_ms: now,
+            }],
+            slots: SlotsInUse {
+                run: 1,
+                interactive: 0,
+                bookkeeping: 0,
+            },
+            ..CycleClaims::default()
+        },
+        &dispatcher,
+        &ledger,
+        &wake,
+        &Effects,
+        &handler,
+    );
+    tokio::time::timeout(Duration::from_secs(1), handler.started.notified())
+        .await
+        .expect("handler started before shutdown");
+
+    let mut report = super::ServeReport::default();
+    super::drain_in_flight(&mut in_flight, Duration::from_millis(10), &mut report).await;
+
+    assert!(report.shutdown_timed_out);
+    assert_eq!(report.unresolved, 1);
+    assert!(handler.dropped.load(Ordering::SeqCst));
+    assert_eq!(ledger.snapshot(), SlotsInUse::default());
+}
+
+#[tokio::test]
 async fn expired_claim_cancels_the_handler_even_when_renewal_stalls() {
     let handler = async {
         tokio::time::sleep(Duration::from_secs(1)).await;

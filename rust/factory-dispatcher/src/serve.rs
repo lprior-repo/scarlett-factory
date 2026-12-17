@@ -18,6 +18,90 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
+const SHUTDOWN_DRAIN_BUDGET: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ServeReport {
+    settled: u64,
+    unresolved: usize,
+    shutdown_timed_out: bool,
+}
+
+struct SlotRelease {
+    ledger: SlotsLedger,
+    slot: Slot,
+    wake: Arc<Notify>,
+}
+
+fn spawn_guarded(
+    in_flight: &mut JoinSet<bool>,
+    ledger: &SlotsLedger,
+    slot: Slot,
+    wake: &Arc<Notify>,
+    task: impl Future<Output = bool> + Send + 'static,
+) {
+    let slot_release = SlotRelease {
+        ledger: ledger.clone(),
+        slot,
+        wake: wake.clone(),
+    };
+    in_flight.spawn(async move {
+        let _slot = slot_release;
+        task.await
+    });
+}
+
+impl Drop for SlotRelease {
+    fn drop(&mut self) {
+        self.ledger.release(self.slot);
+        self.wake.notify_one();
+    }
+}
+
+async fn reap_aborted(in_flight: &mut JoinSet<bool>, report: &mut ServeReport) {
+    while let Some(joined) = in_flight.join_next().await {
+        match joined {
+            Ok(true) => report.settled += 1,
+            Ok(false) => {}
+            Err(error) if error.is_cancelled() => report.unresolved += 1,
+            Err(error) => {
+                eprintln!("{SETTLE_WARNING}: {error}");
+                report.unresolved += 1;
+            }
+        }
+    }
+}
+
+async fn drain_in_flight(
+    in_flight: &mut JoinSet<bool>,
+    budget: Duration,
+    report: &mut ServeReport,
+) {
+    let deadline = Instant::now() + budget;
+    while !in_flight.is_empty() {
+        match timeout_at(deadline, in_flight.join_next()).await {
+            Ok(Some(Ok(true))) => report.settled += 1,
+            Ok(Some(Ok(false))) => {}
+            Ok(Some(Err(error))) => {
+                eprintln!("{SETTLE_WARNING}: {error}");
+                report.unresolved += 1;
+            }
+            Ok(None) => break,
+            Err(_) => {
+                report.shutdown_timed_out = true;
+                in_flight.abort_all();
+                if tokio::time::timeout(Duration::from_secs(1), reap_aborted(in_flight, report))
+                    .await
+                    .is_err()
+                {
+                    report.unresolved += in_flight.len();
+                }
+                break;
+            }
+        }
+    }
+}
+
 use crate::dispatcher::Dispatcher;
 use crate::effects::SystemClock;
 use crate::pending_store::PgPendingStartStore;
@@ -125,15 +209,13 @@ fn spawn_settlements<DE, H>(
     let pool = dispatcher.pool().clone();
     let cycle_now_ms = SystemClock::now_ms();
     for claimed in claims.decisions {
+        let slot = claimed.slot;
         let handler = pending_handler.clone();
         let effects = decision_effects.clone();
-        let ledger = ledger.clone();
+        let ledger_for_task = ledger.clone();
         let pool = pool.clone();
-        let wake = wake.clone();
-        in_flight.spawn(async move {
+        spawn_guarded(in_flight, &ledger_for_task, slot, wake, async move {
             let Some(owner_id) = claimed.row.lease_owner.as_deref() else {
-                ledger.release(claimed.slot);
-                wake.notify_one();
                 return false;
             };
             let store = PgDecisionStore { pool: &pool };
@@ -144,7 +226,7 @@ fn spawn_settlements<DE, H>(
                 lease_ms: LEASE_MS,
             };
             let worked = match dispatch_decision(&store, &effects, &claimed.row, attempt).await {
-                Ok(Outcome::Completed) | Ok(Outcome::Proposed) | Ok(Outcome::Settled(_)) => {
+                Ok(Outcome::Completed | Outcome::Proposed | Outcome::Settled(_)) => {
                     handler.changed(&claimed.row.factory_project_id);
                     true
                 }
@@ -153,37 +235,41 @@ fn spawn_settlements<DE, H>(
                     false
                 }
             };
-            ledger.release(claimed.slot);
-            wake.notify_one();
             worked
         });
     }
     for row in claims.pending_starts {
-        let (Some(owner_id), Some(expires)) = (
-            row.lease_owner.clone(),
-            row.lease_expires_at_ms.and_then(pending_lease_deadline),
-        ) else {
+        let Some(owner_id) = row.lease_owner.clone() else {
             ledger.release(Slot::Run);
+            wake.notify_one();
             continue;
         };
+        let expires = row.lease_expires_at_ms.and_then(pending_lease_deadline);
+        if row.message.is_some() && expires.is_none() {
+            ledger.release(Slot::Run);
+            wake.notify_one();
+            continue;
+        }
         let record = pending_start_from_row(row);
         let handler = pending_handler.clone();
         let ledger = ledger.clone();
         let wake = wake.clone();
+        let pool = pool.clone();
         let pending_store = PgPendingStartStore {
             pool: pool.clone(),
             owner_id,
         };
-        in_flight.spawn(async move {
+        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, async move {
             if record.message.is_none() {
                 let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
                 if completed {
                     handler.changed(&record.factory_project_id);
                 }
-                ledger.release(Slot::Run);
-                wake.notify_one();
                 return completed;
             }
+            let Some(expires) = expires else {
+                return false;
+            };
             let outcome = while_pending(
                 handler.run(record.clone(), &pending_store.owner_id),
                 Duration::from_millis((LEASE_MS / 3) as u64),
@@ -227,28 +313,37 @@ fn spawn_settlements<DE, H>(
                         false
                     }
                 }
-                Some(Err(error)) => {
-                    match pending_store
-                        .settle_failure(&record, &error, SystemClock::now_ms())
-                        .await
-                    {
-                        Ok(true) => {
-                            handler.changed(&record.factory_project_id);
-                            true
-                        }
-                        _ => false,
+                Some(Err(error)) => match pending_store
+                    .settle_failure(&record, &error, SystemClock::now_ms())
+                    .await
+                {
+                    Ok(true) => {
+                        handler.changed(&record.factory_project_id);
+                        true
                     }
-                }
+                    _ => false,
+                },
                 None => false,
             };
-            ledger.release(Slot::Run);
-            wake.notify_one();
             worked
         });
     }
 }
 
 pub async fn serve<DE, H>(ctx: Serve<'_, DE, H>) -> u64
+where
+    DE: DecisionEffects + Clone + Send + Sync + 'static,
+    H: PendingHandler,
+{
+    serve_with_drain_budget(ctx, SHUTDOWN_DRAIN_BUDGET)
+        .await
+        .settled
+}
+
+async fn serve_with_drain_budget<DE, H>(
+    ctx: Serve<'_, DE, H>,
+    drain_budget: Duration,
+) -> ServeReport
 where
     DE: DecisionEffects + Clone + Send + Sync + 'static,
     H: PendingHandler,
@@ -262,7 +357,7 @@ where
         decision_effects,
         pending_handler,
     } = ctx;
-    let mut settled: u64 = 0;
+    let mut report = ServeReport::default();
     let mut wakes = subscribe_dispatch_wakes(broker, origin);
     let ledger = dispatcher.ledger().clone();
     dispatcher.start();
@@ -273,7 +368,12 @@ where
         }
         dispatcher.finish_cycle();
         let now_ms = SystemClock::now_ms();
-        let cycle_busy = match dispatcher.run_cycle(now_ms).await {
+        let cycle = tokio::select! {
+            biased;
+            _ = shutdown.changed() => break,
+            result = dispatcher.run_cycle(now_ms) => result,
+        };
+        let cycle_busy = match cycle {
             Ok(claims) => {
                 let cycle_busy = claims.busy;
                 spawn_settlements(
@@ -304,8 +404,13 @@ where
             continue;
         }
         while let Some(joined) = in_flight.try_join_next() {
-            if joined.unwrap_or(false) {
-                settled += 1;
+            match joined {
+                Ok(true) => report.settled += 1,
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("{SETTLE_WARNING}: {error}");
+                    report.unresolved += 1;
+                }
             }
         }
         if *shutdown.borrow() {
@@ -315,9 +420,12 @@ where
         let delay_ms = if busy || dispatcher.supported_claims_enabled() {
             POLL_MS
         } else {
-            dispatcher
-                .next_delay_ms(now_ms, false, None)
-                .await
+            let delay = tokio::select! {
+                biased;
+                _ = shutdown.changed() => break,
+                result = dispatcher.next_delay_ms(now_ms, false, None) => result,
+            };
+            delay
                 .unwrap_or(IDLE_RECHECK_MS)
                 .clamp(POLL_MS, IDLE_RECHECK_MS)
         };
@@ -334,12 +442,14 @@ where
         }
     }
     dispatcher.stop();
-    while let Some(joined) = in_flight.join_next().await {
-        if joined.unwrap_or(false) {
-            settled += 1;
-        }
+    drain_in_flight(&mut in_flight, drain_budget, &mut report).await;
+    if report.shutdown_timed_out {
+        eprintln!(
+            "Native decision dispatcher shutdown timed out; {} tasks did not join successfully",
+            report.unresolved
+        );
     }
-    settled
+    report
 }
 
 #[cfg(test)]

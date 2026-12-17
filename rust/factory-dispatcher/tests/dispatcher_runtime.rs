@@ -3,7 +3,9 @@ use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_policy::{LEASE_MS, SlotsInUse};
 use mastra_contracts::factory_dispatch_wake::WakeAction;
 use mastra_pg::factory_dispatch_cycle::CycleClaims;
-use mastra_pg::factory_dispatch_leases::{LeaseIdentity, complete_deferred_decision};
+use mastra_pg::factory_dispatch_leases::{
+    LeaseClaim, LeaseIdentity, claim_pending_starts, complete_deferred_decision,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -336,6 +338,61 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
         fenced.is_none(),
         "the dead owner must not settle a reclaimed lease"
     );
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("pending-restart").await? else {
+        eprintln!("skipping pending-start restart proof: SCARLETT_PG_TEST_URL is not set");
+        return Ok(());
+    };
+    let id = uuid(1);
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+            attempts, available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'binding-1', 'kickoff-1', 'start run', 'pending', 0,
+            to_timestamp($4::float8 / 1000.0), to_timestamp($4::float8 / 1000.0),
+            to_timestamp($4::float8 / 1000.0))",
+    )
+    .bind(&id)
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(T0 as f64)
+    .execute(&pool)
+    .await?;
+
+    let first = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-a",
+            now_ms: T0,
+            lease_expires_at_ms: T0 + LEASE,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].attempts, 1);
+    assert_eq!(first[0].lease_owner.as_deref(), Some("owner-a"));
+
+    let restarted = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-b",
+            now_ms: T0 + LEASE,
+            lease_expires_at_ms: T0 + 2 * LEASE,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(restarted.len(), 1);
+    assert_eq!(restarted[0].id, id);
+    assert_eq!(restarted[0].attempts, 2);
+    assert_eq!(restarted[0].lease_owner.as_deref(), Some("owner-b"));
 
     drop_schema(pool, &schema).await
 }
