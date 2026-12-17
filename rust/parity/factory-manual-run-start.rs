@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::ProjectReads;
+use super::factory_decision_kickoff::{DecisionRegistration, commit_registration};
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_mastra_api_agent_generate::queue_reserved;
 use super::factory_metrics_storage::SplitWindow;
@@ -183,6 +184,7 @@ pub(super) struct StartRequest<'a> {
     pub(super) session: &'a str,
     pub(super) thread_title: &'a str,
     pub(super) kickoff_key: &'a str,
+    pub(super) deferred: Option<DecisionRegistration<'a>>,
     pub(super) card: Option<&'a str>,
     pub(super) expected_binding: Option<&'a str>,
     pub(super) role: &'a str,
@@ -223,6 +225,10 @@ pub(super) enum StartError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Controller(#[from] ControllerError),
+    #[error("Factory decision registration lease was lost")]
+    DecisionLeaseLost,
+    #[error("Factory kickoff registration commit failed: {0}")]
+    Commit(#[source] sqlx::Error),
 }
 
 pub(super) async fn start(
@@ -356,12 +362,16 @@ pub(super) async fn start(
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
     };
     if prepared.card_written {
-        bump_board_version(pool, LOCAL, request.project).await?;
+        if request.deferred.is_none() {
+            bump_board_version(pool, LOCAL, request.project).await?;
+        }
         feed.touch(request.project);
     }
-    controller
-        .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
-        .await?;
+    if request.deferred.is_none() {
+        controller
+            .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
+            .await?;
+    }
     let kickoff_status = if request.message.is_some() {
         "pending"
     } else {
@@ -427,10 +437,13 @@ async fn prepare_with_retry(
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
-) -> Result<Result<Prepared, Rejection>, sqlx::Error> {
+) -> Result<Result<Prepared, Rejection>, StartError> {
     let mut attempt = 0;
     loop {
-        let mut tx = pool.begin().await?;
+        let mut tx = match request.deferred {
+            Some(registration) => registration.begin(pool).await?,
+            None => pool.begin().await?,
+        };
         if let Some(expected) = request.expected_binding
             && !expected_binding_live(&mut tx, request, expected).await?
         {
@@ -439,7 +452,12 @@ async fn prepare_with_retry(
         }
         match prepare(&mut tx, window, request, source, resource).await {
             Ok(Ok(prepared)) => {
-                tx.commit().await?;
+                if request.deferred.is_some() {
+                    stage_registration_metadata(&mut tx, request, &prepared).await?;
+                    commit_registration(tx).await.map_err(StartError::Commit)?;
+                } else {
+                    tx.commit().await?;
+                }
                 return Ok(Ok(prepared));
             }
             Ok(Err(message)) => {
@@ -450,11 +468,28 @@ async fn prepare_with_retry(
                 tx.rollback().await?;
                 attempt += 1;
                 if attempt == 3 || !unique_violation(&failure) {
-                    return Err(failure);
+                    return Err(failure.into());
                 }
             }
         }
     }
+}
+
+async fn stage_registration_metadata(
+    tx: &mut PgConnection,
+    request: &StartRequest<'_>,
+    prepared: &Prepared,
+) -> Result<(), sqlx::Error> {
+    if prepared.card_written {
+        bump_board_version(&mut *tx, LOCAL, request.project).await?;
+    }
+    factory_run_start_session::set_thread_setting(
+        tx,
+        request.session,
+        "factoryWorkItemId",
+        &json!(prepared.item),
+    )
+    .await
 }
 
 #[derive(sqlx::FromRow)]
