@@ -611,3 +611,36 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn trace_v1_upgrade_then_reinstall_is_ready_and_preserves_tuples() -> TestResult<()> {
+    let (_db, pool) = trace_fixture().await?;
+    sqlx::query(ROOTS_SEED).execute(&pool).await?;
+
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
+    tx.commit().await?;
+
+    trace_changes::install(&pool).await?;
+    assert_eq!(
+        ledger_versions(&pool, "scarlett_span_changes_schema").await?,
+        vec![1, 2]
+    );
+    let before = trace_tuples(&pool).await?;
+
+    trace_changes::install(&pool).await?;
+    assert_eq!(
+        ledger_versions(&pool, "scarlett_span_changes_schema").await?,
+        vec![1, 2]
+    );
+    assert_eq!(
+        trace_tuples(&pool).await?,
+        before,
+        "reinstall after the v1-to-v2 upgrade must take the Ready fast path and leave tuples untouched"
+    );
+    pool.close().await;
+    Ok(())
+}

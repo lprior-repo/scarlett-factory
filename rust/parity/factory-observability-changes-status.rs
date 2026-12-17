@@ -9,7 +9,6 @@ const VERSION_TYPE_BIGINT: i32 = 20;
 const VERSION_TYPE_TEXT: i32 = 25;
 
 const TRACE_V1: &str = include_str!("factory-observability-trace-changes-v1.sql");
-const TRACE_UPGRADE: &str = include_str!("factory-observability-trace-changes-upgrade.sql");
 
 #[derive(Clone, Copy)]
 pub(super) enum Feed {
@@ -26,23 +25,26 @@ struct Spec {
     ledger: &'static str,
     advisory_key: i64,
     migration: &'static str,
-    upgrade: Option<&'static str>,
+    upgrade: Option<String>,
 }
 
 impl Feed {
     fn spec(self) -> Spec {
         match self {
-            Self::Trace => Spec {
-                kind: "trace",
-                base: "public.mastra_ai_spans",
-                outbox: "public.scarlett_span_changes",
-                trigger: "scarlett_span_changes_root_audit",
-                routine: "public.scarlett_span_changes_audit()",
-                ledger: "public.scarlett_span_changes_schema",
-                advisory_key: 7_214_013_108,
-                migration: include_str!("factory-observability-trace-changes.sql"),
-                upgrade: Some(TRACE_UPGRADE),
-            },
+            Self::Trace => {
+                let migration: &'static str = include_str!("factory-observability-trace-changes.sql");
+                Spec {
+                    kind: "trace",
+                    base: "public.mastra_ai_spans",
+                    outbox: "public.scarlett_span_changes",
+                    trigger: "scarlett_span_changes_root_audit",
+                    routine: "public.scarlett_span_changes_audit()",
+                    ledger: "public.scarlett_span_changes_schema",
+                    advisory_key: 7_214_013_108,
+                    migration,
+                    upgrade: trace_upgrade(migration),
+                }
+            }
             Self::Signal => Spec {
                 kind: "signal",
                 base: "public.scarlett_observability_events",
@@ -150,6 +152,37 @@ enum State {
 fn compiled_body(sql: &str) -> Option<&str> {
     let (_, rest) = sql.split_once("AS $$")?;
     rest.split_once("$$").map(|(body, _)| body)
+}
+
+// Slice the canonical audit-function statement out of the migration source so
+// the v1-to-v2 upgrade re-installs the exact same compiled body the Ready
+// check compares against. One source of truth; no second, divergent copy.
+fn audit_function_block(migration: &str) -> Option<&str> {
+    let start =
+        migration.find("CREATE OR REPLACE FUNCTION public.scarlett_span_changes_audit()")?;
+    let rest = &migration[start..];
+    let end = rest.find("$$;")? + "$$;".len();
+    Some(&rest[..end])
+}
+
+fn trace_upgrade(migration: &str) -> Option<String> {
+    let func = audit_function_block(migration)?;
+    Some(format!(
+        "ALTER TABLE public.scarlett_span_changes ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+DROP INDEX IF EXISTS public.scarlett_span_changes_trace_xact_cursor_idx;
+CREATE INDEX IF NOT EXISTS scarlett_span_changes_trace_cursor_idx
+    ON public.scarlett_span_changes (trace_id, cursor_id DESC);
+CREATE INDEX IF NOT EXISTS scarlett_span_changes_span_cursor_idx
+    ON public.scarlett_span_changes (trace_id, span_id, cursor_id DESC);
+{func}
+DROP TRIGGER IF EXISTS scarlett_span_changes_root_audit ON public.mastra_ai_spans;
+CREATE TRIGGER scarlett_span_changes_root_audit
+    AFTER INSERT OR UPDATE OR DELETE ON public.mastra_ai_spans
+    FOR EACH ROW EXECUTE FUNCTION public.scarlett_span_changes_audit();
+INSERT INTO public.scarlett_span_changes_schema (version) VALUES (2)
+ON CONFLICT (version) DO NOTHING;
+"
+    ))
 }
 
 fn protocol(message: String) -> sqlx::Error {
@@ -575,7 +608,7 @@ async fn install_tx(
     .await?;
     match state {
         State::Legacy => {
-            let upgrade = spec.upgrade.ok_or_else(|| {
+            let upgrade = spec.upgrade.as_ref().ok_or_else(|| {
                 protocol(format!(
                     "{} legacy feed has no upgrade script; refuse startup",
                     spec.kind
