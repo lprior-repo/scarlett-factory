@@ -86,6 +86,8 @@ enum AttachmentChoice {
 }
 
 impl AttachmentChoice {
+    const ALL: [Self; 3] = [Self::Auto, Self::On, Self::Off];
+
     fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -230,8 +232,11 @@ pub(super) fn MemorySettings(project_id: String) -> Element {
 
 #[component]
 fn MemoryScopeCard(title: &'static str, url: String, factory_id: Option<String>) -> Element {
+    let reload = use_signal(|| 0_u32);
+    let failure = use_signal(|| None::<String>);
     let factory_for_load = factory_id.clone();
-    let state = use_resource(use_reactive!(|(url, factory_for_load)| async move {
+    let state = use_resource(use_reactive!(|(url, factory_for_load, reload)| async move {
+        let _epoch = reload();
         load_card(&url, factory_for_load.as_deref()).await
     }));
     let section = match &*state.read() {
@@ -239,6 +244,9 @@ fn MemoryScopeCard(title: &'static str, url: String, factory_id: Option<String>)
             ScopeCardBody {
                 title,
                 card: card.clone(),
+                factory_id: factory_id.clone(),
+                reload,
+                failure,
             }
         },
         Some(Err(error)) => rsx! {
@@ -254,7 +262,13 @@ fn MemoryScopeCard(title: &'static str, url: String, factory_id: Option<String>)
 }
 
 #[component]
-fn ScopeCardBody(title: &'static str, card: CardState) -> Element {
+fn ScopeCardBody(
+    title: &'static str,
+    card: CardState,
+    factory_id: Option<String>,
+    reload: Signal<u32>,
+    failure: Signal<Option<String>>,
+) -> Element {
     let config = &card.config;
     let credentials_missing = config.observer.provider_status != "available"
         || config.reflector.provider_status != "available";
@@ -284,16 +298,66 @@ fn ScopeCardBody(title: &'static str, card: CardState) -> Element {
             dd { "{format_tokens(config.reflection_threshold)} tokens" }
         }
         div { class: "memory-attachments",
-            span { "Observe attachments: {attachment_choice(&config.observe_attachments).label()}" }
+            span { "Observe attachments" }
+            div { role: "group", "aria-label": "Observe attachments",
+                for choice in AttachmentChoice::ALL {
+                    AttachmentButton {
+                        choice,
+                        current: attachment_choice(&config.observe_attachments),
+                        ready: card.attachments_ready,
+                        factory_id: factory_id.clone(),
+                        reload,
+                        failure,
+                    }
+                }
+            }
             if let Some(note) = &card.attachments_note {
                 p { class: "muted", "Editing unavailable: {note}" }
             }
-            if card.attachments_ready {
-                p { class: "muted", "Native attachment route confirmed; the editing control lands with the next deploy." }
-            }
+        }
+        if let Some(message) = failure() {
+            p { class: "error", role: "alert", "{message}" }
         }
         p { class: "muted",
             "Role model and threshold edits require native routes that are not mounted yet."
+        }
+    }
+}
+
+#[component]
+fn AttachmentButton(
+    choice: AttachmentChoice,
+    current: AttachmentChoice,
+    ready: bool,
+    factory_id: Option<String>,
+    reload: Signal<u32>,
+    failure: Signal<Option<String>>,
+) -> Element {
+    let selected = current == choice;
+    let onclick = move |_| {
+        let value = choice.wire();
+        let factory_id = factory_id.clone();
+        let mut reload = reload;
+        let mut failure = failure;
+        spawn(async move {
+            let mut body = json!({ "value": value });
+            if let Some(factory) = factory_id {
+                body["factoryId"] = json!(factory);
+            }
+            match api::put::<SaveResponse>(ATTACHMENTS_ROUTE, &body).await {
+                Ok(saved) if saved.ok => reload.set(reload() + 1),
+                Ok(_) => failure.set(Some("Factory did not confirm the memory setting.".to_owned())),
+                Err(error) => failure.set(Some(error.to_string())),
+            }
+        });
+    };
+    rsx! {
+        button {
+            r#type: "button",
+            disabled: !ready,
+            "aria-pressed": "{selected}",
+            onclick,
+            "{choice.label()}"
         }
     }
 }
