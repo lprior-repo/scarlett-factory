@@ -35,6 +35,7 @@ mod om_swap_chunks;
 mod om_swap_plan;
 mod om_swap_result;
 mod om_time;
+pub mod protected_incarnation;
 pub mod source_control_session_audit;
 pub mod thread_session_store;
 pub mod thread_state;
