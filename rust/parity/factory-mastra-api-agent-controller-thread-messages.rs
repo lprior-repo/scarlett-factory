@@ -808,3 +808,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-controller-thread-messages-mounted-tests.rs"]
+mod mounted_tests;
