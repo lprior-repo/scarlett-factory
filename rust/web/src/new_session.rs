@@ -22,9 +22,10 @@ fn DraftSession(
     draft_session_id: String,
     work_item_id: Option<String>,
 ) -> Element {
-    let mut created = use_resource(use_reactive!(|draft_session_id| async move {
+    let project_id_signal = use_signal(|| project_id.clone());
+    let mut created = use_resource(use_reactive!(|(draft_session_id)| async move {
         let resource = settings::draft_resource_id().await?;
-        api::create_session(&draft_session_id, &draft_session_id, resource.as_deref(), Some(&project_id))
+        api::create_session(&draft_session_id, &draft_session_id, resource.as_deref(), Some(&project_id_signal()))
             .await
             .map_err(|error| error.to_string())
     }));
@@ -80,9 +81,10 @@ pub(crate) fn WorkspaceNewSession(
     workspace_id: String,
     draft_session_id: String,
 ) -> Element {
+    let project_id_signal = use_signal(|| project_id.clone());
     let mut created = use_resource(use_reactive!(
         |(workspace_id, draft_session_id)| async move {
-            api::create_session(&workspace_id, &draft_session_id, None, Some(&project_id)).await
+            api::create_session(&workspace_id, &draft_session_id, None, Some(&project_id_signal())).await
         }
     ));
 

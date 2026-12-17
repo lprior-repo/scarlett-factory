@@ -644,10 +644,10 @@ async fn associate_project(
     let repository: Option<ProjectRepositoryLink> = sqlx::query_as(
         "SELECT r.id::text AS link, COALESCE(r.branch, sr.default_branch) AS base_branch
          FROM factory_project_repositories r
-         JOIN factory_project_source_control_connections c ON c.id = r.connection_id
-         JOIN source_control_repositories sr ON sr.id = r.repository_id
-             AND sr.installation_id = c.installation_id
-         WHERE c.factory_project_id = $1::uuid
+         JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id::text
+         JOIN source_control_repositories sr ON sr.id::text = r.repository_id::text
+             AND sr.installation_id::text = c.installation_id::text
+         WHERE c.factory_project_id::text = $1
          ORDER BY r.position NULLS LAST, r.id
          LIMIT 1",
     )
@@ -1223,7 +1223,12 @@ mod tests {
         project: Option<&str>,
         session_id: &str,
     ) -> Result<(StatusCode, String), Box<dyn std::error::Error>> {
-        let mut body = json!({"sessionId": session_id, "threadId": session_id});
+        ensure_thread(&storage.pool, session_id, "local", "").await?;
+        let mut body = json!({
+            "sessionId": session_id,
+            "threadId": session_id,
+            "resourceId": "local"
+        });
         if let Some(project) = project {
             body["factoryProjectId"] = json!(project);
         }
@@ -1244,7 +1249,7 @@ mod tests {
         storage: &ProjectReads,
         project: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
-        let rows = super::super::factory_session_rows::get(
+        let rows = crate::units::factory_session_rows::get(
             &storage.pool,
             project,
             &[],
@@ -1254,7 +1259,7 @@ mod tests {
         )
         .await?;
         match rows {
-            super::super::factory_session_rows::Read::Native(payload) => Ok(payload),
+            crate::units::factory_session_rows::Read::Native(payload) => Ok(payload),
             _ => Err("expected native session rows".into()),
         }
     }
