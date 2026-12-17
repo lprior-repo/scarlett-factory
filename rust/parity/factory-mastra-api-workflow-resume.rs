@@ -22,12 +22,22 @@ const OTHER_STEPS: [&str; 8] = [
     "processor:mastracode-account-start-notice",
 ];
 
+fn terminal_resume_status(snapshot: &Value) -> Option<&str> {
+    snapshot["status"].as_str().filter(|status| {
+        matches!(
+            *status,
+            "success" | "failed" | "bailed" | "canceled" | "tripwire" | "skipped"
+        )
+    })
+}
+
 pub(super) fn handles(route: &str, snapshot: &Value) -> bool {
     let status = snapshot["status"].as_str();
     match route {
-        "resume-async" | "resume-stream" | "time-travel-async" | "time-travel-stream" => {
-            status == Some("suspended")
+        "resume-stream" => {
+            status == Some("suspended") || terminal_resume_status(snapshot).is_some()
         }
+        "resume-async" | "time-travel-async" | "time-travel-stream" => status == Some("suspended"),
         "restart-async" => status == Some("running"),
         _ => false,
     }
@@ -60,6 +70,11 @@ pub(super) fn native_response(
     now: i64,
     headers: &HeaderMap,
 ) -> Response {
+    if route == "resume-stream"
+        && let Some(status) = terminal_resume_status(snapshot)
+    {
+        return terminal_resume_stream(workflow_id, run_id, status, headers);
+    }
     let replay = Replay {
         run_id,
         workflow_id,
@@ -139,12 +154,39 @@ fn finish_event(run_id: &str, result: Value) -> String {
     )
 }
 
-fn start_event(replay: &Replay<'_>) -> String {
-    stream_event(
-        "workflow-start",
-        replay.run_id,
-        json!({"workflowId": replay.workflow_id}),
-    )
+fn start_event(workflow_id: &str, run_id: &str) -> String {
+    stream_event("workflow-start", run_id, json!({"workflowId": workflow_id}))
+}
+
+fn terminal_resume_stream(
+    workflow_id: &str,
+    run_id: &str,
+    status: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let message = "This workflow run was not suspended";
+    let events = [
+        start_event(workflow_id, run_id),
+        stream_event(
+            "workflow-finish",
+            run_id,
+            json!({
+                "workflowStatus": "failed",
+                "metadata": {
+                    "errorMessage": message,
+                    "error": {
+                        "message": message,
+                        "domain": "MASTRA_WORKFLOW",
+                        "category": "USER",
+                        "code": "WORKFLOW_RUN_NOT_SUSPENDED",
+                        "details": {"workflowId": workflow_id, "runId": run_id, "status": status}
+                    }
+                },
+                "output": {"usage": {}}
+            }),
+        ),
+    ];
+    respond(Body::from(frame(&events)), headers)
 }
 
 fn step_fields(id: &str, call_id: &str, fields: Map<String, Value>) -> Value {
@@ -190,7 +232,7 @@ fn step_events(
     payload: &Value,
     finish: Value,
 ) -> Vec<String> {
-    let mut events = vec![start_event(replay)];
+    let mut events = vec![start_event(replay.workflow_id, replay.run_id)];
     for id in all_steps() {
         let call_id = uuid::Uuid::new_v4().to_string();
         let record = run.steps.get(id).unwrap_or(&Value::Null);

@@ -188,6 +188,73 @@ async fn cancel_terminal_snapshot_run_keeps_its_original_status() -> Result<(), 
 }
 
 #[tokio::test]
+async fn terminal_resume_stream_reports_failure_without_running_steps() -> Result<(), Box<dyn Error>>
+{
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let run_id = "resume-stream-terminal";
+    let read_snapshot = || {
+        sqlx::query_as::<_, (Value, chrono::DateTime<chrono::Utc>)>(
+            "SELECT snapshot, \"updatedAtZ\" FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .fetch_one(&pool)
+    };
+    seed_run(&pool, WORKFLOW, run_id, "bailed").await?;
+    let original = read_snapshot().await?;
+    let response = router
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/workflows/{WORKFLOW}/resume-stream?runId={run_id}"))
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"step":"processor:goal-state"}"#))?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/plain");
+    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let framed = bytes
+        .strip_suffix(&[0x1e])
+        .ok_or("missing record terminator")?;
+    let records = framed
+        .split(|byte| *byte == 0x1e)
+        .map(serde_json::from_slice::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        records,
+        [
+            json!({
+                "type": "workflow-start", "runId": run_id, "from": "WORKFLOW",
+                "payload": {"workflowId": WORKFLOW}
+            }),
+            json!({
+                "type": "workflow-finish", "runId": run_id, "from": "WORKFLOW",
+                "payload": {
+                    "workflowStatus": "failed",
+                    "metadata": {
+                        "errorMessage": "This workflow run was not suspended",
+                        "error": {
+                            "message": "This workflow run was not suspended",
+                            "domain": "MASTRA_WORKFLOW",
+                            "category": "USER",
+                            "code": "WORKFLOW_RUN_NOT_SUSPENDED",
+                            "details": {"workflowId": WORKFLOW, "runId": run_id, "status": "bailed"}
+                        }
+                    },
+                    "output": {"usage": {}}
+                }
+            }),
+        ]
+    );
+    assert_eq!(read_snapshot().await?, original);
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancel_missing_run_returns_run_not_found() -> Result<(), Box<dyn Error>> {
     let (_db, router) = mounted_router().await?;
     let (status, body) = request(
