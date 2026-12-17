@@ -1901,7 +1901,7 @@ pub fn router(
         )
         .route(
             "/api/vector/{vector_name}/indexes/{index_name}",
-            get(factory_mastra_api_vector::describe).delete(factory_mastra_api_vector::reject_delete),
+            get(factory_mastra_api_vector::describe).delete(factory_mastra_api_vector::delete_index),
         )
         .route(
             "/api/agent-builder",

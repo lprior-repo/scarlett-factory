@@ -276,6 +276,20 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
         json_body(response, StatusCode::OK).await?,
         json!({"vectors":[{"name":STORE_NAME,"id":STORE_NAME,"type":"PgVector"}]})
     );
+
+    let response = request(&router, Method::DELETE, &format!("{base}/indexes/embeddings"), None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    let response = request(&router, Method::GET, &format!("{base}/indexes"), None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!([]));
+    let response = request(&router, Method::GET, &format!("{base}/indexes/embeddings"), None).await?;
+    assert_eq!(json_body(response, StatusCode::NOT_FOUND).await?,
+               json!({"error":"Vector index \"embeddings\" does not exist in this store; legacy relations are not adopted"}));
+    post(&router, "create-index", json!({"indexName":"embeddings","dimension":4,"metric":"cosine"}), StatusCode::OK).await?;
+    post(&router, "upsert", json!({"indexName":"embeddings","ids":["v1"],"vectors":[[1,0,0,0]],"metadata":[{"tag":"a"}]}), StatusCode::OK).await?;
+    let response = request(&router, Method::GET, &format!("{base}/indexes/embeddings"), None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"dimension":4,"count":1,"metric":"cosine"}));
+    let results = post(&router, "query", json!({"indexName":"embeddings","queryVector":[1,0,0,0],"topK":1}), StatusCode::OK).await?;
+    assert_eq!(results, json!([{"id":"v1","score":1,"metadata":{"tag":"a"}}]));
     Ok(())
 }
 
@@ -323,6 +337,50 @@ async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>>
         SELECT FROM information_schema.columns WHERE table_name IN ('old_vectors','stray')
           AND column_name = 'namespace')").fetch_one(&pool).await?;
     assert!(!modified, "legacy relations must remain untouched");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn delete_respects_namespace_boundaries_and_store_ownership() -> Result<(), Box<dyn Error>> {
+    let (db, pool) = database(true).await?;
+    let mut config = vector_config();
+    let a = mounted(&db, &pool, Some(config.clone())).await?;
+    config.namespace = "other".into();
+    let b = mounted(&db, &pool, Some(config)).await?;
+    post(&a, "create-index", json!({"indexName":"solo","dimension":2}), StatusCode::OK).await?;
+    post(&a, "upsert", json!({"indexName":"solo","ids":["a1"],"vectors":[[1,0]]}), StatusCode::OK).await?;
+    post(&a, "create-index", json!({"indexName":"shared_idx","dimension":2}), StatusCode::OK).await?;
+    post(&a, "upsert", json!({"indexName":"shared_idx","ids":["a1"],"vectors":[[1,0]],"metadata":[{"who":"a"}]}), StatusCode::OK).await?;
+    post(&b, "upsert", json!({"indexName":"shared_idx","ids":["b1"],"vectors":[[0,1]],"metadata":[{"who":"b"}]}), StatusCode::OK).await?;
+
+    let rejection = json_body(
+        request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/shared_idx"), None).await?,
+        StatusCode::CONFLICT).await?;
+    assert!(rejection["error"].as_str().is_some_and(|message| message.contains("shared with other namespaces")));
+    assert_eq!(describe(&a, "shared_idx", StatusCode::OK).await?["count"], json!(1));
+    assert_eq!(describe(&b, "shared_idx", StatusCode::OK).await?["count"], json!(1));
+
+    let response = request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/solo"), None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    let response = request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/solo"), None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    let listed = json_body(request(&a, Method::GET, &format!("/api/vector/{STORE_NAME}/indexes"), None).await?, StatusCode::OK).await?;
+    assert_eq!(listed, json!(["shared_idx"]));
+
+    let wrong = request(&a, Method::DELETE, "/api/vector/other-store/indexes/shared_idx", None).await?;
+    assert_eq!(json_body(wrong, StatusCode::NOT_FOUND).await?,
+               json!({"error":"Vector with name other-store not found"}));
+    assert_eq!(describe(&a, "shared_idx", StatusCode::OK).await?["count"], json!(1));
+
+    sqlx::raw_sql("CREATE TABLE owned_vectors.squatter (vector_id text PRIMARY KEY, embedding vector_ops.vector(2), metadata jsonb, namespace varchar(255)); INSERT INTO owned_vectors.squatter VALUES ('s1', '[1,0]', '{}', 'default')")
+        .execute(&pool).await?;
+    let squatter = json_body(
+        request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/squatter"), None).await?,
+        StatusCode::CONFLICT).await?;
+    assert!(squatter["error"].as_str().is_some_and(|message| message.contains("Legacy index adoption")));
+    let sentinel: String = sqlx::query_scalar("SELECT vector_id FROM owned_vectors.squatter").fetch_one(&pool).await?;
+    assert_eq!(sentinel, "s1");
     Ok(())
 }
 
@@ -406,7 +464,7 @@ async fn later_database_failure_rolls_back_a_vector_batch() -> Result<(), Box<dy
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
-async fn long_indexes_keep_their_metrics_and_delete_is_not_a_successful_describe() -> Result<(), Box<dyn Error>> {
+async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(true).await?;
     let prefix = "x".repeat(62);
     let dot = format!("{prefix}a");
@@ -426,9 +484,13 @@ async fn long_indexes_keep_their_metrics_and_delete_is_not_a_successful_describe
     post(&router, "create-index", json!({"indexName":dot,"dimension":3}), StatusCode::CONFLICT).await?;
     let path = format!("/api/vector/{STORE_NAME}/indexes/{dot}");
     let response = request(&router, Method::DELETE, &path, None).await?;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(describe(&router, &dot, StatusCode::OK).await?, json!({"dimension":2,"count":3,"metric":"dotproduct"}));
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    let response = request(&router, Method::DELETE, &path, None).await?;
+    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    assert_eq!(describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
+               Some(format!("Vector index {dot:?} does not exist in this store; legacy relations are not adopted").as_str()));
     post(&router, "create-index", json!({"indexName":dot,"dimension":2,"metric":"euclidean"}), StatusCode::OK).await?;
+    post(&router, "upsert", json!({"indexName":dot,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}), StatusCode::OK).await?;
     let changed = post(&router, "query", json!({"indexName":dot,"queryVector":[1,0],"topK":1}), StatusCode::OK).await?;
     assert_eq!(changed, json!([{"id":"near","score":1,"metadata":{}}]));
     assert_eq!(describe(&router, &dot, StatusCode::OK).await?, json!({"dimension":2,"count":3,"metric":"euclidean"}));
@@ -509,6 +571,18 @@ async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> 
         &router,
         Method::GET,
         "/api/vector/whatever/indexes",
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Vector with name whatever not found"})
+    );
+
+    let response = request(
+        &router,
+        Method::DELETE,
+        "/api/vector/whatever/indexes/embeddings",
         None,
     )
     .await?;
