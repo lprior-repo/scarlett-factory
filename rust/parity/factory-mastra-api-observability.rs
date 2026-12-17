@@ -124,34 +124,23 @@ pub(super) async fn handle(
         }
         return native_json(StatusCode::OK, info, headers);
     }
-    if path == "/api/observability/discovery/metric-label-keys"
-        && !query_has(request.uri().query(), "metricName")
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && super::observability_discovery::is_metric_discovery(&path)
     {
-        return missing_params(
-            &[(
-                "metricName",
-                "Invalid input: expected string, received undefined",
-            )],
-            headers,
-        );
-    }
-    if path == "/api/observability/discovery/metric-label-values"
-        && (!query_has(request.uri().query(), "metricName")
-            || !query_has(request.uri().query(), "labelKey"))
-    {
-        return missing_params(
-            &[
-                (
-                    "metricName",
-                    "Invalid input: expected string, received undefined",
-                ),
-                (
-                    "labelKey",
-                    "Invalid input: expected string, received undefined",
-                ),
-            ],
-            headers,
-        );
+        let pool = local.then_some(&storage.pool);
+        return match super::observability_discovery::read_metric(pool, &path, request.uri().query())
+            .await
+        {
+            Ok((status, body)) => native_json(status, body, headers),
+            Err(error) => {
+                tracing::warn!(%error, "Metric discovery failed");
+                native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Observability read failed"}),
+                    headers,
+                )
+            }
+        };
     }
     if is_observability_path(&path) {
         let query = request.uri().query();
@@ -470,18 +459,6 @@ fn capabilities() -> Value {
         },
         "observabilityStorageType": null
     })
-}
-
-fn missing_params(fields: &[(&str, &str)], headers: &axum::http::HeaderMap) -> Response {
-    let issues = fields
-        .iter()
-        .map(|(field, message)| json!({"field": field, "message": message}))
-        .collect::<Vec<_>>();
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid query parameters","issues":issues}),
-        headers,
-    )
 }
 
 fn is_score_path(path: &str) -> bool {
