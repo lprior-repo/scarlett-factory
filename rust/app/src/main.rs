@@ -656,9 +656,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .run(projects.clone(), feed.clone(), stop.subscribe()),
         )
     });
+    let background_task_reads = units::BackgroundTaskReads::from_setting(
+        launch_environment::var("SCARLETT_BACKGROUND_TASK_READS").as_deref(),
+    );
     let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
         .layer(axum::Extension(route_again_wake))
         .layer(axum::Extension(schedule_wake))
+        .layer(axum::Extension(background_task_reads))
         .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
