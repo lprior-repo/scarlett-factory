@@ -130,7 +130,10 @@ pub(super) fn continue_turn(
                     tools.push(json!({"type":"text","text":segment}));
                 }
                 tools.push(json!({"type":"tool_use","id":call["toolCallId"],"name":call["toolName"],"input":call["args"]}));
-                results.push(json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":sorted(&call["result"])}));
+                results.push(match (call["state"].as_str(), call["errorText"].as_str()) {
+                    (Some("output-error"), Some(error)) => json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":error,"is_error":true}),
+                    _ => json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":sorted(&call["result"])}),
+                });
             }
             if let Some(segment) = segments
                 .and_then(|parts| parts.last())
@@ -203,6 +206,32 @@ mod tests {
             Some(signal),
         );
         assert_eq!(messages, captured[1..]);
+    }
+
+    #[test]
+    fn anthropic_tool_errors_mark_provider_result_as_error() {
+        let invocation = json!({
+            "toolCallId":"toolu_error",
+            "toolName":"task_check",
+            "args":{},
+            "errorText":"task storage unavailable",
+            "state":"output-error"
+        });
+        let mut messages = Vec::new();
+        continue_turn(
+            WireKind::Anthropic,
+            &mut messages,
+            TaskText {
+                lead: "",
+                tail: "",
+                segments: None,
+            },
+            &[invocation],
+            None,
+        );
+        assert_eq!(messages[1]["content"][0]["tool_use_id"], "toolu_error");
+        assert_eq!(messages[1]["content"][0]["content"], "task storage unavailable");
+        assert_eq!(messages[1]["content"][0]["is_error"], true);
     }
 
     #[test]
@@ -296,6 +325,24 @@ mod tests {
             super::super::task_events::call_token_estimates(invocation),
             fixture["stored"]["providerMetadata"]["mastra"]
         );
+    }
+
+    #[test]
+    fn appends_tool_errors_as_error_outputs_to_responses_history() {
+        let invocation = json!({
+            "toolCallId":"call_error",
+            "toolName":"task_check",
+            "args":{},
+            "errorText":"task storage unavailable",
+            "state":"output-error"
+        });
+        let mut input = Vec::new();
+        append(&mut input, &invocation);
+        assert_eq!(input[1]["type"], "function_call_output");
+        assert_eq!(input[1]["call_id"], "call_error");
+        let output: serde_json::Value =
+            serde_json::from_str(input[1]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(output, json!({"error":"task storage unavailable"}));
     }
 
     #[test]

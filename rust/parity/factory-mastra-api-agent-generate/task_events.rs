@@ -226,6 +226,8 @@ fn output_call(call: &Value) -> Value {
     let mut output = call.clone();
     if let Some(fields) = output.as_object_mut() {
         fields.shift_remove("result");
+        fields.shift_remove("errorText");
+        fields.shift_remove("state");
     }
     output
 }
@@ -233,7 +235,10 @@ fn output_call(call: &Value) -> Value {
 fn result_part(call: &Value) -> Value {
     let mut part = call_part(call);
     part["type"] = json!("tool-result");
-    part["output"] = json!({"type":"json","value":call["result"]});
+    part["output"] = match (call["state"].as_str(), call["errorText"].as_str()) {
+        (Some("output-error"), Some(error)) => json!({"type":"error-text","value":error}),
+        _ => json!({"type":"json","value":call["result"]}),
+    };
     part
 }
 
@@ -285,6 +290,21 @@ mod tests {
             "fc_1"
         );
         assert_eq!(result_part(&call)["output"]["value"], call["result"]);
+    }
+
+    #[test]
+    fn tool_error_result_parts_preserve_error_output_type() {
+        let call = json!({
+            "toolName":"task_check",
+            "toolCallId":"call_error",
+            "args":{},
+            "errorText":"task storage unavailable",
+            "state":"output-error"
+        });
+        assert_eq!(
+            result_part(&call)["output"],
+            json!({"type":"error-text","value":"task storage unavailable"})
+        );
     }
 
     #[test]
