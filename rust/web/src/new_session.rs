@@ -22,13 +22,16 @@ fn DraftSession(
     draft_session_id: String,
     work_item_id: Option<String>,
 ) -> Element {
-    let created = use_resource(use_reactive!(|draft_session_id| async move {
+    let mut created = use_resource(use_reactive!(|draft_session_id| async move {
         let resource = settings::draft_resource_id().await?;
         api::create_session(&draft_session_id, &draft_session_id, resource.as_deref())
             .await
             .map_err(|error| error.to_string())
     }));
 
+    if created.state()() == UseResourceState::Pending {
+        return rsx! { p { role: "status", "Starting session…" } };
+    }
     match &*created.read_unchecked() {
         None => rsx! { p { role: "status", "Starting session…" } },
         Some(Ok(session)) => rsx! {
@@ -36,6 +39,16 @@ fn DraftSession(
         },
         Some(Err(err)) => rsx! {
             ErrorNotice { message: err.to_string() }
+            button {
+                r#type: "button",
+                "data-testid": "retry-session-start",
+                onclick: move |_| {
+                    if created.state()() != UseResourceState::Pending {
+                        created.restart();
+                    }
+                },
+                "Retry starting session"
+            }
             if let Some(work_item_id) = work_item_id {
                 Link { to: Route::Card { project_id: project_id.clone(), work_item_id }, "Back to card" }
             }
@@ -67,18 +80,30 @@ pub(crate) fn WorkspaceNewSession(
     workspace_id: String,
     draft_session_id: String,
 ) -> Element {
-    let created = use_resource(use_reactive!(
+    let mut created = use_resource(use_reactive!(
         |(workspace_id, draft_session_id)| async move {
             api::create_session(&workspace_id, &draft_session_id, None).await
         }
     ));
 
-    let child = match &*created.read_unchecked() {
-        None => rsx! { p { role: "status", "Starting session…" } },
-        Some(Ok(session)) => rsx! {
+    let child = match (&*created.read_unchecked(), created.state()()) {
+        (None, _) | (_, UseResourceState::Pending) => rsx! { p { role: "status", "Starting session…" } },
+        (Some(Ok(session)), _) => rsx! {
             Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: session.session_id.clone(), thread_id: session.thread_id.clone() } }
         },
-        Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+        (Some(Err(err)), _) => rsx! {
+            ErrorNotice { message: err.to_string() }
+            button {
+                r#type: "button",
+                "data-testid": "retry-session-start",
+                onclick: move |_| {
+                    if created.state()() != UseResourceState::Pending {
+                        created.restart();
+                    }
+                },
+                "Retry starting session"
+            }
+        },
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
