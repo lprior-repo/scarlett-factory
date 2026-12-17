@@ -168,6 +168,236 @@ mod tests {
     const PIN: &[u8] = include_bytes!("rust-controller-model-select-glm-original.json");
 
     #[tokio::test]
+    async fn mounted_model_selection_replays_owner_scoped_custom_model_without_fallback()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use axum::{
+            Json, Router,
+            body::Body,
+            http::{Request, StatusCode, header},
+            routing::post,
+        };
+        use replay_db_rs::{ReplayDb, ToolPaths};
+        use std::sync::{Arc, Mutex};
+        use tokio::{
+            net::TcpListener,
+            sync::{Notify, watch},
+            task::JoinSet,
+        };
+        use tower::ServiceExt;
+
+        const PROJECT: &str = "ad100000-0000-4000-8000-000000000001";
+        const USER_KEY: &str = "selector-user-synthetic-key";
+        const USER_HEADER: &str = "selector-user-synthetic-header";
+        const ORG_KEY: &str = "selector-org-synthetic-key";
+        const ORG_HEADER: &str = "selector-org-synthetic-header";
+
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let observed = Arc::clone(&requests);
+        let provider = Router::new().route(
+            "/v1/chat/completions",
+            post(move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                let observed = Arc::clone(&observed);
+                async move {
+                    if let Ok(mut requests) = observed.lock() {
+                        requests.push(json!({
+                            "model": body["model"],
+                            "authorization": headers.get("authorization").and_then(|value| value.to_str().ok()),
+                            "scope": headers.get("x-turn-scope").and_then(|value| value.to_str().ok()),
+                        }));
+                    }
+                    (
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let mut provider_server = JoinSet::new();
+        provider_server.spawn(async move { axum::serve(listener, provider).await });
+
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let mut storage = super::super::test_support::storage_at(&db.url());
+        storage.integrations = &["github"];
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        crate::fresh_schema::reconcile_mastra_tables(&storage.pool).await?;
+        crate::units::factory_custom_provider_readiness::ensure_schemas(
+            &mut *storage.pool.acquire().await?,
+        )
+        .await?;
+        sqlx::raw_sql(&format!(
+            r#"
+            INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at)
+            VALUES ('{PROJECT}','local','local','selection replay','user',now(),now());
+            INSERT INTO factory_project_source_control_connections
+                (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at)
+            VALUES ('ad100000-0000-4000-8000-000000000002','{PROJECT}','github','fixture','local',now());
+            INSERT INTO factory_project_repositories (id,connection_id,repository_id,created_at,updated_at)
+            VALUES ('ad100000-0000-4000-8000-000000000003',
+                    'ad100000-0000-4000-8000-000000000002','repo-fixture',now(),now());
+            INSERT INTO source_control_sessions
+                (id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,visibility,sandbox_workdir,materialized_at,created_at,updated_at)
+            VALUES ('ad100000-0000-4000-8000-000000000004','selector-owner-session',
+                    'ad100000-0000-4000-8000-000000000003','{PROJECT}','local','selector-user',
+                    'work','main','shared','/unused',now(),now(),now());
+            INSERT INTO user_default_models
+                (id,org_id,user_id,model_id,thinking_level,model_packs,default_model_pack_id,updated_at)
+            VALUES ('ad100000-0000-4000-8000-000000000005','local','selector-user','openai/owner-default','medium',
+                    '[{{"id":"owner-pack","name":"Owner pack","models":[{{"modelId":"openai/owner-default","thinkingLevel":"medium"}}]}}]'::jsonb,
+                    'owner-pack',now());
+            INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+            VALUES ('selector-owner-thread','{PROJECT}','','{{"factorySessionId":"selector-owner-session","currentModelId":"openai/owner-default","factoryModelSelection":{{"kind":"pack","packId":"owner-pack"}}}}',now(),now());
+            "#
+        )).execute(&storage.pool).await?;
+        for (table, id, owner, key, header_value) in [
+            (
+                "user_custom_providers",
+                "ad100000-0000-4000-8000-000000000006",
+                "selector-user",
+                USER_KEY,
+                USER_HEADER,
+            ),
+            (
+                "custom_providers",
+                "ad100000-0000-4000-8000-000000000007",
+                "local",
+                ORG_KEY,
+                ORG_HEADER,
+            ),
+        ] {
+            let query = if table == "user_custom_providers" {
+                "INSERT INTO user_custom_providers (id,org_id,user_id,created_by,provider_id,name,url,api_key,auth_scheme,headers,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,$2,'turn-oracle-provider','Turn Oracle',$3,$4,'bearer',$5,'[\"alpha\"]'::jsonb,now(),now())"
+            } else {
+                "INSERT INTO custom_providers (id,org_id,created_by,provider_id,name,url,api_key,auth_scheme,headers,models,created_at,updated_at) VALUES ($1::uuid,'local',$2,'turn-oracle-provider','Turn Oracle',$3,$4,'bearer',$5,'[\"alpha\"]'::jsonb,now(),now())"
+            };
+            sqlx::query(query)
+                .bind(id)
+                .bind(owner)
+                .bind(format!("http://{address}/v1"))
+                .bind(storage.sandbox_env_key.encrypt(&key)?)
+                .bind(
+                    storage
+                        .sandbox_env_key
+                        .encrypt(&json!([{"name":"X-Turn-Scope","value":header_value}]))?,
+                )
+                .execute(&storage.pool)
+                .await?;
+        }
+
+        let (stop, shutdown) = watch::channel(false);
+        let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
+        let app = crate::units::router(
+            storage.clone(),
+            Arc::default(),
+            Arc::new(Notify::new()),
+            crate::units::Original::Disabled,
+            runtime,
+        )
+        .layer(axum::Extension(Arc::new(
+            crate::units::CustomProviders::new(
+                storage.pool.clone(),
+                storage.sandbox_env_key.clone(),
+                false,
+            ),
+        )));
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"sessionId":"selector-owner-session","resourceId":PROJECT,"threadId":"selector-owner-thread"}).to_string()))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                    .header(header::HOST, "localhost")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"modelId":"standalone/intentional"}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let metadata: Value = sqlx::query_scalar(
+            "SELECT metadata FROM mastra_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(metadata["currentModelId"], "standalone/intentional");
+        assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
+
+        let response = app.clone().oneshot(
+            Request::put("/web/config/session-model")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({
+                    "resourceId":PROJECT,
+                    "sessionId":"selector-owner-session",
+                    "threadId":"selector-owner-thread",
+                    "selection":{"kind":"model","modelId":" turn-oracle-provider/alpha ","thinkingLevel":"medium"}
+                }).to_string()))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let metadata: Value = sqlx::query_scalar(
+            "SELECT metadata FROM mastra_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
+        assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(
+                    "/api/agent-controller/code/sessions/selector-owner-session/messages",
+                )
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"message":"Say pong."}"#))?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let request = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Ok(requests) = requests.lock()
+                    && let Some(request) = requests.first()
+                {
+                    break request.clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert_eq!(request["model"], "alpha");
+        assert_eq!(request["authorization"], format!("Bearer {USER_KEY}"));
+        assert_eq!(request["scope"], USER_HEADER);
+        assert!(!request.to_string().contains(ORG_KEY));
+        assert!(!request.to_string().contains(ORG_HEADER));
+        let persisted: i64 = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let count = sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM mastra_messages WHERE thread_id='selector-owner-thread' AND role='assistant' AND content::text LIKE '%pong%'",
+                )
+                .fetch_one(&storage.pool)
+                .await?;
+                if count > 0 {
+                    break Ok::<i64, sqlx::Error>(count);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await??;
+        assert_eq!(persisted, 1);
+        stop.send(true)?;
+        provider_server.abort_all();
+        Ok(())
+    }
+    #[tokio::test]
     async fn switching_models_replaces_the_previous_pack_selection()
     -> Result<(), Box<dyn std::error::Error>> {
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
