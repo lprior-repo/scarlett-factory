@@ -766,3 +766,198 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scoped_valid_rows()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database("", |pool| async move {
+        setup(&pool).await?;
+
+        // Imported valid suspended run: the legacy snapshot carries the thread id, so the
+        // import binds runs."threadId" = 'thread-budget-valid'.
+        let valid_snapshot = json!({
+            "status": "suspended",
+            "context": {
+                "input": {"status": "success", "agentId": "budget-agent"},
+                "step": {"status": "suspended", "suspendPayload": {
+                    "__streamState": {"messageList": {"memoryInfo": {
+                        "threadId": "thread-budget-valid",
+                        "resourceId": "resource-budget"
+                    }}}
+                }}
+            }
+        });
+        sqlx::query(
+            r#"INSERT INTO legacy.mastra_workflow_snapshot
+               (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+               VALUES ('threadless-budget', 'budget-valid', 'resource-budget', $1,
+                       '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
+        )
+        .bind(sqlx::types::Json(valid_snapshot))
+        .execute(&pool)
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "threadless-budget", "budget-valid")
+                .await?,
+            WorkflowHistoryImportOutcome::Imported { .. },
+        ));
+
+        // Imported suspended run without any thread id: the import binds
+        // runs."threadId" = NULL, the class that used to fail the whole listing.
+        let threadless_snapshot = json!({
+            "status": "suspended",
+            "context": {
+                "input": {"status": "success", "agentId": "budget-agent"},
+                "step": {"status": "suspended", "suspendPayload": {"token": 3}}
+            }
+        });
+        sqlx::query(
+            r#"INSERT INTO legacy.mastra_workflow_snapshot
+               (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+               VALUES ('threadless-budget', 'budget-threadless-imported', 'resource-budget', $1,
+                       '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
+        )
+        .bind(sqlx::types::Json(threadless_snapshot))
+        .execute(&pool)
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "threadless-budget", "budget-threadless-imported")
+                .await?,
+            WorkflowHistoryImportOutcome::Imported { .. },
+        ));
+
+        // 500 directly inserted suspended runs sharing the imported valid row's resource
+        // scope: 499 with NULL threadId and one with an empty-string threadId.
+        let bulk = sqlx::query(
+            r#"INSERT INTO public.mastra_workflow_runs
+               (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
+                "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
+                "runToken", "createdAt", "updatedAt")
+               SELECT 'threadless-budget', 'budget-threadless-' || lpad(n::text, 3, '0'),
+                      'resource-budget',
+                      CASE WHEN n = 500 THEN '' END,
+                      'suspended', '{"status":"suspended"}'::jsonb, 0, 0, false, 0, 0, 0,
+                      'budget-token', '2024-01-02 00:00:00', '2024-01-02 00:00:00'
+               FROM generate_series(1, 500) AS n"#,
+        )
+        .execute(&pool)
+        .await?;
+        assert_eq!(bulk.rows_affected(), 500);
+
+        // Scoped workflow: one imported threadless run and one imported valid run.
+        let scoped_valid = json!({
+            "status": "suspended",
+            "context": {
+                "input": {"status": "success", "agentId": "scoped-agent"},
+                "step": {"status": "suspended", "suspendPayload": {
+                    "__streamState": {"messageList": {"memoryInfo": {
+                        "threadId": "scoped-thread",
+                        "resourceId": "resource-scoped"
+                    }}}
+                }}
+            }
+        });
+        sqlx::query(
+            r#"INSERT INTO legacy.mastra_workflow_snapshot
+               (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+               VALUES ('threadless-scoped', 'scoped-valid', 'resource-scoped', $1,
+                       '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
+        )
+        .bind(sqlx::types::Json(scoped_valid))
+        .execute(&pool)
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "threadless-scoped", "scoped-valid")
+                .await?,
+            WorkflowHistoryImportOutcome::Imported { .. },
+        ));
+        let scoped_threadless = json!({
+            "status": "suspended",
+            "context": {
+                "input": {"status": "success", "agentId": "scoped-agent"},
+                "step": {"status": "suspended", "suspendPayload": {"token": 9}}
+            }
+        });
+        sqlx::query(
+            r#"INSERT INTO legacy.mastra_workflow_snapshot
+               (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+               VALUES ('threadless-scoped', 'scoped-threadless', 'resource-scoped', $1,
+                       '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
+        )
+        .bind(sqlx::types::Json(scoped_threadless))
+        .execute(&pool)
+        .await?;
+        assert!(matches!(
+            import_workflow_history_v1(&pool, "legacy", "threadless-scoped", "scoped-threadless")
+                .await?,
+            WorkflowHistoryImportOutcome::Imported { .. },
+        ));
+
+        // Unfiltered listing across both workflows: threadless rows (NULL and empty
+        // threadId) are excluded before the budget check, imported valid rows survive.
+        let workflows = ["threadless-budget", "threadless-scoped"];
+        let unfiltered = load_suspended_workflow_metadata(
+            &pool,
+            SuspendedWorkflowFilter {
+                workflow_names: &workflows,
+                ..Default::default()
+            },
+        )
+        .await?;
+        let mut unfiltered_ids: Vec<String> =
+            unfiltered.iter().map(|row| row.run_id.clone()).collect();
+        unfiltered_ids.sort();
+        assert_eq!(
+            unfiltered_ids,
+            vec!["budget-valid".to_owned(), "scoped-valid".to_owned()]
+        );
+        assert!(unfiltered.iter().all(|row| !row.thread_id.is_empty()));
+
+        // Budget proof: 502 suspended runs share one resource scope, so the row budget
+        // would fail the whole listing without the exclusion; only the imported valid
+        // row is eligible.
+        let budget = load_suspended_workflow_metadata(
+            &pool,
+            SuspendedWorkflowFilter {
+                workflow_names: &["threadless-budget"],
+                resource: SuspendedResource::Exact("resource-budget"),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(budget.len(), 1);
+        assert_eq!(budget[0].run_id, "budget-valid");
+        assert_eq!(budget[0].thread_id, "thread-budget-valid");
+
+        // Selected-thread path: the scoped valid row is preserved and the imported
+        // threadless row never reaches decoding.
+        let scoped = load_suspended_workflow_metadata(
+            &pool,
+            SuspendedWorkflowFilter {
+                workflow_names: &["threadless-scoped"],
+                thread_id: Some("scoped-thread"),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].run_id, "scoped-valid");
+        assert_eq!(scoped[0].thread_id, "scoped-thread");
+
+        // A thread scope whose only member is threadless returns empty instead of
+        // failing the listing with a protocol error.
+        let ghost = load_suspended_workflow_metadata(
+            &pool,
+            SuspendedWorkflowFilter {
+                workflow_names: &["threadless-scoped"],
+                thread_id: Some("ghost-thread"),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(ghost.is_empty());
+        Ok(())
+    })
+    .await
+}
