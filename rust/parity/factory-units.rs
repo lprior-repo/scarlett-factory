@@ -266,6 +266,16 @@ mod observability_feedback_timeseries;
 #[cfg(test)]
 #[path = "factory-observability-feedback-timeseries-tests.rs"]
 mod observability_feedback_timeseries_tests;
+#[path = "factory-observability-metric-breakdown.rs"]
+mod observability_metric_breakdown;
+#[cfg(test)]
+#[path = "factory-observability-metric-breakdown-tests.rs"]
+mod observability_metric_breakdown_tests;
+#[path = "factory-observability-metric-timeseries.rs"]
+mod observability_metric_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-metric-timeseries-tests.rs"]
+mod observability_metric_timeseries_tests;
 #[path = "factory-observability-metric-percentiles.rs"]
 mod observability_metric_percentiles;
 #[cfg(test)]

@@ -183,10 +183,15 @@ pub(super) async fn handle(
                 Err(error) => return media::bad_request(&headers, error),
             };
             let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            let process_time_zone = process_time_zone
+                .as_ref()
+                .map(|zone| zone.to_str().unwrap_or(""));
             #[cfg(test)]
-            let process_time_zone = parts.extensions.get::<super::observability_feedback_timeseries::FeedbackTimeSeriesZone>()
-                .map(|zone| zone.0).or(process_time_zone);
+            let process_time_zone = parts
+                .extensions
+                .get::<super::observability_feedback_timeseries::FeedbackTimeSeriesZone>()
+                .map(|zone| zone.0)
+                .or(process_time_zone);
             return match super::observability_feedback_timeseries::handle(
                 &storage.pool,
                 parts.uri.query(),
@@ -220,10 +225,15 @@ pub(super) async fn handle(
                 Err(error) => return media::bad_request(&headers, error),
             };
             let process_time_zone = std::env::var_os("TZ");
-            let process_time_zone = process_time_zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            let process_time_zone = process_time_zone
+                .as_ref()
+                .map(|zone| zone.to_str().unwrap_or(""));
             #[cfg(test)]
-            let process_time_zone = parts.extensions.get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
-                .map(|zone| zone.0).or(process_time_zone);
+            let process_time_zone = parts
+                .extensions
+                .get::<super::observability_score_timeseries::ScoreTimeSeriesZone>()
+                .map(|zone| zone.0)
+                .or(process_time_zone);
             return match super::observability_score_timeseries::handle(
                 &storage.pool,
                 parts.uri.query(),
@@ -400,6 +410,63 @@ pub(super) async fn handle(
                         json!({"error": message}),
                         &headers,
                     )
+                }
+            };
+        }
+        if matches!(
+            path.as_str(),
+            "/api/observability/metrics/breakdown" | "/api/observability/metrics/timeseries"
+        ) {
+            use super::observability_numeric_aggregate::AggregateError;
+
+            let parsed = match media::parse(&headers, body).await {
+                Ok(parsed) => parsed,
+                Err(error) => return media::bad_request(&headers, error),
+            };
+            let zone = std::env::var_os("TZ");
+            let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
+            let (outcome, failure) = if path.ends_with("/timeseries") {
+                (
+                    super::observability_metric_timeseries::handle(
+                        &storage.pool,
+                        parts.uri.query(),
+                        parsed,
+                        local,
+                        zone,
+                    )
+                    .await
+                    .map(|(status, body)| (status, body.into_bytes())),
+                    "Metric time series failed",
+                )
+            } else {
+                (
+                    super::observability_metric_breakdown::handle(
+                        &storage.pool,
+                        parsed,
+                        local,
+                        zone,
+                    )
+                    .await,
+                    "Metric breakdown failed",
+                )
+            };
+            return match outcome {
+                Ok((status, body)) => super::native_raw_json(status, body, &headers),
+                Err(error) => {
+                    tracing::warn!(%error, "{failure}");
+                    let (status, message) = match error {
+                        AggregateError::Database { .. } => {
+                            (StatusCode::INTERNAL_SERVER_ERROR, failure.to_owned())
+                        }
+                        AggregateError::Readiness(_) => {
+                            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
+                        }
+                        AggregateError::Deadline(_) => {
+                            (StatusCode::SERVICE_UNAVAILABLE, failure.to_owned())
+                        }
+                        error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+                    };
+                    native_json(status, json!({"error": message}), &headers)
                 }
             };
         }
