@@ -9,7 +9,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Notify, watch},
+    sync::{Mutex, MutexGuard, Notify, watch},
     time::timeout,
 };
 use tower::ServiceExt as _;
@@ -17,19 +17,28 @@ use tower::ServiceExt as _;
 const PATH: &str = "/api/observability/scores/aggregate";
 const LIMIT: Duration = Duration::from_secs(8);
 type TestResult<T> = Result<T, Box<dyn Error>>;
+// The endpoint has two process-wide admission permits; independently seeded
+// fixtures must not consume another test's permit while it holds database locks.
+static SCORE_FIXTURE: Mutex<()> = Mutex::const_new(());
 
 struct Fixture {
     db: ReplayDb,
     pool: PgPool,
+    _isolated_admission: MutexGuard<'static, ()>,
 }
 
 impl Fixture {
     async fn start() -> TestResult<Self> {
+        let _isolated_admission = SCORE_FIXTURE.lock().await;
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&db.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         crate::units::observability_store::install(&pool).await?;
-        Ok(Self { db, pool })
+        Ok(Self {
+            db,
+            pool,
+            _isolated_admission,
+        })
     }
 
     fn router(&self, enable: bool) -> Router {
@@ -425,7 +434,7 @@ async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midni
         .await?;
     f.event("score", "matching", "2026-02-10T00:00:00Z", score(2.0))
         .await?;
-    let legacy = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":[2026,2,10]}}});
+    let legacy = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":[2026,2,"10 GMT"]}}});
     assert_eq!(aggregate(&router, legacy).await?, json!({"value":2}));
 
     let invalid = json!({"scorerId":"judge","aggregation":"sum","filters":{"timestamp":{"start":"2026-02-10T24:00:00.0001Z"}}});
@@ -435,6 +444,59 @@ async fn timestamp_coercion_accepts_legacy_date_and_rejects_submillisecond_midni
         result,
         json!({"error":"Invalid request body","issues":[{"field":"filters.timestamp.start","message":"Invalid input: expected date, received Date"}]})
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let legacy = |value| json!({"scorerId":"judge", "source":"offline", "score":value});
+    f.event("score", "exact-ms", "2026-02-10T00:00:00.123Z", legacy(2))
+        .await?;
+    f.event(
+        "score",
+        "within-ms",
+        "2026-02-10T00:00:00.123999Z",
+        legacy(5),
+    )
+    .await?;
+    let mut conflicting = legacy(11);
+    conflicting["executionSource"] = json!("manual");
+    f.event(
+        "score",
+        "conflicting",
+        "2026-02-10T00:00:00.123Z",
+        conflicting,
+    )
+    .await?;
+    let mut req = json!({"scorerId":"judge","scoreSource":"offline","aggregation":"sum","filters":{"source":"offline","timestamp":{"end":"2026-02-10T00:00:00.123999Z"}}});
+    assert_eq!(aggregate(&router, req.clone()).await?, json!({"value":2}));
+    req["filters"]["timestamp"]["end"] = json!("2026-02-10T00:00:00.124Z");
+    assert_eq!(aggregate(&router, req.clone()).await?, json!({"value":7}));
+    for (input, status, expected) in [
+        (
+            json!({"toString":"x"}),
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"filters.timestamp.end","message":"Invalid input: expected date, received object"}]}),
+        ),
+        (
+            json!("+010000-01-01T00:00:00.000Z"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"time zone displacement out of range: \"+010000-01-01T00:00:00.000Z\""}),
+        ),
+        (
+            json!("-000001-01-01T00:00:00.000Z"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"invalid input syntax for type timestamp with time zone: \"-000001-01-01T00:00:00.000Z\""}),
+        ),
+    ] {
+        req["filters"]["timestamp"]["end"] = input;
+        assert_eq!(
+            send(&router, Body::from(req.to_string()), None).await?,
+            (status, expected)
+        );
+    }
     Ok(())
 }
 

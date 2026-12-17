@@ -87,12 +87,23 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => native_json(status, payload, &headers),
+                Ok((status, payload)) => {
+                    let mut body = String::new();
+                    mastra_contracts::js_json::write_js_value(&payload, &mut body);
+                    super::native_raw_json(status, body, &headers)
+                }
                 Err(error) => {
+                    use super::observability_numeric_aggregate::AggregateError;
                     tracing::warn!(%error, "Score aggregate failed");
+                    let message = match error {
+                        AggregateError::Database { .. } | AggregateError::Deadline(_) => {
+                            "Score aggregate failed".to_owned()
+                        }
+                        error => error.public_message(),
+                    };
                     native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"Score aggregate failed"}),
+                        json!({"error":message}),
                         &headers,
                     )
                 }

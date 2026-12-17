@@ -46,25 +46,28 @@
 //! mark.
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
 
 use super::factory_hono_query::{pg_array_text, project};
+use super::observability_date_input::coerce;
+use super::observability_numeric_aggregate::{
+    AggregateError, STATEMENT_TIMEOUT_SQL, original_timestamp,
+};
 
-const DATE_LIMIT_MS: i64 = 8_640_000_000_000_000;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
 static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number'";
+const SCORE_SOURCE: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
+const EXECUTION_SOURCE: &str = "COALESCE(payload->>'executionSource', payload->>'source')";
 const TABLE: &str = "scarlett_observability_events";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const AGGREGATION_ISSUE: &str = "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\"";
 const COMPARE_PERIOD_ISSUE: &str =
     "Invalid option: expected one of \"previous_period\"|\"previous_day\"|\"previous_week\"";
 const ENTITY_TYPE_ISSUE: &str = "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\"";
-const DATE_ISSUE: &str = "Invalid input: expected date, received Date";
 const UNION_ISSUE: &str = "Invalid input";
 
 /// Aggregations accepted by the pinned enum, in schema order.
@@ -160,7 +163,7 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Value), AggregateError> {
     let Some(Value::Object(root)) = body else {
         return Ok(root_issue(super::factory_js_text::json_type(body.as_ref())));
     };
@@ -183,7 +186,7 @@ pub(super) async fn handle(
     };
     tokio::time::timeout(QUERY_DEADLINE, aggregate(pool, &request))
         .await
-        .map_err(|_| "score aggregate deadline elapsed".to_owned())?
+        .map_err(|_| AggregateError::Deadline("score"))?
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` (index.js:3989-4000) with
@@ -495,53 +498,9 @@ fn coerce_epoch_ms(
     field: &str,
     issues: &mut Vec<(String, String)>,
 ) -> Option<i64> {
-    let value = value?;
-    let epoch_ms = match value {
-        Value::Null => Some(0),
-        Value::Number(number) => number
-            .as_f64()
-            .filter(|milliseconds| milliseconds.abs() <= DATE_LIMIT_MS as f64)
-            .map(|milliseconds| milliseconds as i64),
-        Value::Bool(flag) => Some(if *flag { 1 } else { 0 }),
-        Value::String(text) => parse_epoch_ms(text),
-        Value::Array(_) => parse_epoch_ms(&date_array_to_string(value)),
-        Value::Object(_) => None,
-    };
-    if epoch_ms.is_none() {
-        issues.push((field.to_owned(), DATE_ISSUE.to_owned()));
-    }
-    epoch_ms
-}
-
-/// Approximates `new Date(text)`: RFC3339, space-separated ISO, date-only,
-/// month-name, slash, and bare-year forms parse as UTC. The pinned V8 fallback
-/// grammar's missing-offset local-time semantics are not replicated; unparseable
-/// text reports the pinned invalid-date issue instead.
-fn parse_epoch_ms(text: &str) -> Option<i64> {
-    let text = text.trim();
-    super::factory_decision_query::date_millis(text)
-        .or_else(|| {
-            ["%B %d, %Y", "%b %d %Y", "%m/%d/%Y", "%Y/%m/%d", "%Y-%m-%d"]
-                .into_iter()
-                .find_map(|format| NaiveDate::parse_from_str(text, format).ok())
-                .and_then(|date| date.and_hms_opt(0, 0, 0))
-                .map(|date| date.and_utc().timestamp_millis())
-        })
-        .filter(|time| time.unsigned_abs() <= DATE_LIMIT_MS as u64)
-}
-
-fn date_array_to_string(value: &Value) -> String {
-    match value {
-        Value::Array(items) => items
-            .iter()
-            .map(date_array_to_string)
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        scalar => scalar.to_string(),
-    }
+    coerce(value?)
+        .map_err(|message| issues.push((field.to_owned(), message.to_owned())))
+        .ok()
 }
 
 fn boolean_field(
@@ -601,7 +560,6 @@ enum Bind {
     Text(String),
     TextArray(Vec<String>),
     Timestamp(DateTime<Utc>),
-    EpochMillis(i64),
     Json(Value),
 }
 
@@ -618,7 +576,10 @@ fn aggregation_expression(aggregation: &str) -> &'static str {
     }
 }
 
-async fn aggregate(pool: &PgPool, request: &Validated) -> Result<(StatusCode, Value), String> {
+async fn aggregate(
+    pool: &PgPool,
+    request: &Validated,
+) -> Result<(StatusCode, Value), AggregateError> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
     // Mark before BEGIN: when the request deadline drops the begin future after
     // PostgreSQL accepted BEGIN but before SQLx observed ReadyForQuery, the
@@ -661,7 +622,7 @@ async fn aggregate(pool: &PgPool, request: &Validated) -> Result<(StatusCode, Va
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
     request: &Validated,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Value), AggregateError> {
     let previous_window = request
         .compare_period
         .as_deref()
@@ -687,7 +648,6 @@ async fn fetch(
             Bind::Text(value) => query.bind(value),
             Bind::TextArray(value) => query.bind(value),
             Bind::Timestamp(value) => query.bind(value),
-            Bind::EpochMillis(value) => query.bind(value),
             Bind::Json(value) => query.bind(value),
         };
     }
@@ -720,7 +680,7 @@ fn scalar_select(
     request: &Validated,
     window: Option<(i64, i64)>,
     binds: &mut Vec<Bind>,
-) -> Result<String, String> {
+) -> Result<String, AggregateError> {
     let filters = request.filters.as_ref();
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
@@ -731,7 +691,7 @@ fn scalar_select(
     conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));
     if let Some(value) = &request.score_source {
         binds.push(Bind::Text(value.clone()));
-        conditions.push(format!("payload->>'scoreSource' = ${}::text", binds.len()));
+        conditions.push(format!("{SCORE_SOURCE} = ${}::text", binds.len()));
     }
     let (start_ms, end_ms) = window.map_or_else(
         || filters.map_or((None, None), |filters| (filters.start_ms, filters.end_ms)),
@@ -771,7 +731,11 @@ fn scalar_select(
 fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &Filters) {
     for (key, value) in &filters.eq {
         binds.push(Bind::Text(value.clone()));
-        conditions.push(format!("payload->>'{key}' = ${}::text", binds.len()));
+        if key == "executionSource" {
+            conditions.push(format!("{EXECUTION_SOURCE} = ${}::text", binds.len()));
+        } else {
+            conditions.push(format!("payload->>'{key}' = ${}::text", binds.len()));
+        }
     }
     if !filters.tags.is_empty() {
         binds.push(Bind::Json(json!(filters.tags)));
@@ -799,7 +763,7 @@ fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &
         .filter(|value| !value.is_empty())
     {
         binds.push(Bind::Text(score_source.to_owned()));
-        conditions.push(format!("payload->>'scoreSource' = ${}::text", binds.len()));
+        conditions.push(format!("{SCORE_SOURCE} = ${}::text", binds.len()));
     }
     if let Some(metadata) = &filters.metadata {
         binds.push(Bind::Json(metadata.clone()));
@@ -811,41 +775,24 @@ fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &
     }
 }
 
-fn time_bound(binds: &mut Vec<Bind>, operator: &str, epoch_ms: i64) -> Result<String, String> {
-    if epoch_ms.unsigned_abs() > DATE_LIMIT_MS as u64 {
-        return Err("score aggregate comparison has a date outside the supported range".to_owned());
-    }
-    if let Some(moment) =
-        DateTime::from_timestamp_millis(epoch_ms).filter(|time| time.year() > -4712)
-    {
-        binds.push(Bind::Timestamp(moment));
-        Ok(format!(
-            "timestamp {operator} ${}::timestamptz",
-            binds.len()
-        ))
-    } else {
-        // The JavaScript date domain extends past chrono and before PostgreSQL's
-        // earliest timestamptz. Retain exact bounds rather than truncating or using now.
-        binds.push(Bind::EpochMillis(epoch_ms));
-        Ok(format!(
-            "extract(epoch FROM timestamp) * 1000 {operator} ${}::bigint",
-            binds.len()
-        ))
-    }
+fn time_bound(
+    binds: &mut Vec<Bind>,
+    operator: &str,
+    epoch_ms: i64,
+) -> Result<String, AggregateError> {
+    // Convert only the request's JavaScript Date to milliseconds. The pinned
+    // score predicate compares against the unmodified PostgreSQL instant.
+    binds.push(Bind::Timestamp(original_timestamp(epoch_ms)?));
+    Ok(format!(
+        "timestamp {operator} ${}::timestamptz",
+        binds.len()
+    ))
 }
 
-/// Matches JS `JSON.stringify(Number(x))`: integral doubles serialize without a
-/// trailing `.0`, non-integral doubles keep their shortest round-trip form.
 fn finite_or_null(value: Option<f64>) -> Value {
-    let Some(number) = value.filter(|number| number.is_finite()) else {
-        return Value::Null;
-    };
-    if number.fract() == 0.0 {
-        if number >= i64::MIN as f64 && number < -(i64::MIN as f64) {
-            return json!(number as i64);
-        }
-    }
-    serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+    value
+        .and_then(serde_json::Number::from_f64)
+        .map_or(Value::Null, Value::Number)
 }
 
 fn change_percent(current: Option<f64>, previous: Option<f64>) -> Value {
@@ -857,6 +804,9 @@ fn change_percent(current: Option<f64>, previous: Option<f64>) -> Value {
     }
 }
 
-fn db_error(error: sqlx::Error) -> String {
-    format!("score aggregate failed: {error}")
+fn db_error(source: sqlx::Error) -> AggregateError {
+    AggregateError::Database {
+        signal: "score",
+        source,
+    }
 }
