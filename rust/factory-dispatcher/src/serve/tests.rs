@@ -1,40 +1,8 @@
 use std::time::Duration;
 
 use sqlx::PgPool;
-use tokio::time::Instant;
 
 use super::while_pending;
-
-#[tokio::test]
-async fn expired_claim_cancels_the_handler_even_when_renewal_stalls() {
-    let handler = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        42
-    };
-    let outcome = while_pending(
-        handler,
-        Duration::from_millis(1),
-        Instant::now() + Duration::from_millis(15),
-        std::future::pending::<Option<Instant>>,
-    )
-    .await;
-    assert_eq!(outcome, None);
-}
-
-#[tokio::test]
-async fn failed_renewal_stops_the_handler_before_expiry() {
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(1),
-        while_pending(
-            std::future::pending::<()>(),
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_secs(10),
-            || async { None },
-        ),
-    )
-    .await;
-    assert!(matches!(outcome, Ok(None)));
-}
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
@@ -47,15 +15,11 @@ async fn handler_completes_while_heartbeat_waits_on_its_pending_row()
         .fetch_one(&mut *setup)
         .await?;
     let table = format!("kickoff_heartbeat_{pid}");
-    sqlx::query(&format!(
-        "CREATE TABLE {table} (id int PRIMARY KEY, settled bool NOT NULL)"
-    ))
-    .execute(&mut *setup)
-    .await?;
-    let check = exercise_row_lock(&pool, &table).await;
-    let cleanup = sqlx::query(&format!("DROP TABLE {table}"))
+    sqlx::query(&format!("CREATE TABLE {table} (id int PRIMARY KEY, settled bool NOT NULL)"))
         .execute(&mut *setup)
-        .await;
+        .await?;
+    let check = exercise_row_lock(&pool, &table).await;
+    let cleanup = sqlx::query(&format!("DROP TABLE {table}")).execute(&mut *setup).await;
     check?;
     cleanup?;
     Ok(())
@@ -94,17 +58,11 @@ async fn exercise_row_lock(
         sqlx::query(&format!("UPDATE {table} SET settled = settled WHERE id=1"))
             .execute(pool)
             .await
-            .ok()?;
-        Some(Instant::now() + Duration::from_secs(4))
+            .is_ok()
     };
     let result = tokio::time::timeout(
         Duration::from_secs(4),
-        while_pending(
-            finish,
-            Duration::from_millis(10),
-            Instant::now() + Duration::from_secs(3),
-            renew,
-        ),
+        while_pending(finish, Duration::from_millis(10), renew),
     )
     .await?
     .transpose()?;

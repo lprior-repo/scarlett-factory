@@ -16,7 +16,6 @@ use mastra_pg::factory_dispatch_settle::{
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, timeout_at};
 
 use crate::dispatcher::Dispatcher;
 use crate::effects::SystemClock;
@@ -72,41 +71,26 @@ fn in_flight_busy(slots: SlotsInUse) -> bool {
 async fn while_pending<T, F, R>(
     task: impl Future<Output = T>,
     cadence: Duration,
-    mut expires: Instant,
     mut renew: F,
 ) -> Option<T>
 where
     F: FnMut() -> R,
-    R: Future<Output = Option<Instant>>,
+    R: Future<Output = bool>,
 {
     let heartbeat = async {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + cadence, cadence);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let next_tick = Instant::now() + cadence;
-            let renewed = timeout_at(expires, async {
-                tokio::time::sleep_until(next_tick).await;
-                renew().await
-            })
-            .await;
-            match renewed {
-                Ok(Some(next)) if next > Instant::now() => expires = next,
-                _ => break,
+            ticks.tick().await;
+            if !renew().await {
+                break;
             }
         }
     };
     tokio::select! {
-        biased;
-        _ = heartbeat => None,
         result = task => Some(result),
+        _ = heartbeat => None,
     }
-}
-
-fn pending_lease_deadline(expires_at_ms: i64) -> Option<Instant> {
-    let origin = Instant::now();
-    let remaining = u64::try_from(expires_at_ms.checked_sub(SystemClock::now_ms())?).ok()?;
-    if remaining == 0 {
-        return None;
-    }
-    origin.checked_add(Duration::from_millis(remaining))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -159,10 +143,7 @@ fn spawn_settlements<DE, H>(
         });
     }
     for row in claims.pending_starts {
-        let (Some(owner_id), Some(expires)) = (
-            row.lease_owner.clone(),
-            row.lease_expires_at_ms.and_then(pending_lease_deadline),
-        ) else {
+        let Some(owner_id) = row.lease_owner.clone() else {
             ledger.release(Slot::Run);
             continue;
         };
@@ -170,10 +151,7 @@ fn spawn_settlements<DE, H>(
         let handler = pending_handler.clone();
         let ledger = ledger.clone();
         let wake = wake.clone();
-        let pending_store = PgPendingStartStore {
-            pool: pool.clone(),
-            owner_id,
-        };
+        let pending_store = PgPendingStartStore { pool: pool.clone(), owner_id };
         in_flight.spawn(async move {
             if record.message.is_none() {
                 let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
@@ -187,16 +165,12 @@ fn spawn_settlements<DE, H>(
             let outcome = while_pending(
                 handler.run(record.clone(), &pending_store.owner_id),
                 Duration::from_millis((LEASE_MS / 3) as u64),
-                expires,
                 || async {
-                    let until_ms = SystemClock::now_ms().checked_add(LEASE_MS)?;
-                    let deadline = pending_lease_deadline(until_ms)?;
-                    match pending_store.renew(&record, until_ms).await {
-                        Ok(true) => Some(deadline),
-                        Ok(false) => None,
+                    match pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await {
+                        Ok(held) => held,
                         Err(error) => {
                             eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
-                            None
+                            true
                         }
                     }
                 },
