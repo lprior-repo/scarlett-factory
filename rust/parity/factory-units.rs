@@ -567,6 +567,7 @@ pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
 }
 
 pub(crate) use factory_catalog_routes::CustomProviders;
+pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
