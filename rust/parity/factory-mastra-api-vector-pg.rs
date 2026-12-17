@@ -457,15 +457,15 @@ impl VectorPgStore {
             self.ddl_lock(&mut tx, &name.table).await?;
             if let Some(oid) = self.table_oid(&mut tx, &name).await? {
                 self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
-                let foreign: i64 = sqlx::query_scalar(&format!(
-                    "SELECT count(*) FROM ONLY {} WHERE namespace <> $1", name.table))
+                let shared: bool = sqlx::query_scalar(&format!(
+                    "SELECT EXISTS (SELECT 1 FROM ONLY {} WHERE namespace <> $1)", name.table))
                     .bind(&self.config.namespace).fetch_one(&mut *tx).await?;
-                if foreign > 0 {
+                if shared {
                     return Err(VectorPgError::new(409, format!(
                         "Vector index {:?} is shared with other namespaces; deleting it would remove their rows",
                         name.logical)));
                 }
-                sqlx::query(&format!("DROP TABLE ONLY {}", name.table)).execute(&mut *tx).await?;
+                sqlx::query(&format!("DROP TABLE {}", name.table)).execute(&mut *tx).await?;
             }
             tx.commit().await?;
             conn.committed = true;
