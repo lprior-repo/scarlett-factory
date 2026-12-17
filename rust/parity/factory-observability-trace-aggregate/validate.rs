@@ -112,7 +112,23 @@ pub(super) enum Measure {
     Token(TokenStat),
     Chunk(TokenStat),
     CountDistinct(DistinctTarget),
-    Usage,
+    Tokens(TokenKind, UsageStat),
+    Cost(UsageStat),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum TokenKind {
+    Input,
+    Output,
+    Total,
+    Reasoning,
+    Cached,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum UsageStat {
+    Sum,
+    Avg,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -166,6 +182,12 @@ pub(super) struct Plan {
     pub order_desc: bool,
     pub where_tree: Option<Planned>,
     pub unsupported: Option<String>,
+}
+
+impl Plan {
+    pub(super) fn has_cost(&self) -> bool {
+        self.measures.iter().any(|m| matches!(m, Measure::Cost(_)))
+    }
 }
 
 pub(super) enum Rejection {
@@ -564,11 +586,6 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
             parse_measure(&display)
         };
         if let Some(measure) = measure {
-            if matches!(measure, Measure::Usage) {
-                unsupported.get_or_insert_with(|| {
-                    "Token and cost measures are not supported by this server".into()
-                });
-            }
             normalized_names.insert(display.clone());
             measure_names.push(display);
             measures.push(measure);
@@ -711,9 +728,27 @@ fn parse_measure(display: &str) -> Option<Measure> {
         "count" => Some(Measure::Count),
         "errorCount" => Some(Measure::ErrorCount),
         "errorRate" => Some(Measure::ErrorRate),
-        name if name.starts_with("tokens.") || name.starts_with("cost.") => Some(Measure::Usage),
-        _ => None,
+        _ => parse_usage_measure(display),
     }
+}
+
+fn parse_usage_measure(display: &str) -> Option<Measure> {
+    let (kind, stat) = display.rsplit_once('.')?;
+    let stat = match stat {
+        "sum" => UsageStat::Sum,
+        "avg" => UsageStat::Avg,
+        _ => return None,
+    };
+    let kind = match kind {
+        "cost" => return Some(Measure::Cost(stat)),
+        "tokens.input" => TokenKind::Input,
+        "tokens.output" => TokenKind::Output,
+        "tokens.total" => TokenKind::Total,
+        "tokens.reasoning" => TokenKind::Reasoning,
+        "tokens.cached" => TokenKind::Cached,
+        _ => return None,
+    };
+    Some(Measure::Tokens(kind, stat))
 }
 
 fn token_stat(suffix: &str) -> Option<TokenStat> {
