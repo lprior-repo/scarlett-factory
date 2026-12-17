@@ -274,6 +274,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-boards"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -727,6 +736,7 @@ version = "0.1.0"
 dependencies = [
  "factory-board-engine",
  "factory-board-workflow",
+ "factory-boards",
  "icu_collator",
  "icu_provider",
  "icu_provider_blob",
