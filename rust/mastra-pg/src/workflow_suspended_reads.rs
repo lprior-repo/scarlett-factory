@@ -81,8 +81,9 @@ impl Projection {
 const CANDIDATE_FILTER: &str = r#"
 FROM public.mastra_workflow_runs
 WHERE workflow_name = ANY($1::text[]) AND status = 'suspended'
+  AND NULLIF("threadId", '') IS NOT NULL
   AND ($2::text IS NULL OR run_id = $2)
-  AND ($3::text IS NULL OR "threadId" = $3 OR NULLIF("threadId", '') IS NULL)
+  AND ($3::text IS NULL OR "threadId" = $3)
   AND ($4::text IS NULL OR "resourceId" = $4 OR ($5 AND "resourceId" IS NULL))
   AND ($6::bigint IS NULL OR extract(epoch FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000000 >= $6)
   AND ($7::bigint IS NULL OR extract(epoch FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000000 <= $7)
@@ -107,7 +108,7 @@ fn candidate_sql(projection: Projection) -> String {
         ), sized AS MATERIALIZED (
             SELECT COALESCE(sum(octet_length(workflow_name)::bigint + octet_length(run_id)
                      + COALESCE(octet_length("resourceId"), 0)
-                     + COALESCE(octet_length("threadId"), 0)
+                     + octet_length("threadId")
                      + COALESCE(CASE WHEN pg_column_size(metadata) > $9::bigint THEN pg_column_size(metadata)
                                      ELSE octet_length(metadata::text) END, 0)), 0)::bigint AS bytes
             FROM projected
@@ -161,12 +162,6 @@ async fn candidates(
 }
 
 fn decode_candidate(row: &sqlx::postgres::PgRow) -> Result<SuspendedWorkflowRow, sqlx::Error> {
-    let thread_id = row
-        .try_get::<Option<String>, _>("threadId")?
-        .filter(|thread_id| !thread_id.is_empty())
-        .ok_or_else(|| {
-            sqlx::Error::Protocol("suspended workflow has no canonical threadId".to_owned())
-        })?;
     let mut snapshot = json!({"status": "suspended"});
     if let Some(labels) = row.try_get::<Option<Value>, _>("metadata")? {
         snapshot["resumeLabels"] = labels;
@@ -175,7 +170,7 @@ fn decode_candidate(row: &sqlx::postgres::PgRow) -> Result<SuspendedWorkflowRow,
         workflow_name: row.try_get("workflow_name")?,
         run_id: row.try_get("run_id")?,
         resource_id: row.try_get("resourceId")?,
-        thread_id,
+        thread_id: row.try_get("threadId")?,
         updated_at_ms: row.try_get("updated_ms")?,
         snapshot,
     })

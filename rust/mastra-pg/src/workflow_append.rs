@@ -96,16 +96,7 @@ pub async fn append_workflow_run_entries(
     let mut tx = pool.begin().await?;
     lock_run_ownership_claim(&mut tx, request.run_id).await?;
     if let Some(fence) = request.fence {
-        if fence.run_id != request.run_id {
-            return Err(WorkflowWriteFenceError::Conflict {
-                run_id: request.run_id.to_owned(),
-                generation: fence.generation,
-                owner_id: fence.owner_id.to_owned(),
-                operation: "appendWorkflowRunEntries",
-            }
-            .into());
-        }
-        assert_write_fence(&mut tx, fence, "appendWorkflowRunEntries").await?;
+        assert_write_fence(&mut tx, request.run_id, fence, "appendWorkflowRunEntries").await?;
     }
     lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
     let write = execute_append(&mut tx, append, request.header).await?;

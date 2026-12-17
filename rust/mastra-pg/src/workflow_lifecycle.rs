@@ -181,7 +181,7 @@ async fn delete_run_in_tx(
         .await
         .map_err(map_database_error)?;
     if let Some(fence) = fence {
-        assert_write_fence(tx, fence, "deleteWorkflowRun").await?;
+        assert_write_fence(tx, run_id, fence, "deleteWorkflowRun").await?;
     }
     let (unscoped, resource_id) = scope_parts(resource_scope);
     if !run_exists(tx, workflow_name, run_id, unscoped, resource_id).await? {

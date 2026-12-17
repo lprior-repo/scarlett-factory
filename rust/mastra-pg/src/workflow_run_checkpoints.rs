@@ -303,16 +303,7 @@ pub async fn lock_workflow_run_checkpoint(
 ) -> Result<(), WorkflowRunCheckpointError> {
     lock_run_ownership_claim(tx, run_id).await?;
     if let Some(fence) = fence {
-        let operation = "writeWorkflowRunCheckpoint";
-        if fence.run_id != run_id {
-            return Err(WorkflowWriteFenceError::Conflict {
-                run_id: run_id.to_owned(),
-                generation: fence.generation,
-                owner_id: fence.owner_id.to_owned(),
-                operation,
-            }.into());
-        }
-        assert_write_fence(tx, fence, operation).await?;
+        assert_write_fence(tx, run_id, fence, "writeWorkflowRunCheckpoint").await?;
     }
     lock_workflow_run(tx, workflow_name, run_id).await?;
     Ok(())

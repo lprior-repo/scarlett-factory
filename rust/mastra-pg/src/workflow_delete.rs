@@ -35,7 +35,7 @@ pub async fn delete_workflow_run_by_id(
     let mut tx = pool.begin().await?;
     lock_run_ownership_claim(&mut tx, run_id).await?;
     if let Some(fence) = fence {
-        assert_write_fence(&mut tx, fence, "deleteWorkflowRunById").await?;
+        assert_write_fence(&mut tx, run_id, fence, "deleteWorkflowRunById").await?;
     }
     match storage_version {
         Some(WorkflowStorageVersion::V1) => delete_snapshot(&mut tx, workflow_name, run_id).await?,

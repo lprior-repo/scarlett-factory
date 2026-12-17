@@ -55,7 +55,7 @@ pub async fn merge_workflow_run_step_result(
     let mut tx = pool.begin().await?;
     lock_run_ownership_claim(&mut tx, request.run_id).await?;
     if let Some(fence) = request.fence {
-        assert_write_fence(&mut tx, fence, "mergeWorkflowRunStepResult").await?;
+        assert_write_fence(&mut tx, request.run_id, fence, "mergeWorkflowRunStepResult").await?;
     }
     lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
     if !lock_run(&mut tx, request.workflow_name, request.run_id).await? {

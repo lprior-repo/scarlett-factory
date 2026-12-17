@@ -84,5 +84,6 @@ tracing = { version = "0.1", features = ["attributes"] }
 
 [dev-dependencies]
 replay-db-rs = { path = "../replay-db-rs" }
+tokio = { version = "1", features = ["test-util"] }
 
 [workspace]

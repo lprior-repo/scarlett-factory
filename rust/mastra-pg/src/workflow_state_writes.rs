@@ -112,7 +112,7 @@ pub async fn append_workflow_run_state_draft(
     let mut tx = pool.begin().await?;
     lock_run_ownership_claim(&mut tx, run_id).await?;
     if let Some(fence) = fence {
-        assert_write_fence(&mut tx, fence, "appendWorkflowRunStateDraft").await?;
+        assert_write_fence(&mut tx, run_id, fence, "appendWorkflowRunStateDraft").await?;
     }
     lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     let row = sqlx::query(

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mastra_pg::workflow_header_writes::{WorkflowHeaderWriteError, update_workflow_run_header};
 use mastra_pg::workflow_owner_leases::{claim_run_ownership, release_run_ownership};
-use mastra_pg::workflow_write_fence::RunWriteFence;
+use mastra_pg::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -194,4 +194,59 @@ async fn header_update_guards_fences_expected_status_and_workflow_key()
     cleanup(&pool, &id).await?;
     cleanup(&pool, &missing_status_id).await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn valid_claim_for_another_run_never_mutates_the_target_header()
+-> Result<(), Box<dyn std::error::Error>> {
+    support::with_scratch_database("", |pool| async move {
+    mastra_pg::workflow_schema::initialize_public_workflow_schema(&pool).await?;
+    let id = run_id();
+    let sibling = format!("{id}-sibling");
+    let flow = format!("{id}-flow");
+    seed_run(&pool, &flow, &id, Some("running")).await?;
+    seed_run(&pool, &flow, &sibling, Some("running")).await?;
+    let claim = claim_run_ownership(&pool, &id, "owner-a", 60_000, false, Some(0)).await?;
+    let claim = claim.record.ok_or("claim yields owner record")?;
+    let fence = RunWriteFence {
+        run_id: &id,
+        generation: claim.generation,
+        owner_id: "owner-a",
+    };
+    let patch = serde_json::from_value::<serde_json::Map<String, Value>>(
+        json!({"status": "written-by-other-run-fence"}),
+    )?;
+
+    assert!(matches!(
+        update_workflow_run_header(&pool, &flow, &sibling, &patch, None, Some(fence)).await,
+        Err(WorkflowHeaderWriteError::Fence(
+            WorkflowWriteFenceError::Conflict { run_id, .. }
+        )) if run_id == sibling
+    ));
+    let sibling_header: Value = sqlx::query_scalar(
+        "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(&flow)
+    .bind(&sibling)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        sibling_header,
+        json!({"workflowName": flow, "runId": sibling, "status": "running", "nested": {"keep": true}})
+    );
+
+    let updated = update_workflow_run_header(
+        &pool,
+        &flow,
+        &id,
+        &patch,
+        Some(&["running"]),
+        Some(fence),
+    )
+    .await?
+    .ok_or("the same valid fence updates its own run")?;
+    assert_eq!(updated["header"]["status"], json!("written-by-other-run-fence"));
+    Ok(())
+    }).await
 }

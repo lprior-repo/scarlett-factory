@@ -132,7 +132,7 @@ async fn append_guarded_in_transaction(
 ) -> Result<Option<AppendWrite>, WorkflowGuardedAppendError> {
     lock_run_ownership_claim(tx, request.run_id).await?;
     if let Some(fence) = request.fence {
-        assert_write_fence(tx, fence, "appendWorkflowRunEntries").await?;
+        assert_write_fence(tx, request.run_id, fence, "appendWorkflowRunEntries").await?;
     }
     lock_workflow_run(tx, request.workflow_name, request.run_id).await?;
     let select = format!(

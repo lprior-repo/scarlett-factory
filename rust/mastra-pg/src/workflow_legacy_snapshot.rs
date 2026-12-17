@@ -74,7 +74,7 @@ pub async fn persist_workflow_snapshot(
         Some(fence) => {
             let mut tx = pool.begin().await?;
             lock_run_ownership_claim(&mut tx, input.run_id).await?;
-            assert_write_fence(&mut tx, fence, "persistWorkflowSnapshot").await?;
+            assert_write_fence(&mut tx, input.run_id, fence, "persistWorkflowSnapshot").await?;
             let written = run_upsert_in_transaction(&mut tx, &query, &input, &snapshot).await?;
             tx.commit().await?;
             Ok(written)

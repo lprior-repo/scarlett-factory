@@ -49,7 +49,7 @@ async fn update_in_transaction(
 ) -> Result<Option<Value>, WorkflowHeaderWriteError> {
     lock_run_ownership_claim(tx, run_id).await?;
     if let Some(fence) = fence {
-        assert_write_fence(tx, fence, "updateWorkflowRunHeader").await?;
+        assert_write_fence(tx, run_id, fence, "updateWorkflowRunHeader").await?;
     }
     let select = format!(
         "SELECT header FROM {RUNS_TABLE} WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE"

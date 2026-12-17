@@ -27,9 +27,18 @@ const WORKFLOW_RUN_CLAIMS: &str = "public.mastra_workflow_run_owners";
 
 pub(crate) async fn assert_write_fence(
     tx: &mut Transaction<'_, Postgres>,
+    target_run_id: &str,
     fence: RunWriteFence<'_>,
     operation: &'static str,
 ) -> Result<(), WorkflowWriteFenceError> {
+    if fence.run_id != target_run_id {
+        return Err(WorkflowWriteFenceError::Conflict {
+            run_id: target_run_id.to_owned(),
+            generation: fence.generation,
+            owner_id: fence.owner_id.to_owned(),
+            operation,
+        });
+    }
     assert_claim_fence(tx, WORKFLOW_RUN_CLAIMS, fence, operation).await
 }
 
