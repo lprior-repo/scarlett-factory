@@ -13,7 +13,7 @@
 //! PREVIEW_MAX_LENGTH 1035, truncatePreview 1036-1042.
 use super::super::factory_js_text::{json_stringify, json_value};
 use super::js_trim;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Preview cap pinned to Mastra `PREVIEW_MAX_LENGTH` (observability-D7RNOAPx.js:1035).
 const PREVIEW_MAX_LENGTH: usize = 100;
@@ -184,5 +184,20 @@ pub(super) fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {
     match build_preview(payload) {
         Some(text) if !text.is_empty() => Value::String(text),
         _ => Value::Null,
+    }
+}
+
+pub(super) fn fill_previews(trace: &mut Map<String, Value>) {
+    for (key, raw, payload) in [
+        ("inputPreview", "_inputRaw", "_inputPayload"),
+        ("outputPreview", "_outputRaw", "_outputPayload"),
+        ("errorPreview", "_errorRaw", "_errorPayload"),
+    ] {
+        let raw_value = trace.remove(raw);
+        let payload_value = trace.remove(payload).unwrap_or(Value::Null);
+        trace.insert(
+            key.to_owned(),
+            read_preview(raw_value.as_ref(), &payload_value),
+        );
     }
 }

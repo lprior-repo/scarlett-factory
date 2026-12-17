@@ -316,7 +316,7 @@ async fn completed_trace_query(
     body: axum::body::Bytes,
     local: bool,
 ) -> Response {
-    let parsed = match media::parse(headers, body).await {
+    let parsed = match media::parse_trace_query(headers, body).await {
         Ok(parsed) => parsed,
         Err(error) => return media::bad_request(headers, error),
     };
