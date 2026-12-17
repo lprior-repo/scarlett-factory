@@ -276,6 +276,55 @@ async fn delete_rejects_untrusted_oversized_and_invalid_input_without_mutating_s
 }
 
 #[tokio::test]
+async fn delete_removes_local_owner_and_preserves_unrelated_owner() -> TestResult<()> {
+    let fx = fixture().await?;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_ai_spans
+            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId")
+            VALUES
+                ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local'),
+                ('shared-trace','other-root','Other root','agent_run',false,now(),now(),NULL,'other-org','other-user')"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    for kind in KINDS {
+        for (id, organization, user) in [
+            (format!("local-{kind}"), "local", "local"),
+            (format!("other-{kind}"), "other-org", "other-user"),
+        ] {
+            sqlx::query("INSERT INTO public.scarlett_observability_events(kind,id,payload) VALUES ($1,$2,$3)")
+                .bind(kind)
+                .bind(id)
+                .bind(json!({"traceId":"shared-trace", "organizationId": organization, "userId": user}))
+                .execute(&fx.pool)
+                .await?;
+        }
+    }
+    let router = router_for(&fx).await?;
+    let response = delete_request(
+        &router,
+        json!({"traceIds":["shared-trace"]}).to_string(),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        response_json(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
+    assert_eq!(
+        span_keys(&fx.pool).await?,
+        [("shared-trace".to_owned(), "other-root".to_owned())]
+    );
+    let mut expected_events = KINDS
+        .into_iter()
+        .map(|kind| (kind.to_owned(), format!("other-{kind}")))
+        .collect::<Vec<_>>();
+    expected_events.sort();
+    assert_eq!(event_keys(&fx.pool).await?, expected_events);
+    Ok(())
+}
+
+#[tokio::test]
 async fn delete_distinguishes_missing_and_malformed_json() -> TestResult<()> {
     let fx = fixture().await?;
     seed_cascade(&fx.pool).await?;
