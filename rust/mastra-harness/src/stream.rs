@@ -25,6 +25,36 @@ struct Tool {
     name: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamFinishReason {
+    Complete,
+    Length,
+    ContentFilter,
+    Other,
+}
+
+impl StreamFinishReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Length => "length",
+            Self::ContentFilter => "content-filter",
+            Self::Other => "other",
+        }
+    }
+
+    fn from_incomplete_response(event: &Value) -> Self {
+        match event
+            .pointer("/response/incomplete_details/reason")
+            .and_then(Value::as_str)
+        {
+            Some("max_output_tokens") => Self::Length,
+            Some("content_filter") => Self::ContentFilter,
+            _ => Self::Other,
+        }
+    }
+}
+
 fn str_of<'v>(v: &'v Value, key: &str) -> &'v str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -54,6 +84,7 @@ pub struct Recorder<'a, E: Env> {
     error: RefCell<Option<FactoryError>>,
     payload_error: RefCell<Option<Value>>,
     stream_failed: Cell<bool>,
+    finish_reason: Cell<StreamFinishReason>,
 }
 
 impl<'a, E: Env> Recorder<'a, E> {
@@ -72,6 +103,7 @@ impl<'a, E: Env> Recorder<'a, E> {
             error: RefCell::new(None),
             payload_error: RefCell::new(None),
             stream_failed: Cell::new(false),
+            finish_reason: Cell::new(StreamFinishReason::Complete),
         }
     }
 
@@ -97,6 +129,10 @@ impl<'a, E: Env> Recorder<'a, E> {
 
     pub fn stream_failed(&self) -> bool {
         self.stream_failed.get()
+    }
+
+    pub fn finish_reason(&self) -> StreamFinishReason {
+        self.finish_reason.get()
     }
 
     pub fn take_open_text(&self) -> Option<String> {
@@ -188,6 +224,11 @@ impl<'a, E: Env> Recorder<'a, E> {
             "response.failed" => self.response_failed(ev),
             "response.completed" if !self.parked.get() => {
                 self.close_text(Some(&ev["response"]["usage"]), None);
+            }
+            "response.incomplete" if !self.parked.get() => {
+                self.finish_reason
+                    .set(StreamFinishReason::from_incomplete_response(ev));
+                self.close_text(None, None);
             }
             "stream.ended" if self.payload_error.borrow().is_none() => self.close_text(None, None),
             _ => {}

@@ -229,6 +229,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         ));
         let failure = adapter.failure.take();
         let stream_failed = recorder.stream_failed();
+        let finish_reason = recorder.finish_reason();
         let open_text = recorder.take_open_text();
         let (stream_events, stream_rows) = recorder.into_parts();
         events.extend(stream_events);
@@ -239,7 +240,8 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 if output.parked.is_some() {
                     guard.agent_end(true);
                 } else {
-                    events.push(json!({"type": "agent_end", "reason": "complete"}));
+                    let reason = finish_reason.as_str();
+                    events.push(json!({"type": "agent_end", "reason": reason}));
                     guard.agent_end(false);
                 }
             }

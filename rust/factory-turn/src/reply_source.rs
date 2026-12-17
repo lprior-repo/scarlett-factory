@@ -154,6 +154,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn streamed_incomplete_response_is_terminal_and_preserves_output()
+    -> Result<(), FactoryError> {
+        let fixture = include_str!("../tests/fixtures/response-incomplete.sse");
+        let provider = Chunked {
+            status: 200,
+            chunks: vec![fixture.as_bytes()],
+        };
+        let observer = Events::default();
+        let source = Streamed {
+            kind: WireKind::OpenAi,
+            provider: &provider,
+            observer: &observer,
+        };
+
+        let reply = source.reply(&request()).await?;
+
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body["status"], "incomplete");
+        assert_eq!(reply.body["output"][0]["content"][0]["text"], "partial answer");
+        let seen = observer
+            .0
+            .lock()
+            .map(|seen| seen.clone())
+            .unwrap_or_default();
+        assert_eq!(seen.last().map(String::as_str), Some("response.incomplete"));
+        assert!(!seen.iter().any(|event| event == "stream.ended"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn streamed_error_status_returns_parsed_body_without_events() -> Result<(), FactoryError>
     {
         let provider = Chunked {

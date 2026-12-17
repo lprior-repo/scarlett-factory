@@ -189,3 +189,47 @@ fn recorded_sessions_replay_exactly() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn incomplete_response_uses_sdk_length_reason_and_closes_partial_message_once() -> TestResult {
+    let response = include_str!("../../factory-turn/tests/fixtures/response-incomplete.sse");
+    let ends = Rc::new(RefCell::new(Vec::new()));
+    let runtime = Runtime {
+        provider: FakeProvider {
+            script: RefCell::new(VecDeque::from([json!({
+                "response": {"status": 200, "body": response}
+            })])),
+            seen: RefCell::new(Vec::new()),
+        },
+        env: FakeEnv { ids: Cell::new(0) },
+        lifecycle: Lifecycle {
+            ends: Rc::clone(&ends),
+        },
+    };
+
+    let turn = runtime.run_turn(THREAD, "r1", "Continue the response")?;
+
+    let terminal = turn.events.last().ok_or("missing terminal event")?;
+    assert_eq!(terminal["type"], "agent_end");
+    assert_eq!(terminal["reason"], "length");
+    let assistant_id = turn
+        .events
+        .iter()
+        .find(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+        .and_then(|event| event["message"]["id"].as_str())
+        .ok_or("missing assistant message start")?;
+    let assistant_ends = turn
+        .events
+        .iter()
+        .filter(|event| event["type"] == "message_end" && event["id"] == assistant_id)
+        .count();
+    assert_eq!(assistant_ends, 1);
+    let message = turn
+        .messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .ok_or("missing assistant message row")?;
+    assert_eq!(message["content"]["content"], "partial answer");
+    assert_eq!(*ends.borrow(), vec![false]);
+    Ok(())
+}

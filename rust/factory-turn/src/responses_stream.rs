@@ -7,7 +7,7 @@ use rig_core::wire::WireEvent;
 
 pub struct StreamReducer {
     framer: SseFramer,
-    completed: Option<Value>,
+    terminal: Option<Value>,
     messages: Option<anthropic_stream::Message>,
 }
 
@@ -26,7 +26,7 @@ impl StreamReducer {
         Self {
             messages: matches!(kind, WireKind::Anthropic).then(anthropic_stream::Message::default),
             framer: SseFramer::new(),
-            completed: None,
+            terminal: None,
         }
     }
 
@@ -68,7 +68,7 @@ impl StreamReducer {
             return Ok(());
         }
         if let Some(state) = self.messages.as_mut() {
-            if self.completed.is_some() {
+            if self.terminal.is_some() {
                 return Ok(());
             }
             let event = match anthropic_stream::classify(data.to_owned()) {
@@ -79,18 +79,28 @@ impl StreamReducer {
             observer.event(&event);
             if let Some((mut message, text)) = state.event(event, |_| {})? {
                 message["content"] = serde_json::json!([{"type":"text","text":text}]);
-                self.completed = Some(message);
+                self.terminal = Some(message);
             }
             return Ok(());
         }
         let event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
+        if self.terminal.is_some() {
+            return Ok(());
+        }
         match event["type"].as_str() {
             Some("error" | "response.failed") if fail_fast => {
                 return Err(FactoryError::new(data.to_owned()));
             }
-            Some("response.completed") => self.completed = Some(event["response"].clone()),
+            Some("response.completed" | "response.incomplete")
+                if event["response"].is_object() =>
+            {
+                self.terminal = Some(event["response"].clone());
+            }
+            Some("response.completed" | "response.incomplete") => {
+                return Err(FactoryError::new("terminal response event has no response object"));
+            }
             _ => {}
         }
         observer.event(&event);
@@ -101,7 +111,7 @@ impl StreamReducer {
         self,
         observer: &impl StepObserver,
     ) -> Result<Value, FactoryError> {
-        if self.completed.is_none() {
+        if self.terminal.is_none() {
             observer.event(&serde_json::json!({"type":"stream.ended"}));
             return Err(FactoryError::new("incomplete provider stream"));
         }
@@ -109,7 +119,7 @@ impl StreamReducer {
     }
 
     pub fn finish(self, observer: &impl StepObserver) -> Value {
-        match self.completed {
+        match self.terminal {
             Some(response) => response,
             None => {
                 observer.event(&serde_json::json!({"type": "stream.ended"}));
@@ -177,6 +187,24 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
             body,
             serde_json::json!({"id": "resp_1", "status": "completed", "output": []})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_response_is_a_terminal_response() -> Result<(), FactoryError> {
+        let observer = Recorder(RefCell::new(Vec::new()));
+        let mut reducer = StreamReducer::new();
+        let fixture = include_str!("../tests/fixtures/response-incomplete.sse");
+        reducer.push(fixture.as_bytes(), &observer)?;
+        let response = reducer.require_complete(&observer)?;
+        assert_eq!(response["status"], "incomplete");
+        assert_eq!(
+            response["output"][0]["content"][0]["text"],
+            "partial answer"
+        );
+        let events = observer.0.into_inner();
+        assert_eq!(events.last().map(String::as_str), Some("response.incomplete"));
+        assert!(!events.iter().any(|event| event == "stream.ended"));
         Ok(())
     }
 
