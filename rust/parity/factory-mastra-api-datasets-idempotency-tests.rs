@@ -9,6 +9,9 @@ use std::{error::Error, sync::Arc};
 use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
+#[path = "factory-mastra-api-datasets-batch-budget-tests.rs"]
+mod batch_budget;
+
 const CONFLICT_MESSAGE: &str =
     "One or more dataset item identities conflict with previously accepted items.";
 const EXTERNAL_ID_MESSAGE: &str = "Dataset item externalId must be a non-empty string.";
@@ -50,7 +53,7 @@ async fn send_request(
         .body(Body::from(raw.to_owned()))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let data = to_bytes(response.into_body(), 4_000_000).await?;
+    let data = to_bytes(response.into_body(), ITEM_RESPONSE_LIMIT).await?;
     Ok((status, serde_json::from_slice(&data)?))
 }
 
@@ -88,7 +91,11 @@ async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn 
 }
 
 fn default_request_context_value() -> Value {
-    serde_json::from_str(DEFAULT_REQUEST_CONTEXT).unwrap_or(Value::Null)
+    json!({
+        "factoryInteractive":true,
+        "mastra__messageAuthor":{"id":"local","name":"Local user"},
+        "user":{"id":"local","name":"Local user","organizationId":"local","organizationMembershipIds":[]}
+    })
 }
 
 fn stored_payload(input: Value, request_context: Option<Value>) -> Value {
@@ -105,30 +112,13 @@ fn stored_payload(input: Value, request_context: Option<Value>) -> Value {
     })
 }
 
-fn replayed(external_id: &str, first_id: &str) -> ItemResolution {
-    ItemResolution::Replayed {
-        first_id: first_id.to_owned(),
-        external_id: external_id.to_owned(),
-    }
-}
-
-fn group(
-    external_id: &str,
-    first_id: &str,
-    first_payload: Value,
-    current_id: Option<&str>,
-    id_count: i64,
-    open_count: i64,
-) -> HistoryGroup {
+fn group(external_id: &str, payload: Value, open_count: i64) -> HistoryGroup {
     HistoryGroup {
         external_id: external_id.to_owned(),
-        id_count,
         open_count,
-        first_id: first_id.to_owned(),
-        current_payload: Some(first_payload.clone()),
-        current_id: current_id.map(str::to_owned),
-        current_deleted: current_id.map(|_| false),
-        current_projection: current_id.map(|id| json!({"id": id})),
+        current_deleted: (open_count > 0).then_some(false),
+        current_projection: (open_count > 0).then(|| payload.to_string()),
+        projections_fit: true,
     }
 }
 
@@ -153,33 +143,33 @@ async fn seed_item(
 #[test]
 fn plan_exact_replay_resolves_existing_current_item() {
     let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
-    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
-    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+    let groups = [group("ext-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), 1)];
+    let plan = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![ItemResolution::Replayed(0)]);
     assert!(plan.inserts.is_empty());
 }
 
 #[test]
 fn plan_payload_comparison_ignores_object_key_order() {
     let items = [json!({"externalId":"ext-1","input":{"a":1,"b":2}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"b":2,"a":1}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
-    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
-    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+    let groups = [group("ext-1", stored_payload(json!({"b":2,"a":1}), Some(default_request_context_value())), 1)];
+    let plan = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![ItemResolution::Replayed(0)]);
 }
 
 #[test]
 fn plan_payload_comparison_treats_integral_float_equal_to_integer() {
     let items = [json!({"externalId":"ext-1","input":{"q":1}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":1.0}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
-    let plan = plan_dataset_items(&items, &groups, true).expect("plan succeeds");
-    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+    let groups = [group("ext-1", stored_payload(json!({"q":1.0}), Some(default_request_context_value())), 1)];
+    let plan = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![ItemResolution::Replayed(0)]);
 }
 
 #[test]
 fn plan_payload_mismatch_conflicts_with_indexed_reason() {
     let items = [json!({"externalId":"ext-1","input":{"q":"b"}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-1"), 1, 1)];
-    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan conflicts");
+    let groups = [group("ext-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), 1)];
+    let failure = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect_err("plan conflicts");
     let PlanFailure::Conflicts(conflicts) = failure else {
         panic!("expected conflicts");
     };
@@ -192,8 +182,8 @@ fn plan_payload_mismatch_conflicts_with_indexed_reason() {
 #[test]
 fn plan_deleted_current_item_conflicts() {
     let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), None, 1, 0)];
-    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan conflicts");
+    let groups = [group("ext-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), 0)];
+    let failure = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect_err("plan conflicts");
     let PlanFailure::Conflicts(conflicts) = failure else {
         panic!("expected conflicts");
     };
@@ -207,23 +197,14 @@ fn plan_corrupt_history_fails_without_resolving_any_item() {
         json!({"externalId":"ext-2","input":{"q":"b"}}),
     ];
     let groups = [
-        group("ext-1", "row-a", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-a"), 2, 2),
-        group("ext-2", "row-b", stored_payload(json!({"q":"b"}), Some(default_request_context_value())), Some("row-b"), 1, 1),
+        group("ext-1", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), 2),
+        group("ext-2", stored_payload(json!({"q":"b"}), Some(default_request_context_value())), 1),
     ];
-    let failure = plan_dataset_items(&items, &groups, true).expect_err("plan corrupt");
+    let failure = plan_dataset_items(&items, &groups, Some(&default_request_context_value())).expect_err("plan corrupt");
     let PlanFailure::Corrupt(external_id) = failure else {
         panic!("expected corruption");
     };
     assert_eq!(external_id, "ext-1");
-}
-
-#[test]
-fn plan_oversized_history_replays_current_item() {
-    let items = [json!({"externalId":"ext-cap","input":{"q":"a"},"requestContext": default_request_context_value()})];
-    let groups = [group("ext-cap", "row-cap", stored_payload(json!({"q":"a"}), Some(default_request_context_value())), Some("row-cap"), 1, 1)];
-    let plan = plan_dataset_items(&items, &groups, true).expect("plan replays");
-    assert_eq!(plan.resolutions, vec![replayed("ext-cap", "row-cap")]);
-    assert!(plan.inserts.is_empty());
 }
 
 #[test]
@@ -232,7 +213,7 @@ fn plan_request_local_identical_duplicates_resolve_one_insert() {
         json!({"externalId":"ext-1","input":{"q":"a"}}),
         json!({"externalId":"ext-1","input":{"q":"a"}}),
     ];
-    let plan = plan_dataset_items(&items, &[], false).expect("plan succeeds");
+    let plan = plan_dataset_items(&items, &[], None).expect("plan succeeds");
     assert_eq!(plan.inserts.len(), 1);
     assert_eq!(
         plan.resolutions,
@@ -246,7 +227,7 @@ fn plan_request_local_mismatch_conflicts() {
         json!({"externalId":"ext-1","input":{"q":"a"}}),
         json!({"externalId":"ext-1","input":{"q":"b"}}),
     ];
-    let failure = plan_dataset_items(&items, &[], false).expect_err("plan conflicts");
+    let failure = plan_dataset_items(&items, &[], None).expect_err("plan conflicts");
     let PlanFailure::Conflicts(conflicts) = failure else {
         panic!("expected conflicts");
     };
@@ -257,16 +238,16 @@ fn plan_request_local_mismatch_conflicts() {
 #[test]
 fn plan_missing_external_id_always_inserts() {
     let items = [json!({"input":{"q":"a"}})];
-    let plan = plan_dataset_items(&items, &[], false).expect("plan succeeds");
+    let plan = plan_dataset_items(&items, &[], None).expect("plan succeeds");
     assert_eq!(plan.resolutions, vec![ItemResolution::Inserted(0)]);
 }
 
 #[test]
 fn plan_batch_route_stored_null_context_replays_without_injection() {
     let items = [json!({"externalId":"ext-1","input":{"q":"a"}})];
-    let groups = [group("ext-1", "row-1", stored_payload(json!({"q":"a"}), None), Some("row-1"), 1, 1)];
-    let plan = plan_dataset_items(&items, &groups, false).expect("plan succeeds");
-    assert_eq!(plan.resolutions, vec![replayed("ext-1", "row-1")]);
+    let groups = [group("ext-1", stored_payload(json!({"q":"a"}), None), 1)];
+    let plan = plan_dataset_items(&items, &groups, None).expect("plan succeeds");
+    assert_eq!(plan.resolutions, vec![ItemResolution::Replayed(0)]);
 }
 
 #[test]
@@ -355,7 +336,7 @@ async fn single_empty_context_object_replays_with_effective_context() -> Result<
 }
 
 #[tokio::test]
-async fn single_context_override_conflicts_with_stored_default() -> Result<(), Box<dyn Error>> {
+async fn single_auth_context_cannot_override_stored_identity() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = idempotency_fixture(&db).await?;
     let (status, _) = dataset_request(
@@ -366,15 +347,44 @@ async fn single_context_override_conflicts_with_stored_default() -> Result<(), B
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    let (status, conflicted) = dataset_request(
+    let (status, replayed) = dataset_request(
         &router,
         Method::POST,
         "",
-        json!({"externalId":"ext-ctx","input":{"q":"a"},"requestContext":{"mastra__messageAuthor":{"id":"other","name":"Other"}}}),
+        json!({"externalId":"ext-ctx","input":{"q":"a"},"requestContext":{
+            "user":{"id":"other","organizationMembershipIds":["other"]},
+            "mastra__messageAuthor":{"id":"other","name":"Other"}
+        }}),
     )
     .await?;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["requestContext"], default_request_context_value());
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_query_context_overrides_body_and_retains_project_data() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = idempotency_fixture(&db).await?;
+    let body = json!({"externalId":"query","input":1,"requestContext":{
+        "mode":"body", "bodyOnly":true, "projectId":"item-project", "mastra__scopes":["ignored"]
+    }});
+    let query = r#"{"mode":"query","organizationId":"ignored","mastra__user":{"id":"ignored"}}"#;
+    let json_query = format!("?{}", form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", query).finish());
+    let (status, first) = dataset_request(&router, Method::POST, &json_query, body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let mut expected = default_request_context_value();
+    expected["mode"] = json!("query");
+    expected["bodyOnly"] = json!(true);
+    expected["projectId"] = json!("item-project");
+    assert_eq!(first["requestContext"], expected);
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, query);
+    let (status, replay) = dataset_request(&router, Method::POST, &format!("?requestContext={encoded}"), body.clone()).await?;
+    assert_eq!((status, replay), (StatusCode::OK, first));
+    let (status, conflict) = dataset_request(&router, Method::POST, "", body).await?;
+    assert_eq!((status, conflict), (StatusCode::CONFLICT, json!({"error":CONFLICT_MESSAGE})));
     assert_eq!(counts(&pool).await?, (1, 1, 1));
     Ok(())
 }

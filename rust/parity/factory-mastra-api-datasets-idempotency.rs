@@ -1,7 +1,18 @@
 use super::*;
-use std::collections::HashMap;
+use base64::{
+    Engine, alphabet,
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
+};
+use sqlx::types::Json;
 
-pub(super) const DEFAULT_REQUEST_CONTEXT: &str = "{\"factoryInteractive\":true,\"mastra__messageAuthor\":{\"id\":\"local\",\"name\":\"Local user\"},\"user\":{\"id\":\"local\",\"name\":\"Local user\",\"organizationId\":\"local\",\"organizationMembershipIds\":[\"local\"]}}";
+pub(super) const ITEM_RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
+const RESERVED_CONTEXT_KEYS: &[&str] = &[
+    "mastra__resourceId", "mastra__threadId", "mastra__scopes", "mastra__knowledgePrincipals",
+    "mastra__user", "mastra__normalizedUser", "mastra__userPermissions", "mastra__userRoles",
+    "mastra__authToken", "mastra__isStudio", "mastra__authMode", "mastra__inheritedMemory",
+    "mastra__factoryMemorySettings", "mastra__durableSegments", "mastra__controllerRunBinding",
+    "organizationId",
+];
 const IDENTITY_CONFLICT_MESSAGE: &str = "One or more dataset item identities conflict with previously accepted items.";
 const EXTERNAL_ID_INVALID_MESSAGE: &str = "Dataset item externalId must be a non-empty string.";
 const EXTERNAL_ID_TYPE_MESSAGE: &str = "Dataset item externalId must be a string or null.";
@@ -35,10 +46,7 @@ pub(super) struct IdentityConflict {
 
 #[derive(Debug, PartialEq)]
 pub(super) enum ItemResolution {
-    Replayed {
-        first_id: String,
-        external_id: String,
-    },
+    Replayed(usize),
     Inserted(usize),
 }
 
@@ -52,18 +60,16 @@ pub(super) struct InsertPlan {
 pub(super) enum PlanFailure {
     Corrupt(String),
     Conflicts(Vec<IdentityConflict>),
+    ProjectionLimit,
 }
 
 #[derive(Debug, sqlx::FromRow)]
 pub(super) struct HistoryGroup {
     pub external_id: String,
-    pub id_count: i64,
     pub open_count: i64,
-    pub first_id: String,
-    pub current_id: Option<String>,
     pub current_deleted: Option<bool>,
-    pub current_projection: Option<Value>,
-    pub current_payload: Option<Value>,
+    pub current_projection: Option<String>,
+    pub projections_fit: bool,
 }
 
 pub(super) fn reject_item(item: &Value) -> Option<ItemRejection> {
@@ -98,22 +104,15 @@ pub(super) fn reject_item(item: &Value) -> Option<ItemRejection> {
             return Some(ItemRejection::ScorerIdsInvalid);
         }
     }
-    nonfinite_path(item, "item").map(|_| ItemRejection::NonFinitePayload)
+    has_nonfinite_number(item).then_some(ItemRejection::NonFinitePayload)
 }
 
-fn nonfinite_path(value: &Value, path: &str) -> Option<String> {
+pub(super) fn has_nonfinite_number(value: &Value) -> bool {
     match value {
-        Value::Number(number) => number
-            .as_f64()
-            .map_or(true, |value| !value.is_finite())
-            .then(|| path.to_owned()),
-        Value::Object(map) => map.iter().find_map(|(key, value)| {
-            nonfinite_path(value, &format!("{path}.{key}"))
-        }),
-        Value::Array(items) => items.iter().enumerate().find_map(|(index, value)| {
-            nonfinite_path(value, &format!("{path}[{index}]"))
-        }),
-        _ => None,
+        Value::Number(number) => number.as_f64().is_none_or(|value| !value.is_finite()),
+        Value::Object(fields) => fields.values().any(has_nonfinite_number),
+        Value::Array(items) => items.iter().any(has_nonfinite_number),
+        _ => false,
     }
 }
 
@@ -154,45 +153,62 @@ pub(super) fn item_external_id(item: &Value) -> Option<&str> {
 }
 
 pub(super) fn collect_external_ids(items: &[Value]) -> Vec<String> {
-    let mut ids: Vec<String> = items
-        .iter()
-        .filter_map(item_external_id)
-        .map(str::to_owned)
-        .collect();
+    let mut ids: Vec<&str> = items.iter().filter_map(item_external_id).collect();
     ids.sort_unstable();
     ids.dedup();
-    ids
+    ids.into_iter().map(str::to_owned).collect()
 }
 
-fn default_request_context_value() -> Value {
-    serde_json::from_str(DEFAULT_REQUEST_CONTEXT).unwrap_or(Value::Null)
-}
-
-pub(super) fn effective_request_context(item: &Value) -> Value {
-    match item.get("requestContext").filter(|value| value.is_object()) {
-        Some(Value::Object(caller)) => {
-            let mut merged = serde_json::from_str::<serde_json::Map<String, Value>>(
-                DEFAULT_REQUEST_CONTEXT,
-            )
-            .unwrap_or_default();
-            for (key, value) in caller {
-                if key == "organizationId" || key == "projectId" {
-                    continue;
-                }
-                merged.insert(key.clone(), value.clone());
-            }
-            merged.insert("factoryInteractive".to_string(), json!(true));
-            Value::Object(merged)
-        }
-        _ => default_request_context_value(),
+pub(super) fn effective_request_context(
+    item: &Value,
+    query: Option<&str>,
+    headers: &HeaderMap,
+) -> Value {
+    let mut context = serde_json::Map::new();
+    let reads_body = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"))
+        && headers.get(header::CONTENT_LENGTH).is_none_or(|value| value != "0");
+    if reads_body {
+        merge_context(&mut context, item.get("requestContext"));
     }
+    merge_context(&mut context, query.and_then(decode_query_context).as_ref());
+    context.insert("user".to_owned(), json!({
+        "id":"local", "name":"Local user", "organizationId":"local", "organizationMembershipIds":[]
+    }));
+    context.insert("mastra__messageAuthor".to_owned(), json!({"id":"local", "name":"Local user"}));
+    context.insert("factoryInteractive".to_owned(), Value::Bool(true));
+    Value::Object(context)
 }
 
-pub(super) fn submitted_request_context(item: &Value) -> Value {
-    item.get("requestContext")
-        .filter(|value| !value.is_null())
-        .cloned()
-        .unwrap_or(Value::Null)
+fn decode_query_context(encoded: &str) -> Option<Value> {
+    serde_json::from_str(encoded).ok().or_else(|| {
+        let base64 = GeneralPurpose::new(&alphabet::STANDARD, GeneralPurposeConfig::new()
+            .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+            .with_decode_allow_trailing_bits(true));
+        let standardized: Vec<u8> = encoded.bytes().take_while(|byte| *byte != b'=')
+            .filter_map(|byte| match byte {
+                b'-' => Some(b'+'),
+                b'_' => Some(b'/'),
+                b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'+' | b'/' => Some(byte),
+                _ => None,
+            }).collect();
+        let usable_len = standardized.len() - usize::from(standardized.len() % 4 == 1);
+        let bytes = base64.decode(standardized.get(..usable_len)?).ok()?;
+        serde_json::from_str(&String::from_utf8_lossy(&bytes)).ok()
+    })
+}
+
+fn merge_context(context: &mut serde_json::Map<String, Value>, source: Option<&Value>) {
+    match source {
+        Some(Value::Object(entries)) => context.extend(entries.iter()
+            .filter(|(key, _)| key.as_str() != "__proto__" && !RESERVED_CONTEXT_KEYS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))),
+        Some(Value::Array(entries)) => context.extend(entries.iter().enumerate()
+            .map(|(index, value)| (index.to_string(), value.clone()))),
+        _ => {}
+    }
 }
 
 fn normalized(value: &Value) -> Value {
@@ -214,115 +230,84 @@ fn normalized(value: &Value) -> Value {
     }
 }
 
-fn payload_fields(payload: &Value, request_context: Value) -> Value {
-    json!([
-        payload.get("input").cloned().unwrap_or(Value::Null),
-        payload.get("groundTruth").cloned().unwrap_or(Value::Null),
-        payload.get("expectedTrajectory").cloned().unwrap_or(Value::Null),
-        payload.get("toolMocks").cloned().unwrap_or(Value::Null),
-        payload.get("unmockedToolPolicy").cloned().unwrap_or(Value::Null),
-        payload.get("scorerIds").cloned().unwrap_or(Value::Null),
-        request_context,
-        payload.get("metadata").cloned().unwrap_or(Value::Null),
-        payload.get("source").cloned().unwrap_or(Value::Null),
-    ])
-}
-
-fn canonical_payload(payload: &Value, request_context: &Value) -> Value {
-    payload_fields(&normalized(payload), request_context.clone())
-}
-
-pub(super) fn canonical_stored_payload(group: &HistoryGroup) -> Value {
-    let payload = group
-        .current_payload
-        .as_ref()
-        .cloned()
-        .unwrap_or(Value::Null);
-    canonical_payload(
-        &payload,
-        &payload
-            .get("requestContext")
-            .cloned()
-            .unwrap_or(Value::Null),
-    )
-}
-
-fn payloads_equal(left: &Value, right: &Value) -> bool {
-    normalized(left) == normalized(right)
+fn canonical_payload(payload: &Value, request_context: Option<&Value>) -> Value {
+    const FIELDS: [&str; 9] = [
+        "input", "groundTruth", "expectedTrajectory", "toolMocks", "unmockedToolPolicy",
+        "scorerIds", "requestContext", "metadata", "source",
+    ];
+    Value::Array(FIELDS.into_iter().map(|field| {
+        let value = if field == "requestContext" {
+            request_context.or_else(|| payload.get(field))
+        } else {
+            payload.get(field)
+        };
+        value.map_or(Value::Null, normalized)
+    }).collect())
 }
 
 pub(super) fn plan_dataset_items(
-    items: &[Value],
-    groups: &[HistoryGroup],
-    single_route: bool,
+    items: &[Value], groups: &[HistoryGroup], single_context: Option<&Value>,
 ) -> Result<InsertPlan, PlanFailure> {
     if let Some(group) = groups.iter().find(|group| group.open_count > 1) {
         return Err(PlanFailure::Corrupt(group.external_id.clone()));
     }
-    let accepted: HashMap<&str, &HistoryGroup> = groups
-        .iter()
-        .map(|group| (group.external_id.as_str(), group))
-        .collect();
-    let mut conflicts: Vec<IdentityConflict> = Vec::new();
-    let mut inserts: Vec<Value> = Vec::new();
-    let mut resolutions: Vec<ItemResolution> = Vec::new();
-    let mut request_local: HashMap<&str, (usize, Value)> = HashMap::new();
+    if groups.iter().any(|group| !group.projections_fit) {
+        return Err(PlanFailure::ProjectionLimit);
+    }
+    let accepted: HashMap<_, _> = groups.iter().enumerate()
+        .map(|(index, group)| (group.external_id.as_str(), (index, group))).collect();
+    let mut current_payloads = HashMap::new();
+    let mut conflicts = Vec::new();
+    let mut inserts = Vec::new();
+    let mut resolutions = Vec::with_capacity(items.len());
+    let mut request_local = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        let normalized_item = normalized(item);
-        let request_context = if single_route {
-            effective_request_context(item)
-        } else {
-            submitted_request_context(item)
-        };
-        let submitted = canonical_payload(&normalized_item, &request_context);
         let Some(external_id) = item_external_id(item) else {
-            inserts.push(normalized_item);
-            resolutions.push(ItemResolution::Inserted(inserts.len() - 1));
+            resolutions.push(ItemResolution::Inserted(inserts.len()));
+            inserts.push(normalized(item));
             continue;
         };
-        if let Some(group) = accepted.get(external_id) {
-            if group.current_id.is_none() || group.current_deleted == Some(true) {
-                conflicts.push(IdentityConflict {
+        let submitted = canonical_payload(item, single_context);
+        if let Some(&(group_index, group)) = accepted.get(external_id) {
+            let current = current_payloads.entry(group_index)
+                .or_insert_with(|| canonical_current_payload(group));
+            match current {
+                Ok(Some(current)) if *current == submitted => resolutions.push(ItemResolution::Replayed(group_index)),
+                Ok(payload) => conflicts.push(IdentityConflict {
                     index,
                     external_id: external_id.to_owned(),
-                    reason: IdentityConflictReason::Deleted,
-                });
-            } else if !payloads_equal(&submitted, &canonical_stored_payload(group)) {
-                conflicts.push(IdentityConflict {
-                    index,
-                    external_id: external_id.to_owned(),
-                    reason: IdentityConflictReason::PayloadMismatch,
-                });
-            } else {
-                resolutions.push(ItemResolution::Replayed {
-                    first_id: group.first_id.clone(),
-                    external_id: external_id.to_owned(),
-                });
+                    reason: if payload.is_none() { IdentityConflictReason::Deleted }
+                        else { IdentityConflictReason::PayloadMismatch },
+                }),
+                Err(_) => return Err(PlanFailure::Corrupt(external_id.to_owned())),
             }
-            continue;
-        }
-        if let Some(&(local_index, ref first_canonical)) = request_local.get(external_id) {
-            if !payloads_equal(&submitted, first_canonical) {
-                conflicts.push(IdentityConflict {
-                    index,
-                    external_id: external_id.to_owned(),
-                    reason: IdentityConflictReason::PayloadMismatch,
-                });
+        } else if let Some((local_index, first)) = request_local.get(external_id) {
+            if *first != submitted {
+                conflicts.push(IdentityConflict { index, external_id: external_id.to_owned(), reason: IdentityConflictReason::PayloadMismatch });
             }
+            resolutions.push(ItemResolution::Inserted(*local_index));
+        } else {
+            let local_index = inserts.len();
+            inserts.push(normalized(item));
+            request_local.insert(external_id, (local_index, submitted));
             resolutions.push(ItemResolution::Inserted(local_index));
-            continue;
         }
-        inserts.push(normalized_item);
-        request_local.insert(external_id, (inserts.len() - 1, submitted.clone()));
-        resolutions.push(ItemResolution::Inserted(inserts.len() - 1));
     }
     if !conflicts.is_empty() {
         return Err(PlanFailure::Conflicts(conflicts));
     }
-    Ok(InsertPlan {
-        resolutions,
-        inserts,
-    })
+    Ok(InsertPlan { resolutions, inserts })
+}
+
+fn canonical_current_payload(group: &HistoryGroup) -> serde_json::Result<Option<Value>> {
+    if group.current_deleted != Some(false) {
+        return Ok(None);
+    }
+    group.current_projection.as_deref()
+        .map(|projection| {
+            serde_json::from_str(projection).map(|payload| canonical_payload(&payload, None))
+        })
+        .transpose()
 }
 
 
@@ -333,20 +318,35 @@ pub(super) async fn fetch_identity_history(
     dataset_id: &str,
     external_ids: &[String],
 ) -> sqlx::Result<Vec<HistoryGroup>> {
-    let query = format!(
-        "WITH keys AS MATERIALIZED (SELECT id, \"externalId\", \"datasetVersion\", \"validTo\", \"isDeleted\" FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"externalId\"=ANY($2::text[])), group_stats AS (SELECT \"externalId\", count(DISTINCT id) AS id_count, count(DISTINCT id) FILTER (WHERE \"validTo\" IS NULL) AS open_count FROM keys GROUP BY \"externalId\"), firsts AS (SELECT DISTINCT ON (\"externalId\") id AS first_id, \"externalId\" AS f_ext FROM keys ORDER BY \"externalId\", \"datasetVersion\" ASC, id ASC), currents AS (SELECT DISTINCT ON (\"externalId\") id AS current_id, \"externalId\" AS c_ext, \"datasetVersion\" AS current_ver, \"isDeleted\" AS current_deleted FROM keys WHERE \"validTo\" IS NULL ORDER BY \"externalId\", \"datasetVersion\" DESC, id DESC), current_payload AS (SELECT c.c_ext, c.current_id, c.current_deleted, jsonb_build_object('input', m.input, 'groundTruth', m.\"groundTruth\", 'expectedTrajectory', m.\"expectedTrajectory\", 'toolMocks', m.\"toolMocks\", 'unmockedToolPolicy', m.\"unmockedToolPolicy\", 'scorerIds', m.\"scorerIds\", 'requestContext', m.\"requestContext\", 'metadata', m.metadata, 'source', m.source) AS current_payload, {ROW_PROJECTION} AS current_projection FROM currents c JOIN mastra_dataset_items m ON m.id=c.current_id AND m.\"datasetVersion\"=c.current_ver) SELECT gs.\"externalId\" AS external_id, gs.id_count, gs.open_count, f.first_id, cp.current_id, cp.current_deleted, cp.current_projection, cp.current_payload FROM group_stats gs JOIN firsts f ON f.f_ext=gs.\"externalId\" LEFT JOIN current_payload cp ON cp.c_ext=gs.\"externalId\""
-    );
+    let query = format!(r#"
+        WITH keys AS MATERIALIZED (
+            SELECT id, "externalId", "datasetVersion", "validTo", "isDeleted"
+            FROM mastra_dataset_items WHERE "datasetId"=$1 AND "externalId"=ANY($2::text[])
+        ), group_stats AS (
+            SELECT "externalId", count(DISTINCT id) FILTER (WHERE "validTo" IS NULL) AS open_count
+            FROM keys GROUP BY "externalId"
+        ), currents AS (
+            SELECT DISTINCT ON ("externalId") id, "externalId", "datasetVersion", "isDeleted"
+            FROM keys WHERE "validTo" IS NULL ORDER BY "externalId", "datasetVersion" DESC, id DESC
+        ), projections AS MATERIALIZED (
+            SELECT c."externalId", ({ROW_PROJECTION})::text AS body FROM currents c
+            JOIN group_stats gs USING ("externalId")
+            JOIN mastra_dataset_items m ON m."datasetId"=$1 AND m.id=c.id AND m."datasetVersion"=c."datasetVersion"
+            WHERE gs.open_count=1 AND NOT c."isDeleted"
+        ), budget AS (
+            SELECT COALESCE(sum(octet_length(convert_to(body,'UTF8'))),0) <= $3::bigint AS fits
+            FROM projections
+        )
+        SELECT gs."externalId" AS external_id, gs.open_count, c."isDeleted" AS current_deleted,
+               CASE WHEN budget.fits THEN p.body END AS current_projection, budget.fits AS projections_fit
+        FROM group_stats gs CROSS JOIN budget LEFT JOIN currents c ON c."externalId"=gs."externalId"
+        LEFT JOIN projections p ON p."externalId"=gs."externalId""#);
     sqlx::query_as::<_, HistoryGroup>(&query)
         .bind(dataset_id)
         .bind(external_ids)
+        .bind(ITEM_RESPONSE_LIMIT as i64)
         .fetch_all(connection)
         .await
-}
-
-fn json_field_strict(value: &Value, name: &str) -> Option<String> {
-    value
-        .get(name)
-        .and_then(|field| serde_json::to_string(field).ok())
 }
 
 pub(super) async fn insert_planned_item(
@@ -354,48 +354,37 @@ pub(super) async fn insert_planned_item(
     dataset_id: &str,
     version: i32,
     item: &Value,
-    external_id: Option<&str>,
-    request_context: Option<Value>,
-    organization_id: Option<String>,
-    project_id: Option<String>,
-) -> sqlx::Result<Value> {
-    let query = format!(
-        "INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,$13,$14,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING {}",
-        ROW_PROJECTION
-            .replace("to_jsonb(m)", "to_jsonb(mastra_dataset_items)")
-            .replace("m.", "")
-    );
-    sqlx::query_scalar::<_, Value>(&query)
+    request_context: Option<&Value>,
+    owner: (Option<&str>, Option<&str>),
+    projection_limit: usize,
+) -> sqlx::Result<Option<String>> {
+    let query = format!(r#"
+        WITH inserted AS (
+            INSERT INTO mastra_dataset_items(id,"datasetId","datasetVersion","externalId","organizationId",
+                "projectId","isDeleted",input,"groundTruth","requestContext",metadata,source,"expectedTrajectory",
+                "toolMocks","unmockedToolPolicy","scorerIds","createdAt","updatedAt")
+            VALUES(gen_random_uuid()::text,$1,$2,$3,$13,$14,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,
+                $8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING *
+        ), projected AS MATERIALIZED (SELECT ({ROW_PROJECTION})::text AS body FROM inserted m)
+        SELECT CASE WHEN octet_length(convert_to(body,'UTF8')) <= $15::bigint THEN body END FROM projected"#);
+    let field = |key| item.get(key).map(Json);
+    sqlx::query_scalar::<_, Option<String>>(&query)
         .bind(dataset_id)
         .bind(version)
-        .bind(external_id)
-        .bind(json_field_strict(item, "input"))
-        .bind(json_field_strict(item, "groundTruth"))
-        .bind(request_context.map(|value| serde_json::to_string(&value).unwrap_or_else(|_| Value::Null.to_string())))
-        .bind(json_field_strict(item, "metadata"))
-        .bind(json_field_strict(item, "source"))
-        .bind(json_field_strict(item, "expectedTrajectory"))
-        .bind(json_field_strict(item, "toolMocks"))
+        .bind(item_external_id(item))
+        .bind(field("input"))
+        .bind(field("groundTruth"))
+        .bind(request_context.map(Json))
+        .bind(field("metadata"))
+        .bind(field("source"))
+        .bind(field("expectedTrajectory"))
+        .bind(field("toolMocks"))
         .bind(item.get("unmockedToolPolicy").and_then(Value::as_str))
-        .bind(json_field_strict(item, "scorerIds"))
-        .bind(organization_id)
-        .bind(project_id)
+        .bind(field("scorerIds"))
+        .bind(owner.0)
+        .bind(owner.1)
+        .bind(projection_limit as i64)
         .fetch_one(connection)
-        .await
-}
-
-pub(super) async fn current_item_projection(
-    connection: &mut sqlx::PgConnection,
-    dataset_id: &str,
-    item_id: &str,
-) -> sqlx::Result<Option<Value>> {
-    let query = format!(
-        "SELECT {ROW_PROJECTION} FROM mastra_dataset_items m WHERE m.\"datasetId\"=$1 AND m.id=$2 AND m.\"validTo\" IS NULL AND NOT m.\"isDeleted\""
-    );
-    sqlx::query_scalar::<_, Value>(&query)
-        .bind(dataset_id)
-        .bind(item_id)
-        .fetch_optional(connection)
         .await
 }
 
