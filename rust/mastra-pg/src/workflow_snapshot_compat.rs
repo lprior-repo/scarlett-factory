@@ -9,6 +9,12 @@ use crate::{
     workflow_state_reads::begin_read_snapshot,
 };
 
+#[path = "workflow_snapshot_compat_detail.rs"]
+mod detail;
+pub use detail::{
+    WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime, read_workflow_run_detail,
+};
+
 const SNAPSHOTS: &str = "mastra_workflow_snapshot";
 const RUNS: &str = "mastra_workflow_runs";
 

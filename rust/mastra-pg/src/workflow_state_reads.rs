@@ -2,10 +2,11 @@ use std::{borrow::Cow, collections::HashSet};
 
 use mastra_contracts::{
     workflow_journal::{
-        StateRef, StateVersion, WorkflowJournalError, WorkflowRunEntry, materialize_state,
+        StateDraft, StateRef, StateVersion, WorkflowJournalError, WorkflowRunEntry, materialize_state,
         state_base_of,
     },
     workflow_projection::pick_state_keys,
+    workflow_state::OwnedPatchOp,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,6 +21,8 @@ pub enum WorkflowStateReadError {
     Entry(#[from] serde_json::Error),
     #[error(transparent)]
     Journal(#[from] WorkflowJournalError),
+    #[error("workflow journal exceeds the read budget")]
+    Budget,
     #[error("state sequence {0} exceeds PostgreSQL integer range")]
     SequenceOutOfRange(u64),
     #[error("cyclic state-base reference at {workflow_name}/{run_id}@{seq:?} (draft={draft})")]
@@ -64,7 +67,7 @@ pub async fn load_workflow_run_state(
         seq,
         draft: false,
     };
-    let state = state_at(&mut tx, version, keys).await?;
+    let state = state_at(&mut tx, version, keys, None).await?;
     tx.commit().await?;
     Ok(match (state, keys) {
         (Some(state), Some(keys)) if js_truthy(&state) => {
@@ -94,13 +97,22 @@ pub(crate) async fn load_referenced_state(
         seq: Some(reference.seq),
         draft: reference.draft,
     };
-    state_at(tx, version, None).await
+    state_at(tx, version, None, None).await
+}
+
+pub(super) async fn load_referenced_state_bounded(
+    tx: &mut Transaction<'_, Postgres>,
+    reference: &StateRef,
+    budget: &mut JournalReadBudget,
+) -> Result<Option<Value>, WorkflowStateReadError> {
+    state_at(tx, reference.clone().into(), None, Some(budget)).await
 }
 
 async fn state_at(
     tx: &mut Transaction<'_, Postgres>,
     mut current: RunVersion<'_>,
     keys: Option<&[String]>,
+    mut budget: Option<&mut JournalReadBudget>,
 ) -> Result<Option<Value>, WorkflowStateReadError> {
     let mut parents = HashSet::new();
     let mut children = Vec::new();
@@ -113,6 +125,9 @@ async fn state_at(
                 draft: current.draft,
             });
         }
+        if let Some(budget) = &mut budget {
+            budget.admit(tx, &current.workflow_name, &current.run_id, seq_as_int(current.seq)?).await?;
+        }
         let Some(rows) = fetch_state_entries(tx, &current, keys).await? else {
             break None;
         };
@@ -120,6 +135,9 @@ async fn state_at(
             .into_iter()
             .map(StateEntry::decode)
             .collect::<Result<Vec<_>, _>>()?;
+        if budget.is_some() {
+            JournalReadBudget::check_paths(&entries)?;
+        }
         let at = current.seq.map(|seq| StateVersion {
             seq,
             draft: current.draft,
@@ -177,10 +195,7 @@ async fn fetch_state_entries(
     run: &RunVersion<'_>,
     keys: Option<&[String]>,
 ) -> Result<Option<Vec<StateEntry>>, WorkflowStateReadError> {
-    let cutoff = run
-        .seq
-        .map(|seq| i32::try_from(seq).map_err(|_| WorkflowStateReadError::SequenceOutOfRange(seq)))
-        .transpose()?;
+    let cutoff = seq_as_int(run.seq)?;
     let entries = sqlx::query_scalar::<_, Json<Vec<StateEntry>>>(STATE_AT_SQL)
         .bind(run.workflow_name.as_ref())
         .bind(run.run_id.as_ref())
@@ -190,6 +205,80 @@ async fn fetch_state_entries(
         .fetch_optional(&mut **tx)
         .await?;
     Ok(entries.map(|Json(entries)| entries))
+}
+
+fn seq_as_int(seq: Option<u64>) -> Result<Option<i32>, WorkflowStateReadError> {
+    seq.map(|seq| i32::try_from(seq).map_err(|_| WorkflowStateReadError::SequenceOutOfRange(seq)))
+        .transpose()
+}
+
+pub(super) struct JournalReadBudget {
+    reads: i64,
+    entries: i64,
+    bytes: i64,
+}
+
+impl JournalReadBudget {
+    pub(super) fn check_paths(entries: &[WorkflowRunEntry]) -> Result<(), WorkflowStateReadError> {
+        let has_deep_path = entries.iter().any(|entry| {
+            let ops = match entry {
+                WorkflowRunEntry::StepPatch { ops, .. }
+                | WorkflowRunEntry::StatePatch { ops, .. }
+                | WorkflowRunEntry::StateDraft { draft: StateDraft::Patch { ops, .. }, .. } => ops,
+                _ => return false,
+            };
+            ops.iter().any(|op| match op {
+                OwnedPatchOp::Set { path, .. } | OwnedPatchOp::Delete { path } => path.len() > 128,
+            })
+        });
+        if has_deep_path {
+            return Err(WorkflowStateReadError::Budget);
+        }
+        Ok(())
+    }
+
+    pub(super) fn new(page_rows: i64, bytes: i64) -> Self {
+        Self { reads: page_rows + 256, entries: 16_384, bytes }
+    }
+
+    pub(super) async fn admit(
+        &mut self,
+        tx: &mut Transaction<'_, Postgres>,
+        workflow: &str,
+        run: &str,
+        cutoff: Option<i32>,
+    ) -> Result<(), WorkflowStateReadError> {
+        if self.reads == 0 {
+            return Err(WorkflowStateReadError::Budget);
+        }
+        self.reads -= 1;
+        let (entries, bytes) = sqlx::query_as::<_, (i64, i64)>(r#"
+            WITH version_entries AS MATERIALIZED (
+                SELECT seq FROM public.mastra_workflow_run_entries
+                WHERE workflow_name = $1 AND run_id = $2
+                  AND ($3::int IS NULL OR (seq <= $3 AND kind NOT IN ('step', 'step-patch')))
+                LIMIT ($4::bigint + 1)
+            ), entry_count AS MATERIALIZED (
+                SELECT count(*) AS entries FROM version_entries
+            )
+            SELECT entries, CASE WHEN entries > $4 THEN 0 ELSE (
+                SELECT COALESCE(sum(CASE WHEN pg_column_size(e.payload) > $5::bigint THEN pg_column_size(e.payload)::bigint
+                    ELSE COALESCE(octet_length(e.payload::text), 0)::bigint END
+                    + COALESCE(octet_length(e.step_id), 0)), 0)::bigint
+                FROM version_entries v JOIN public.mastra_workflow_run_entries e
+                  ON e.workflow_name = $1 AND e.run_id = $2 AND e.seq = v.seq
+            ) END
+            FROM entry_count
+        "#)
+        .bind(workflow).bind(run).bind(cutoff).bind(self.entries).bind(self.bytes)
+        .fetch_one(&mut **tx).await?;
+        if entries > self.entries || bytes > self.bytes {
+            return Err(WorkflowStateReadError::Budget);
+        }
+        self.entries -= entries;
+        self.bytes -= bytes;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]

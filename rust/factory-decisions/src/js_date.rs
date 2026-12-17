@@ -11,7 +11,7 @@ use legacy::parse_legacy;
 use token::{Scanner, Token};
 
 const MS_PER_DAY: i64 = 86_400_000;
-const MAX_TIME_CLIP: i64 = 8_640_000_000_000_000;
+pub const MAX_TIME_CLIP: i64 = 8_640_000_000_000_000;
 const CHRONO_SAFE_MS: i64 = 8_200_000_000_000_000;
 
 pub fn parse_js_date(value: &str) -> Option<i64> {
@@ -87,6 +87,18 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
+}
+
+pub fn local_wall_time(instant_ms: i64) -> i64 {
+    instant_ms.saturating_add(local_offset_ms(instant_ms))
+}
+
+pub fn instant_from_local_wall_time(wall_ms: i64) -> Option<i64> {
+    let limit = MAX_TIME_CLIP + MS_PER_DAY;
+    if !(-limit..=limit).contains(&wall_ms) {
+        return None;
+    }
+    local_to_utc(wall_ms).filter(|utc| (-MAX_TIME_CLIP..=MAX_TIME_CLIP).contains(utc))
 }
 
 fn local_offset_ms(instant: i64) -> i64 {
