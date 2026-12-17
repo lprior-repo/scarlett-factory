@@ -254,7 +254,17 @@ pub(super) fn project_page(
                 .map(Value::String)
                 .unwrap_or(Value::Null),
         );
-        span_map.insert("durationMs".to_owned(), number_field(row, "durationMs")?);
+        let duration_ms: Option<f64> = row.try_get("durationMs").map_err(ProjectionError::Row)?;
+        let duration_value = match duration_ms {
+            Some(duration) if duration.is_finite() && duration.fract() == 0.0 => {
+                Value::Number(serde_json::Number::from(duration.round() as i64))
+            }
+            Some(duration) => {
+                serde_json::Number::from_f64(duration).map(Value::Number).unwrap_or(Value::Null)
+            }
+            None => Value::Null,
+        };
+        span_map.insert("durationMs".to_owned(), duration_value);
         span_map.insert("entityType".to_owned(), text_field(row, "entityType")?);
         span_map.insert("entityId".to_owned(), text_field(row, "entityId")?);
         span_map.insert("entityName".to_owned(), text_field(row, "entityName")?);
