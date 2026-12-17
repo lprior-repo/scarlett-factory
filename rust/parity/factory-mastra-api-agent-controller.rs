@@ -69,7 +69,7 @@ mod turn;
 
 use super::factory_mastra_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
-pub(super) use turn::{TurnMeter, TurnRuntime};
+pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime};
 
 use std::sync::Arc;
 

@@ -45,6 +45,12 @@ struct Dispatch<'a> {
     meter: Arc<Mutex<TurnMeter>>,
 }
 
+pub(in crate::units) enum TurnDisposition {
+    Complete,
+    Failed(String),
+    Unknown(String),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::units) struct TurnMeter {
     pub(in crate::units) model: Option<String>,
@@ -352,7 +358,7 @@ impl TurnRuntime {
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
-    ) -> (TurnMeter, Result<(), String>) {
+    ) -> (TurnMeter, TurnDisposition) {
         let meter = Arc::new(Mutex::new(TurnMeter::default()));
         let dispatch = Dispatch {
             feed: feed.0,
@@ -379,7 +385,7 @@ impl TurnRuntime {
                         meter.failure = Some(FailureClass::EnvFailure);
                     });
                 }
-                Err(error.to_string())
+                TurnDisposition::Failed(error.to_string())
             }
         };
         let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
@@ -504,8 +510,7 @@ impl TurnRuntime {
         dispatch: Option<Dispatch<'_>>,
         run_id: &str,
         text: &str,
-    ) -> Result<impl Future<Output = Result<(), String>> + Send + 'static + use<>, TurnStartError>
-    {
+    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError> {
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
@@ -650,6 +655,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
+        let durable = dispatch.is_some();
         let feed = dispatch.map(|job| (Arc::clone(job.feed), job.project.to_owned()));
         let turn_meter = meter.clone();
         Ok(async move {
@@ -670,6 +676,8 @@ impl TurnRuntime {
                 drop(reservation);
                 let mut run_guard = run_guard;
                 let mut failure = None;
+                let mut finished = false;
+                let mut aborted = false;
                 let notify = || {
                     worker_terminal.publish_after_terminal(|| {
                         let mut event =
@@ -695,6 +703,10 @@ impl TurnRuntime {
                     );
                     let ended = event["type"] == "agent_end";
                     let suspended = event["reason"] == "suspend";
+                    if ended {
+                        finished = true;
+                        aborted = event["reason"] == "aborted" || suspended;
+                    }
                     if event.get("type").and_then(Value::as_str) == Some("error") {
                         failure = Some(
                             event
@@ -750,16 +762,21 @@ impl TurnRuntime {
                     Err(error) => {
                         emit(json!({"type": "error", "error": "controller turn failed"}));
                         emit(json!({"type": "agent_end", "reason": "error"}));
-                        Err(error.to_string())
+                        TurnDisposition::Unknown(error.to_string())
                     }
-                    Ok(()) => failure.map_or(Ok(()), Err),
+                    Ok(()) if durable && (aborted || !finished) => {
+                        TurnDisposition::Unknown(
+                            "controller turn did not confirm completion".to_owned(),
+                        )
+                    }
+                    Ok(()) => failure.map_or(TurnDisposition::Complete, TurnDisposition::Failed),
                 }
             });
             let error = tokio::select! {
                 biased;
                 result = timeout(TURN_TIMEOUT, join) => match result {
                     Ok(Ok(result)) => {
-                        if result.is_ok() {
+                        if matches!(&result, TurnDisposition::Complete) {
                             cancellation.disarm();
                         }
                         return result;
@@ -784,7 +801,7 @@ impl TurnRuntime {
                     feed.touch(&project);
                 }
             });
-            Err(error)
+            TurnDisposition::Unknown(error)
         })
     }
 }
@@ -870,8 +887,11 @@ pub(super) async fn handle_message(
     {
         Ok(task) => {
             tokio::spawn(async move {
-                if let Err(error) = task.await {
-                    tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+                match task.await {
+                    TurnDisposition::Complete => {}
+                    TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
+                        tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+                    }
                 }
             });
             native_json(StatusCode::OK, json!({"ok": true}), headers)

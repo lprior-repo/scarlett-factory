@@ -11,7 +11,7 @@ use super::factory_intake_board_compile::compile;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_work_item_transition::allows_destination;
 use super::factory_work_item_transition_store::{
-    Allowance, Move, Outcome, commit_with_binding, stage, supported_runner,
+    Allowance, Move, Outcome, commit_with_binding, replay, stage, supported_runner,
 };
 
 const LOCAL: &str = "local";
@@ -65,6 +65,9 @@ pub(super) async fn prepare(
     let registry = registry_snapshot(&storage.pool, LOCAL, &card.project)
         .await
         .map_err(|error| error.to_string())?;
+    if !registry.prepared {
+        return Err("Factory board registry could not be prepared".to_owned());
+    }
     let Some(board) = registry
         .work
         .into_iter()
@@ -73,7 +76,7 @@ pub(super) async fn prepare(
     else {
         return Ok(None);
     };
-    if !registry.prepared || compile(&board.definition).is_none() {
+    if compile(&board.definition).is_none() {
         return Ok(None);
     }
     let phases: Map<_, _> = board.definition["phases"]
@@ -205,14 +208,27 @@ impl OutcomeTool {
     }
 }
 
+pub(super) enum Finished {
+    Accepted,
+    NoReport,
+    Superseded,
+}
+
+#[derive(Debug)]
+pub(super) enum FinishError {
+    Store(String),
+    Contended,
+}
+
 pub(super) async fn finish(
     storage: &ProjectReads,
     feed: &Feed,
     binding: &RunBinding,
     run_id: &str,
-) -> Result<(), String> {
-    let Some(tool) = prepare(storage, binding, run_id).await? else {
-        return Ok(());
+) -> Result<Finished, FinishError> {
+    let ingress = format!("phase-outcome:{}:{run_id}", binding.id);
+    let Some(tool) = prepare(storage, binding, run_id).await.map_err(FinishError::Store)? else {
+        return Ok(Finished::Superseded);
     };
     let card = tool.card;
     let report = &card.metadata["phaseOutcome"];
@@ -220,26 +236,25 @@ pub(super) async fn finish(
         || report["runId"] != run_id
         || report["source"] != "reported"
     {
-        return Ok(());
+        return Ok(Finished::NoReport);
     }
     let snapshot =
         json!({"stages":card.stages,"stageHistory":card.stage_history,"metadata":card.metadata});
     let Some(pending) = pending_phase_outcome(&tool.phases, &snapshot) else {
-        return Ok(());
+        return Ok(Finished::Superseded);
     };
     if report["boardRevision"] != tool.board_revision
         || report["outcome"] != pending.outcome
         || report["to"] != pending.to
     {
-        return Err("The declared phase outcome changed before settlement".into());
+        return Ok(Finished::Superseded);
     }
-    let target = tool
-        .phases
-        .get(pending.to)
-        .ok_or("Outcome destination is missing")?;
+    let Some(target) = tool.phases.get(pending.to) else {
+        return Ok(Finished::Superseded);
+    };
     let runner = (target["kind"] == "working").then_some(&target["runner"]);
     if runner.is_some_and(|runner| !supported_runner(runner)) {
-        return Err("Unsupported phase runner".into());
+        return Ok(Finished::Superseded);
     }
     let request = Move {
         org: LOCAL,
@@ -251,7 +266,7 @@ pub(super) async fn finish(
         board_revision: tool.board_revision,
         stage: pending.to,
         expected: i64::from(card.revision),
-        ingress: &format!("phase-outcome:{}:{run_id}", binding.id),
+        ingress: &ingress,
         cause: "phase_outcome",
         runner,
     };
@@ -265,21 +280,43 @@ pub(super) async fn finish(
         )
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| FinishError::Store(error.to_string()))?;
     match result {
-        Outcome::Replay(result) if result["status"] == "accepted" => Ok(()),
-        Outcome::Evaluated {
-            result,
-            changed: true,
-            ..
-        } if result["status"] == "accepted" => {
-            bump_board_version(&storage.pool, LOCAL, &card.project)
-                .await
-                .map_err(|error| error.to_string())?;
-            feed.touch(&card.project);
-            feed.announce_move(&card.project, result);
-            Ok(())
+        Outcome::Evaluated { result, changed, .. } if result["status"] == "accepted" => {
+            if changed {
+                feed.touch(&card.project);
+                feed.announce_move(&card.project, result);
+            }
+            Ok(Finished::Accepted)
         }
-        _ => Err("Factory outcome transition was rejected".into()),
+        Outcome::Evaluated { result, .. } if result["code"] == "stale" => {
+            Err(FinishError::Contended)
+        }
+        Outcome::Replay(result) => Ok(receipt_outcome(&result)),
+        _ => Ok(Finished::Superseded),
     }
 }
+
+fn receipt_outcome(receipt: &Value) -> Finished {
+    if receipt["status"] == "accepted" {
+        Finished::Accepted
+    } else {
+        Finished::Superseded
+    }
+}
+
+pub(super) async fn phase_outcome_recorded(
+    storage: &ProjectReads,
+    project: &str,
+    ingress: &str,
+) -> Result<Option<Finished>, FinishError> {
+    let mut conn = storage.pool.acquire().await.map_err(|error| FinishError::Store(error.to_string()))?;
+    replay(&mut conn, LOCAL, project, ingress)
+        .await
+        .map(|receipt| receipt.as_ref().map(receipt_outcome))
+        .map_err(|error| FinishError::Store(error.to_string()))
+}
+
+#[cfg(test)]
+#[path = "factory-run-outcome-tests.rs"]
+mod tests;

@@ -1,5 +1,16 @@
 CREATE SCHEMA IF NOT EXISTS scarlett;
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion (
+    run_id text PRIMARY KEY,
+    owner_id text NOT NULL,
+    at_ms bigint NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted')),
+    model text,
+    failure_class text,
+    tokens bigint,
+    cost_usd double precision
+);
+
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,
