@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ pub const VOICE_CLIP_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const MAX_CLIP_BYTES: usize = 8_388_608;
 
+const MAX_ACTIVE_TRANSCRIPTIONS: usize = 4;
 const DEFAULT_MIME_TYPE: &str = "audio/mp4";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,51 @@ pub enum Choice<S> {
     Unavailable(String),
 }
 
+#[derive(Default)]
+struct CancellationState {
+    cancelled: AtomicBool,
+    wake: Mutex<()>,
+    changed: Condvar,
+}
+
+#[derive(Clone, Default)]
+pub struct CancellationToken {
+    state: Arc<CancellationState>,
+}
+
+impl CancellationToken {
+    pub fn is_cancelled(&self) -> bool {
+        self.state.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn wait_cancelled(&self, timeout: Duration) -> bool {
+        let wake = self
+            .state
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_cancelled() {
+            return true;
+        }
+        let result = self
+            .state
+            .changed
+            .wait_timeout_while(wake, timeout, |_| !self.is_cancelled())
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.is_cancelled() || !result.1.timed_out()
+    }
+
+    fn cancel(&self) {
+        let _wake = self
+            .state
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.state.cancelled.store(true, Ordering::Release);
+        self.state.changed.notify_all();
+    }
+}
+
 pub trait SpeechToText: Send + Sync + 'static {
     type Selection: Clone + Send + Sync + 'static;
 
@@ -55,6 +102,19 @@ pub trait SpeechToText: Send + Sync + 'static {
         audio: &[u8],
         mime_type: &str,
     ) -> Result<Option<String>, ProviderError>;
+
+    fn transcribe_cancellable(
+        &self,
+        selection: &Self::Selection,
+        audio: &[u8],
+        mime_type: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<String>, ProviderError> {
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
+        self.transcribe(selection, audio, mime_type)
+    }
 }
 
 pub trait FactoryLookup {
@@ -63,6 +123,49 @@ pub trait FactoryLookup {
 }
 
 pub type Fetch = Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync>;
+
+struct WorkerPool {
+    active: Mutex<usize>,
+    idle: Condvar,
+}
+
+static WORKER_POOL: LazyLock<WorkerPool> = LazyLock::new(|| WorkerPool {
+    active: Mutex::new(0),
+    idle: Condvar::new(),
+});
+
+#[cfg(test)]
+static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+struct WorkerPermit;
+
+impl WorkerPermit {
+    fn acquire() -> Option<Self> {
+        let mut active = WORKER_POOL
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *active >= MAX_ACTIVE_TRANSCRIPTIONS {
+            return None;
+        }
+        *active += 1;
+        Some(Self)
+    }
+}
+
+impl Drop for WorkerPermit {
+    fn drop(&mut self) {
+        let pool = &*WORKER_POOL;
+        let mut active = pool
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(remaining) = active.checked_sub(1) {
+            *active = remaining;
+            pool.idle.notify_all();
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Attachment {
@@ -103,6 +206,13 @@ fn timed_out() -> ClipFailure {
             "Transcription timed out after {} seconds.",
             VOICE_CLIP_TIMEOUT.as_secs()
         ),
+        fix: Fix::Retry,
+    }
+}
+
+fn busy() -> ClipFailure {
+    ClipFailure {
+        reason: "Speech-to-text is busy. Try again shortly.".to_owned(),
         fix: Fix::Retry,
     }
 }
@@ -203,15 +313,24 @@ fn transcribe_clip<S: SpeechToText>(
     selection: &S::Selection,
     fetch: &Fetch,
     mime_type: &str,
+    cancellation: &CancellationToken,
 ) -> Result<ClipResult, ProviderError> {
+    if cancellation.is_cancelled() {
+        return Ok(ClipResult::Failed(timed_out()));
+    }
     let Some(audio) = fetch() else {
         return Ok(ClipResult::Failed(download_failed()));
     };
     if audio.len() > MAX_CLIP_BYTES {
         return Ok(ClipResult::Failed(too_long()));
     }
-    match adapter.transcribe(selection, &audio, mime_type)? {
-        Some(transcript) if !transcript.is_empty() => Ok(ClipResult::Transcript(transcript)),
+    if cancellation.is_cancelled() {
+        return Ok(ClipResult::Failed(timed_out()));
+    }
+    match adapter.transcribe_cancellable(selection, &audio, mime_type, cancellation)? {
+        Some(transcript) if !transcript.is_empty() && !cancellation.is_cancelled() => {
+            Ok(ClipResult::Transcript(transcript))
+        }
         _ => Ok(ClipResult::Failed(ClipFailure {
             reason: "No speech was detected in the clip.".to_owned(),
             fix: Fix::Rerecord,
@@ -238,11 +357,23 @@ fn transcribe_attachment<S: SpeechToText>(
         .mime_type
         .clone()
         .unwrap_or_else(|| DEFAULT_MIME_TYPE.to_owned());
+    let Some(permit) = WorkerPermit::acquire() else {
+        return ClipResult::Failed(busy());
+    };
     let (sender, receiver) = mpsc::channel();
     let adapter = Arc::clone(adapter);
     let selection = selection.clone();
+    let cancellation = CancellationToken::default();
+    let worker_cancellation = cancellation.clone();
     let spawned = thread::Builder::new().spawn(move || {
-        let result = transcribe_clip(adapter.as_ref(), &selection, &fetch, &mime_type);
+        let _permit = permit;
+        let result = transcribe_clip(
+            adapter.as_ref(),
+            &selection,
+            &fetch,
+            &mime_type,
+            &worker_cancellation,
+        );
         let _ = sender.send(result);
     });
     if spawned.is_err() {
@@ -251,8 +382,12 @@ fn transcribe_attachment<S: SpeechToText>(
     match receiver.recv_timeout(timeout) {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => ClipResult::Failed(provider_failure(&error)),
-        Err(RecvTimeoutError::Timeout) => ClipResult::Failed(timed_out()),
+        Err(RecvTimeoutError::Timeout) => {
+            cancellation.cancel();
+            ClipResult::Failed(timed_out())
+        }
         Err(RecvTimeoutError::Disconnected) => {
+            cancellation.cancel();
             ClipResult::Failed(provider_failure(&unclassified_error()))
         }
     }
@@ -374,5 +509,198 @@ pub fn transcribe_voice_clips_within<S: SpeechToText, F: FactoryLookup>(
 fn detach_all(messages: &mut [Message], clip_indices: &[Vec<usize>]) {
     for (message, indices) in messages.iter_mut().zip(clip_indices) {
         detach(message, indices);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait_until_idle(timeout: Duration) -> bool {
+        let pool = &*WORKER_POOL;
+        let active = pool
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let result = pool
+            .idle
+            .wait_timeout_while(active, timeout, |active| *active > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *result.0 == 0
+    }
+
+    fn attachment(fetch: Fetch) -> Attachment {
+        Attachment {
+            kind: "audio".to_owned(),
+            name: None,
+            url: None,
+            size: None,
+            mime_type: None,
+            fetch: Some(fetch),
+        }
+    }
+
+    struct Adapter {
+        calls: Arc<Mutex<usize>>,
+    }
+
+    impl SpeechToText for Adapter {
+        type Selection = ();
+
+        fn choose(
+            &self,
+            _sender: &Sender,
+            _factory: Option<&FactoryRef>,
+        ) -> Result<Choice<Self::Selection>, LookupFailed> {
+            Ok(Choice::Selected(()))
+        }
+
+        fn transcribe(
+            &self,
+            _selection: &Self::Selection,
+            _audio: &[u8],
+            _mime_type: &str,
+        ) -> Result<Option<String>, ProviderError> {
+            let mut calls = self
+                .calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *calls += 1;
+            Ok(Some("hello".to_owned()))
+        }
+    }
+
+    fn count_calls(calls: &Mutex<usize>) -> usize {
+        *calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn timed_out_fetch_is_cancelled_and_active_workers_are_bounded() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(wait_until_idle(Duration::from_secs(1)));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let calls = Arc::new(Mutex::new(0));
+        let adapter = Arc::new(Adapter {
+            calls: Arc::clone(&calls),
+        });
+        let mut outcomes = Vec::new();
+        for _ in 0..MAX_ACTIVE_TRANSCRIPTIONS {
+            let gate = Arc::clone(&gate);
+            let fetch: Fetch = Arc::new(move || {
+                let (open, ready) = gate.as_ref();
+                let open = open
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _outcome =
+                    ready.wait_timeout_while(open, Duration::from_secs(5), |open| !*open);
+                Some(vec![0; 1])
+            });
+            outcomes.push(transcribe_attachment(
+                &adapter,
+                &(),
+                &attachment(fetch),
+                Duration::from_millis(10),
+            ));
+        }
+        let rejected = transcribe_attachment(
+            &adapter,
+            &(),
+            &attachment(Arc::new(|| Some(vec![0; 1]))),
+            Duration::from_secs(1),
+        );
+        let (open, ready) = gate.as_ref();
+        *open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        ready.notify_all();
+        assert!(wait_until_idle(Duration::from_secs(1)));
+        assert!(outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, ClipResult::Failed(failure) if failure.reason.starts_with("Transcription timed out after "))));
+        assert!(matches!(
+            rejected,
+            ClipResult::Failed(ClipFailure { reason, fix: Fix::Retry })
+                if reason == "Speech-to-text is busy. Try again shortly."
+        ));
+        assert_eq!(count_calls(&calls), 0);
+
+        let completed = transcribe_attachment(
+            &adapter,
+            &(),
+            &attachment(Arc::new(|| Some(vec![0; 1]))),
+            Duration::from_secs(1),
+        );
+        assert!(matches!(completed, ClipResult::Transcript(text) if text == "hello"));
+        assert_eq!(count_calls(&calls), 1);
+    }
+
+    struct CooperativeAdapter {
+        cancellation_seen: Arc<AtomicBool>,
+    }
+
+    impl SpeechToText for CooperativeAdapter {
+        type Selection = ();
+
+        fn choose(
+            &self,
+            _sender: &Sender,
+            _factory: Option<&FactoryRef>,
+        ) -> Result<Choice<Self::Selection>, LookupFailed> {
+            Ok(Choice::Selected(()))
+        }
+
+        fn transcribe(
+            &self,
+            _selection: &Self::Selection,
+            _audio: &[u8],
+            _mime_type: &str,
+        ) -> Result<Option<String>, ProviderError> {
+            Ok(None)
+        }
+
+        fn transcribe_cancellable(
+            &self,
+            _selection: &Self::Selection,
+            _audio: &[u8],
+            _mime_type: &str,
+            cancellation: &CancellationToken,
+        ) -> Result<Option<String>, ProviderError> {
+            self.cancellation_seen.store(
+                cancellation.wait_cancelled(Duration::from_secs(1)),
+                Ordering::Release,
+            );
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn timed_out_provider_receives_cooperative_cancellation() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(wait_until_idle(Duration::from_secs(1)));
+        let cancellation_seen = Arc::new(AtomicBool::new(false));
+        let adapter = Arc::new(CooperativeAdapter {
+            cancellation_seen: Arc::clone(&cancellation_seen),
+        });
+        let result = transcribe_attachment(
+            &adapter,
+            &(),
+            &attachment(Arc::new(|| Some(vec![0; 1]))),
+            Duration::from_millis(250),
+        );
+        assert!(matches!(
+            result,
+            ClipResult::Failed(ClipFailure {
+                fix: Fix::Retry,
+                ..
+            })
+        ));
+        assert!(wait_until_idle(Duration::from_secs(1)));
+        assert!(cancellation_seen.load(Ordering::Acquire));
     }
 }

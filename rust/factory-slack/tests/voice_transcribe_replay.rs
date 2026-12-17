@@ -6,14 +6,14 @@
 )]
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use factory_slack::voice_clips::{CardChild, ClipReport, FailureCard, Fix, failure_card};
 use factory_slack::voice_transcribe::{
-    Attachment, Choice, FactoryLookup, FactoryRef, Fetch, LookupFailed, Message, ProviderError,
-    Sender, SpeechToText, transcribe_voice_clips_within,
+    Attachment, CancellationToken, Choice, FactoryLookup, FactoryRef, Fetch, LookupFailed, Message,
+    ProviderError, Sender, SpeechToText, transcribe_voice_clips_within,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +41,7 @@ struct Replay {
     outcomes: Mutex<VecDeque<Outcome>>,
     choice_seen: Mutex<Value>,
     stt_calls: Mutex<Vec<Value>>,
+    cancelled_seen: Arc<AtomicBool>,
     list_error: bool,
 }
 
@@ -71,10 +72,23 @@ impl SpeechToText for Replay {
 
     fn transcribe(
         &self,
-        selection: &Selection,
+        selection: &Self::Selection,
         audio: &[u8],
         mime_type: &str,
     ) -> Result<Option<String>, ProviderError> {
+        self.transcribe_cancellable(selection, audio, mime_type, &CancellationToken::default())
+    }
+
+    fn transcribe_cancellable(
+        &self,
+        selection: &Self::Selection,
+        audio: &[u8],
+        mime_type: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<String>, ProviderError> {
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
         self.stt_calls.lock().unwrap().push(json!({
             "size": audio.len(),
             "mime": mime_type,
@@ -91,7 +105,8 @@ impl SpeechToText for Replay {
             Outcome::Transcript(transcript) => Ok(transcript),
             Outcome::Throw(error) => Err(error),
             Outcome::Hang => {
-                thread::sleep(HANG_FOR);
+                self.cancelled_seen
+                    .store(cancellation.wait_cancelled(HANG_FOR), Ordering::Release);
                 Ok(None)
             }
         }
@@ -240,6 +255,7 @@ fn run_case(case: &Value) -> Observed {
         outcomes: Mutex::new(outcomes(case)),
         choice_seen: Mutex::new(Value::Null),
         stt_calls: Mutex::new(Vec::new()),
+        cancelled_seen: Arc::new(AtomicBool::new(false)),
         list_error: input.get("listError").and_then(Value::as_bool) == Some(true),
     });
     let adapter = (input.get("noCreds").and_then(Value::as_bool) != Some(true)).then_some(&replay);
@@ -345,4 +361,58 @@ fn transcribe_voice_clips_matches_captured_js() {
         cases += 1;
     }
     assert_eq!(cases, 33);
+}
+
+#[test]
+fn timeout_cancels_a_cooperative_speech_to_text_request() {
+    let replay = Arc::new(Replay {
+        choice: json!({"provider": "openai", "model": "test-model"}),
+        outcomes: Mutex::new(VecDeque::from([Outcome::Hang])),
+        choice_seen: Mutex::new(Value::Null),
+        stt_calls: Mutex::new(Vec::new()),
+        cancelled_seen: Arc::new(AtomicBool::new(false)),
+        list_error: false,
+    });
+    let adapter = Arc::clone(&replay);
+    let factories = Factories {
+        run: None,
+        home: None,
+    };
+    let mut messages = vec![Message {
+        id: "timeout".to_owned(),
+        raw: Value::Null,
+        text: String::new(),
+        paragraphs: Vec::new(),
+        attachments: vec![Attachment {
+            kind: "audio".to_owned(),
+            name: Some("audio_message.m4a".to_owned()),
+            url: None,
+            size: None,
+            mime_type: Some("audio/mp4".to_owned()),
+            fetch: Some(Arc::new(|| Some(vec![0; 4]))),
+        }],
+    }];
+    let sender = Sender {
+        user_id: "user".to_owned(),
+        org_id: None,
+    };
+    let report = transcribe_voice_clips_within(
+        &mut messages,
+        Some(&sender),
+        Some(&adapter),
+        &factories,
+        Duration::from_millis(250),
+    )
+    .expect("factory lookup succeeds");
+    assert_eq!(report.transcribed, 0);
+    assert_eq!(report.failures.len(), 1);
+    assert!(
+        report.failures[0]
+            .reason
+            .starts_with("Transcription timed out after ")
+    );
+    assert!(messages[0].text.is_empty());
+    assert!(messages[0].attachments.is_empty());
+    assert_eq!(replay.stt_calls.lock().unwrap().len(), 1);
+    assert!(replay.cancelled_seen.load(Ordering::Acquire));
 }
