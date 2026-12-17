@@ -16,13 +16,8 @@ pub mod date;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
-/// Pinned feedbackSource column is `feedbackSource ?? source ?? ''`, so the
-/// identity and filter projections must coalesce through the same expression.
 const FEEDBACK_SOURCE: &str = "COALESCE(payload->>'feedbackSource', payload->>'source', '')";
 const EXECUTION_SOURCE: &str = "COALESCE(payload->>'executionSource', payload->>'source')";
-/// Pinned `pushFeedbackIdentity` restricts OLAP aggregates to rows whose
-/// valueNumber IS NOT NULL; the native payload carries the same measure as
-/// payload.value, gated on the jsonb number type plus the double-range guard.
 const MEASURE_GATE: &str = "jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308";
 const TABLE: &str = "scarlett_observability_events";
 const MAX_GROUPS: usize = 1024;
@@ -114,9 +109,6 @@ const FILTER_VALIDATION_KEYS: [(&str, bool); 22] = [
     ("requestId", false),
     ("executionSource", false),
 ];
-/// Pinned FEEDBACK_TYPED_COLUMNS: feedback event columns minus
-/// bigserial/jsonb/text[]/xid8, which the pinned resolveGroupBy rejects
-/// alongside COMPLEX_GROUP_BY_EXCLUDED with the same message.
 const GROUP_BY_COLUMNS: [&str; 35] = [
     "feedbackId",
     "timestamp",
@@ -580,8 +572,6 @@ enum Bind {
     Json(Value),
 }
 
-/// Pinned aggregationSql over the valueNumber measure; count_distinct has no
-/// pinned feedback mapping and falls through to SUM like the pinned default.
 fn aggregation_expression(aggregation: &str) -> &'static str {
     match aggregation {
         "avg" => "AVG((payload->>'value')::double precision)",
