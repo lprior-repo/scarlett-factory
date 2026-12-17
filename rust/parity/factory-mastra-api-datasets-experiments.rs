@@ -446,16 +446,34 @@ pub(super) async fn list_experiment_results(
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(10, |value| value);
-    let per_page = per_page.max(1);
+    let per_page = per_page.max(0);
     let offset = page.saturating_mul(per_page);
+    let status = query_value(query, "status");
+    let tags = form_urlencoded::parse(query.as_bytes())
+        .filter_map(|(key, value)| (key == "tags").then(|| value.into_owned()))
+        .collect::<Vec<_>>();
+    let order_field = query_value(query, "orderBy[field]");
+    let order_direction = query_value(query, "orderBy[direction]");
+    let (order_column, order_desc) = match (order_field.as_deref(), order_direction.as_deref()) {
+        (Some("createdAt"), Some("ASC")) => ("r.\"createdAt\"", false),
+        (Some("createdAt"), Some("DESC")) => ("r.\"createdAt\"", true),
+        (Some("startedAt"), Some("ASC")) => ("r.\"startedAt\"", false),
+        (Some("startedAt"), Some("DESC")) => ("r.\"startedAt\"", true),
+        _ => ("r.\"startedAt\"", false),
+    };
+    let order_direction_sql = if order_desc { "DESC" } else { "ASC" };
     let projection =
         super::analysis::targeted_results::experiment_result_projection(r#"e."targetType""#);
     let query = format!(
         r#"SELECT
-           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."startedAt",r.id),'[]'::jsonb)
-            FROM (SELECT * FROM mastra_experiment_results WHERE "experimentId"=e.id
-                  ORDER BY "startedAt",id LIMIT $3 OFFSET $4) r),
-           (SELECT count(*) FROM mastra_experiment_results WHERE "experimentId"=e.id)
+           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY {order_column} {order_direction_sql},r.id ASC),'[]'::jsonb)
+            FROM (SELECT * FROM mastra_experiment_results r WHERE r."experimentId"=e.id
+                  AND ($5::text IS NULL OR r.status=$5)
+                  AND ($6::text[] IS NULL OR r.tags @> to_jsonb($6::text[]))
+                  ORDER BY {order_column} {order_direction_sql},r.id ASC LIMIT $3 OFFSET $4) r),
+           (SELECT count(*) FROM mastra_experiment_results r WHERE r."experimentId"=e.id
+            AND ($5::text IS NULL OR r.status=$5)
+            AND ($6::text[] IS NULL OR r.tags @> to_jsonb($6::text[])))
            FROM mastra_experiments e WHERE e.id=$1 AND e."datasetId"=$2"#,
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&query)
@@ -463,6 +481,8 @@ pub(super) async fn list_experiment_results(
         .bind(dataset_id)
         .bind(per_page)
         .bind(offset)
+        .bind(status.as_deref())
+        .bind((!tags.is_empty()).then_some(tags))
         .fetch_optional(pool)
         .await;
     match result {
