@@ -1,15 +1,17 @@
-use super::factory_source_control_sessions::{SESSION_COLUMNS, Session};
+use super::factory_projects::is_uuid;
+use super::factory_source_control_sessions::{LOCAL_TENANT, SESSION_COLUMNS, Session};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 pub(super) const USER_SESSION_BRANCH_PREFIX: &str = "user/session-";
 
 const MAX_SESSION_TITLE_LENGTH: usize = 80;
+const MAX_GIT_REF_LENGTH: usize = 255;
 
 pub(super) fn is_valid_git_ref(value: &str) -> bool {
     if value.is_empty()
-        || value.len() > 255
+        || value.len() > MAX_GIT_REF_LENGTH
         || !value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'-'))
@@ -200,7 +202,10 @@ pub(super) async fn create(
     if let Some(existing) = by_branch(pool, new).await? {
         return reuse(existing, new);
     }
-    match insert(pool, new, now).await {
+    match insert(pool, new, now, InsertMode::Strict)
+        .await
+        .and_then(|row| row.ok_or(sqlx::Error::RowNotFound))
+    {
         Ok(row) => Ok(row),
         Err(error) if is_unique_violation(&error) => {
             if let Some(existing) = by_branch(pool, new).await? {
@@ -227,13 +232,129 @@ fn reuse(existing: Session, new: &NewSession<'_>) -> Result<Session, CreateError
     Ok(existing)
 }
 
-async fn insert(pool: &PgPool, new: &NewSession<'_>, now: DateTime<Utc>) -> sqlx::Result<Session> {
+pub(super) enum DraftBinding {
+    Bound,
+    ProjectNotFound,
+    RepositoryMissing,
+    Conflict,
+    InvalidSessionId,
+}
+
+pub(super) async fn bind_draft(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    session_id: &str,
+    integrations: &[&str],
+) -> sqlx::Result<DraftBinding> {
+    if !is_uuid(project) || project.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Ok(DraftBinding::ProjectNotFound);
+    }
+    if session_id.is_empty()
+        || session_id.len() > MAX_GIT_REF_LENGTH - USER_SESSION_BRANCH_PREFIX.len()
+    {
+        return Ok(DraftBinding::InvalidSessionId);
+    }
+    let branch = format!("{USER_SESSION_BRANCH_PREFIX}{session_id}");
+    if !is_valid_git_ref(&branch) {
+        return Ok(DraftBinding::InvalidSessionId);
+    }
+    let exists: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM factory_projects WHERE id = $1::uuid AND org_id = $2 FOR SHARE",
+    )
+    .bind(project)
+    .bind(LOCAL_TENANT.org)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if exists.is_none() {
+        return Ok(DraftBinding::ProjectNotFound);
+    }
+    let Some((repository_id, default_branch)) = draft_repository(tx, project, integrations).await?
+    else {
+        return Ok(DraftBinding::RepositoryMissing);
+    };
+    let new = NewSession {
+        session_id,
+        project_repository_id: &repository_id,
+        factory_project_id: project,
+        org_id: LOCAL_TENANT.org,
+        user_id: LOCAL_TENANT.user,
+        branch: &branch,
+        base_branch: &default_branch,
+        title: None,
+        visibility: "org",
+    };
+    if insert(&mut **tx, &new, Utc::now(), InsertMode::IgnoreConflict)
+        .await?
+        .is_some()
+        || same_draft(tx, &new).await?
+    {
+        return Ok(DraftBinding::Bound);
+    }
+    Ok(DraftBinding::Conflict)
+}
+
+async fn draft_repository(
+    conn: &mut PgConnection,
+    project: &str,
+    integrations: &[&str],
+) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as(
+        "SELECT pr.id::text, COALESCE(pr.branch, r.default_branch)
+         FROM factory_project_repositories pr
+         JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id
+         JOIN source_control_installations i ON i.id::text = c.installation_id
+             AND i.org_id = $2 AND i.integration_id = c.integration_id
+         JOIN source_control_repositories r ON r.id::text = pr.repository_id
+             AND r.installation_id = c.installation_id
+         WHERE c.factory_project_id = $1 AND c.integration_id = ANY($3::text[])
+           AND COALESCE(pr.in_environment, true)
+         ORDER BY COALESCE(pr.position, 0), pr.created_at, pr.id
+         LIMIT 1 FOR SHARE OF pr, c, i, r",
+    )
+    .bind(project)
+    .bind(LOCAL_TENANT.org)
+    .bind(integrations)
+    .fetch_optional(conn)
+    .await
+}
+
+async fn same_draft(conn: &mut PgConnection, new: &NewSession<'_>) -> sqlx::Result<bool> {
+    let matched: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM source_control_sessions WHERE session_id = $1 AND project_repository_id = $2
+            AND factory_project_id = $3 AND org_id = $4 AND user_id = $5 AND branch = $6 FOR SHARE",
+    )
+    .bind(new.session_id)
+    .bind(new.project_repository_id)
+    .bind(new.factory_project_id)
+    .bind(new.org_id)
+    .bind(new.user_id)
+    .bind(new.branch)
+    .fetch_optional(conn)
+    .await?;
+    Ok(matched.is_some())
+}
+
+enum InsertMode {
+    Strict,
+    IgnoreConflict,
+}
+
+async fn insert(
+    executor: impl PgExecutor<'_>,
+    new: &NewSession<'_>,
+    now: DateTime<Utc>,
+    mode: InsertMode,
+) -> sqlx::Result<Option<Session>> {
+    let on_conflict = match mode {
+        InsertMode::Strict => "",
+        InsertMode::IgnoreConflict => "ON CONFLICT DO NOTHING",
+    };
     sqlx::query_as::<_, Session>(&format!(
         "WITH inserted AS (INSERT INTO source_control_sessions (id, session_id, project_repository_id, \
          factory_project_id, org_id, user_id, branch, title, visibility, base_branch, \
          resources_migrated_at, visibility_checked_at, created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $10) RETURNING *) \
-         SELECT {SESSION_COLUMNS} FROM inserted s"
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $10) \
+         {on_conflict} RETURNING *) SELECT {SESSION_COLUMNS} FROM inserted s"
     ))
     .bind(new.session_id)
     .bind(new.project_repository_id)
@@ -245,7 +366,7 @@ async fn insert(pool: &PgPool, new: &NewSession<'_>, now: DateTime<Utc>) -> sqlx
     .bind(new.visibility)
     .bind(new.base_branch)
     .bind(now)
-    .fetch_one(pool)
+    .fetch_optional(executor)
     .await
 }
 

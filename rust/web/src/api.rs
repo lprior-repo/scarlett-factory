@@ -418,6 +418,8 @@ pub(super) fn feed_path(id: &str) -> String {
 struct CreateSession<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     resource_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    factory_project_id: Option<&'a str>,
     session_id: &'a str,
     thread_id: &'a str,
 }
@@ -429,18 +431,66 @@ pub(super) struct CreatedSession {
     pub(super) thread_id: String,
 }
 
+const CREATE_SESSION_PATH: &str = "/api/agent-controller/code/sessions";
+
 pub(super) async fn create_session(
     session_id: &str,
     thread_id: &str,
     resource_id: Option<&str>,
+    factory_project_id: Option<&str>,
 ) -> Result<CreatedSession, ApiError> {
     post(
-        "/api/agent-controller/code/sessions",
+        CREATE_SESSION_PATH,
         &CreateSession {
             resource_id,
+            factory_project_id,
             session_id,
             thread_id,
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod create_session_tests {
+    use super::{CREATE_SESSION_PATH, CreateSession};
+
+    #[test]
+    fn create_session_request_keeps_account_resource_and_factory_project_separate() {
+        let request = CreateSession {
+            resource_id: Some("account-user"),
+            factory_project_id: Some("factory-project"),
+            session_id: "draft-session",
+            thread_id: "draft-thread",
+        };
+
+        assert_eq!(CREATE_SESSION_PATH, "/api/agent-controller/code/sessions");
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            serde_json::json!({
+                "resourceId": "account-user",
+                "factoryProjectId": "factory-project",
+                "sessionId": "draft-session",
+                "threadId": "draft-thread"
+            })
+        );
+    }
+
+    #[test]
+    fn create_session_request_omits_optional_workspace_associations() {
+        let request = CreateSession {
+            resource_id: None,
+            factory_project_id: None,
+            session_id: "draft-session",
+            thread_id: "draft-thread",
+        };
+
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            serde_json::json!({
+                "sessionId": "draft-session",
+                "threadId": "draft-thread"
+            })
+        );
+    }
 }
