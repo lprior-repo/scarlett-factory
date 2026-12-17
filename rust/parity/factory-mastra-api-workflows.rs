@@ -136,7 +136,7 @@ fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<
     Ok(body)
 }
 
-async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<Value> {
+pub(super) async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<Value> {
     sqlx::query_scalar::<_, Value>(
         "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
     )
@@ -642,7 +642,7 @@ async fn run_state_conflict(
                 headers,
             ),
         ),
-        Some("time-travel-async") => (
+        Some("time-travel-async") | Some("time-travel-stream") => (
             "running",
             native_json(
                 StatusCode::CONFLICT,
@@ -757,6 +757,14 @@ pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
         workflow_id,
         "code-agent-input-processor" | "code-agent-output-processor"
     )
+}
+
+pub(super) fn processor_step_ids(workflow_id: &str) -> Option<&'static [&'static str]> {
+    match workflow_id {
+        "code-agent-input-processor" => Some(&INPUT_PROCESSOR_STEP_IDS),
+        "code-agent-output-processor" => Some(&OUTPUT_PROCESSOR_STEP_IDS),
+        _ => None,
+    }
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {
@@ -1279,6 +1287,7 @@ pub(super) async fn handle(
                                 _ => None,
                             };
                             return factory_mastra_api_workflow_resume::native_response(
+                                &storage.pool,
                                 route,
                                 workflow_id,
                                 run_id,
@@ -1286,7 +1295,8 @@ pub(super) async fn handle(
                                 body.as_ref(),
                                 Utc::now().timestamp_millis(),
                                 headers,
-                            );
+                            )
+                            .await;
                         }
                         if let Some("start-async" | "stream" | "stream-legacy") =
                             segments.get(1).copied()
@@ -1470,6 +1480,8 @@ pub(super) async fn handle(
 #[cfg(test)]
 #[path = "factory-mastra-api-workflows-cancel-tests.rs"]
 mod cancel_tests;
+#[path = "factory-mastra-api-workflow-timetravel-tests.rs"]
+mod timetravel_tests;
 #[cfg(test)]
 mod processor_tests {
     use serde_json::json;
