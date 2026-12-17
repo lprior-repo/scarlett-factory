@@ -272,11 +272,13 @@ async fn check_json_object(fixture: &Fixture) -> TestResult {
     assert_eq!(response["output"][0]["content"][0]["text"], json!("this is not json at all"));
 
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":agent,"input":"Stripped JSON.","text":{"format":{"type":"json_object"},"junk":"ignored"},"store":true
+        "agent_id":agent,"input":"Stripped JSON.","text":{"format":{"type":"json_object","junk":"format"},"junk":"text"},"store":true
     }))).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
-    assert_eq!(response["text"], json!({"format":{"type":"json_object"},"junk":"ignored"}));
+    assert_eq!(response["text"], json!({"format":{"type":"json_object"}}));
     assert_eq!(response["output"][0]["content"][0]["text"], json!("{\"stripped\":true}"));
+    let id = response["id"].as_str().ok_or("missing stored response id")?;
+    assert_eq!(fixture.send(Method::GET, &format!("{RESPONSES}/{id}"), Some(OWNER), None).await?, (StatusCode::OK, response));
 
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":agent,"input":"Inline JSON.","text":{"format":{"type":"json_object"}}

@@ -41,7 +41,7 @@ impl<'a> Create<'a> {
                     "json_schema" => return Err(unsupported(headers, "text.format")),
                     _ => return Err(body_issue(headers, "text.format.type", "Expected \"json_object\" or \"json_schema\"")),
                 };
-                (Some(text.clone()), Some(text_format))
+                (Some(json!({"format":{"type":kind}})), Some(text_format))
             }
         };
         let previous = string(body, "previous_response_id", headers)?;
