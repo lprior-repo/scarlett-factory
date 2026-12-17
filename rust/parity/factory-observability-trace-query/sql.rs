@@ -3,19 +3,160 @@
 //! Start at the indexed time range, then ensure each candidate is still its
 //! trace's current root, including across owners and outside the range. Limit
 //! narrow keys before projecting any payload.
-use super::{MAX_TRACE_BYTES, Plan, SCOPE};
+use super::{MAX_TRACE_BYTES, Planned, Plan, SCOPE};
 use serde_json::{Value, json};
 
 const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
 const TO_CHAR_MS: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
 const QUERY_TIMEOUT_MESSAGE: &str = "The query exceeded its execution timeout";
 
-pub(super) fn build_sql(plan: &Plan) -> String {
+fn scope_for(alias: &str) -> String {
+    SCOPE
+        .replace("\"organizationId\"", &format!("{alias}.\"organizationId\""))
+        .replace("\"userId\"", &format!("{alias}.\"userId\""))
+}
+
+/// Column resolution pinned from pg index.js compileScalarPredicate: status is
+/// derived from error presence, model and provider fall back from columns to
+/// string-typed attributes keys.
+fn field_expr(field: &str, alias: &str) -> String {
+    match field {
+        "status" => format!("CASE WHEN {alias}.\"error\" IS NOT NULL THEN 'error' ELSE 'success' END"),
+        "model" => format!(
+            "COALESCE({alias}.\"model\", CASE WHEN jsonb_typeof({alias}.\"attributes\" -> 'model') = 'string' THEN {alias}.\"attributes\" ->> 'model' END)"
+        ),
+        "provider" => format!(
+            "COALESCE({alias}.\"provider\", CASE WHEN jsonb_typeof({alias}.\"attributes\" -> 'provider') = 'string' THEN {alias}.\"attributes\" ->> 'provider' END)"
+        ),
+        _ => format!("{alias}.\"{field}\""),
+    }
+}
+
+fn bind_value(value: &Value, idx: &mut usize, binds: &mut Vec<Value>) -> String {
+    let placeholder = format!("${idx}");
+    binds.push(value.clone());
+    *idx += 1;
+    placeholder
+}
+
+fn compare_sql(
+    expr: &str,
+    operator: &str,
+    value: &Value,
+    idx: &mut usize,
+    binds: &mut Vec<Value>,
+) -> String {
+    let placeholder = bind_value(value, idx, binds);
+    let op_sql = match operator {
+        "ne" => "<>",
+        "lt" => "<",
+        "lte" => "<=",
+        "gt" => ">",
+        "gte" => ">=",
+        _ => "=",
+    };
+    if operator == "ne" {
+        format!("({expr} IS NULL OR {expr} {op_sql} {placeholder})")
+    } else {
+        format!("({expr} IS NOT NULL AND {expr} {op_sql} {placeholder})")
+    }
+}
+
+fn membership_sql(
+    expr: &str,
+    operator: &str,
+    values: &[Value],
+    idx: &mut usize,
+    binds: &mut Vec<Value>,
+) -> String {
+    let placeholders = values
+        .iter()
+        .map(|value| bind_value(value, idx, binds))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if operator == "notIn" {
+        format!("({expr} IS NULL OR {expr} NOT IN ({placeholders}))")
+    } else {
+        format!("({expr} IS NOT NULL AND {expr} IN ({placeholders}))")
+    }
+}
+
+fn compile_root(
+    planned: &Planned,
+    alias: &str,
+    idx: &mut usize,
+    binds: &mut Vec<Value>,
+) -> String {
+    match planned {
+        Planned::Comparison {
+            field,
+            operator,
+            value,
+        } => {
+            let expr = field_expr(field, alias);
+            compare_sql(&expr, operator, value, idx, binds)
+        }
+        Planned::Relation {
+            collection: _,
+            quantifier,
+            predicate,
+        } => {
+            let child = compile_root(predicate, "s", idx, binds);
+            let exists = format!(
+                "EXISTS (SELECT 1 FROM public.mastra_ai_spans s WHERE s.\"traceId\" = {alias}.\"traceId\" AND {} AND ({child}))",
+                scope_for("s")
+            );
+            if quantifier == "none" {
+                format!("NOT {exists}")
+            } else {
+                exists
+            }
+        }
+        Planned::Boolean { operator, args } => {
+            let joiner = if operator == "and" { " AND " } else { " OR " };
+            args.iter()
+                .map(|arg| format!("({})", compile_root(arg, alias, idx, binds)))
+                .collect::<Vec<_>>()
+                .join(joiner)
+        }
+        Planned::Not(inner) => format!("NOT ({})", compile_root(inner, alias, idx, binds)),
+        Planned::Presence { field, operator } => {
+            let expr = field_expr(field, alias);
+            if operator == "exists" {
+                format!("{expr} IS NOT NULL")
+            } else {
+                format!("{expr} IS NULL")
+            }
+        }
+        Planned::Membership {
+            field,
+            operator,
+            values,
+        } => {
+            let expr = field_expr(field, alias);
+            membership_sql(&expr, operator, values, idx, binds)
+        }
+        Planned::Text { field, operator, value } => {
+            let expr = field_expr(field, alias);
+            let placeholder = bind_value(value, idx, binds);
+            if operator == "notIncludes" {
+                format!("({expr}::text NOT ILIKE '%' || {placeholder} || '%')")
+            } else {
+                format!("({expr}::text ILIKE '%' || {placeholder} || '%')")
+            }
+        }
+    }
+}
+
+pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
+    let mut binds: Vec<Value> = Vec::new();
     let mut idx = 3usize;
-    let mut env_conj = String::new();
-    if plan.env_literal.is_some() {
-        env_conj = format!(r#"      AND c."environment" = ${idx}"#);
-        idx += 1;
+    let mut where_conj = String::new();
+    if let Some(planned) = &plan.planned {
+        let compiled = compile_root(planned, "c", &mut idx, &mut binds);
+        if !compiled.is_empty() {
+            where_conj = format!("      AND {compiled}");
+        }
     }
     let mut keyset = String::new();
     if plan.cursor_sort.is_some() && plan.cursor_trace.is_some() {
@@ -28,7 +169,7 @@ pub(super) fn build_sql(plan: &Plan) -> String {
         );
     }
     let limit_idx = idx;
-    format!(
+    let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
     FROM public.mastra_ai_spans c
@@ -36,7 +177,7 @@ pub(super) fn build_sql(plan: &Plan) -> String {
       AND c."endedAt" IS NOT NULL
       AND c."startedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
       AND c."startedAt" < ($2::timestamptz AT TIME ZONE 'UTC')
-{env_conj}
+{where_conj}
 {keyset}
       AND c."spanId" = (
           SELECT root."spanId" FROM public.mastra_ai_spans root
@@ -90,7 +231,8 @@ LEFT JOIN public.mastra_ai_spans p ON k.position < ${limit_idx}::bigint
 SELECT position = ${limit_idx}::bigint AS lookahead,
        CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
 FROM wire ORDER BY position"#
-    )
+    );
+    (sql, binds)
 }
 
 pub(super) fn timeout_payload() -> Value {

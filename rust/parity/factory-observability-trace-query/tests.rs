@@ -5,7 +5,7 @@ use super::cursor::{decode_base64url_lenient, encode_cursor, sha256_hex, stable_
 use super::predicate::FIELD_NOT_ALLOWED;
 use super::preview::{read_preview, truncate_preview};
 use super::{
-    AGGREGATED_ROOTS, GENERIC, NON_ENV_WHERE, ROOT_UNDEFINED, Rejection, TIME_RANGE_ORDER,
+    AGGREGATED_ROOTS, GENERIC, NON_ENV_WHERE, Planned, ROOT_UNDEFINED, Rejection, TIME_RANGE_ORDER,
     parse_query,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -112,7 +112,18 @@ fn environment_equality_is_supported_and_cursor_round_trips() {
     body["where"] =
         json!({"op": "eq", "left": {"path": "environment"}, "right": {"literal": "prod"}});
     let plan = parse(&body).expect("env eq supported");
-    assert_eq!(plan.env_literal.as_deref(), Some("prod"));
+    match &plan.planned {
+        Some(Planned::Comparison {
+            field,
+            operator,
+            value,
+        }) => {
+            assert_eq!(field, "environment");
+            assert_eq!(operator, "eq");
+            assert_eq!(value, &json!("prod"));
+        }
+        other => panic!("expected env comparison, got {other:?}"),
+    }
 
     let cursor = encode_cursor(&plan.binding, json!("2024-01-01T12:00:00.000Z"), "trace-1");
     body["page"] = json!({"after": cursor});
@@ -122,6 +133,150 @@ fn environment_equality_is_supported_and_cursor_round_trips() {
         replayed.cursor_sort.as_deref(),
         Some("2024-01-01T12:00:00.000Z")
     );
+}
+
+#[test]
+fn spans_relation_plans_and_binds_the_child_literal() {
+    let mut body = valid_body();
+    body["where"] = json!({"spans": {"some": {
+        "op": "eq", "left": {"path": "name"}, "right": {"literal": "Chat Span"}
+    }}});
+    let plan = parse(&body).expect("spans.some name eq executable");
+    match &plan.planned {
+        Some(Planned::Relation {
+            collection,
+            quantifier,
+            predicate,
+        }) => {
+            assert_eq!(collection, "spans");
+            assert_eq!(quantifier, "some");
+            match predicate.as_ref() {
+                Planned::Comparison { field, value, .. } => {
+                    assert_eq!(field, "name");
+                    assert_eq!(value, &json!("Chat Span"));
+                }
+                other => panic!("child plan {other:?}"),
+            }
+        }
+        other => panic!("relation plan {other:?}"),
+    }
+    // The binding covers the whole planned tree, so a changed child literal or
+    // quantifier conflicts with a cursor issued for the original query.
+    let baseline = parse(&valid_body()).expect("no where");
+    assert_ne!(plan.binding, baseline.binding);
+    body["where"] = json!({"spans": {"none": {
+        "op": "eq", "left": {"path": "name"}, "right": {"literal": "Chat Span"}
+    }}});
+    let flipped = parse(&body).expect("spans.none name eq executable");
+    assert_ne!(flipped.binding, plan.binding);
+    body["where"] = json!({"spans": {"some": {
+        "op": "eq", "left": {"path": "${name}"}, "right": {"literal": "Chat Span"}
+    }}});
+    let normalized = parse(&body).expect("template path normalizes");
+    assert_eq!(normalized.binding, plan.binding);
+}
+
+#[test]
+fn relation_child_span_id_is_rejected_at_the_child_path() {
+    let mut body = valid_body();
+    body["where"] =
+        json!({"spans": {"some": {"op": "exists", "path": "spanId"}}});
+    let err = parse(&body).expect_err("spanId absent from the trace registry");
+    match err {
+        Rejection::Validation(issues) => {
+            assert_eq!(
+                issues[0].path,
+                vec![
+                    Value::from("where"),
+                    Value::from("spans"),
+                    Value::from("some"),
+                    Value::from("path")
+                ]
+            );
+            assert_eq!(issues[0].message, FIELD_NOT_ALLOWED);
+        }
+        other => panic!("expected validation, got {other:?}"),
+    }
+}
+
+#[test]
+fn deferred_relation_children_stay_unsupported_not_rejected() {
+    let mut body = valid_body();
+    body["where"] = json!({"scores": {"some": {
+        "op": "eq", "left": {"path": "scorerId"}, "right": {"literal": "judge"}
+    }}});
+    let err = parse(&body).expect_err("scores relation deferred");
+    match err {
+        Rejection::Unsupported(message) => assert_eq!(message, NON_ENV_WHERE),
+        other => panic!("expected unsupported, got {other:?}"),
+    }
+
+    let mut body = valid_body();
+    body["where"] = json!({"spans": {"some": {
+        "op": "matches", "left": {"path": "name"}, "right": {"literal": "hello"}
+    }}});
+    let err = parse(&body).expect_err("spans matches deferred");
+    match err {
+        Rejection::Unsupported(message) => assert_eq!(message, NON_ENV_WHERE),
+        other => panic!("expected unsupported, got {other:?}"),
+    }
+}
+
+#[test]
+fn relation_child_unknown_field_uses_the_child_registry_path() {
+    let mut body = valid_body();
+    body["where"] = json!({"spans": {"some": {
+        "op": "eq", "left": {"path": "bogus"}, "right": {"literal": "x"}
+    }}});
+    let err = parse(&body).expect_err("unknown child field");
+    match err {
+        Rejection::Validation(issues) => {
+            assert_eq!(
+                issues[0].path,
+                vec![
+                    Value::from("where"),
+                    Value::from("spans"),
+                    Value::from("some"),
+                    Value::from("left"),
+                    Value::from("path")
+                ]
+            );
+            assert_eq!(issues[0].message, FIELD_NOT_ALLOWED);
+        }
+        other => panic!("expected validation, got {other:?}"),
+    }
+}
+
+#[test]
+fn environment_and_relation_conjunction_stays_executable() {
+    let mut body = valid_body();
+    body["where"] = json!({"op": "and", "args": [
+        {"op": "eq", "left": {"path": "environment"}, "right": {"literal": "local"}},
+        {"spans": {"some": {"op": "exists", "path": "error"}}}
+    ]});
+    let plan = parse(&body).expect("executable conjunction");
+    match &plan.planned {
+        Some(Planned::Boolean { args, .. }) => assert_eq!(args.len(), 2),
+        other => panic!("expected boolean, got {other:?}"),
+    }
+}
+
+#[test]
+fn root_span_id_is_absent_from_the_trace_registry() {
+    let mut body = valid_body();
+    body["where"] =
+        json!({"op": "eq", "left": {"path": "spanId"}, "right": {"literal": "s1"}});
+    let err = parse(&body).expect_err("spanId absent at root");
+    match err {
+        Rejection::Validation(issues) => {
+            assert_eq!(
+                issues[0].path,
+                vec![Value::from("where"), "left".into(), "path".into()]
+            );
+            assert_eq!(issues[0].message, FIELD_NOT_ALLOWED);
+        }
+        other => panic!("expected validation, got {other:?}"),
+    }
 }
 
 #[test]
