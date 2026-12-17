@@ -2,6 +2,11 @@
 use rig_reqwest::reqwest;
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
+#[path = "factory-mastra-api-conversations.rs"]
+mod factory_mastra_api_conversations;
+#[cfg(test)]
+#[path = "factory-mastra-api-conversations-tests.rs"]
+mod factory_mastra_api_conversations_tests;
 
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
