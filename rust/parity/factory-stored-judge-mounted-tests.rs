@@ -482,3 +482,103 @@ async fn assert_lock_timeout(
     assert_eq!(read_run(on, run).await?, json!([]));
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_stored_judge_sends_exact_schema_and_requires_owned_published_definition()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    publish_judge(&router).await?;
+    let model = Loopback::start().await?;
+    let off = model.generation_only(router);
+    let on = off.clone().layer(Extension(StoredJudgeConfig::gateway(
+        &model.base,
+        "fixture-judge-key",
+    )?));
+
+    let (status, body) = send(
+        &on,
+        Method::POST,
+        GENERATE,
+        Some(request("schema-valid", live_override())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["text"], ANSWER);
+    let schema = json!({
+        "type":"json_schema",
+        "json_schema":{
+            "name":"judge",
+            "strict":true,
+            "schema":{
+                "type":"object",
+                "additionalProperties":false,
+                "required":["score", "reason"],
+                "properties":{
+                    "score":{"type":"number"},
+                    "reason":{"type":"string"}
+                }
+            }
+        }
+    });
+    {
+        let requests = model.capture.lock().unwrap();
+        assert_eq!(requests.judge.len(), 1);
+        assert_eq!(requests.judge[0]["response_format"], schema);
+    }
+    let baseline = read_run(&on, "schema-valid").await?;
+    assert_eq!(baseline.as_array().map(Vec::len), Some(1), "{baseline}");
+    assert_eq!(baseline[0]["scorerId"], JUDGE);
+    assert_eq!(baseline[0]["score"], 0.73);
+
+    sqlx::query(
+        r#"UPDATE mastra_scorer_definitions SET "organizationId"='other-org' WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .execute(&pool)
+    .await?;
+    let (owner, status): (String, String) = sqlx::query_as(
+        r#"SELECT "organizationId", status FROM mastra_scorer_definitions WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((owner.as_str(), status.as_str()), ("other-org", "published"));
+    let (status, body) = send(
+        &on,
+        Method::POST,
+        GENERATE,
+        Some(request("foreign-owner", live_override())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["text"], ANSWER);
+    assert_eq!(read_run(&on, "foreign-owner").await?, json!([]));
+    assert_eq!(model.judge_calls(), 1, "foreign-owned judges are not called");
+
+    sqlx::query(
+        r#"UPDATE mastra_scorer_definitions SET "organizationId"='local', status='draft' WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .execute(&pool)
+    .await?;
+    let (owner, status): (String, String) = sqlx::query_as(
+        r#"SELECT "organizationId", status FROM mastra_scorer_definitions WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((owner.as_str(), status.as_str()), ("local", "draft"));
+    let (status, body) = send(
+        &on,
+        Method::POST,
+        GENERATE,
+        Some(request("unpublished", live_override())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["text"], ANSWER);
+    assert_eq!(read_run(&on, "unpublished").await?, json!([]));
+    assert_eq!(model.judge_calls(), 1, "draft judges are not called");
+    Ok(())
+}
