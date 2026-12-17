@@ -1,7 +1,9 @@
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use factory_live_sessions::live_runs::LiveRunRegistry;
+use factory_rig::{CompletedUsage, UsagePrice};
 use factory_run_start::session::RunBinding;
 use factory_turn::FactoryError;
 use factory_turn::approval_park::ApprovalHub;
@@ -12,8 +14,8 @@ use super::super::ProjectReads;
 use super::super::lifecycle::{Session, ensure_thread};
 use super::super::test_support::{registry, storage_at};
 use super::{
-    SavedError, TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError, TurnTerminal,
-    attach_persisted_error, readiness_error,
+    SavedError, TurnMeter, TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError,
+    TurnTerminal, attach_persisted_error, readiness_error,
 };
 
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
@@ -395,6 +397,46 @@ fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames()
     sink.save(&[text_row("a1")]).expect("commit succeeds");
     assert_eq!(notifies.get(), 1);
     assert_eq!(frames, ["timeout"]);
+}
+
+#[test]
+fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
+    let mut meter = TurnMeter::default();
+    let first = CompletedUsage {
+        provider: Some(Arc::from("anthropic")),
+        model: Some("fixture".to_owned()),
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        input_tokens: Some(0),
+        output_tokens: None,
+        cache_read_tokens: None,
+        reasoning_tokens: None,
+        price: Some(UsagePrice::PartialUsd(0.125)),
+    };
+    meter.record_completion(first.clone());
+    meter.add(&json!({"total_tokens": null, "cost_usd": null}));
+    for tokens in 1..=12 {
+        meter.record_completion(CompletedUsage {
+            input_tokens: None,
+            output_tokens: Some(tokens),
+            price: None,
+            ..first.clone()
+        });
+        meter.add(&json!({"total_tokens": tokens, "cost_usd": 0.25}));
+        assert_eq!(meter.completion_overflow(), tokens == 12);
+    }
+    let retained = meter.completions();
+    assert_eq!(retained.first(), Some(&first));
+    assert_eq!(
+        retained
+            .iter()
+            .skip(1)
+            .map(|call| call.output_tokens)
+            .collect::<Vec<_>>(),
+        (1..=11).map(Some).collect::<Vec<_>>()
+    );
+    assert_eq!(meter.tokens(), Some(78));
+    assert_eq!(meter.cost_usd(), None);
 }
 
 #[test]

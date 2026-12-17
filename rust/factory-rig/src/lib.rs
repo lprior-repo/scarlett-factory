@@ -3,11 +3,13 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use rig_core::catalog::ModelFacts;
-use rig_core::completion::CompletionRequest;
 use rig_core::completion::message::ToolChoice;
-use rig_core::completion::{Effort, GenerationOptions, Reasoning};
+use rig_core::completion::{
+    CompletionRequest, CompletionResponse, Effort, GenerationOptions, Reasoning,
+};
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::anthropic::AnthropicConfig;
 use rig_core::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
@@ -187,12 +189,17 @@ use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName,
 };
-use rig_core::streaming::{Item, StreamEvent};
+use rig_core::streaming::{CompletionStream, Item, StreamEvent};
+
+mod completed_usage;
+pub use completed_usage::{CompletedUsage, UsagePrice};
+use completed_usage::{CompletionObserver, ObservedInvocation};
 
 pub struct RigChatProvider {
     base_url: String,
     api_key: String,
     route: RigChatRoute,
+    completion_observer: Option<CompletionObserver>,
 }
 
 enum RigChatRoute {
@@ -224,6 +231,7 @@ impl RigChatProvider {
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key: api_key.to_owned(),
             route: RigChatRoute::Chat,
+            completion_observer: None,
         })
     }
 
@@ -239,6 +247,7 @@ impl RigChatProvider {
                 kind,
                 thinking: thinking.map(str::to_owned),
             },
+            completion_observer: None,
         })
     }
 
@@ -256,6 +265,7 @@ impl RigChatProvider {
                 redactor: None,
                 stream_redactor: None,
             },
+            completion_observer: None,
         })
     }
 
@@ -276,6 +286,15 @@ impl RigChatProvider {
             *stream_destination = Some(stream_redactor);
         }
         Ok(provider)
+    }
+
+    pub fn observe_completions(
+        mut self,
+        provider: &str,
+        observe: impl Fn(CompletedUsage) + Send + Sync + 'static,
+    ) -> Self {
+        self.completion_observer = Some(CompletionObserver::new(provider, observe));
+        self
     }
 }
 
@@ -349,16 +368,14 @@ impl ChatProvider for RigChatProvider {
             }
         }
         .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
-        Ok(ChatReply::Stream(Box::new(RigChatStream {
+        Ok(ChatReply::Stream(Box::new(RigChatStream::new(
             runtime,
             streamed,
-            cancel: Arc::clone(cancel),
-            cancelled: false,
+            Arc::clone(cancel),
+            self.completion_observer.clone(),
             error_redactor,
             stream_redactor,
-            pending_output: std::collections::VecDeque::new(),
-            finished: false,
-        })))
+        ))))
     }
 }
 
@@ -426,13 +443,73 @@ fn reasoning(level: &str) -> Option<Reasoning> {
 
 struct RigChatStream {
     runtime: tokio::runtime::Runtime,
-    streamed: rig_core::streaming::CompletionStream,
+    streamed: Option<CompletionStream>,
     cancel: CancelFlag,
-    cancelled: bool,
+    observer: Option<CompletionObserver>,
+    invocation: Option<ObservedInvocation>,
     error_redactor: Option<ErrorRedactor>,
     stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
     pending_output: std::collections::VecDeque<Value>,
-    finished: bool,
+}
+
+impl RigChatStream {
+    fn new(
+        runtime: tokio::runtime::Runtime,
+        streamed: CompletionStream,
+        cancel: CancelFlag,
+        observer: Option<CompletionObserver>,
+        error_redactor: Option<ErrorRedactor>,
+        stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
+    ) -> Self {
+        Self {
+            runtime,
+            streamed: Some(streamed),
+            cancel,
+            observer,
+            invocation: None,
+            error_redactor,
+            stream_redactor,
+            pending_output: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn finish(&mut self) -> Option<Result<Value, FactoryError>> {
+        let streamed = self.streamed.take()?;
+        let observed = self
+            .invocation
+            .take()
+            .map(|invocation| (invocation, SystemTime::now()));
+        let response = match self.runtime.block_on(streamed.finish()) {
+            Ok(response) => response,
+            Err(error) => return Some(Err(self.provider_error(error))),
+        };
+        if let Some((invocation, ended_at)) = observed {
+            invocation.complete(&response, ended_at, self.error_redactor.as_ref());
+        }
+        self.finish_chunks(&response)
+    }
+
+    fn finish_chunks(&mut self, response: &CompletionResponse) -> Option<Result<Value, FactoryError>> {
+        let usage = usage_chunk(&response.usage);
+        if let Some(redactor) = &mut self.stream_redactor {
+            match redactor.push("", true) {
+                Ok(text) if !text.is_empty() => {
+                    self.pending_output.extend(usage);
+                    return Some(Ok(chunk(json!({"content": text}))));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    redactor.cancel();
+                    return Some(Err(FactoryError::new(error)));
+                }
+            }
+        }
+        usage.map(Ok)
+    }
+
+    fn provider_error(&self, error: ProviderError) -> FactoryError {
+        FactoryError::new(sanitize_error(&self.error_redactor, &error.to_string()))
+    }
 }
 
 impl Iterator for RigChatStream {
@@ -443,51 +520,29 @@ impl Iterator for RigChatStream {
             if let Some(output) = self.pending_output.pop_front() {
                 return Some(Ok(output));
             }
-            if self.finished {
-                return None;
-            }
-            if self.cancelled {
-                return None;
-            }
+            let streamed = self.streamed.as_mut()?;
             if self.cancel.load(Ordering::Relaxed) {
-                self.cancelled = true;
+                self.streamed = None;
                 if let Some(redactor) = &mut self.stream_redactor {
                     redactor.cancel();
                 }
                 return Some(Err(FactoryError::new("chat stream cancelled".to_owned())));
             }
+            if let Some(observer) = self.observer.take() {
+                self.invocation = Some(observer.begin());
+            }
             let next = self.runtime.block_on(async {
                 tokio::select! {
-                    next = futures::StreamExt::next(&mut self.streamed) => Some(next),
+                    next = futures::StreamExt::next(streamed) => Some(next),
                     _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => None,
                 }
             });
             match next {
                 None => continue,
-                Some(None) => {
-                    self.finished = true;
-                    let usage = usage_chunk(&self.streamed.partial().usage);
-                    if let Some(redactor) = &mut self.stream_redactor {
-                        let text = match redactor.push("", true) {
-                            Ok(text) => text,
-                            Err(error) => {
-                                redactor.cancel();
-                                return Some(Err(FactoryError::new(error)));
-                            }
-                        };
-                        if !text.is_empty() {
-                            self.pending_output.extend(usage);
-                            return Some(Ok(chunk(json!({"content": text}))));
-                        }
-                    }
-                    return usage.map(Ok);
-                }
+                Some(None) => return self.finish(),
                 Some(Some(Err(error))) => {
-                    self.finished = true;
-                    return Some(Err(FactoryError::new(sanitize_error(
-                        &self.error_redactor,
-                        &error.to_string(),
-                    ))));
+                    self.streamed = None;
+                    return Some(Err(self.provider_error(error)));
                 }
                 Some(Some(Ok(Item::Event(event)))) => {
                     if let Some(delta) = stream_delta(event) {
@@ -496,7 +551,7 @@ impl Iterator for RigChatStream {
                                 let text = match redactor.push(text, false) {
                                     Ok(text) => text,
                                     Err(error) => {
-                                        self.finished = true;
+                                        self.streamed = None;
                                         redactor.cancel();
                                         return Some(Err(FactoryError::new(error)));
                                     }
@@ -510,7 +565,7 @@ impl Iterator for RigChatStream {
                             let text = match redactor.push("", true) {
                                 Ok(text) => text,
                                 Err(error) => {
-                                    self.finished = true;
+                                    self.streamed = None;
                                     redactor.cancel();
                                     return Some(Err(FactoryError::new(error)));
                                 }
@@ -519,7 +574,7 @@ impl Iterator for RigChatStream {
                                 let mut delta = delta;
                                 if let Err(error) = sanitize_value(&self.error_redactor, &mut delta)
                                 {
-                                    self.finished = true;
+                                    self.streamed = None;
                                     redactor.cancel();
                                     return Some(Err(error));
                                 }
@@ -529,7 +584,7 @@ impl Iterator for RigChatStream {
                         }
                         let mut delta = delta;
                         if let Err(error) = sanitize_value(&self.error_redactor, &mut delta) {
-                            self.finished = true;
+                            self.streamed = None;
                             if let Some(redactor) = &mut self.stream_redactor {
                                 redactor.cancel();
                             }
@@ -762,6 +817,9 @@ fn rig_tools(
     }
     Ok(definitions)
 }
+
+#[cfg(test)]
+mod completion_tests;
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use factory_live_sessions::live_runs::LiveRunRegistry;
-use factory_rig::RigChatProvider;
+use factory_rig::{CompletedUsage, RigChatProvider};
 use factory_sandbox::AllowedRoots;
 use factory_turn::FactoryError;
 use factory_turn::approval_park::{ApprovalHub, Field, GateScope, ParkingApprovalGate};
@@ -54,9 +54,30 @@ pub(in crate::units) struct TurnMeter {
     tokens: Option<u64>,
     cost: Option<f64>,
     unpriced: bool,
+    completions: Vec<CompletedUsage>,
+    completion_overflow: bool,
 }
 
 impl TurnMeter {
+    fn record_completion(&mut self, usage: CompletedUsage) {
+        if self.completion_overflow() {
+            return;
+        }
+        if self.completions().len() < MAX_METERED_COMPLETIONS {
+            self.completions.push(usage);
+        } else {
+            self.completion_overflow = true;
+        }
+    }
+
+    pub(in crate::units) fn completions(&self) -> &[CompletedUsage] {
+        &self.completions
+    }
+
+    pub(in crate::units) fn completion_overflow(&self) -> bool {
+        self.completion_overflow
+    }
+
     pub(in crate::units) fn add(&mut self, usage: &Value) {
         self.steps += 1;
         if let Some(tokens) = usage["total_tokens"].as_u64() {
@@ -87,6 +108,7 @@ fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnM
 }
 
 const MAX_STEPS: usize = 12;
+const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
 use crate::units::factory_mastra_api_agent_generate::{
@@ -695,6 +717,18 @@ impl TurnRuntime {
                             feed.touch(project);
                         }
                     });
+                };
+                let client = match turn_meter.as_ref() {
+                    Some(meter) => {
+                        let meter = Arc::clone(meter);
+                        let terminal = Arc::clone(&worker_terminal);
+                        client.observe_completions(&config.provider, move |usage| {
+                            terminal.publish(false, || {
+                                metered(Some(&meter), |meter| meter.record_completion(usage));
+                            });
+                        })
+                    }
+                    None => client,
                 };
                 let outcome = run_turn(
                     &config,
