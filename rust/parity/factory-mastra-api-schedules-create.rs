@@ -35,20 +35,20 @@ const FIELDS: &[&str] = &[
     "metadata",
 ];
 
-fn normalize_id(raw: &str) -> Option<String> {
+fn normalize_id(raw: &str, prefix: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let slug = trimmed.strip_prefix(WORKFLOW_PREFIX).unwrap_or(trimmed);
-    let mut id = WORKFLOW_PREFIX.to_owned();
+    let slug = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
+    let mut id = prefix.to_owned();
     for word in slug
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
     {
-        if id.len() > WORKFLOW_PREFIX.len() {
+        if id.len() > prefix.len() {
             id.push('-');
         }
         id.extend(word.chars().map(|c| c.to_ascii_lowercase()));
     }
-    (id.len() > WORKFLOW_PREFIX.len()).then_some(id)
+    (id.len() > prefix.len()).then_some(id)
 }
 
 pub(super) async fn create(
@@ -74,6 +74,16 @@ pub(super) async fn create(
             headers,
         );
     }
+    persist(pool, body, workflow_target(body, workflow_id), WORKFLOW_PREFIX, headers).await
+}
+
+pub(super) async fn persist(
+    pool: &PgPool,
+    body: &Map<String, Value>,
+    target: Value,
+    prefix: &str,
+    headers: &HeaderMap,
+) -> Response {
     let id = if let Some(id) = body.get("id") {
         let Some(id) = id.as_str() else {
             return invalid(headers, "id", "Invalid input: expected string");
@@ -92,7 +102,7 @@ pub(super) async fn create(
                 "Too big: expected string to have <=128 characters",
             );
         }
-        let Some(id) = normalize_id(id) else {
+        let Some(id) = normalize_id(id, prefix) else {
             return invalid(
                 headers,
                 "id",
@@ -101,7 +111,7 @@ pub(super) async fn create(
         };
         id
     } else {
-        format!("{WORKFLOW_PREFIX}{}", Uuid::new_v4())
+        format!("{prefix}{}", Uuid::new_v4())
     };
     let cron = match body.get("cron") {
         Some(Value::String(value)) if !value.is_empty() => Some(value.as_str()),
@@ -228,7 +238,6 @@ pub(super) async fn create(
             );
         }
     }
-    let target = workflow_target(body, workflow_id);
     let metadata = match body.get("metadata") {
         None => None,
         Some(Value::Object(value)) => Some(Json(Value::Object(value.clone()))),
@@ -286,7 +295,7 @@ async fn insert_schedule(
         Err(_) => return database_error(headers),
     };
     let result = sqlx::query_as::<_, ScheduleRow>(
-        "INSERT INTO public.mastra_schedules (id, target, cron, timezone, status, next_fire_at, created_at, updated_at, metadata, run_at, end_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING RETURNING id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, created_at, updated_at, metadata, run_at, end_at",
+        "INSERT INTO public.mastra_schedules (id, target, cron, timezone, status, next_fire_at, created_at, updated_at, metadata, run_at, end_at, owner_type, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,CASE WHEN $2::jsonb->>'type'='agent' THEN 'agent' END,$2::jsonb->>'agentId') ON CONFLICT (id) DO NOTHING RETURNING id, target, cron, timezone, status, next_fire_at, last_fire_at, last_run_id, created_at, updated_at, metadata, run_at, end_at",
     )
     .bind(id)
     .bind(Json(target))

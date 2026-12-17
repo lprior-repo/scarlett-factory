@@ -4,14 +4,15 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use super::{
-    ScheduleRow, database_error, lock_schedule, native_json, schedule_cron, schedule_cron_errors,
-    schedule_not_found, schedule_response,
+    RequestAuth, ScheduleRow, database_error, lock_schedule, native_json, schedule_agent,
+    schedule_cron, schedule_cron_errors, schedule_not_found, schedule_response,
 };
 
 pub(super) async fn schedule_action(
     pool: &PgPool,
     path: &str,
     request: axum::extract::Request,
+    caller: Option<&RequestAuth>,
 ) -> Response {
     let Some((id, action @ ("pause" | "resume" | "run"))) = path
         .strip_prefix("/api/schedules/")
@@ -22,14 +23,14 @@ pub(super) async fn schedule_action(
     };
     let headers = request.headers().clone();
     if action == "run" {
-        return super::schedule_run::handle(pool, id, headers).await;
+        return super::schedule_run::handle(pool, id, &headers, caller).await;
     }
     let Ok(mut tx) = pool.begin().await else {
         return database_error(&headers);
     };
     let row = match lock_schedule(&mut tx, id).await {
-        Ok(Some(row)) => row,
-        Ok(None) => return schedule_not_found(&headers),
+        Ok(Some(row)) if schedule_agent::accessible(&row, caller) => row,
+        Ok(_) => return schedule_not_found(&headers),
         Err(_) => return database_error(&headers),
     };
     let resume = action == "resume";

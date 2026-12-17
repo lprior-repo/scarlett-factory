@@ -668,7 +668,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let schedule_wake = units::ScheduleWake::default();
     let schedules = dispatch_enabled.then(|| {
         tokio::spawn(units::run_schedules(
-            projects.pool.clone(),
+            projects.clone(),
             stop.subscribe(),
             schedule_wake.clone(),
         ))

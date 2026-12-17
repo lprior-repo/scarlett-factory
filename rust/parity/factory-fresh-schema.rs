@@ -5,6 +5,10 @@ use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
 const EXPECTED_TABLES: &str = include_str!("original-tables.txt");
+const NATIVE_AGENT_OUTSTANDING_INDEX: &str = "
+    CREATE INDEX IF NOT EXISTS idx_mastra_schedule_triggers_native_agent_outstanding
+    ON public.mastra_schedule_triggers (actual_fire_at, id)
+    WHERE outcome IN ('native-agent-pending', 'native-agent-running', 'native-agent-detached-running')";
 
 #[derive(Debug, Error)]
 pub enum StartupSchemaError {
@@ -50,22 +54,35 @@ pub async fn ensure_public_schema(
         });
     }
 
-    if expected.is_empty() || missing.len() == expected.len() {
+    let outcome = if expected.is_empty() || missing.len() == expected.len() {
         apply(&mut transaction, &statements).await?;
-        transaction.commit().await?;
-        Ok(StartupSchemaOutcome::Created { altered: 0 })
+        StartupSchemaOutcome::Created { altered: 0 }
     } else if missing.is_empty() {
-        transaction.commit().await?;
-        Ok(StartupSchemaOutcome::AlreadyPresent { altered: 0 })
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
     } else {
-        let missing_count = missing.len();
         apply(&mut transaction, &statements).await?;
-        transaction.commit().await?;
-        Ok(StartupSchemaOutcome::Completed {
-            missing: missing_count,
+        StartupSchemaOutcome::Completed {
+            missing: missing.len(),
             altered: 0,
-        })
+        }
+    };
+    ensure_native_agent_index(&mut transaction).await?;
+    transaction.commit().await?;
+    Ok(outcome)
+}
+
+async fn ensure_native_agent_index(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.idx_mastra_schedule_triggers_native_agent_outstanding') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if !exists {
+        sqlx::query(NATIVE_AGENT_OUTSTANDING_INDEX)
+            .execute(&mut **tx)
+            .await?;
     }
+    Ok(())
 }
 
 pub(crate) async fn lock_schema_initialization(

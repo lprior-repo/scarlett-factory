@@ -5,17 +5,19 @@ use std::{sync::Arc, time::Duration};
 use chrono::Utc;
 use sqlx::{
     PgConnection, PgPool,
-    postgres::{PgDatabaseError, PgSeverity},
+    postgres::{PgDatabaseError, PgSeverity, PgTransaction},
 };
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-use super::{ScheduleRow, schedule_cron, schedule_run};
+use super::{ScheduleRow, schedule_agent, schedule_cron, schedule_run};
+use crate::units::ProjectReads;
 use crate::units::factory_route_dispatch_supervisor::{self, PumpOutcome};
 
 const PUMP_DEADLINE: Duration = Duration::from_secs(5);
 const FINALIZE_DEADLINE: Duration = Duration::from_secs(1);
-pub(crate) const SCHEDULE_DRAIN_BUDGET: Duration = Duration::from_secs(7);
+const DUE_DRAIN_BUDGET: Duration = Duration::from_secs(7);
+pub(crate) const SCHEDULE_DRAIN_BUDGET: Duration = schedule_agent::DRAIN_BUDGET;
 const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
 // PG-side containment must fire before the client-side pump deadline so a blocked
 // statement fails as a typed database error, the transaction rolls back explicitly,
@@ -24,18 +26,36 @@ const CROSS_PROCESS_RECHECK: Duration = Duration::from_secs(5);
 // stay as backstops for non-statement gaps and lost acknowledgements.
 const PUMP_PG_DEADLINE_SQL: &str =
     "SELECT set_config('lock_timeout', '4s', true), set_config('statement_timeout', '4s', true)";
-const IDLE_NEXT_DUE_SQL: &str = r#"SELECT next_fire_at FROM public.mastra_schedules
-        WHERE status = 'active' AND target->>'type' = 'workflow'
-          AND id <> '__mastra_notification_dispatch'
-          AND target->>'workflowId' IS DISTINCT FROM '__mastra_notification_dispatcher'
-        ORDER BY next_fire_at LIMIT 1"#;
+macro_rules! due_sql {
+    ($head:literal, $tail:literal) => {
+        concat!(
+            $head,
+            " AND ((target->>'type' = 'workflow' AND id <> '__mastra_notification_dispatch'\n",
+            "    AND target->>'workflowId' IS DISTINCT FROM '__mastra_notification_dispatcher')\n",
+            " OR (target->>'type' = 'agent' AND target ? 'nativeScheduleCaller')) ",
+            $tail
+        )
+    };
+}
+
+#[derive(Default)]
+struct WakeSignals {
+    due: Notify,
+    agent: Notify,
+}
 
 #[derive(Clone, Default)]
-pub(crate) struct ScheduleWake(Arc<Notify>);
+pub(crate) struct ScheduleWake {
+    signals: Arc<WakeSignals>,
+    #[cfg(test)]
+    pub(super) endpoint:
+        Option<super::super::factory_mastra_api_agent_generate::ProviderEndpointOverride>,
+}
 
 impl ScheduleWake {
     pub(super) fn notify(&self) {
-        self.0.notify_one();
+        self.signals.due.notify_one();
+        self.signals.agent.notify_one();
     }
 }
 
@@ -43,7 +63,7 @@ impl ScheduleWake {
 pub(crate) enum TickError {
     #[error(transparent)]
     Store(#[from] sqlx::Error),
-    #[error("workflow schedule tick exceeded its work deadline")]
+    #[error("schedule tick exceeded its work deadline")]
     Deadline,
     #[error("schedule COMMIT rejected by the database; nothing applied ({0})")]
     CommitRejected(sqlx::Error),
@@ -52,15 +72,34 @@ pub(crate) enum TickError {
 }
 
 #[tracing::instrument(skip_all)]
-pub(crate) async fn run(pool: PgPool, shutdown: watch::Receiver<bool>, wake: ScheduleWake) -> u64 {
-    factory_route_dispatch_supervisor::run(&wake.0, shutdown, || async { attempt(&pool).await })
-        .await
+pub(crate) async fn run(
+    projects: ProjectReads,
+    shutdown: watch::Receiver<bool>,
+    wake: ScheduleWake,
+) -> u64 {
+    let agents = schedule_agent::run(
+        &projects,
+        shutdown.clone(),
+        &wake.signals.agent,
+        #[cfg(test)]
+        wake.endpoint.as_ref(),
+    );
+    let (due, agents) = tokio::join!(run_due(&projects.pool, shutdown, &wake), agents);
+    due.saturating_add(agents)
 }
 
-async fn attempt(pool: &PgPool) -> Result<PumpOutcome, TickError> {
-    let deadline = tokio::time::Instant::now() + SCHEDULE_DRAIN_BUDGET - FINALIZE_DEADLINE;
+async fn run_due(pool: &PgPool, shutdown: watch::Receiver<bool>, wake: &ScheduleWake) -> u64 {
+    factory_route_dispatch_supervisor::run(&wake.signals.due, shutdown, || {
+        attempt(pool, &wake.signals.agent)
+    })
+    .await
+}
+
+async fn attempt(pool: &PgPool, agent: &Notify) -> Result<PumpOutcome, TickError> {
+    let deadline = tokio::time::Instant::now() + DUE_DRAIN_BUDGET - FINALIZE_DEADLINE;
     let cutoff = Utc::now().timestamp_millis();
     if tick(pool, cutoff).await? {
+        agent.notify_one();
         return Ok(PumpOutcome::Settled);
     }
     let next = tokio::time::timeout_at(deadline, earliest_due(pool))
@@ -79,7 +118,8 @@ async fn attempt(pool: &PgPool) -> Result<PumpOutcome, TickError> {
 #[tracing::instrument(skip(pool))]
 pub(super) async fn tick(pool: &PgPool, cutoff: i64) -> Result<bool, TickError> {
     let deadline = tokio::time::Instant::now() + PUMP_DEADLINE;
-    let mut transaction = tokio::time::timeout_at(deadline, pool.begin())
+    let begin = pool.begin_with(schedule_agent::BEGIN_READ_COMMITTED);
+    let mut transaction = tokio::time::timeout_at(deadline, begin)
         .await
         .map_err(|_| TickError::Deadline)??;
     let result = tokio::time::timeout_at(deadline, async {
@@ -137,9 +177,12 @@ fn commit_rejected(error: &sqlx::Error) -> bool {
 
 #[tracing::instrument(skip(pool))]
 async fn earliest_due(pool: &PgPool) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar::<_, i64>(IDLE_NEXT_DUE_SQL)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_scalar::<_, i64>(due_sql!(
+        "SELECT next_fire_at FROM public.mastra_schedules WHERE status = 'active'",
+        "ORDER BY next_fire_at LIMIT 1"
+    ))
+    .fetch_optional(pool)
+    .await
 }
 
 #[tracing::instrument(skip(conn))]
@@ -162,16 +205,13 @@ async fn rollback_or_warn(transaction: sqlx::postgres::PgTransaction<'_>) {
 }
 
 #[tracing::instrument(skip(conn))]
-async fn settle_one(conn: &mut PgConnection, cutoff: i64) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query_as::<_, ScheduleRow>(
-        r#"SELECT * FROM public.mastra_schedules
-           WHERE status = 'active' AND next_fire_at <= $1 AND target->>'type' = 'workflow'
-             AND id <> '__mastra_notification_dispatch'
-             AND target->>'workflowId' IS DISTINCT FROM '__mastra_notification_dispatcher'
-           ORDER BY next_fire_at, id COLLATE "C" LIMIT 1 FOR UPDATE SKIP LOCKED"#,
-    )
+async fn settle_one(conn: &mut PgTransaction<'_>, cutoff: i64) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_as::<_, ScheduleRow>(due_sql!(
+        "SELECT * FROM public.mastra_schedules WHERE status = 'active' AND next_fire_at <= $1",
+        r#"ORDER BY next_fire_at, id COLLATE "C" LIMIT 1 FOR UPDATE SKIP LOCKED"#
+    ))
     .bind(cutoff)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(&mut **conn)
     .await?;
     let Some(row) = row else {
         return Ok(false);
@@ -184,9 +224,19 @@ async fn settle_one(conn: &mut PgConnection, cutoff: i64) -> Result<bool, sqlx::
     // The row lock and atomic cursor commit fence each occurrence. A new ID also
     // keeps historical runs addressable after a schedule is deleted and recreated.
     let run_id = format!("sched_{}", Uuid::new_v4());
-    let saved =
-        schedule_run::settle_workflow(conn, &row, &run_id, row.next_fire_at, "schedule-fire")
-            .await?;
+    let saved = if schedule_agent::is_native(&row) {
+        match schedule_agent::enqueue(conn, &row, &run_id, row.next_fire_at, "schedule-fire")
+            .await?
+        {
+            Ok(()) => Some(run_id),
+            Err(rejection) => {
+                schedule_run::record_agent_failure(conn, &row, &run_id, rejection.message()).await?;
+                None
+            }
+        }
+    } else {
+        schedule_run::settle_workflow(conn, &row, &run_id, row.next_fire_at, "schedule-fire").await?
+    };
     update_cursor(
         conn,
         &row,

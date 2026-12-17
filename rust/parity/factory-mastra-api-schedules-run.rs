@@ -12,42 +12,118 @@ use uuid::Uuid;
 use super::super::factory_mastra_api_workflows::{
     WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
 };
-use super::{ScheduleRow, database_error, lock_schedule, native_json, schedule_not_found};
+use super::{
+    RequestAuth, ScheduleRow, database_error, lock_schedule, native_json, schedule_agent,
+    schedule_not_found,
+};
 
 pub(super) const SNAPSHOT_CONSTRAINT_ERROR: &str =
     "Scheduled workflow snapshot persistence was rejected by a database constraint";
 
 #[tracing::instrument(skip_all)]
-pub(super) async fn handle(pool: &PgPool, id: &str, headers: HeaderMap) -> Response {
-    match manual(pool, id).await {
-        Ok(Some(body)) => native_json(StatusCode::OK, body, &headers),
-        Ok(None) => schedule_not_found(&headers),
+pub(super) async fn handle(
+    pool: &PgPool,
+    id: &str,
+    headers: &HeaderMap,
+    caller: Option<&RequestAuth>,
+) -> Response {
+    match manual(pool, id, caller).await {
+        Ok(ManualRun::Accepted(body)) => native_json(StatusCode::OK, body, headers),
+        Ok(ManualRun::NotFound) => schedule_not_found(headers),
+        Ok(ManualRun::Rejected(rejection)) => {
+            let status = match rejection {
+                schedule_agent::AdmissionRejection::Saturated => StatusCode::TOO_MANY_REQUESTS,
+                schedule_agent::AdmissionRejection::InvalidPrompt(_) => StatusCode::BAD_REQUEST,
+            };
+            native_json(status, json!({"error":rejection.message()}), headers)
+        }
         Err(error) => {
             tracing::error!(%error, "Could not settle manual schedule run");
-            database_error(&headers)
+            database_error(headers)
         }
     }
 }
 
-async fn manual(pool: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
-    let mut transaction = pool.begin().await?;
+enum ManualRun {
+    Accepted(Value),
+    NotFound,
+    Rejected(schedule_agent::AdmissionRejection),
+}
+
+async fn manual(
+    pool: &PgPool,
+    id: &str,
+    caller: Option<&RequestAuth>,
+) -> sqlx::Result<ManualRun> {
+    let mut transaction = pool.begin_with(schedule_agent::BEGIN_READ_COMMITTED).await?;
     let Some(row) = lock_schedule(&mut transaction, id).await? else {
-        return Ok(None);
+        return Ok(ManualRun::NotFound);
     };
-    let scheduled_fire_at = Utc::now().timestamp_millis();
+    if !schedule_agent::accessible(&row, caller) {
+        return Ok(ManualRun::NotFound);
+    }
+    let actual = Utc::now();
+    let scheduled_fire_at = actual.timestamp_millis();
     let claim_id = format!("manual_{}", Uuid::new_v4());
-    settle_workflow(
-        &mut transaction,
-        &row,
-        &claim_id,
-        scheduled_fire_at,
-        "manual",
-    )
-    .await?;
+    if schedule_agent::is_native(&row) {
+        sqlx::query(schedule_agent::STORE_PG_DEADLINE)
+            .execute(&mut *transaction)
+            .await?;
+        if let Err(rejection) = schedule_agent::enqueue(
+            &mut transaction,
+            &row,
+            &claim_id,
+            scheduled_fire_at,
+            "manual",
+        )
+        .await? {
+            transaction.rollback().await?;
+            return Ok(ManualRun::Rejected(rejection));
+        }
+    } else if schedule_agent::is_agent(&row) {
+        let outcome = Outcome {
+            run_id: None,
+            error: Some(schedule_agent::legacy_failure(&row.target.0).to_owned()),
+        };
+        record_trigger(
+            &mut transaction,
+            &row,
+            &claim_id,
+            scheduled_fire_at,
+            actual,
+            "manual",
+            &outcome,
+        )
+        .await?;
+    } else {
+        settle_workflow(&mut transaction, &row, &claim_id, scheduled_fire_at, "manual").await?;
+    }
     transaction.commit().await?;
-    Ok(Some(
+    Ok(ManualRun::Accepted(
         json!({"scheduleId":id,"claimId":claim_id,"scheduledFireAt":scheduled_fire_at}),
     ))
+}
+
+pub(super) async fn record_agent_failure(
+    conn: &mut PgConnection,
+    row: &ScheduleRow,
+    claim_id: &str,
+    error: &str,
+) -> sqlx::Result<()> {
+    let outcome = Outcome {
+        run_id: None,
+        error: Some(error.to_owned()),
+    };
+    record_trigger(
+        conn,
+        row,
+        claim_id,
+        row.next_fire_at,
+        Utc::now(),
+        "schedule-fire",
+        &outcome,
+    )
+    .await
 }
 
 struct Outcome<'a> {
@@ -192,21 +268,6 @@ fn native_target(target: &Value) -> Result<&str, String> {
             )),
             None => Err("Scheduled workflow has no workflowId".to_owned()),
         },
-        Some("agent") => Err(
-            if target
-                .get("threadId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty())
-                && target
-                    .get("resourceId")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty)
-            {
-                "resourceId required when threadId is set".to_owned()
-            } else {
-                "Scheduled agent execution requires a native controller session binding".to_owned()
-            },
-        ),
         _ => Err("Unsupported schedule target type".to_owned()),
     }
 }
