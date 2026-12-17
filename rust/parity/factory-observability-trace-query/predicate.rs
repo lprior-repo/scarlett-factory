@@ -785,14 +785,6 @@ pub(super) fn json_type_name(value: &Value) -> &'static str {
     }
 }
 
-pub(super) fn coerce_int(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.parse::<i64>().ok(),
-        _ => None,
-    }
-}
-
 pub(in crate::units) fn normalize_path(raw: &str) -> String {
     let unwrapped = js_trim(raw)
         .strip_prefix("${")

@@ -72,7 +72,7 @@ fn parse_pg_integer(raw: &str) -> Result<i64, ()> {
     raw.parse::<i64>().map_err(|_| ())
 }
 
-fn parse_cursor(raw: &str) -> Result<(i64, i64), ()> {
+pub(in crate::units) fn parse_cursor(raw: &str) -> Result<(i64, i64), ()> {
     let mut parts = raw.split(':');
     let (Some(xact), Some(cursor), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err(());
@@ -159,11 +159,7 @@ fn parse_params(q: &HashMap<String, String>) -> Result<DeltaParams, (StatusCode,
 
 /// The candidate window only prunes traces. Canonical root and effective
 /// delivery tuple must consider markers outside that window in the same snapshot.
-fn delta_sql() -> String {
-    let fields = super::FIELDS;
-    let scope = super::SCOPE;
-    format!(
-        r#"WITH horizon AS (
+pub(in crate::units) const ROOT_CHANGES_CTES: &str = r#"WITH horizon AS (
     SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xid
 ),
 candidates AS (
@@ -173,12 +169,10 @@ candidates AS (
       AND (c.xact_id, c.cursor_id) > ($1::text::xid8, $2::bigint)
 ),
 eff AS (
-    SELECT {fields} AS item,
-           s.error, s."startedAt", s."endedAt", s."organizationId", s."userId",
-           delivery.xact_id AS eff_xact, delivery.cursor_id AS eff_cursor
+    SELECT s."traceId", s."spanId", delivery.xact_id AS eff_xact, delivery.cursor_id AS eff_cursor
     FROM candidates c
     CROSS JOIN LATERAL (
-        SELECT root.*, marker.xact_id AS root_xact, marker.cursor_id AS root_cursor
+        SELECT root."traceId", root."spanId", marker.xact_id AS root_xact, marker.cursor_id AS root_cursor
         FROM public.mastra_ai_spans root
         CROSS JOIN LATERAL (
             SELECT event.xact_id, event.cursor_id
@@ -220,19 +214,25 @@ eff AS (
         ) m
         ORDER BY m.xact_id DESC, m.cursor_id DESC LIMIT 1
     ) delivery
-),
-page AS (
-    SELECT e.item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
-    FROM eff e
     CROSS JOIN horizon h
-    WHERE e.eff_xact IS NOT NULL
-      AND e.eff_xact < h.xid
-      AND (e.eff_xact, e.eff_cursor) > ($1::text::xid8, $2::bigint)
-      AND {scope}
-      AND e.item @> $3::jsonb
-      AND ($4::text IS NULL OR CASE WHEN e.error IS NOT NULL THEN 'error' WHEN e."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
-      AND ($5::tstzrange IS NULL OR $5 @> (e."startedAt" AT TIME ZONE 'UTC'))
-      AND ($6::tstzrange IS NULL OR $6 @> (e."endedAt" AT TIME ZONE 'UTC'))
+    WHERE delivery.xact_id < h.xid
+      AND (delivery.xact_id, delivery.cursor_id) > ($1::text::xid8, $2::bigint)
+)"#;
+
+fn delta_sql() -> String {
+    let fields = super::FIELDS;
+    let scope = super::SCOPE;
+    format!(
+        r#"{ROOT_CHANGES_CTES},
+page AS (
+    SELECT {fields} AS item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
+    FROM eff e
+    JOIN public.mastra_ai_spans s USING ("traceId", "spanId")
+    WHERE {scope}
+      AND ({fields}) @> $3::jsonb
+      AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)
+      AND ($5::tstzrange IS NULL OR $5 @> (s."startedAt" AT TIME ZONE 'UTC'))
+      AND ($6::tstzrange IS NULL OR $6 @> (s."endedAt" AT TIME ZONE 'UTC'))
     ORDER BY e.eff_xact ASC, e.eff_cursor ASC
     LIMIT $7
 )

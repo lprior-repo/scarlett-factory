@@ -72,7 +72,10 @@ fn root_source_wrong_type_is_root_source_issue() {
     match err {
         Rejection::Validation(issues) => {
             assert_eq!(issues[0].path, vec![Value::from("rootSource")]);
-            assert_eq!(issues[0].message, GENERIC);
+            assert_eq!(
+                issues[0].message,
+                "Invalid option: expected one of \"legacy\"|\"aggregated\"",
+            );
         }
         other => panic!("expected validation, got {other:?}"),
     }

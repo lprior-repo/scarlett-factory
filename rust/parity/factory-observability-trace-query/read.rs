@@ -1,11 +1,12 @@
 use super::super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
+use super::delta;
 use super::group::build_group_sql;
 use super::offset::OffsetPlan;
 use super::sql::{build_offset_sql, build_sql};
 use super::{MAX_TRACE_BYTES, Plan};
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use sqlx::Connection;
+use sqlx::{Connection, Postgres, postgres::PgArguments, query::QueryAs};
 
 #[derive(Debug)]
 pub(super) enum ReadFailure {
@@ -27,20 +28,23 @@ pub(super) struct TracePage {
 pub(super) struct OffsetPage {
     pub(super) rows: Vec<String>,
     pub(super) total: i64,
+    pub(super) horizon: i64,
 }
 
 pub(super) enum QueryOutcome {
     Keyset(TracePage),
     Offset(OffsetPage),
+    Delta(delta::Page),
 }
 
 pub(super) async fn run_query(
     pool: &sqlx::PgPool,
     plan: &Plan,
+    delta: Option<delta::Selection>,
 ) -> Result<QueryOutcome, ReadFailure> {
     let mut connection = pool.acquire().await?;
     connection.close_on_drop();
-    let begin = if plan.offset.is_some() {
+    let begin = if plan.offset.is_some() || delta.is_some() {
         "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
     } else {
         "BEGIN READ ONLY"
@@ -50,11 +54,14 @@ pub(super) async fn run_query(
         sqlx::query(STATEMENT_TIMEOUT_SQL)
             .execute(&mut *transaction)
             .await?;
-        match &plan.offset {
-            Some(offset) => fetch_offset(&mut *transaction, plan, offset)
+        match (delta, &plan.offset) {
+            (Some(delta), _) => delta::fetch(&mut transaction, plan, delta)
+                .await
+                .map(QueryOutcome::Delta),
+            (None, Some(offset)) => fetch_offset(&mut transaction, plan, offset)
                 .await
                 .map(QueryOutcome::Offset),
-            None => fetch_query(&mut *transaction, plan)
+            (None, None) => fetch_query(&mut transaction, plan)
                 .await
                 .map(QueryOutcome::Keyset),
         }
@@ -75,6 +82,7 @@ async fn fetch_offset(
     plan: &Plan,
     offset: &OffsetPlan,
 ) -> Result<OffsetPage, ReadFailure> {
+    let horizon = delta::read_horizon(connection).await?;
     let (count_sql, data_sql, binds, _, _) = build_offset_sql(plan, offset);
     let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
     count_query = count_query.bind(&plan.from_iso).bind(&plan.to_iso);
@@ -91,17 +99,13 @@ async fn fetch_offset(
         return Ok(OffsetPage {
             rows: Vec::new(),
             total,
+            horizon,
         });
     }
     let mut data_query = sqlx::query_as::<_, (Option<String>,)>(&data_sql);
     data_query = data_query.bind(&plan.from_iso).bind(&plan.to_iso);
     for value in &binds {
-        data_query = match value {
-            Value::String(text) => data_query.bind(text),
-            Value::Number(number) => data_query.bind(number.as_f64().unwrap_or_default()),
-            Value::Bool(flag) => data_query.bind(flag),
-            other => data_query.bind(other),
-        };
+        data_query = bind_predicate(data_query, value);
     }
     data_query = data_query.bind(offset.per_page).bind(offset.offset_bind);
     let mut stream = data_query.fetch(connection);
@@ -115,7 +119,19 @@ async fn fetch_offset(
         }
         rows.push(trace);
     }
-    Ok(OffsetPage { rows, total })
+    Ok(OffsetPage { rows, total, horizon })
+}
+
+pub(super) fn bind_predicate<'q, O>(
+    query: QueryAs<'q, Postgres, O, PgArguments>,
+    value: &'q Value,
+) -> QueryAs<'q, Postgres, O, PgArguments> {
+    match value {
+        Value::String(text) => query.bind(text),
+        Value::Number(number) => query.bind(number.as_f64().unwrap_or_default()),
+        Value::Bool(flag) => query.bind(flag),
+        other => query.bind(other),
+    }
 }
 
 async fn fetch_query(
@@ -130,12 +146,7 @@ async fn fetch_query(
     let mut query = sqlx::query_as::<_, (bool, Option<String>)>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);
     for value in &plan_binds {
-        query = match value {
-            Value::String(text) => query.bind(text),
-            Value::Number(number) => query.bind(number.as_f64().unwrap_or_default()),
-            Value::Bool(flag) => query.bind(flag),
-            other => query.bind(other),
-        };
+        query = bind_predicate(query, value);
     }
     if let (Some(sort), Some(trace)) = (&plan.cursor_sort, &plan.cursor_trace) {
         query = query.bind(sort).bind(trace);

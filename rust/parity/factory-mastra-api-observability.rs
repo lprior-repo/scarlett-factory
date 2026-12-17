@@ -26,6 +26,8 @@ pub(super) async fn handle(
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
         let local = local_enabled(&request);
+        let trace_auth = (path == "/api/observability/traces/query")
+            .then(|| super::factory_request_auth::resolve_request_auth(&request));
         let (parts, body) = request.into_parts();
         let body = match to_bytes(body, QUERY_BODY_LIMIT).await {
             Ok(body) => body,
@@ -45,7 +47,14 @@ pub(super) async fn handle(
             }
         };
         if path == "/api/observability/traces/query" {
-            return completed_trace_query(&storage.pool, &headers, body, local).await;
+            let Some(Ok(auth)) = trace_auth else {
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    json!({"error":"unauthorized"}),
+                    &headers,
+                );
+            };
+            return completed_trace_query(&storage.pool, &headers, body, local, &auth).await;
         }
         let numeric = match path.as_str() {
             "/api/observability/metrics/aggregate" => Some(Signal::Metric),
@@ -491,6 +500,7 @@ pub(super) async fn handle(
             // Metric and feedback flags advertise the full analytics families,
             // not merely the presence of stored records and list endpoints.
             flags["logs"] = json!(true);
+            flags["deltaPolling"] = json!(true);
             flags["traceQueryDiscovery"] = json!(true);
             if let Some(discovery) = flags["discovery"].as_object_mut() {
                 for value in discovery.values_mut() {
@@ -615,13 +625,14 @@ async fn completed_trace_query(
     headers: &axum::http::HeaderMap,
     body: axum::body::Bytes,
     local: bool,
+    auth: &super::factory_request_auth::RequestAuth,
 ) -> Response {
     let parsed = match media::parse_trace_query(headers, body).await {
         Ok(parsed) => parsed,
         Err(error) => return media::bad_request(headers, error),
     };
     use super::observability_trace_query::{Reply, handle};
-    match handle(pool, parsed, local).await {
+    match handle(pool, parsed, local, auth).await {
         Ok(Reply::Json(status, body)) => native_json(status, body, headers),
         Ok(Reply::Encoded(body)) => super::native_raw_json(StatusCode::OK, body, headers),
         Err(error) => {

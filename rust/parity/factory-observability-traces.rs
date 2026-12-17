@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
 
 #[path = "factory-observability-trace-delta.rs"]
-mod delta;
+pub(super) mod delta;
 
 #[cfg(test)]
 #[path = "factory-observability-trace-delta-tests.rs"]

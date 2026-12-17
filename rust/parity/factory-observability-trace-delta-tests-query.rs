@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "factory-observability-trace-delta-tests-post.rs"]
+mod post;
+
 const QUERY: &str = "/api/observability/traces/query";
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
