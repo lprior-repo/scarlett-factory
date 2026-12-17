@@ -25,6 +25,10 @@ const OPENAI_END: &str = concat!(
     "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"delta\":\"llo\"}\n\n",
     "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[{\"id\":\"msg_1\",\"content\":[{\"type\":\"output_text\",\"text\":\"héllo\"}]}]}}\n\n",
 );
+const OPENAI_ZERO_USAGE_END: &str = concat!(
+    "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"delta\":\"llo\"}\n\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[{\"id\":\"msg_1\",\"content\":[{\"type\":\"output_text\",\"text\":\"héllo\"}]}],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}}\n\n",
+);
 const ANTHROPIC_DELTA: &str = concat!(
     "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_2\",\"content\":[],\"usage\":{\"input_tokens\":2}}}\n\n",
     "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hé\"}}\n\n",
@@ -175,8 +179,25 @@ async fn check_stream(
     assert_eq!(terminal[0]["payload"], json!({"id":id,"text":"llo"}));
     assert_eq!(terminal[3]["payload"]["output"]["text"], "héllo");
     assert_eq!(terminal[3]["payload"]["stopCause"], "model_finished");
-    if provider == AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral) {
-        assert_eq!(terminal[2]["payload"]["output"]["usage"]["totalTokens"], 6);
+    let usage = &terminal[2]["payload"]["output"]["usage"];
+    match provider {
+        AgentProvider::Native(WireKind::OpenAi) if suffix == OPENAI_END => {
+            assert_eq!(usage, &json!({}), "absent usage must stay unreported");
+        }
+        AgentProvider::Native(WireKind::OpenAi) => {
+            assert_eq!(usage["inputTokens"], json!(0));
+            assert_eq!(usage["outputTokens"], json!(0));
+            assert_eq!(usage["totalTokens"], json!(0));
+        }
+        AgentProvider::Native(WireKind::Anthropic) => {
+            assert_eq!(usage["inputTokens"], json!(2));
+            assert_eq!(usage["outputTokens"], json!(7));
+            assert_eq!(usage["totalTokens"], json!(9));
+        }
+        AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral) => {
+            assert_eq!(usage["totalTokens"], json!(6));
+        }
+        _ => {}
     }
     assert!(tail.ends_with(DONE.as_bytes()));
     Ok(())
@@ -188,6 +209,17 @@ async fn openai_releases_text_before_eof() -> TestResult {
         AgentProvider::Native(WireKind::OpenAi),
         OPENAI_DELTA,
         OPENAI_END,
+        "msg_1",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn openai_stream_measured_zero_usage_stays_reported() -> TestResult {
+    check_stream(
+        AgentProvider::Native(WireKind::OpenAi),
+        OPENAI_DELTA,
+        OPENAI_ZERO_USAGE_END,
         "msg_1",
     )
     .await
