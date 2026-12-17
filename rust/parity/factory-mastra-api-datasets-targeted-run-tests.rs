@@ -202,6 +202,49 @@ async fn targeted_run_uses_pinned_processor_data_and_keeps_the_same_receipt_on_r
     Ok(())
 }
 
+#[tokio::test]
+async fn targeted_result_dates_are_utc_on_both_schemas() -> TestResult {
+    for full_schema in [false, true] {
+        check_utc_dates(full_schema).await?;
+    }
+    Ok(())
+}
+
+async fn check_utc_dates(full_schema: bool) -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture_with_zone(&db, full_schema, Some("America/New_York")).await?;
+    let zone: String = sqlx::query_scalar("SHOW TimeZone").fetch_one(&pool).await?;
+    assert_eq!(zone, "America/New_York");
+    let item = add(&router, json!({"input":{"phase":"outputStep","messages":[]}})).await?;
+    create(&router).await?;
+    let run = ok(&router, Method::POST, &item_run(&item), json!({})).await?;
+    let row = &run["result"];
+    let result_id = row["id"].as_str().ok_or("missing result id")?;
+    let stored: (i64, i64) = sqlx::query_as(
+        r#"SELECT floor(extract(epoch FROM "startedAt") * 1000)::bigint,
+            floor(extract(epoch FROM "startedAtZ") * 1000)::bigint
+            FROM mastra_experiment_results WHERE id=$1"#,
+    ).bind(result_id).fetch_one(&pool).await?;
+    assert_eq!(stored.0, stored.1);
+    let started = chrono::DateTime::parse_from_rfc3339(row["startedAt"].as_str().ok_or("missing startedAt")?)?;
+    assert_eq!(started.timestamp_millis(), stored.0);
+    let mut txn = pool.begin().await?;
+    sqlx::query("SET LOCAL TIME ZONE 'UTC'").execute(&mut *txn).await?;
+    sqlx::query(r#"UPDATE mastra_experiment_results SET
+        "startedAtZ"='2026-02-10 08:00:00.123',"startedAt"='2026-02-10 07:00:00',
+        "completedAtZ"=NULL,"completedAt"='2026-02-10 08:02:00.456',
+        "createdAtZ"='2026-02-10 08:01:00.789' WHERE id=$1"#,
+    ).bind(result_id).execute(&mut *txn).await?;
+    txn.commit().await?;
+    let path = format!("{EXPERIMENT}/results/{result_id}");
+    let reviewed = ok(&router, Method::PATCH, &path, json!({"comment":"checked UTC"})).await?;
+    assert_eq!(reviewed["startedAt"], "2026-02-10T08:00:00.123Z");
+    assert_eq!(reviewed["completedAt"], "2026-02-10T08:02:00.456Z");
+    assert_eq!(reviewed["createdAt"], "2026-02-10T08:01:00.789Z");
+    assert_eq!(results(&router).await?["results"], json!([reviewed]));
+    Ok(())
+}
+
 async fn concurrent_attempts(router: &Router, path: &str) -> TestResult<(Value, Value)> {
     let left_hook = Arc::new(BeforeSettlement::default());
     let right_hook = Arc::new(BeforeSettlement::default());

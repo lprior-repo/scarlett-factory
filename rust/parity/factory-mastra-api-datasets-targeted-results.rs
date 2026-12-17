@@ -186,14 +186,23 @@ pub(super) async fn settle(
 }
 
 pub(in super::super) fn experiment_result_projection(target: &str) -> String {
+    let started = utc_result_date("startedAt");
+    let completed = utc_result_date("completedAt");
+    let created = utc_result_date("createdAt");
     format!(
         r#"(to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
         || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',{target})
         || CASE WHEN {target} IS NOT NULL THEN jsonb_build_object(
-            'startedAt',to_char(COALESCE(r."startedAtZ" AT TIME ZONE 'UTC',r."startedAt"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-            'completedAt',to_char(COALESCE(r."completedAtZ" AT TIME ZONE 'UTC',r."completedAt"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-            'createdAt',to_char(COALESCE(r."createdAtZ" AT TIME ZONE 'UTC',r."createdAt"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            'startedAt',{started},'completedAt',{completed},'createdAt',{created}
         ) ELSE '{{}}'::jsonb END"#,
+    )
+}
+
+fn utc_result_date(column: &str) -> String {
+    format!(
+        r#"to_char(COALESCE(CASE WHEN pg_typeof(r."{column}Z")='timestamptz'::regtype
+            THEN r."{column}Z"::timestamptz AT TIME ZONE 'UTC'
+            ELSE r."{column}Z"::timestamp END,r."{column}"),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#
     )
 }
 
@@ -204,6 +213,7 @@ async fn write_result(
     current: Capture,
     execution: Execution,
 ) -> sqlx::Result<Value> {
+    sqlx::query("SET LOCAL TIME ZONE 'UTC'").execute(&mut **tx).await?;
     let projection = experiment_result_projection("'workflow'::text");
     let query = format!(
         r#"WITH existing AS (
