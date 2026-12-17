@@ -399,7 +399,7 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                     if part["type"] == "text" {
                         segments.last_mut()?.push_str(part["text"].as_str()?);
                     } else {
-                        calls.push(part.get("toolInvocation")?.clone());
+                        calls.push(stored_tool_call(part.get("toolInvocation")?));
                         segments.push(String::new());
                     }
                 }
@@ -459,7 +459,10 @@ fn openai_input(
             "assistant" => {
                 for part in content["parts"].as_array()? {
                     if part["type"] == "tool-invocation" {
-                        super::task_wire::append(&mut input, &part["toolInvocation"]);
+                        super::task_wire::append(
+                            &mut input,
+                            &stored_tool_call(&part["toolInvocation"]),
+                        );
                     } else if part["type"] == "text" {
                         let item_id = part["providerMetadata"]["openai"]["itemId"].as_str();
                         match item_id {
@@ -504,8 +507,24 @@ fn tool_part(call: &Value, at: i64) -> Value {
         .and_then(|m| m.shift_remove("providerMetadata"))
         .unwrap_or_default();
     options["mastra"] = super::task_events::call_token_estimates(call);
-    invocation["state"] = json!("result");
+    invocation["state"] = if tool_error(call).is_some() {
+        json!("output-error")
+    } else {
+        json!("result")
+    };
     json!({"type":"tool-invocation","toolInvocation":invocation,"providerMetadata":options,"updatedAt":at})
+}
+
+fn tool_error(call: &Value) -> Option<&str> {
+    call["errorText"].as_str()
+}
+
+fn stored_tool_call(call: &Value) -> Value {
+    let mut invocation = call.clone();
+    if tool_error(call).is_some() {
+        invocation["state"] = json!("output-error");
+    }
+    invocation
 }
 
 struct Reply {
@@ -1169,7 +1188,15 @@ impl StreamFinish<'_> {
                 ) {
                     part["createdAt"] = assistant.timestamp.into();
                 } else if let Some(call) = part.get("toolInvocation") {
-                    *part = json!({"type":format!("tool-{}",call["toolName"].as_str().unwrap_or_default()),"toolCallId":call["toolCallId"],"state":"output-available","input":call["args"],"output":call["result"],"callProviderMetadata":part["providerMetadata"]});
+                    let mut projected = json!({"type":format!("tool-{}",call["toolName"].as_str().unwrap_or_default()),"toolCallId":call["toolCallId"],"input":call["args"],"callProviderMetadata":part["providerMetadata"]});
+                    if let Some(error) = tool_error(call) {
+                        projected["state"] = json!("output-error");
+                        projected["errorText"] = json!(error);
+                    } else {
+                        projected["state"] = json!("output-available");
+                        projected["output"] = call["result"].clone();
+                    }
+                    *part = projected;
                 }
             }
             let mut meta = assistant.content["metadata"].take();
@@ -1206,7 +1233,7 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
         let calls = group
             .iter()
             .filter_map(|part| {
-                let mut call = part.get("toolInvocation")?.clone();
+                let mut call = stored_tool_call(part.get("toolInvocation")?);
                 call["providerMetadata"] = part["providerMetadata"].clone();
                 Some(call)
             })
@@ -1522,7 +1549,7 @@ pub(super) fn storage_failure(headers: &HeaderMap) -> Response {
 }
 #[cfg(test)]
 mod ordered_tool_tests {
-    use super::{Run, TaskStep, anthropic_history, projected_messages};
+    use super::{Run, StreamFinish, TaskStep, anthropic_history, openai_input, projected_messages};
     use factory_turn::turn_wire::WireKind;
     use serde_json::{Value, json};
 
@@ -1594,6 +1621,62 @@ mod ordered_tool_tests {
             .map(|part| part["type"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(types, ["text", "tool-call", "text", "tool-call", "text"]);
+    }
+
+    #[test]
+    fn failed_task_survives_transcript_reload_and_finish_projection() {
+        let run = run(TaskStep {
+            id: "failed-tool".into(),
+            lead: String::new(),
+            tail: String::new(),
+            segments: Some(vec![String::new(), String::new()]),
+            invocations: vec![json!({"toolCallId":"toolu_failed","toolName":"task_check",
+                "args":{},"state":"output-error","errorText":"task storage unavailable"})],
+            signal: None,
+            created_at: 42,
+        });
+        let mut stored = run.tool_content().unwrap().content;
+        assert_eq!(
+            stored["parts"][0]["toolInvocation"]["state"],
+            "output-error"
+        );
+        stored["parts"][0]["toolInvocation"]["state"] = json!("result");
+        let history = anthropic_history(&[json!({"role":"assistant","content":stored})]).unwrap();
+        assert_eq!(
+            history[1]["content"][0],
+            json!({"type":"tool_result","tool_use_id":"toolu_failed",
+            "content":"task storage unavailable","is_error":true})
+        );
+        let messages = projected_messages("assistant", &stored);
+        assert_eq!(
+            messages[1]["content"][0]["output"],
+            json!({"type":"error-text","value":"task storage unavailable"})
+        );
+        let openai = openai_input(
+            &[],
+            &[json!({"role":"assistant","content":stored})],
+            &[],
+            false,
+        )
+        .unwrap();
+        let output = openai
+            .iter()
+            .find(|item| item["type"] == "function_call_output")
+            .unwrap();
+        assert_eq!(output["call_id"], "toolu_failed");
+        assert_eq!(
+            serde_json::from_str::<Value>(output["output"].as_str().unwrap()).unwrap(),
+            json!({"error":"task storage unavailable"})
+        );
+        let finish = StreamFinish {
+            run: &run,
+            assistant: None,
+        }
+        .response(&json!({}));
+        let tool = &finish["uiMessages"][0]["parts"][0];
+        assert_eq!(tool["state"], "output-error");
+        assert_eq!(tool["errorText"], "task storage unavailable");
+        assert!(tool.get("output").is_none());
     }
 
     #[test]
