@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use crate::units::{
     DispatchRuntime, Original,
     factory_mastra_api_vector_pg::{VectorPgConfig, VectorPgStore},
 };
+use mastra_embed::semantic_index::{LocalEmbedderIdentity, SemanticIndexRequest};
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
@@ -88,20 +90,34 @@ async fn database(with_extension: bool) -> Result<(ReplayDb, PgPool), Box<dyn Er
         ToolPaths::from_path()?
     };
     let db = ReplayDb::start(tools).await?;
-    let pool = PgPoolOptions::new().max_connections(1).connect(&db.url()).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&db.url())
+        .await?;
     if with_extension {
-        sqlx::query("CREATE SCHEMA vector_ops").execute(&pool).await?;
-        sqlx::query("CREATE EXTENSION vector SCHEMA vector_ops").execute(&pool).await?;
+        sqlx::query("CREATE SCHEMA vector_ops")
+            .execute(&pool)
+            .await?;
+        sqlx::query("CREATE EXTENSION vector SCHEMA vector_ops")
+            .execute(&pool)
+            .await?;
     }
     Ok((db, pool))
 }
 
-async fn mounted(db: &ReplayDb, pool: &PgPool, config: Option<VectorPgConfig>) -> Result<Router, Box<dyn Error>> {
+async fn mounted(
+    db: &ReplayDb,
+    pool: &PgPool,
+    config: Option<VectorPgConfig>,
+) -> Result<Router, Box<dyn Error>> {
     let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     if let Some(config) = config {
-        storage.vector_store = Some(Arc::new(VectorPgStore::open(pool.clone(), config).await
-            .map_err(|error| error.message)?));
+        storage.vector_store = Some(Arc::new(
+            VectorPgStore::open(pool.clone(), config)
+                .await
+                .map_err(|error| std::io::Error::other(error.message))?,
+        ));
     }
     let (_shutdown, shutdown_rx) = watch::channel(false);
     Ok(crate::units::router(
@@ -119,12 +135,25 @@ async fn build_router(with_store: bool) -> Result<(Router, ReplayDb), Box<dyn Er
     Ok((router, db))
 }
 
-async fn post(router: &Router, path: &str, body: Value, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+async fn post(
+    router: &Router,
+    path: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value, Box<dyn Error>> {
     let path = format!("/api/vector/{STORE_NAME}/{path}");
-    json_body(request(router, Method::POST, &path, Some(body)).await?, status).await
+    json_body(
+        request(router, Method::POST, &path, Some(body)).await?,
+        status,
+    )
+    .await
 }
 
-async fn describe(router: &Router, index: &str, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+async fn describe(
+    router: &Router,
+    index: &str,
+    status: StatusCode,
+) -> Result<Value, Box<dyn Error>> {
     let path = format!("/api/vector/{STORE_NAME}/indexes/{index}");
     json_body(request(router, Method::GET, &path, None).await?, status).await
 }
@@ -148,7 +177,10 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     );
 
     let response = request(&router, Method::GET, &format!("{base}/indexes"), None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!(["embeddings"]));
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!(["embeddings"])
+    );
 
     let response = request(
         &router,
@@ -198,10 +230,13 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     assert_eq!(results[1]["id"], json!("v2"));
     assert_eq!(results[2]["id"], json!("v3"));
     assert_eq!(results[0]["metadata"], json!({"tag":"a"}));
-    assert_eq!(results[0]["vector"], json!([1,0,0,0]));
+    assert_eq!(results[0]["vector"], json!([1, 0, 0, 0]));
     let score0 = results[0]["score"].as_f64().ok_or("score missing")?;
     let score1 = results[1]["score"].as_f64().ok_or("score missing")?;
-    assert!(score0 > score1, "cosine ordering broken: {score0} <= {score1}");
+    assert!(
+        score0 > score1,
+        "cosine ordering broken: {score0} <= {score1}"
+    );
 
     let response = request(
         &router,
@@ -226,13 +261,25 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
         (json!({"$and":[{}]}), json!(["v1", "v2", "v3"])),
         (json!({"$or":[{}, {"tag":"b"}]}), json!(["v2"])),
         (json!({"labels":{"$all":["gold","silver"]}}), json!(["v2"])),
-        (json!({"labels":{"$contains":["gold"]}}), json!(["v2", "v3"])),
+        (
+            json!({"labels":{"$contains":["gold"]}}),
+            json!(["v2", "v3"]),
+        ),
     ] {
-        let results = post(&router, "query", json!({
-            "indexName":"embeddings", "queryVector":[1,0,0,0], "topK":3, "filter":filter
-        }), StatusCode::OK).await?;
+        let results = post(
+            &router,
+            "query",
+            json!({
+                "indexName":"embeddings", "queryVector":[1,0,0,0], "topK":3, "filter":filter
+            }),
+            StatusCode::OK,
+        )
+        .await?;
         let results = results.as_array().ok_or("filtered results not an array")?;
-        assert_eq!(json!(results.iter().map(|row| &row["id"]).collect::<Vec<_>>()), expected);
+        assert_eq!(
+            json!(results.iter().map(|row| &row["id"]).collect::<Vec<_>>()),
+            expected
+        );
     }
 
     let response = request(
@@ -277,19 +324,60 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
         json!({"vectors":[{"name":STORE_NAME,"id":STORE_NAME,"type":"PgVector"}]})
     );
 
-    let response = request(&router, Method::DELETE, &format!("{base}/indexes/embeddings"), None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    let response = request(
+        &router,
+        Method::DELETE,
+        &format!("{base}/indexes/embeddings"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
     let response = request(&router, Method::GET, &format!("{base}/indexes"), None).await?;
     assert_eq!(json_body(response, StatusCode::OK).await?, json!([]));
-    let response = request(&router, Method::GET, &format!("{base}/indexes/embeddings"), None).await?;
-    assert_eq!(json_body(response, StatusCode::NOT_FOUND).await?,
-               json!({"error":"Vector index \"embeddings\" does not exist in this store; legacy relations are not adopted"}));
-    post(&router, "create-index", json!({"indexName":"embeddings","dimension":4,"metric":"cosine"}), StatusCode::OK).await?;
+    let response = request(
+        &router,
+        Method::GET,
+        &format!("{base}/indexes/embeddings"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Vector index \"embeddings\" does not exist in this store; legacy relations are not adopted"})
+    );
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"embeddings","dimension":4,"metric":"cosine"}),
+        StatusCode::OK,
+    )
+    .await?;
     post(&router, "upsert", json!({"indexName":"embeddings","ids":["v1"],"vectors":[[1,0,0,0]],"metadata":[{"tag":"a"}]}), StatusCode::OK).await?;
-    let response = request(&router, Method::GET, &format!("{base}/indexes/embeddings"), None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"dimension":4,"count":1,"metric":"cosine"}));
-    let results = post(&router, "query", json!({"indexName":"embeddings","queryVector":[1,0,0,0],"topK":1}), StatusCode::OK).await?;
-    assert_eq!(results, json!([{"id":"v1","score":1,"metadata":{"tag":"a"}}]));
+    let response = request(
+        &router,
+        Method::GET,
+        &format!("{base}/indexes/embeddings"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"dimension":4,"count":1,"metric":"cosine"})
+    );
+    let results = post(
+        &router,
+        "query",
+        json!({"indexName":"embeddings","queryVector":[1,0,0,0],"topK":1}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        results,
+        json!([{"id":"v1","score":1,"metadata":{"tag":"a"}}])
+    );
     Ok(())
 }
 
@@ -303,8 +391,18 @@ fn named_store_requires_dedicated_schema() {
             _ => None,
         })
     };
-    assert!(with_schema(None).expect_err("missing schema").message.contains("dedicated schema"));
-    assert!(with_schema(Some("public")).expect_err("public schema").message.contains("non-public"));
+    assert!(
+        with_schema(None)
+            .expect_err("missing schema")
+            .message
+            .contains("dedicated schema")
+    );
+    assert!(
+        with_schema(Some("public"))
+            .expect_err("public schema")
+            .message
+            .contains("non-public")
+    );
 }
 
 #[tokio::test]
@@ -321,21 +419,48 @@ async fn vector_store_refuses_to_adopt_relations() -> Result<(), Box<dyn Error>>
         panic!("an existing legacy schema was admitted");
     };
     assert_eq!(error.status, 409);
-    assert!(error.message.contains("Legacy schema adoption and migration are not supported"));
+    assert!(
+        error
+            .message
+            .contains("Legacy schema adoption and migration are not supported")
+    );
 
     let router = mounted(&db, &pool, Some(vector_config())).await?;
     sqlx::query("CREATE TABLE owned_vectors.stray (LIKE public.old_vectors INCLUDING ALL)")
-        .execute(&pool).await?;
-    let response = request(&router, Method::GET, "/api/vector/factory-vectors/indexes", None).await?;
+        .execute(&pool)
+        .await?;
+    let response = request(
+        &router,
+        Method::GET,
+        "/api/vector/factory-vectors/indexes",
+        None,
+    )
+    .await?;
     assert_eq!(json_body(response, StatusCode::OK).await?, json!([]));
-    assert!(describe(&router, "old_vectors", StatusCode::NOT_FOUND).await?["error"]
-        .as_str().is_some_and(|message| message.contains("legacy relations are not adopted")));
-    assert!(describe(&router, "stray", StatusCode::CONFLICT).await?["error"]
-        .as_str().is_some_and(|message| message.contains("Legacy index adoption")));
-    post(&router, "create-index", json!({"indexName":"stray","dimension":2}), StatusCode::CONFLICT).await?;
-    let modified: bool = sqlx::query_scalar("SELECT EXISTS (
+    assert!(
+        describe(&router, "old_vectors", StatusCode::NOT_FOUND).await?["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("legacy relations are not adopted"))
+    );
+    assert!(
+        describe(&router, "stray", StatusCode::CONFLICT).await?["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("Legacy index adoption"))
+    );
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"stray","dimension":2}),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let modified: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
         SELECT FROM information_schema.columns WHERE table_name IN ('old_vectors','stray')
-          AND column_name = 'namespace')").fetch_one(&pool).await?;
+          AND column_name = 'namespace')",
+    )
+    .fetch_one(&pool)
+    .await?;
     assert!(!modified, "legacy relations must remain untouched");
     Ok(())
 }
@@ -348,98 +473,246 @@ async fn delete_respects_namespace_boundaries_and_store_ownership() -> Result<()
     let a = mounted(&db, &pool, Some(config.clone())).await?;
     config.namespace = "other".into();
     let b = mounted(&db, &pool, Some(config)).await?;
-    post(&a, "create-index", json!({"indexName":"solo","dimension":2}), StatusCode::OK).await?;
-    post(&a, "upsert", json!({"indexName":"solo","ids":["a1"],"vectors":[[1,0]]}), StatusCode::OK).await?;
-    post(&a, "create-index", json!({"indexName":"shared_idx","dimension":2}), StatusCode::OK).await?;
-    post(&a, "upsert", json!({"indexName":"shared_idx","ids":["a1"],"vectors":[[1,0]],"metadata":[{"who":"a"}]}), StatusCode::OK).await?;
-    post(&b, "upsert", json!({"indexName":"shared_idx","ids":["b1"],"vectors":[[0,1]],"metadata":[{"who":"b"}]}), StatusCode::OK).await?;
+    post(
+        &a,
+        "create-index",
+        json!({"indexName":"solo","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &a,
+        "upsert",
+        json!({"indexName":"solo","ids":["a1"],"vectors":[[1,0]]}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &a,
+        "create-index",
+        json!({"indexName":"shared_idx","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &a,
+        "upsert",
+        json!({"indexName":"shared_idx","ids":["a1"],"vectors":[[1,0]],"metadata":[{"who":"a"}]}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &b,
+        "upsert",
+        json!({"indexName":"shared_idx","ids":["b1"],"vectors":[[0,1]],"metadata":[{"who":"b"}]}),
+        StatusCode::OK,
+    )
+    .await?;
 
     let rejection = json_body(
-        request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/shared_idx"), None).await?,
-        StatusCode::CONFLICT).await?;
-    assert!(rejection["error"].as_str().is_some_and(|message| message.contains("shared with other namespaces")));
-    assert_eq!(describe(&a, "shared_idx", StatusCode::OK).await?["count"], json!(1));
-    assert_eq!(describe(&b, "shared_idx", StatusCode::OK).await?["count"], json!(1));
+        request(
+            &a,
+            Method::DELETE,
+            &format!("/api/vector/{STORE_NAME}/indexes/shared_idx"),
+            None,
+        )
+        .await?,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert!(
+        rejection["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("shared with other namespaces"))
+    );
+    assert_eq!(
+        describe(&a, "shared_idx", StatusCode::OK).await?["count"],
+        json!(1)
+    );
+    assert_eq!(
+        describe(&b, "shared_idx", StatusCode::OK).await?["count"],
+        json!(1)
+    );
 
-    let response = request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/solo"), None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
-    let response = request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/solo"), None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
-    let listed = json_body(request(&a, Method::GET, &format!("/api/vector/{STORE_NAME}/indexes"), None).await?, StatusCode::OK).await?;
+    let response = request(
+        &a,
+        Method::DELETE,
+        &format!("/api/vector/{STORE_NAME}/indexes/solo"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
+    let response = request(
+        &a,
+        Method::DELETE,
+        &format!("/api/vector/{STORE_NAME}/indexes/solo"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
+    let listed = json_body(
+        request(
+            &a,
+            Method::GET,
+            &format!("/api/vector/{STORE_NAME}/indexes"),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
     assert_eq!(listed, json!(["shared_idx"]));
 
-    let wrong = request(&a, Method::DELETE, "/api/vector/other-store/indexes/shared_idx", None).await?;
-    assert_eq!(json_body(wrong, StatusCode::NOT_FOUND).await?,
-               json!({"error":"Vector with name other-store not found"}));
-    assert_eq!(describe(&a, "shared_idx", StatusCode::OK).await?["count"], json!(1));
+    let wrong = request(
+        &a,
+        Method::DELETE,
+        "/api/vector/other-store/indexes/shared_idx",
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(wrong, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Vector with name other-store not found"})
+    );
+    assert_eq!(
+        describe(&a, "shared_idx", StatusCode::OK).await?["count"],
+        json!(1)
+    );
 
     sqlx::raw_sql("CREATE TABLE owned_vectors.squatter (vector_id text PRIMARY KEY, embedding vector_ops.vector(2), metadata jsonb, namespace varchar(255)); INSERT INTO owned_vectors.squatter VALUES ('s1', '[1,0]', '{}', 'default')")
         .execute(&pool).await?;
     let squatter = json_body(
-        request(&a, Method::DELETE, &format!("/api/vector/{STORE_NAME}/indexes/squatter"), None).await?,
-        StatusCode::CONFLICT).await?;
-    assert!(squatter["error"].as_str().is_some_and(|message| message.contains("Legacy index adoption")));
-    let sentinel: String = sqlx::query_scalar("SELECT vector_id FROM owned_vectors.squatter").fetch_one(&pool).await?;
+        request(
+            &a,
+            Method::DELETE,
+            &format!("/api/vector/{STORE_NAME}/indexes/squatter"),
+            None,
+        )
+        .await?,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert!(
+        squatter["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("Legacy index adoption"))
+    );
+    let sentinel: String = sqlx::query_scalar("SELECT vector_id FROM owned_vectors.squatter")
+        .fetch_one(&pool)
+        .await?;
     assert_eq!(sentinel, "s1");
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
-async fn vector_caps_charge_distinct_new_keys_and_counts_are_namespace_local() -> Result<(), Box<dyn Error>> {
+async fn vector_caps_charge_distinct_new_keys_and_counts_are_namespace_local()
+-> Result<(), Box<dyn Error>> {
     let (db, pool) = database(true).await?;
     let mut config = vector_config();
     config.max_rows = 2;
     let a = mounted(&db, &pool, Some(config.clone())).await?;
     config.namespace = "other".into();
     let b = mounted(&db, &pool, Some(config)).await?;
-    post(&a, "create-index", json!({"indexName":"embeddings","dimension":2}), StatusCode::OK).await?;
+    post(
+        &a,
+        "create-index",
+        json!({"indexName":"embeddings","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
     let ids = post(&a, "upsert", json!({
         "indexName":"embeddings","ids":["shared","shared","shared"],"vectors":[[1,0],[1,0],[0,1]],
         "metadata":[{"version":"first"},{"version":"second"},{"version":"last"}]
     }), StatusCode::OK).await?;
     assert_eq!(ids, json!({"ids":["shared","shared","shared"]}));
-    let right_after = post(&a, "query", json!({"indexName":"embeddings","queryVector":[1,0]}), StatusCode::OK).await?;
-    assert_eq!(right_after, json!([{"id":"shared","score":0,"metadata":{"version":"last"}}]));
+    let right_after = post(
+        &a,
+        "query",
+        json!({"indexName":"embeddings","queryVector":[1,0]}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        right_after,
+        json!([{"id":"shared","score":0,"metadata":{"version":"last"}}])
+    );
     post(&b, "upsert", json!({
         "indexName":"embeddings","ids":["shared"],"vectors":[[1,0]],"metadata":[{"version":"other"}]
     }), StatusCode::OK).await?;
     for router in [&a, &b] {
-        assert_eq!(describe(router, "embeddings", StatusCode::OK).await?,
-                   json!({"dimension":2,"count":1,"metric":"cosine"}));
+        assert_eq!(
+            describe(router, "embeddings", StatusCode::OK).await?,
+            json!({"dimension":2,"count":1,"metric":"cosine"})
+        );
     }
     post(&a, "upsert", json!({
         "indexName":"embeddings","ids":["shared"],"vectors":[[0,1]],"metadata":[{"version":"updated"}]
     }), StatusCode::OK).await?;
-    let rejection = post(&b, "upsert", json!({
-        "indexName":"embeddings","ids":["shared","overflow"],"vectors":[[0,1],[1,0]]
-    }), StatusCode::INTERNAL_SERVER_ERROR).await?;
-    assert!(rejection["error"].as_str().is_some_and(|message| message.contains("row maximum 2")));
+    let rejection = post(
+        &b,
+        "upsert",
+        json!({
+            "indexName":"embeddings","ids":["shared","overflow"],"vectors":[[0,1],[1,0]]
+        }),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    assert!(
+        rejection["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("row maximum 2"))
+    );
     let query = json!({"indexName":"embeddings","queryVector":[1,0],"topK":2,"includeVector":true});
-    assert_eq!(post(&a, "query", query.clone(), StatusCode::OK).await?,
-               json!([{"id":"shared","score":0,"metadata":{"version":"updated"},"vector":[0,1]}]));
-    assert_eq!(post(&b, "query", query, StatusCode::OK).await?,
-               json!([{"id":"shared","score":1,"metadata":{"version":"other"},"vector":[1,0]}]));
+    assert_eq!(
+        post(&a, "query", query.clone(), StatusCode::OK).await?,
+        json!([{"id":"shared","score":0,"metadata":{"version":"updated"},"vector":[0,1]}])
+    );
+    assert_eq!(
+        post(&b, "query", query, StatusCode::OK).await?,
+        json!([{"id":"shared","score":1,"metadata":{"version":"other"},"vector":[1,0]}])
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
-async fn held_write_lock_expires_without_leaking_a_checkout_or_writing() -> Result<(), Box<dyn Error>> {
+async fn held_write_lock_expires_without_leaking_a_checkout_or_writing()
+-> Result<(), Box<dyn Error>> {
     let (db, pool) = database(true).await?;
     let router = mounted(&db, &pool, Some(vector_config())).await?;
-    post(&router, "create-index", json!({"indexName":"locked","dimension":2}), StatusCode::OK).await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"locked","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
     let control = PgPool::connect(&db.url()).await?;
     let mut tx = control.begin().await?;
-    sqlx::query("LOCK TABLE owned_vectors.locked IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
+    sqlx::query("LOCK TABLE owned_vectors.locked IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
     let upsert = json!({"indexName":"locked","ids":["should-not-appear"],"vectors":[[1,0]]});
     let error = post(&router, "upsert", upsert, StatusCode::GATEWAY_TIMEOUT).await?;
     assert_eq!(error, json!({"error":"Vector database deadline exceeded"}));
     tx.rollback().await?;
-    assert_eq!(describe(&router, "locked", StatusCode::OK).await?["count"], json!(0));
+    assert_eq!(
+        describe(&router, "locked", StatusCode::OK).await?["count"],
+        json!(0)
+    );
     let upsert = json!({"indexName":"locked","ids":["written"],"vectors":[[1,0]]});
     post(&router, "upsert", upsert, StatusCode::OK).await?;
-    assert_eq!(describe(&router, "locked", StatusCode::OK).await?["count"], json!(1));
+    assert_eq!(
+        describe(&router, "locked", StatusCode::OK).await?["count"],
+        json!(1)
+    );
     Ok(())
 }
 
@@ -448,23 +721,53 @@ async fn held_write_lock_expires_without_leaking_a_checkout_or_writing() -> Resu
 async fn later_database_failure_rolls_back_a_vector_batch() -> Result<(), Box<dyn Error>> {
     let (db, pool) = database(true).await?;
     let router = mounted(&db, &pool, Some(vector_config())).await?;
-    post(&router, "create-index", json!({"indexName":"batch","dimension":2}), StatusCode::OK).await?;
-    post(&router, "upsert", json!({"indexName":"batch","ids":["id0000"],"vectors":[[1,0]],
-        "metadata":[{"version":"before"}]}), StatusCode::OK).await?;
-    sqlx::query("ALTER TABLE owned_vectors.batch ADD CHECK (vector_id <> 'id0256')").execute(&pool).await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"batch","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":"batch","ids":["id0000"],"vectors":[[1,0]],
+        "metadata":[{"version":"before"}]}),
+        StatusCode::OK,
+    )
+    .await?;
+    sqlx::query("ALTER TABLE owned_vectors.batch ADD CHECK (vector_id <> 'id0256')")
+        .execute(&pool)
+        .await?;
     let ids: Vec<_> = (0..257).map(|i| format!("id{i:04}")).collect();
-    post(&router, "upsert", json!({"indexName":"batch","ids":ids,"vectors":vec![[0,1];257]}),
-        StatusCode::INTERNAL_SERVER_ERROR).await?;
-    assert_eq!(describe(&router, "batch", StatusCode::OK).await?["count"], json!(1));
-    assert_eq!(post(&router, "query", json!({"indexName":"batch","queryVector":[1,0],"includeVector":true}),
-                    StatusCode::OK).await?,
-               json!([{"id":"id0000","score":1,"metadata":{"version":"before"},"vector":[1,0]}]));
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":"batch","ids":ids,"vectors":vec![[0,1];257]}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    assert_eq!(
+        describe(&router, "batch", StatusCode::OK).await?["count"],
+        json!(1)
+    );
+    assert_eq!(
+        post(
+            &router,
+            "query",
+            json!({"indexName":"batch","queryVector":[1,0],"includeVector":true}),
+            StatusCode::OK
+        )
+        .await?,
+        json!([{"id":"id0000","score":1,"metadata":{"version":"before"},"vector":[1,0]}])
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
-async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric() -> Result<(), Box<dyn Error>> {
+async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric()
+-> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(true).await?;
     let prefix = "x".repeat(62);
     let dot = format!("{prefix}a");
@@ -473,47 +776,131 @@ async fn long_indexes_keep_their_metrics_and_delete_recreates_with_a_new_metric(
         (&dot, "dotproduct", json!(["long", "near"])),
         (&distance, "euclidean", json!(["near", "far", "long"])),
     ] {
-        let created = post(&router, "create-index", json!({"indexName":index,"dimension":2,"metric":metric}), StatusCode::OK).await?;
+        let created = post(
+            &router,
+            "create-index",
+            json!({"indexName":index,"dimension":2,"metric":metric}),
+            StatusCode::OK,
+        )
+        .await?;
         assert_eq!(created, json!({"success":true}));
-        post(&router, "upsert", json!({"indexName":index,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}), StatusCode::OK).await?;
-        let results = post(&router, "query", json!({"indexName":index,"queryVector":[1,0],"topK":3}), StatusCode::OK).await?;
-        let ids: Vec<_> = results.as_array().ok_or("array expected")?.iter().map(|item| &item["id"]).collect();
+        post(
+            &router,
+            "upsert",
+            json!({"indexName":index,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}),
+            StatusCode::OK,
+        )
+        .await?;
+        let results = post(
+            &router,
+            "query",
+            json!({"indexName":index,"queryVector":[1,0],"topK":3}),
+            StatusCode::OK,
+        )
+        .await?;
+        let ids: Vec<_> = results
+            .as_array()
+            .ok_or("array expected")?
+            .iter()
+            .map(|item| &item["id"])
+            .collect();
         assert_eq!(json!(ids), expected);
     }
-    post(&router, "query", json!({"indexName":dot,"queryVector":[1,0],"topK":1.5}), StatusCode::INTERNAL_SERVER_ERROR).await?;
-    post(&router, "create-index", json!({"indexName":dot,"dimension":3}), StatusCode::CONFLICT).await?;
+    post(
+        &router,
+        "query",
+        json!({"indexName":dot,"queryVector":[1,0],"topK":1.5}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":dot,"dimension":3}),
+        StatusCode::CONFLICT,
+    )
+    .await?;
     let path = format!("/api/vector/{STORE_NAME}/indexes/{dot}");
     let response = request(&router, Method::DELETE, &path, None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
     let response = request(&router, Method::DELETE, &path, None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"success":true}));
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"success":true})
+    );
     assert_eq!(describe(&router, &dot, StatusCode::NOT_FOUND).await?["error"].as_str(),
                Some(format!("Vector index {dot:?} does not exist in this store; legacy relations are not adopted").as_str()));
-    post(&router, "create-index", json!({"indexName":dot,"dimension":2,"metric":"euclidean"}), StatusCode::OK).await?;
-    post(&router, "upsert", json!({"indexName":dot,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}), StatusCode::OK).await?;
-    let changed = post(&router, "query", json!({"indexName":dot,"queryVector":[1,0],"topK":1}), StatusCode::OK).await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":dot,"dimension":2,"metric":"euclidean"}),
+        StatusCode::OK,
+    )
+    .await?;
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":dot,"ids":["near","long","far"],"vectors":[[1,0],[4,1],[-2,0]]}),
+        StatusCode::OK,
+    )
+    .await?;
+    let changed = post(
+        &router,
+        "query",
+        json!({"indexName":dot,"queryVector":[1,0],"topK":1}),
+        StatusCode::OK,
+    )
+    .await?;
     assert_eq!(changed, json!([{"id":"near","score":1,"metadata":{}}]));
-    assert_eq!(describe(&router, &dot, StatusCode::OK).await?, json!({"dimension":2,"count":3,"metric":"euclidean"}));
+    assert_eq!(
+        describe(&router, &dot, StatusCode::OK).await?,
+        json!({"dimension":2,"count":3,"metric":"euclidean"})
+    );
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
-async fn a_conflicting_physical_name_rolls_back_create_and_preserves_its_owner() -> Result<(), Box<dyn Error>> {
+async fn a_conflicting_physical_name_rolls_back_create_and_preserves_its_owner()
+-> Result<(), Box<dyn Error>> {
     let (db, pool) = database(true).await?;
     let router = mounted(&db, &pool, Some(vector_config())).await?;
     let physical = "owned_vectors._scarlett_vec_8bbc81d323c650ada9b49611e3e372fc19a98bd1_ivf";
-    sqlx::raw_sql(&format!("CREATE TABLE {physical} (n integer); INSERT INTO {physical} VALUES (42)"))
-        .execute(&pool).await?;
+    sqlx::raw_sql(&format!(
+        "CREATE TABLE {physical} (n integer); INSERT INTO {physical} VALUES (42)"
+    ))
+    .execute(&pool)
+    .await?;
     let body = json!({"indexName":"blocked_create","dimension":2});
-    post(&router, "create-index", body.clone(), StatusCode::INTERNAL_SERVER_ERROR).await?;
-    let partial: bool = sqlx::query_scalar("SELECT to_regclass('owned_vectors.blocked_create') IS NOT NULL")
-        .fetch_one(&pool).await?;
-    assert!(!partial, "failed physical index DDL must roll back the table too");
-    let sentinel: i32 = sqlx::query_scalar(&format!("SELECT n FROM {physical}")).fetch_one(&pool).await?;
+    post(
+        &router,
+        "create-index",
+        body.clone(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    let partial: bool =
+        sqlx::query_scalar("SELECT to_regclass('owned_vectors.blocked_create') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(
+        !partial,
+        "failed physical index DDL must roll back the table too"
+    );
+    let sentinel: i32 = sqlx::query_scalar(&format!("SELECT n FROM {physical}"))
+        .fetch_one(&pool)
+        .await?;
     assert_eq!(sentinel, 42);
-    sqlx::query(&format!("DROP TABLE {physical}")).execute(&pool).await?;
-    assert_eq!(post(&router, "create-index", body, StatusCode::OK).await?, json!({"success":true}));
+    sqlx::query(&format!("DROP TABLE {physical}"))
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        post(&router, "create-index", body, StatusCode::OK).await?,
+        json!({"success":true})
+    );
     Ok(())
 }
 
@@ -521,16 +908,45 @@ async fn a_conflicting_physical_name_rolls_back_create_and_preserves_its_owner()
 #[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
 async fn oversized_vector_results_fail_without_partial_payloads() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(true).await?;
-    post(&router, "create-index", json!({"indexName":"large","dimension":2}), StatusCode::OK).await?;
+    post(
+        &router,
+        "create-index",
+        json!({"indexName":"large","dimension":2}),
+        StatusCode::OK,
+    )
+    .await?;
     let ids: Vec<_> = (0..40).map(|i| format!("id{i:02}")).collect();
     let large_metadata = json!({"text":"x".repeat(60_000)});
-    post(&router, "upsert", json!({"indexName":"large","ids":ids,"vectors":vec![[1,0];40],
-        "metadata":vec![large_metadata;40]}), StatusCode::OK).await?;
-    let single = post(&router, "query", json!({"indexName":"large","queryVector":[1,0],"topK":1}), StatusCode::OK).await?;
+    post(
+        &router,
+        "upsert",
+        json!({"indexName":"large","ids":ids,"vectors":vec![[1,0];40],
+        "metadata":vec![large_metadata;40]}),
+        StatusCode::OK,
+    )
+    .await?;
+    let single = post(
+        &router,
+        "query",
+        json!({"indexName":"large","queryVector":[1,0],"topK":1}),
+        StatusCode::OK,
+    )
+    .await?;
     assert_eq!(single[0]["id"], "id00");
-    assert_eq!(single[0]["metadata"]["text"].as_str().map(str::len), Some(60_000));
-    assert_eq!(post(&router, "query", json!({"indexName":"large","queryVector":[1,0],"topK":40}),
-        StatusCode::PAYLOAD_TOO_LARGE).await?, json!({"error":"Vector query result exceeds the metadata or response byte budget"}));
+    assert_eq!(
+        single[0]["metadata"]["text"].as_str().map(str::len),
+        Some(60_000)
+    );
+    assert_eq!(
+        post(
+            &router,
+            "query",
+            json!({"indexName":"large","queryVector":[1,0],"topK":40}),
+            StatusCode::PAYLOAD_TOO_LARGE
+        )
+        .await?,
+        json!({"error":"Vector query result exceeds the metadata or response byte budget"})
+    );
     Ok(())
 }
 
@@ -543,9 +959,16 @@ async fn missing_extension_is_not_installed_by_vector_startup() -> Result<(), Bo
         panic!("a vector store was enabled without the extension");
     };
     assert_eq!(error.status, 503);
-    let changed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'vector')
-        OR EXISTS (SELECT FROM pg_namespace WHERE nspname = 'owned_vectors')").fetch_one(&pool).await?;
-    assert!(!changed, "startup must not install pgvector or create the store without it");
+    let changed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_extension WHERE extname = 'vector')
+        OR EXISTS (SELECT FROM pg_namespace WHERE nspname = 'owned_vectors')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(
+        !changed,
+        "startup must not install pgvector or create the store without it"
+    );
     Ok(())
 }
 
@@ -553,7 +976,10 @@ async fn missing_extension_is_not_installed_by_vector_startup() -> Result<(), Bo
 async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> {
     let (router, _db) = build_router(false).await?;
     let response = request(&router, Method::GET, "/api/vectors", None).await?;
-    assert_eq!(json_body(response, StatusCode::OK).await?, json!({"vectors":[]}));
+    assert_eq!(
+        json_body(response, StatusCode::OK).await?,
+        json!({"vectors":[]})
+    );
 
     let response = request(
         &router,
@@ -567,13 +993,7 @@ async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> 
         json!({"error":"Vector with name whatever not found"})
     );
 
-    let response = request(
-        &router,
-        Method::GET,
-        "/api/vector/whatever/indexes",
-        None,
-    )
-    .await?;
+    let response = request(&router, Method::GET, "/api/vector/whatever/indexes", None).await?;
     assert_eq!(
         json_body(response, StatusCode::NOT_FOUND).await?,
         json!({"error":"Vector with name whatever not found"})
@@ -590,6 +1010,264 @@ async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> 
         json_body(response, StatusCode::NOT_FOUND).await?,
         json!({"error":"Vector with name whatever not found"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Result<(), Box<dyn Error>>
+{
+    const SELECTOR: &str = "local/bge-small";
+    const STORE: &str = "factory-vectors";
+    let (db, pool) = database(true).await?;
+    let store = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "semantic", "topK": 3}}
+    });
+    let request = SemanticIndexRequest::from_resolved_memory(&memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    let dimension = NonZeroU32::new(2).ok_or("zero test dimension")?;
+    let identity = LocalEmbedderIdentity::new(SELECTOR, [7; 32], dimension)?;
+
+    store
+        .create_index(&json!({"indexName":"semantic","dimension":2,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    store
+        .bind_semantic_index(request, identity)
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let reopened = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let listed = reopened
+        .list_indexes()
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(listed, json!(["semantic"]));
+    let raw_upsert = reopened
+        .upsert(&json!({"indexName":"semantic","ids":["raw"],"vectors":[[1,0]]}))
+        .await;
+    assert_eq!(
+        raw_upsert.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let raw_query = reopened
+        .query(&json!({"indexName":"semantic","queryVector":[1,0]}))
+        .await;
+    assert_eq!(
+        raw_query.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let raw_delete = store.delete_index("semantic").await;
+    assert_eq!(
+        raw_delete.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+
+    store
+        .upsert_semantic(
+            &json!({"indexName":"semantic","ids":["bound"],"vectors":[[1,0]]}),
+            request,
+            identity,
+        )
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let response = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            identity,
+        )
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&response)?,
+        json!([{"id":"bound","score":1,"metadata":{}}])
+    );
+
+    sqlx::query("COMMENT ON TABLE owned_vectors.semantic IS 'scarlett:vector-index:v2:local;local/bge-small;invalid;2'").execute(&pool).await?;
+    let malformed_raw = store
+        .upsert(&json!({"indexName":"semantic","ids":["invalid"],"vectors":[[1,0]]}))
+        .await;
+    assert_eq!(
+        malformed_raw.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let malformed_rebind = store.bind_semantic_index(request, identity).await;
+    assert_eq!(
+        malformed_rebind.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    sqlx::query("COMMENT ON TABLE owned_vectors.semantic IS 'scarlett:vector-index:v2:local;local/bge-small;0707070707070707070707070707070707070707070707070707070707070707;2'").execute(&pool).await?;
+
+    let other_space = LocalEmbedderIdentity::new(SELECTOR, [8; 32], dimension)?;
+    let mismatched = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            other_space,
+        )
+        .await;
+    assert_eq!(
+        mismatched.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let metric_change = store
+        .create_index(&json!({"indexName":"semantic","dimension":2,"metric":"euclidean"}))
+        .await;
+    assert_eq!(
+        metric_change.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    assert_eq!(
+        store
+            .describe_index("semantic")
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?["metric"],
+        json!("cosine")
+    );
+
+    let drifted_identity = LocalEmbedderIdentity::new(SELECTOR, [8; 32], dimension)?;
+    let drifted_identity_query = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            drifted_identity,
+        )
+        .await;
+    assert_eq!(
+        drifted_identity_query
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    let deleted = store
+        .delete_semantic_index(request)
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(deleted, json!({"success":true}));
+    assert_eq!(
+        store
+            .delete_semantic_index(request)
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!({"success":true})
+    );
+    let missing_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "not_created"}}
+    });
+    let missing_request = SemanticIndexRequest::from_resolved_memory(&missing_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    let missing_delete = store.delete_semantic_index(missing_request).await;
+    assert_eq!(
+        missing_delete.as_ref().err().map(|error| error.status),
+        Some(404)
+    );
+    assert_eq!(
+        store
+            .delete_semantic_index(missing_request)
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!({"success":true})
+    );
+    store
+        .create_index(&json!({"indexName":"wrong_metric","dimension":2,"metric":"euclidean"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let metric_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "wrong_metric"}}
+    });
+    let metric_request = SemanticIndexRequest::from_resolved_memory(&metric_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(metric_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    store
+        .upsert(&json!({"indexName":"wrong_metric","ids":["still-raw"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+
+    store
+        .create_index(&json!({"indexName":"populated_unbound","dimension":2,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    store
+        .upsert(&json!({"indexName":"populated_unbound","ids":["existing"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let populated_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "populated_unbound"}}
+    });
+    let populated_request = SemanticIndexRequest::from_resolved_memory(&populated_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(populated_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    let raw_results = store
+        .query(&json!({"indexName":"populated_unbound","queryVector":[1,0]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&raw_results)?,
+        json!([{"id":"existing","score":1,"metadata":{}}])
+    );
+
+    store
+        .create_index(&json!({"indexName":"wrong_dimension","dimension":3,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let dimension_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "wrong_dimension"}}
+    });
+    let dimension_request = SemanticIndexRequest::from_resolved_memory(&dimension_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(dimension_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    store
+        .upsert(&json!({"indexName":"wrong_dimension","ids":["still-raw"],"vectors":[[1,0,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    drop(store);
+    drop(pool);
+    drop(db);
     Ok(())
 }
 
