@@ -73,7 +73,6 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
         &required_native_library("MASTRA_EMBED_ORT_DYLIB")?,
     )?;
 
-    // The checked-in descriptor must describe the exact artifact the loader bound.
     let expected_dimension: u32 = desc["dimension"].as_u64().ok_or("descriptor dimension missing")?
         .try_into().map_err(|_| "descriptor dimension out of range")?;
     let dimension = model.dimension().get();
@@ -83,7 +82,6 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
     let selector = desc["selector"].as_str().ok_or("descriptor selector missing")?;
     assert_eq!(model.model_name(), Some(selector), "artifact-declared model name disagrees with descriptor selector");
 
-    // The same descriptor must survive the pgvector table-marker binding unchanged.
     let identity = LocalEmbedderIdentity::new(selector, expected_digest, NonZeroU32::new(expected_dimension).ok_or("zero dimension")?)?;
     let comment = VectorIndexMarker::Local(identity).table_comment();
     assert_eq!(VectorIndexMarker::parse(&comment)?, VectorIndexMarker::Local(identity));
