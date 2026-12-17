@@ -10,7 +10,6 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::factory_audit_write::{self, Event};
-use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
@@ -18,7 +17,6 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_mastra_api_agent_controller::TurnRuntime;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::factory_work_item_split_migration::copy_legacy_card;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
@@ -116,12 +114,6 @@ pub(super) async fn handle(
             headers,
         );
     };
-    if !split_requires_original()
-        && let Err(failure) =
-            copy_legacy_card(pool, &storage.split_window, LOCAL, Some(&project), &card).await
-    {
-        return internal(failure, headers);
-    }
     let identity = format!("human:{LOCAL}:{}", input.request_id);
     let previous =
         async { replay(&mut *pool.acquire().await?, LOCAL, &project, &identity).await }.await;

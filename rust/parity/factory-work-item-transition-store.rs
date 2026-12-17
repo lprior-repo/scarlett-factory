@@ -3,9 +3,7 @@ use mastra_pg::factory_dispatch_leases::begin_claim_transaction;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
-use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
-use super::factory_work_item_parent;
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
@@ -57,19 +55,6 @@ struct Card {
     stage_history: Vec<Value>,
     revision: i32,
     armed: bool,
-}
-
-#[derive(FromRow)]
-struct Legacy {
-    title: String,
-    board: Option<String>,
-    #[sqlx(json)]
-    stages: Value,
-    #[sqlx(json)]
-    stage_history: Vec<Value>,
-    revision: i32,
-    armed: bool,
-    eligible: bool,
 }
 
 pub(super) enum Outcome {
@@ -151,12 +136,6 @@ async fn commit_once(
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     let phase_outcome = request.cause == "phase_outcome";
-    if !phase_outcome
-        && split_requires_original()
-        && let Some(outcome) = commit_legacy(pool, request, binding_id, allows).await?
-    {
-        return Ok(outcome);
-    }
     let mut tx = if phase_outcome {
         begin_claim_transaction(pool).await?
     } else {
@@ -288,125 +267,6 @@ async fn commit_once(
     settle(tx, request, from, title, result, now, changed).await
 }
 
-async fn commit_legacy(
-    pool: &PgPool,
-    request: &Move<'_>,
-    binding_id: Option<&str>,
-    allows: &impl Fn(&str) -> Option<Allowance>,
-) -> Result<Option<Outcome>, sqlx::Error> {
-    let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-        .fetch_one(pool)
-        .await?;
-    if !table_exists {
-        return Ok(None);
-    }
-    let (_guard, mut tx) =
-        factory_work_item_parent::begin(pool, request.org, request.project).await?;
-    if let Some(result) = replay(&mut tx, request.org, request.project, request.ingress).await? {
-        return Ok(Some(Outcome::Replay(result)));
-    }
-    if !lock_active_binding(&mut tx, request, binding_id).await? {
-        return Ok(Some(Outcome::OutsideContract));
-    }
-    let legacy: Option<Legacy> = sqlx::query_as(LEGACY_CARD)
-        .bind(request.org)
-        .bind(request.project)
-        .bind(request.card)
-        .bind(binding_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some(Legacy {
-        title,
-        board,
-        stages,
-        mut stage_history,
-        revision,
-        armed,
-        eligible,
-    }) = legacy
-    else {
-        return Ok(None);
-    };
-    if !eligible || board.as_deref() != Some(request.board) {
-        return Ok(Some(Outcome::OutsideContract));
-    }
-    let Some(from) = stage(&stages) else {
-        return refuse(tx, request, title, None, CANONICAL_PHASE_REASON)
-            .await
-            .map(Some);
-    };
-    match verdict(from, allows) {
-        Ok(()) => {}
-        Err(None) => return Ok(Some(Outcome::OutsideContract)),
-        Err(Some(_)) if i64::from(revision) != request.expected => {
-            return Ok(Some(
-                stale_before_verdict(tx, request, title, from, revision).await?,
-            ));
-        }
-        Err(Some(reason)) => {
-            return Ok(Some(refuse(tx, request, title, Some(from), &reason).await?));
-        }
-    }
-    if !lock_board(&mut tx, request).await? {
-        return Ok(Some(Outcome::OutsideContract));
-    }
-    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
-        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if i64::from(revision) != request.expected {
-        return Ok(Some(Outcome::Evaluated {
-            result: stale(&transition, request.card, revision, from),
-            from: Some(from.to_owned()),
-            title: Some(title),
-            changed: false,
-            queued: false,
-        }));
-    }
-    let moved = from != request.stage;
-    let Some(next_revision) = revision.checked_add(i32::from(moved)) else {
-        return Ok(Some(Outcome::OutsideContract));
-    };
-    let changed = moved || armed;
-    if moved {
-        move_history(&mut stage_history, from, request, now);
-    }
-    if changed {
-        sqlx::query(
-            "UPDATE work_items SET autonomy_armed_at = NULL,
-                 stages = CASE WHEN $2 THEN $3::jsonb ELSE stages END,
-                 stage_history = CASE WHEN $2 THEN $4::jsonb ELSE stage_history END,
-                 revision = $5, updated_at = CASE WHEN $2 THEN $6 ELSE updated_at END
-             WHERE org_id = $7 AND factory_project_id = $8 AND id = $1::uuid",
-        )
-        .bind(request.card)
-        .bind(moved)
-        .bind(json!([request.stage]))
-        .bind(sqlx::types::Json(stage_history))
-        .bind(next_revision)
-        .bind(now)
-        .bind(request.org)
-        .bind(request.project)
-        .execute(&mut *tx)
-        .await?;
-    }
-    let result = accepted(
-        &transition,
-        request.card,
-        next_revision,
-        from,
-        request,
-        &title,
-    );
-    if !request.revoke_binding(&mut tx, binding_id).await? {
-        return Ok(Some(Outcome::OutsideContract));
-    }
-    settle(tx, request, from, title, result, now, changed)
-        .await
-        .map(Some)
-}
-
 impl Move<'_> {
     async fn revoke_binding(
         &self,
@@ -462,23 +322,6 @@ async fn lock_active_binding(
     .await?;
     Ok(active.is_some())
 }
-
-const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w.revision,
-    w.autonomy_armed_at IS NOT NULL AS armed,
-    w.external_source IS NULL
-    AND NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = w.org_id
-        AND s.factory_project_id = w.factory_project_id AND s.work_item_id = w.id::text)
-    AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = w.org_id
-        AND rb.factory_project_id = w.factory_project_id AND rb.work_item_id = w.id::text
-        AND rb.status = 'active' AND ($4::text IS NULL OR rb.id::text <> $4))
-    AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = w.org_id
-        AND s.work_item_id = w.id::text)
-    AND NOT coalesce(w.metadata::jsonb ? 'phaseGoal', false) AS eligible
- FROM work_items w
- WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid
-   AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id)
-   AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)
- FOR UPDATE OF w";
 
 fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
     match allows(from) {
