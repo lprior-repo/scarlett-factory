@@ -21,6 +21,8 @@ mod record;
 mod request;
 #[path = "factory-mastra-api-responses/storage.rs"]
 mod storage;
+#[path = "factory-mastra-api-responses/schema.rs"]
+mod schema;
 
 use record::Record;
 use request::Create;

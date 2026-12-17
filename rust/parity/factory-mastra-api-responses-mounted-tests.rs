@@ -116,7 +116,6 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":"nope"})),
         (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{}})),
         (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"json_schema","name":"s","schema":{"type":"object"}}}})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"temperature":0})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
@@ -306,7 +305,90 @@ async fn child(url: &str) -> TestResult {
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
     check_access_race(&fixture).await?;
-    check_json_object(&fixture).await
+    check_json_object(&fixture).await?;
+    check_json_schema(&fixture).await
+}
+
+async fn check_stored_format(fixture: &Fixture, response: &Value, agent: &str, format: &Value) -> TestResult {
+    let id = response["id"].as_str().ok_or("missing stored response id")?;
+    let content: Value = sqlx::query_scalar(
+        "SELECT content::jsonb FROM public.mastra_messages WHERE id=$1",
+    ).bind(id).fetch_one(&fixture.pool).await?;
+    let metadata = &content["metadata"]["mastra"]["response"];
+    assert_eq!(metadata["text"], json!({"format":format}));
+    assert_eq!(metadata["agentId"], agent);
+    assert_eq!(metadata["store"], true);
+    Ok(())
+}
+
+async fn check_json_schema(fixture: &Fixture) -> TestResult {
+    fixture.seed(config("json-schema-agent")).await?;
+    let agent = "json-schema-agent";
+
+    let strict_format = json!({"type":"json_schema","name":"verdict","description":"A verdict.",
+        "schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]},"strict":true});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Strict schema prompt.","text":{"format":strict_format},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":strict_format}));
+    assert_eq!(response["output"][0]["content"][0]["text"], json!("{\"ok\":true}"));
+    check_stored_format(fixture, &response, agent, &strict_format).await?;
+
+    let freeform_format = json!({"type":"json_schema","name":"freeform",
+        "schema":{"type":"object","additionalProperties":true}});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Freeform schema prompt.","text":{"format":freeform_format},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":freeform_format}));
+    check_stored_format(fixture, &response, agent, &freeform_format).await?;
+
+    let lax_format = json!({"type":"json_schema","name":"lax","strict":false,
+        "schema":{"type":"object","properties":{"n":{"type":"integer"}}}});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Lax schema prompt.","text":{"format":lax_format},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":lax_format}));
+    check_stored_format(fixture, &response, agent, &lax_format).await?;
+
+    let implicit_format = json!({"type":"json_schema","name":"implicit",
+        "schema":{"type":"object","properties":{"v":{"type":"string"}},"required":["v"]}});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Implicit schema prompt.","text":{"format":implicit_format},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":implicit_format}));
+    assert_eq!(response["text"]["format"].get("strict"), None);
+    check_stored_format(fixture, &response, agent, &implicit_format).await?;
+
+    let mut deep = json!({"type":"string"});
+    for _ in 0..66 {
+        deep = json!({"type":"array","items":deep});
+    }
+    let (status, error) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Deep schema.","text":{"format":{"type":"json_schema","name":"deep","schema":deep}}
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["issues"][0]["field"], json!("text.format.schema"));
+    assert_eq!(error["issues"][0]["message"], json!("schema nesting exceeds the supported depth of 64"));
+
+    for (format, field, message) in [
+        (json!({"type":"json_schema","schema":{"type":"object"}}), "text.format.name", "Expected a string"),
+        (json!({"type":"json_schema","name":"n","schema":5}), "text.format.schema", "Expected an object"),
+        (json!({"type":"json_schema","name":"n","schema":{"type":"object"},"strict":"yes"}), "text.format.strict", "Expected a boolean"),
+        (json!({"type":"json_schema","name":"n","schema":{"type":"object"},"description":7}), "text.format.description", "Expected a string"),
+        (json!({"type":"json_schema","name":"n","schema":{"type":"object","properties":{"a":{"oneOf":[{"type":"string"},{"type":"integer"}]}}}}), "text.format.schema", "Cannot flatten oneOf for OpenAI strict mode; use anyOf instead"),
+    ] {
+        let (status, error) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+            "agent_id":agent,"input":"Bad schema.","text":{"format":format}
+        }))).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["issues"][0]["field"], json!(field), "{error}");
+        assert_eq!(error["issues"][0]["message"], json!(message), "{error}");
+    }
+    Ok(())
 }
 
 fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
@@ -329,6 +411,10 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
                 Some("Stripped JSON.") => json!([{"type":"output_text","text":"{\"stripped\":true}"}]),
                 Some("Inline JSON.") => json!([{"type":"output_text","text":"{\"inline\":1}"}]),
+                Some("Strict schema prompt.") => json!([{"type":"output_text","text":"{\"ok\":true}"}]),
+                Some("Freeform schema prompt.") => json!([{"type":"output_text","text":"{\"freeform\":true}"}]),
+                Some("Lax schema prompt.") => json!([{"type":"output_text","text":"{\"n\":42}"}]),
+                Some("Implicit schema prompt.") => json!([{"type":"output_text","text":"{\"v\":\"hello\"}"}]),
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
             captured.lock().expect("capture lock").push((headers, body));
@@ -355,25 +441,32 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 10, "invalid or unsupported requests must not call the provider");
-    for ((headers, body), (model, instructions, prompt, json_object)) in requests.iter().zip([
-        (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false),
-        ("gpt-4.1-mini", "Override tone.", "Second prompt.", false),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Stripped JSON.", true),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Inline JSON.", true),
+    assert_eq!(requests.len(), 14, "invalid or unsupported requests must not call the provider");
+    for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
+        ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Stripped JSON.", true, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Inline JSON.", true, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Strict schema prompt.", false, Some(json!({"type":"json_schema","strict":true,"name":"verdict","description":"A verdict.","schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}}))),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Freeform schema prompt.", false, Some(json!({"type":"json_schema","strict":false,"name":"freeform","schema":{"type":"object","additionalProperties":true}}))),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lax schema prompt.", false, Some(json!({"type":"json_schema","strict":false,"name":"lax","schema":{"type":"object","properties":{"n":{"type":"integer"}}}}))),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Implicit schema prompt.", false, Some(json!({"type":"json_schema","strict":true,"name":"implicit","schema":{"type":"object","properties":{"v":{"type":"string"}},"required":["v"],"additionalProperties":false}}))),
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
         assert!(body.get("tools").is_none());
         assert_eq!(body["store"], false);
         assert_ne!(body["stream"], true);
-        assert!(body.get("text").is_none(), "injection mode must not put text.format on the wire");
+        match wire_format {
+            Some(expected) => assert_eq!(body["text"]["format"], expected, "json_schema wire format mismatch for {prompt}"),
+            None => assert!(body.get("text").is_none(), "non-schema mode must not put text.format on the wire"),
+        }
         let turns = body["input"].as_array().expect("provider input messages");
         let expected_system = if json_object {
             format!("{instructions}\n\n{JSON_OBJECT_INJECTION}")
