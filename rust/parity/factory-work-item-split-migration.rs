@@ -5,7 +5,13 @@ use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
-const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+#[path = "factory-work-item-split-reconcile.rs"]
+mod reconcile;
+pub(crate) use reconcile::Error;
+pub(super) use reconcile::reconcile_legacy_card;
+use reconcile::{insert_card, lock_card};
+
+pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
 const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
@@ -286,14 +292,10 @@ pub(super) async fn copy_legacy_row_on(
         }
         None => false,
     };
-    match plan_card(done, card, source_conflict) {
-        Some(card) => write_card(connection, &card).await,
-        None => Ok(false),
+    match card {
+        Some(card) if !source_conflict => write_card(connection, &card).await,
+        _ => Ok(false),
     }
-}
-
-pub(super) fn plan_card<T>(done: bool, card: Option<T>, source_conflict: bool) -> Option<T> {
-    if done || source_conflict { None } else { card }
 }
 
 fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
@@ -715,33 +717,12 @@ pub(super) async fn insert_split_card(
         return Ok(false);
     };
     card.hash = None;
-    insert_work_item(connection, &card).await?;
-    if let Some(source) = &card.source {
-        insert_source(connection, &card, source).await?;
-    }
-    insert_board_item(connection, &card).await?;
+    insert_card(connection, &card).await?;
     Ok(true)
 }
 
 async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO factory_work_item_split_locks (id, org_id, factory_project_id) \
-         VALUES ($1::uuid, $2, $3) ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(&card.id)
-    .bind(&card.org_id)
-    .bind(&card.project)
-    .execute(&mut *connection)
-    .await?;
-    let locked: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM factory_work_item_split_locks WHERE id = $1::uuid FOR UPDATE",
-    )
-    .bind(&card.id)
-    .fetch_optional(&mut *connection)
-    .await?;
-    if locked.is_none() {
-        return Ok(false);
-    }
+    lock_card(connection, &card.id, &card.org_id, &card.project).await?;
     let done: bool = sqlx::query_scalar(DONE_SQL)
         .bind(&card.id)
         .fetch_one(&mut *connection)
@@ -749,11 +730,7 @@ async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<b
     if done {
         return Ok(false);
     }
-    insert_work_item(connection, card).await?;
-    if let Some(source) = &card.source {
-        insert_source(connection, card, source).await?;
-    }
-    insert_board_item(connection, card).await?;
+    insert_card(connection, card).await?;
     Ok(true)
 }
 

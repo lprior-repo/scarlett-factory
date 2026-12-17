@@ -469,7 +469,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             );
         }
     }
-    units::preload_boards(&pool).await;
     drop(connection);
     let vector_store = match units::factory_mastra_api_vector_pg::VectorPgConfig::from_env(
         launch_environment::var,
@@ -485,10 +484,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let split_window = units::SplitWindow::default();
     if !split_dry_run {
-        units::begin_split_window(&pool, &split_window).await?;
-        let opened = units::migrate_open_legacy_cards(&pool, &split_window).await?;
-        eprintln!("work item split open pass copied {opened} legacy card(s)");
+        let copied = units::complete_legacy_split(&pool, &split_window).await?;
+        eprintln!("work item split copied {copied} legacy card(s)");
     }
+    units::preload_boards(&pool).await;
     units::run_boot_source_migrations(&pool).await;
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
@@ -516,11 +515,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let route_again_wake = units::RouteAgainWake::default();
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
-    let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
-        .then(|| {
-            let (pool, window, stop) = (pool.clone(), split_window.clone(), stop.subscribe());
-            tokio::spawn(async move { units::run_split_backfill(&pool, &window, stop).await })
-        });
     let signal = async {
         shutdown_signal().await;
         stop.send_replace(true);
@@ -735,9 +729,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", dispatcher, Duration::from_secs(5)),
     );
-    if let Some(backfill) = backfill {
-        drop(backfill.await);
-    }
     result?;
     stage_result?;
     intake_result?;
