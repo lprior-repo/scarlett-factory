@@ -1,5 +1,8 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
+#[path = "factory-observability-score-timeseries-tests-budget.rs"]
+mod budget;
+
 use axum::{
     Extension, Router,
     body::{Body, to_bytes},
@@ -481,11 +484,45 @@ async fn grouped_series_keep_first_seen_order_and_pinned_names() -> TestResult<(
 }
 
 #[tokio::test]
+async fn grouped_score_id_uses_the_storage_record_identity() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let mut payload = score(2.0);
+    payload["scoreId"] = json!("payload-id");
+    f.event("db-id", "2026-02-10T10:00:00Z", payload).await?;
+    let result = timeseries(&router, json!({
+        "scorerId":"judge", "interval":"1h", "aggregation":"sum", "groupBy":["scoreId"]
+    })).await?;
+    assert_eq!(result, json!({"series":[{"name":"db-id", "points":[
+        {"timestamp":"2026-02-10T10:00:00.000Z", "value":2}
+    ]}]}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn bucket_projection_handles_extreme_pg_dates_without_chrono_decode() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.event("in-clip", "270000-01-01T00:00:00Z", score(4.0)).await?;
+    let body = json!({"scorerId":"judge","interval":"1h","aggregation":"sum"});
+    assert_eq!(timeseries(&router, body.clone()).await?, json!({"series":[{"name":"judge","points":[
+        {"timestamp":"+270000-01-01T00:00:00.000Z","value":4}
+    ]}]}));
+    f.event("out-of-clip", "280000-01-01T00:00:00Z", score(2.0)).await?;
+    let (status, payload) = send(&router, Body::from(body.to_string()), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{payload}");
+    assert_eq!(payload, json!({"error":"Score time series date is outside the supported range"}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     f.event("s1", "2026-02-10T10:00:00Z", score(1.0)).await?;
     f.event("s05", "2026-02-10T10:01:00Z", score(0.5)).await?;
+    f.event("tiny", "2026-02-10T10:02:00Z", score(1e-7)).await?;
+    f.event("large", "2026-02-10T10:03:00Z", score(1e21)).await?;
     let result = timeseries(
         &router,
         json!({"scorerId":"judge","interval":"1m","aggregation":"sum","groupBy":["score"]}),
@@ -495,7 +532,9 @@ async fn grouped_names_follow_js_date_number_and_null_semantics() -> TestResult<
         result,
         json!({"series":[
             {"name":"1","points":[{"timestamp":"2026-02-10T10:00:00.000Z","value":1}]},
-            {"name":"0.5","points":[{"timestamp":"2026-02-10T10:01:00.000Z","value":0.5}]}
+            {"name":"0.5","points":[{"timestamp":"2026-02-10T10:01:00.000Z","value":0.5}]},
+            {"name":"1e-7","points":[{"timestamp":"2026-02-10T10:02:00.000Z","value":1e-7}]},
+            {"name":"1e+21","points":[{"timestamp":"2026-02-10T10:03:00.000Z","value":1e21}]}
         ]})
     );
     let mut ts_payload = score(4.0);

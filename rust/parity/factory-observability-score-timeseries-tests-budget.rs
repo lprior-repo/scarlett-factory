@@ -1,7 +1,7 @@
 use axum::{body::Body, http::StatusCode};
 use serde_json::json;
 
-use super::observability_score_timeseries_tests::{Fixture, TestResult, score, send, timeseries};
+use super::{Fixture, TestResult, score, send, timeseries};
 
 #[tokio::test]
 async fn budget_excess_fails_explicitly_after_valid_schema() -> TestResult<()> {
@@ -20,7 +20,7 @@ async fn budget_excess_fails_explicitly_after_valid_schema() -> TestResult<()> {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
     assert_eq!(
         result,
-        json!({"error":"Score time series result exceeds the response budget"})
+        json!({"error":"Score time series result exceeds the point limit"})
     );
     Ok(())
 }
@@ -75,13 +75,13 @@ async fn oversized_dimension_value_fails_explicitly() -> TestResult<()> {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
     assert_eq!(
         result,
-        json!({"error":"Score time series dimension value exceeds the response budget"})
+        json!({"error":"Score time series dimension exceeds the maximum length"})
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn repeated_dimension_names_accumulate_into_response_budget() -> TestResult<()> {
+async fn repeated_dimension_names_can_exceed_database_transfer_budget() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
     sqlx::query(
@@ -98,7 +98,7 @@ async fn repeated_dimension_names_accumulate_into_response_budget() -> TestResul
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
     assert_eq!(
         result,
-        json!({"error":"Score time series result exceeds the response budget"})
+        json!({"error":"Score time series result exceeds the database transfer budget"})
     );
     Ok(())
 }

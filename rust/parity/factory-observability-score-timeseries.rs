@@ -6,18 +6,20 @@ use factory_decisions::js_date::to_iso_string;
 use futures_util::TryStreamExt;
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
-use sqlx::{Connection, Row, postgres::PgPool, sqlx};
+use sqlx::{Connection, Row, postgres::PgPool};
 use tokio::sync::Semaphore;
 use tokio::time::Duration;
 
 use super::factory_hono_query::{pg_array_text, project};
-use super::factory_js_text::json_type;
-use super::factory_observability_numeric_aggregate::{
+use super::factory_js_text::{js_number_string, json_type};
+use super::observability_date_input::TIME_CLIP_MS;
+use super::observability_numeric_aggregate::{
     AggregateError, STATEMENT_TIMEOUT_SQL, finite_or_null,
 };
-use super::factory_observability_score_filters::{
-    BASELINE_CONDITION, Bind, Filters, MEASURE_GATE, apply_filters, json_type_name, root_issue,
-    string_issue, time_bound, validate_filters,
+use super::observability_score_filters::{
+    BASELINE_CONDITION, Bind, EXECUTION_SOURCE_PROJECTION, Filters, MEASURE_GATE,
+    SCORE_SOURCE_PROJECTION, apply_filters, json_type_name, root_issue, string_issue,
+    time_bound, validate_filters,
 };
 
 const AGGREGATION_ISSUE: &str = "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\"";
@@ -31,13 +33,15 @@ const STORAGE_UNAVAILABLE: &str = "Score time series storage unavailable";
 const BUSY_MESSAGE: &str = "Score time series is busy";
 const GROUP_BY_BUDGET: &str = "Score time series groupBy dimension budget exceeded";
 const RESPONSE_BUDGET: &str = "Score time series result exceeds the response budget";
-const DIMENSION_BUDGET: &str = "Score time series dimension value exceeds the response budget";
-const OVERWIDTH_MARKER: &str = "__score_dimension_overwidth__";
+const DIMENSION_BUDGET: &str = "Score time series dimension exceeds the maximum length";
+const TRANSFER_BUDGET: &str = "Score time series result exceeds the database transfer budget";
+const POINT_BUDGET: &str = "Score time series result exceeds the point limit";
+const DATE_DOMAIN: &str = "Score time series date is outside the supported range";
 const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
-const SOURCE_PROJECTION: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_TOTAL_POINTS: usize = 20_000;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TRANSFER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DIMENSION_CHARS: usize = 4096;
 const MAX_GROUP_BY_KEYS: usize = 16;
 
@@ -176,7 +180,7 @@ fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
         if let Some(values) = projection.get("groupBy") {
             match values.as_slice() {
                 [single] if single.is_empty() => {}
-                [single] => validated.group_by_string = true,
+                [_] => validated.group_by_string = true,
                 _ => validated.group_by = values.clone(),
             }
         }
@@ -194,6 +198,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
     };
     let score_source = match root.get("scoreSource") {
         Some(Value::String(source)) => Some(source.clone()),
+        None => None,
         other => {
             issues.push(string_issue("scoreSource", other));
             None
@@ -316,6 +321,9 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
         let expression = match key.as_str() {
             "timestamp" => "timestamp".to_owned(),
             "score" => SCORE_EXPRESSION.to_owned(),
+            "scoreId" => "id".to_owned(),
+            "scoreSource" => SCORE_SOURCE_PROJECTION.to_owned(),
+            "executionSource" => EXECUTION_SOURCE_PROJECTION.to_owned(),
             _ => format!("payload->>'{key}'"),
         };
         resolved.push(ResolvedDim {
@@ -369,7 +377,7 @@ async fn fetch(
         _ => 3600,
     };
     let bucket_expression =
-        format!("to_timestamp(floor(extract(epoch FROM timestamp) / {seconds}) * {seconds})");
+        format!("floor(extract(epoch FROM timestamp) / {seconds}) * {seconds} * 1000");
     let aggregate_expression = match validated.aggregation {
         "sum" | "count_distinct" => format!("SUM({SCORE_EXPRESSION})"),
         "avg" => format!("AVG({SCORE_EXPRESSION})"),
@@ -388,7 +396,7 @@ async fn fetch(
     conditions.push(format!("payload->>'scorerId' = ${}::text", binds.len()));
     if let Some(source) = &validated.score_source {
         binds.push(Bind::Text(source.clone()));
-        conditions.push(format!("{SOURCE_PROJECTION} = ${}::text", binds.len()));
+        conditions.push(format!("{SCORE_SOURCE_PROJECTION} = ${}::text", binds.len()));
     }
     if let Some(filters) = &validated.filters {
         if let Some(start_ms) = filters.start_ms {
@@ -409,39 +417,7 @@ async fn fetch(
         }
         apply_filters(&mut conditions, &mut binds, filters);
     }
-    let where_sql = conditions.join(" AND ");
-    let mut select_parts: Vec<String> = vec![
-        format!("{bucket_expression} AS bucket_start"),
-        format!("{aggregate_expression} AS aggregation_value"),
-    ];
-    let mut group_parts: Vec<String> = vec!["bucket_start".to_owned()];
-    for (index, dim) in resolved.iter().enumerate() {
-        let alias = format!("group_by_{index}");
-        if dim.key == "timestamp" || dim.key == "score" {
-            select_parts.push(format!("{} AS {alias}", dim.expression));
-        } else {
-            select_parts.push(format!(
-                "CASE WHEN length({}) > {} THEN '{}' ELSE {} END AS {alias}",
-                dim.expression, MAX_DIMENSION_CHARS, OVERWIDTH_MARKER, dim.expression
-            ));
-            select_parts.push(format!(
-                "(length({}) > {}) AS over_{index}",
-                dim.expression, MAX_DIMENSION_CHARS
-            ));
-        }
-        group_parts.push(alias);
-    }
-    let group_by_sql = format!(
-        " GROUP BY {} ORDER BY bucket_start ASC LIMIT {}",
-        group_parts.join(", "),
-        MAX_TOTAL_POINTS + 1
-    );
-    let select_sql = format!(
-        "SELECT {} FROM scarlett_observability_events WHERE {}{}",
-        select_parts.join(", "),
-        where_sql,
-        group_by_sql
-    );
+    let select_sql = grouped_query(&bucket_expression, &aggregate_expression, &conditions, resolved);
     let mut query = sqlx::query(&select_sql);
     for bind in &binds {
         query = match bind {
@@ -457,14 +433,24 @@ async fn fetch(
     let mut series: Vec<Value> = Vec::new();
     let mut series_index: HashMap<String, usize> = HashMap::new();
     let mut cumulative_bytes: usize = 0;
-    let mut row_count: usize = 0;
     let mut scratch = String::new();
     while let Some(row) = stream.try_next().await.map_err(classify)? {
-        row_count += 1;
-        let bucket: DateTime<Utc> = row.try_get("bucket_start").map_err(classify)?;
+        if row.try_get::<bool, _>("dimension_overflow").map_err(classify)? {
+            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DIMENSION_BUDGET})));
+        }
+        if row.try_get::<bool, _>("point_overflow").map_err(classify)? {
+            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": POINT_BUDGET})));
+        }
+        if row.try_get::<bool, _>("transfer_overflow").map_err(classify)? {
+            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": TRANSFER_BUDGET})));
+        }
+        if row.try_get::<bool, _>("date_out_of_range").map_err(classify)? {
+            return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DATE_DOMAIN})));
+        }
+        let bucket: i64 = row.try_get("bucket_ms").map_err(classify)?;
         let value: Option<f64> = row.try_get("aggregation_value").map_err(classify)?;
         let point = json!({
-            "timestamp": to_iso_string(bucket.timestamp_millis()),
+            "timestamp": to_iso_string(bucket),
             "value": finite_or_null(Some(value.unwrap_or(0.0))),
         });
         scratch.clear();
@@ -486,77 +472,121 @@ async fn fetch(
             let alias = format!("group_by_{index}");
             match dim.key.as_str() {
                 "timestamp" => {
-                    let moment: DateTime<Utc> = row.try_get(alias.as_str()).map_err(classify)?;
+                    let millis: i64 = row.try_get(alias.as_str()).map_err(classify)?;
+                    let Some(moment) = DateTime::<Utc>::from_timestamp_millis(millis) else {
+                        return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": DATE_DOMAIN})));
+                    };
                     name_parts.push(
                         moment
                             .format("%a %b %-d %Y %H:%M:%S GMT+0000 (UTC)")
                             .to_string(),
                     );
-                    raw_tuple.push(json!(to_iso_string(moment.timestamp_millis())));
+                    raw_tuple.push(json!(millis));
                 }
                 "score" => {
                     let score: Option<f64> = row.try_get(alias.as_str()).map_err(classify)?;
-                    name_parts.push(score.map_or_else(String::new, js_number_text));
-                    raw_tuple.push(score.map_or(Value::Null, |value| json!(value)));
+                    name_parts.push(score.map_or_else(String::new, js_number_string));
+                    raw_tuple.push(finite_or_null(score));
                 }
                 _ => {
-                    let overwidth: bool = row
-                        .try_get(format!("over_{index}").as_str())
-                        .map_err(classify)?;
-                    if overwidth {
-                        return Ok((
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            json!({"error": DIMENSION_BUDGET}),
-                        ));
-                    }
                     let text: Option<String> = row.try_get(alias.as_str()).map_err(classify)?;
                     name_parts.push(text.clone().unwrap_or_default());
                     raw_tuple.push(text.map_or(Value::Null, |text| json!(text)));
                 }
             }
         }
-        cumulative_bytes += name_parts.iter().map(String::len).sum::<usize>();
-        if cumulative_bytes > MAX_RESPONSE_BYTES {
-            return Ok((
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": RESPONSE_BUDGET}),
-            ));
+        let key = Value::Array(raw_tuple).to_string();
+        let index = match series_index.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let name = Value::String(name_parts.join("|"));
+                scratch.clear();
+                write_js_value(&name, &mut scratch);
+                cumulative_bytes += scratch.len();
+                if cumulative_bytes > MAX_RESPONSE_BYTES {
+                    return Ok((StatusCode::SERVICE_UNAVAILABLE, json!({"error": RESPONSE_BUDGET})));
+                }
+                let index = series.len();
+                series.push(json!({"name": name, "points": Vec::<Value>::new()}));
+                *entry.insert(index)
+            }
+        };
+        if let Some(points) = series.get_mut(index).and_then(|series| series["points"].as_array_mut()) {
+            points.push(point);
+        } else {
+            return Err(AggregateError::PinnedStorage("Invalid score time series state".to_owned()));
         }
-        let key = raw_tuple.to_string();
-        let index = *series_index.entry(key).or_insert_with(|| {
-            series.push(json!({"name": name_parts.join("|"), "points": Vec::<Value>::new()}));
-            series.len() - 1
-        });
-        series[index]["points"]
-            .as_array_mut()
-            .map(|points| points.push(point));
-    }
-    if row_count > MAX_TOTAL_POINTS {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": RESPONSE_BUDGET}),
-        ));
     }
     if resolved.is_empty() {
-        let name = match validated
-            .source_display
-            .as_deref()
-            .or(validated.score_source.as_deref())
-        {
+        let name = match validated.source_display.as_deref().or_else(|| {
+            validated.score_source.as_deref().filter(|source| !source.is_empty())
+        }) {
             Some(source) => format!("{}|{source}", validated.scorer_id),
             None => validated.scorer_id.clone(),
         };
-        series.push(json!({"name": name, "points"}));
+        series.push(json!({"name": name, "points": points}));
     }
     Ok((StatusCode::OK, json!({"series": series})))
 }
 
-fn js_number_text(value: f64) -> String {
-    if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value}")
+fn grouped_query(
+    bucket: &str,
+    aggregate: &str,
+    conditions: &[String],
+    dimensions: &[ResolvedDim],
+) -> String {
+    let mut select = vec![format!("{bucket} AS bucket_start"), format!("{aggregate} AS aggregation_value")];
+    let mut grouping = vec!["bucket_start".to_owned()];
+    let mut projected = vec![masked_date_projection("bucket_start", "bucket_ms"), "aggregation_value".to_owned()];
+    let mut lengths = vec!["0::bigint".to_owned()];
+    let mut oversized = vec!["false".to_owned()];
+    let mut invalid_dates = vec![outside_date_domain("bucket_start")];
+    for (index, dim) in dimensions.iter().enumerate() {
+        let alias = format!("group_by_{index}");
+        select.push(format!("{} AS {alias}", dim.expression));
+        grouping.push(alias.clone());
+        match dim.key.as_str() {
+            "timestamp" => {
+                let millis = format!("floor(extract(epoch FROM {alias}) * 1000)");
+                invalid_dates.push(outside_date_domain(&millis));
+                projected.push(masked_date_projection(&millis, &alias));
+            }
+            "score" => projected.push(alias),
+            _ => {
+                lengths.push(format!("COALESCE(octet_length({alias}), 0)::bigint"));
+                oversized.push(format!("COALESCE(length({alias}) > {MAX_DIMENSION_CHARS}, false)"));
+                projected.push(format!("CASE WHEN NOT (dimension_overflow OR point_overflow OR transfer_overflow) THEN {alias} END AS {alias}"));
+            }
+        }
     }
+    projected.extend(["dimension_overflow", "point_overflow", "transfer_overflow", "date_out_of_range"].map(str::to_owned));
+    format!(
+        "WITH grouped AS MATERIALIZED (\
+            SELECT {select} FROM scarlett_observability_events WHERE {conditions} \
+            GROUP BY {grouping} ORDER BY bucket_start LIMIT {limit}\
+        ), bounded AS (\
+            SELECT grouped.*, bool_or({oversized}) OVER () AS dimension_overflow,\
+            count(*) OVER () > {MAX_TOTAL_POINTS} AS point_overflow, \
+            bool_or({invalid_dates}) OVER () AS date_out_of_range, \
+            sum({lengths}) OVER () > {MAX_TRANSFER_BYTES} AS transfer_overflow FROM grouped\
+        ) SELECT {projected} FROM bounded ORDER BY bucket_start",
+        select = select.join(", "),
+        conditions = conditions.join(" AND "),
+        grouping = grouping.join(", "),
+        limit = MAX_TOTAL_POINTS + 1,
+        oversized = oversized.join(" OR "),
+        invalid_dates = invalid_dates.join(" OR "),
+        lengths = lengths.join(" + "),
+        projected = projected.join(", "),
+    )
+}
+
+fn outside_date_domain(expression: &str) -> String {
+    format!("{expression} NOT BETWEEN -{TIME_CLIP_MS} AND {TIME_CLIP_MS}")
+}
+
+fn masked_date_projection(expression: &str, alias: &str) -> String {
+    format!("CASE WHEN NOT date_out_of_range THEN ({expression})::bigint END AS {alias}")
 }
 
 fn classify(source: sqlx::Error) -> AggregateError {
