@@ -264,7 +264,7 @@ pub(super) async fn compare_experiments(
 }
 
 #[path = "factory-mastra-api-datasets-output-processor.rs"]
-mod output_processor;
+pub(super) mod output_processor;
 #[path = "factory-mastra-api-datasets-targeted-results.rs"]
 pub(super) mod targeted_results;
 #[path = "factory-mastra-api-datasets-targeted-run.rs"]

@@ -18,7 +18,7 @@ pub(in super::super) async fn run_experiment_item(
     item_id: &str,
 ) -> Response {
     let headers = request.headers().clone();
-    let Some(attempt) = parse_attempt(request).await else {
+    let Some(RunOptions { attempt, mut context }) = RunOptions::parse(request).await else {
         return failure(&headers, StatusCode::BAD_REQUEST, "Invalid request body");
     };
     let key = RunKey {
@@ -35,10 +35,12 @@ pub(in super::super) async fn run_experiment_item(
         return failure(&headers, status, message);
     }
     let started_at = Utc::now();
-    let outcome = capture
-        .purge_metadata
-        .is_none()
-        .then(|| output_processor::execute(&capture.revision.input));
+    let outcome = capture.purge_metadata.is_none().then(|| {
+        if let Some(Value::Object(item)) = &capture.revision.context {
+            context.extend(item.iter().map(|(key, value)| (key.clone(), value.clone())));
+        }
+        output_processor::execute(&capture.revision.input, &context)
+    });
     let execution = Execution {
         started_at,
         completed_at: Utc::now(),
@@ -72,18 +74,33 @@ tokio::task_local! {
     pub(in super::super) static BEFORE_SETTLEMENT: std::sync::Arc<BeforeSettlement>;
 }
 
-async fn parse_attempt(request: Request) -> Option<i32> {
-    let bytes = axum::body::to_bytes(request.into_body(), BODY_LIMIT).await.ok()?;
-    if bytes.is_empty() {
-        return Some(0);
+#[derive(Default)]
+struct RunOptions {
+    attempt: i32,
+    context: Map<String, Value>,
+}
+
+impl RunOptions {
+    async fn parse(request: Request) -> Option<Self> {
+        let bytes = axum::body::to_bytes(request.into_body(), BODY_LIMIT).await.ok()?;
+        if bytes.is_empty() {
+            return Some(Self::default());
+        }
+        let mut fields: Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
+        let context = match fields.remove("requestContext") {
+            Some(Value::Object(context)) => context,
+            Some(_) => return None,
+            None => Map::new(),
+        };
+        let attempt = match fields.get("attempt") {
+            Some(value) => parse_attempt(value)?,
+            None => 0,
+        };
+        Some(Self { attempt, context })
     }
-    let fields: Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
-    if fields.get("requestContext").is_some_and(|value| !value.is_object()) {
-        return None;
-    }
-    let Some(value) = fields.get("attempt") else {
-        return Some(0);
-    };
+}
+
+fn parse_attempt(value: &Value) -> Option<i32> {
     let number = value.as_f64()?;
     if (0.0..=f64::from(i32::MAX)).contains(&number) && number.fract() == 0.0 {
         Some(number as i32)
@@ -118,6 +135,15 @@ fn admit(capture: &Capture) -> Result<(), (StatusCode, String)> {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
             "native_route_unavailable".to_owned(),
+        ));
+    }
+    if capture.purge_metadata.is_some() {
+        return Ok(());
+    }
+    if !output_processor::supports_input(&capture.revision.input) {
+        return Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "Native output processor requires outputStep with empty messages and systemMessages".to_owned(),
         ));
     }
     let scorer_ids = [

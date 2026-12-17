@@ -1,8 +1,9 @@
 use super::*;
-use crate::units::factory_mastra_api_datasets::analysis::targeted_run::{
-    BEFORE_SETTLEMENT, BeforeSettlement,
+use crate::units::factory_mastra_api_datasets::analysis::{
+    output_processor::REPLY_CONTEXT,
+    targeted_run::{BEFORE_SETTLEMENT, BeforeSettlement},
 };
-use std::{error::Error, time::Duration};
+use std::{cell::RefCell, error::Error, time::Duration};
 
 const EXPERIMENT: &str = "/api/datasets/ds/experiments/targeted";
 const TARGET: &str = "code-agent-output-processor";
@@ -145,6 +146,62 @@ async fn targeted_run_executes_old_pin_and_replaces_same_attempt() -> TestResult
     Ok(())
 }
 
+#[tokio::test]
+async fn targeted_run_uses_pinned_processor_data_and_keeps_the_same_receipt_on_review() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = mounted_fixture(&db, true).await?;
+    sqlx::query(r#"UPDATE mastra_datasets SET "organizationId"='dataset-org',"projectId"='dataset-project' WHERE id='ds'"#)
+        .execute(&pool).await?;
+    let input = json!({"phase":"outputStep","messages":[],"stepNumber":7,
+        "runId":"agent-run","messageId":"reply-message","unrecognized":"drop me"});
+    let item = add(&router, json!({"input":input,"requestContext":{
+        "workflowData":{"pinned":true},"revisionOnly":"old",
+        "user":{"organizationId":"item-forgery"}
+    }})).await?;
+    assert_eq!(create(&router).await?["datasetVersion"], 1);
+    let changed = ok(&router, Method::PATCH, &format!("/api/datasets/ds/items/{item}"), json!({
+        "input":{"phase":"outputStep","messages":[],"stepNumber":8,"runId":"live-run"},
+        "requestContext":{"workflowData":{"pinned":false},"revisionOnly":"live"}
+    })).await?;
+    assert_eq!(changed["datasetVersion"], 2);
+
+    let (run, context) = REPLY_CONTEXT.scope(RefCell::default(), async {
+        let response = ok(&router, Method::POST, &item_run(&item), json!({"requestContext":{
+            "workflowData":{"caller":true},"callerOnly":"caller",
+            "user":{"organizationId":"request-forgery"},"projectId":"request-project"
+        }})).await;
+        (response, REPLY_CONTEXT.with(RefCell::take))
+    }).await;
+    let observed = context.ok_or("reply processor did not receive a request context")?;
+    assert_eq!(observed.data.map(Value::Object), Some(json!({
+        "workflowData":{"pinned":true}, "revisionOnly":"old", "callerOnly":"caller",
+        "user":{"organizationId":"item-forgery"}, "projectId":"request-project"
+    })));
+    assert!(!observed.has_user);
+    assert!(!observed.has_controller);
+
+    let run = run?;
+    let row = &run["result"];
+    assert_eq!(row["itemDatasetVersion"], 1);
+    assert_eq!(row["input"], input);
+    assert_eq!(row["organizationId"], "dataset-org");
+    assert_eq!(row["projectId"], "dataset-project");
+    let mut expected: Value = serde_json::from_str(RECEIPT_OUTPUT)?;
+    expected["runId"] = json!("agent-run");
+    expected["messageId"] = json!("reply-message");
+    assert_eq!(row["output"], expected);
+    assert_eq!(results(&router).await?["results"], json!([row]));
+
+    let path = format!("{EXPERIMENT}/results/{}", row["id"].as_str().ok_or("missing result id")?);
+    let reviewed = ok(&router, Method::PATCH, &path, json!({"comment":"checked output"})).await?;
+    let mut expected_review = (*row).clone();
+    expected_review["comment"] = json!("checked output");
+    assert_eq!(reviewed, expected_review);
+    assert_eq!(results(&router).await?["results"], json!([reviewed]));
+    assert_eq!(effects(&pool).await?, (1, 0, 0, 0));
+    Ok(())
+}
+
 async fn concurrent_attempts(router: &Router, path: &str) -> TestResult<(Value, Value)> {
     let left_hook = Arc::new(BeforeSettlement::default());
     let right_hook = Arc::new(BeforeSettlement::default());
@@ -169,8 +226,10 @@ async fn concurrent_attempts(router: &Router, path: &str) -> TestResult<(Value, 
 async fn targeted_run_settlement_observes_mounted_finalize_and_purge() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = mounted_fixture(&db, true).await?;
+    sqlx::query(r#"UPDATE mastra_datasets SET "scorerIds"='["configured-default"]' WHERE id='ds'"#)
+        .execute(&pool).await?;
     let secret = json!({"input":{"phase":"outputStep","messages":[],"text":"private marker"},
-        "groundTruth":{"secret":"private marker"},"metadata":{"secret":"private marker"}});
+        "groundTruth":{"secret":"private marker"},"metadata":{"secret":"private marker"},"scorerIds":[]});
     let purged_item = add(&router, secret.clone()).await?;
     let finalized_item = add(&router, secret).await?;
     create(&router).await?;
@@ -182,8 +241,28 @@ async fn targeted_run_settlement_observes_mounted_finalize_and_purge() -> TestRe
     }
     assert_eq!(settled["result"]["metadata"]["__purged"], true);
     assert!(!settled.to_string().contains("private marker"), "{settled}");
+    assert_eq!(results(&router).await?["results"], json!([settled["result"]]));
+    let (retry, executed) = REPLY_CONTEXT.scope(RefCell::default(), async {
+        let retry = ok(&router, Method::POST, &item_run(&purged_item), json!({"attempt":0})).await;
+        (retry, REPLY_CONTEXT.with(|observation| observation.borrow().is_some()))
+    }).await;
+    assert!(!executed);
+    let retry = retry?;
+    let mut expected = settled.clone();
+    for timestamp in ["startedAt", "completedAt"] {
+        expected["result"][timestamp] = retry["result"][timestamp].clone();
+    }
+    assert_eq!(retry, expected);
     let snapshot = results(&router).await?;
-    assert_eq!(snapshot["results"], json!([settled["result"]]));
+    assert_eq!(snapshot["results"], json!([retry["result"]]));
+
+    let change_target = r#"UPDATE mastra_experiments SET "targetId"=$1 WHERE id='targeted'"#;
+    sqlx::query(change_target).bind("unknown-processor").execute(&pool).await?;
+    assert_eq!(send(&router, Method::POST, &item_run(&purged_item), "{}", None).await?, (
+        StatusCode::NOT_FOUND,
+        json!({"error":"Target not found: workflow \"unknown-processor\""})
+    ));
+    sqlx::query(change_target).bind(TARGET).execute(&pool).await?;
 
     let finalize = format!("{EXPERIMENT}/finalize");
     let (status, late) = race_after_execution(&router, &item_run(&finalized_item), Method::POST, &finalize).await?;
@@ -276,7 +355,17 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
         "providerMetadata":{"fixture":{"stopDetails":{"category":"cyber"}}}
     }})).await?;
     let unscored = add(&router, json!({"input":{"phase":"outputStep","messages":[]},"scorerIds":[]})).await?;
-    create(&router).await?;
+    let system = add(&router, json!({"input":{"phase":"outputStep","stepNumber":7,"messages":[],
+        "systemMessages":[{"role":"system","content":"Pinned system instruction"}]}})).await?;
+    assert_eq!(create(&router).await?["datasetVersion"], 4);
+    ok(&router, Method::PATCH, &format!("/api/datasets/ds/items/{system}"), json!({
+        "input":{"phase":"outputStep","stepNumber":7,"messages":[]}
+    })).await?;
+    assert_eq!(send(&router, Method::POST, &item_run(&system), "{}", None).await?, (
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"Native output processor requires outputStep with empty messages and systemMessages"})
+    ));
+    assert_eq!(results(&router).await?["results"], json!([]));
     let future = add(&router, json!({"input":{"phase":"outputStep","messages":[]}})).await?;
     let path = item_run(&invalid);
     for body in ["{", "[]", r#"{"attempt":-1}"#, r#"{"attempt":1.25}"#, r#"{"attempt":2147483648}"#, r#"{"requestContext":[]}"#] {
@@ -290,7 +379,7 @@ async fn targeted_run_rejects_bad_requests_and_records_processor_failure() -> Te
     assert_eq!(send(&router, Method::POST, &path.replacen("/ds/", "/other/", 1), "{}", None).await?,
         (StatusCode::NOT_FOUND, json!({"error":"Experiment not found: targeted"})));
     assert_eq!(send(&router, Method::POST, &item_run(&future), "{}", None).await?,
-        (StatusCode::NOT_FOUND, json!({"error":format!("Item {future} not found in dataset ds at version 3")})));
+        (StatusCode::NOT_FOUND, json!({"error":format!("Item {future} not found in dataset ds at version 4")})));
     for (target, status, error) in [
         ("ghost-processor",StatusCode::NOT_FOUND,"Target not found: workflow \"ghost-processor\""),
         ("code-agent-input-processor",StatusCode::NOT_IMPLEMENTED,"native_route_unavailable"),
