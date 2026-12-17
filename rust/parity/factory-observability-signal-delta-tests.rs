@@ -942,7 +942,7 @@ async fn signal_delta_rejects_pagination_conflicts_bad_limits_malformed_cursors_
 }
 
 #[tokio::test]
-async fn signal_delta_is_get_head_only_and_capabilities_flag_stays_false()
+async fn signal_delta_is_get_head_only_with_pg_delta_polling_advertised()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -990,8 +990,8 @@ async fn signal_delta_is_get_head_only_and_capabilities_flag_stays_false()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         caps["capabilities"]["deltaPolling"],
-        json!(false),
-        "broad delta polling stays false"
+        json!(true),
+        "the local PostgreSQL store supports trace query delta"
     );
     Ok(())
 }

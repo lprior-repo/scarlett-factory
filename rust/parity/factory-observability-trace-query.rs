@@ -1,20 +1,15 @@
-//! Native POST keyset query over completed canonical trace roots.
-//!
 //! Pinned contract: observability-new-endpoints-B8cU0TgV.js handler (zod
 //! traceQueryRequestSchema -> planTraceQuery -> decodeTraceQueryCursor ->
 //! assertObservabilityTraceQuerySupport -> queryTraces), dashboard-C3Cm0dWp.js
 //! planPredicate/normalizeTraceQueryPath/getTraceQueryFieldRule,
-//! pg index.js:21698-21762 traceQueryRequestSchema/traceQuerySortValueSchema,
-//! index.js:21977-22004 decodeTraceQueryCursor/envelope, index.js:22079-22103
-//! keyset encode. Only legacy rootSource with keyset startedAt-desc ordering and
-//! an optional exact-environment-equality predicate is served natively; every
-//! other selection is 501. No mounting here; the adapter wires the path.
 //!
 //! Cohesive siblings: `predicate` (where validation/planning), `preview`
 //! (read-side trim/fill), `cursor` (keyset envelope + stable binding hash),
 //! `sql` (canon query construction), `tests` (synthetic fixtures).
 #[path = "factory-observability-trace-query/cursor.rs"]
 mod cursor;
+#[path = "factory-observability-trace-query/delta.rs"]
+mod delta;
 #[path = "factory-observability-trace-query/group.rs"]
 mod group;
 #[path = "factory-observability-trace-query/offset.rs"]
@@ -36,7 +31,7 @@ mod sql;
 #[path = "factory-observability-trace-query/tests.rs"]
 mod tests;
 
-use super::factory_js_text::is_whitespace;
+use super::{factory_js_text::is_whitespace, factory_request_auth::RequestAuth};
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use cursor::{CursorKind, decode_cursor, sha256_hex, stable_stringify};
@@ -44,7 +39,7 @@ use group::{continuation_fits, render_groups};
 use offset::{
     OffsetPlan, SortDirection, SortField, coerce_page, coerce_per_page, offset_bind, render_offset,
 };
-use predicate::{coerce_int, json_type_name, plan_predicate, validate_predicate};
+use predicate::{json_type_name, plan_predicate, validate_predicate};
 use read::{QueryOutcome, ReadFailure, TracePage, run_query};
 use render::{encode_page, render_page};
 use serde_json::{Value, json};
@@ -146,6 +141,7 @@ struct Plan {
     cursor_trace: Option<String>,
     cursor_thread: Option<String>,
     offset: Option<OffsetPlan>,
+    delta: Option<delta::Request>,
 }
 
 #[derive(Debug)]
@@ -315,8 +311,13 @@ pub(super) async fn handle(
     pool: &sqlx::PgPool,
     parsed: Option<Value>,
     local: bool,
+    auth: &RequestAuth,
 ) -> Result<Reply, String> {
-    match parse_query(parsed.as_ref()) {
+    let plan = parse_query(parsed.as_ref()).and_then(|plan| {
+        let delta = delta::prepare(&plan, auth, local)?;
+        Ok((plan, delta))
+    });
+    match plan {
         Err(Rejection::Validation(issues)) => Ok(Reply::Json(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({
@@ -339,7 +340,7 @@ pub(super) async fn handle(
             StatusCode::NOT_IMPLEMENTED,
             json!({"code":"TRACE_QUERY_UNSUPPORTED","message":message}),
         )),
-        Ok(plan) => {
+        Ok((plan, delta)) => {
             if !local {
                 return Ok(Reply::Json(
                     StatusCode::NOT_IMPLEMENTED,
@@ -352,7 +353,7 @@ pub(super) async fn handle(
                     json!({"error":"Trace query is busy"}),
                 ));
             };
-            match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan)).await {
+            match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan, delta)).await {
                 Ok(Ok(outcome)) => {
                     let rendered = match outcome {
                         QueryOutcome::Offset(offset_page) => {
@@ -361,8 +362,15 @@ pub(super) async fn handle(
                                 .as_ref()
                                 .map(|offset| (offset.page, offset.per_page))
                                 .unwrap_or((0, 10));
-                            render_offset(offset_page.rows, offset_page.total, page_no, per_page)?
+                            let mut response =
+                                render_offset(offset_page.rows, offset_page.total, page_no, per_page)?;
+                            response["deltaCursor"] = json!(cursor::encode_delta(
+                                &delta::binding(&plan, auth),
+                                &format!("{}:0", offset_page.horizon),
+                            ));
+                            response
                         }
+                        QueryOutcome::Delta(page) => delta::render(page, plan.limit)?,
                         QueryOutcome::Keyset(page) => {
                             if plan.grouped {
                                 let rendered = render_groups(page, &plan.binding);
@@ -418,29 +426,13 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     };
     let mut issues: Vec<Issue> = Vec::new();
 
-    // rootSource: typed enum; present-but-wrong-type and wrong-value both issue.
-    let root_source = match root.get("rootSource") {
-        None => None,
-        Some(value) => match value.as_str() {
-            Some(source) => Some(source),
-            None => {
-                issues.push(Issue {
-                    code: "invalid_request",
-                    path: vec!["rootSource".into()],
-                    message: GENERIC.to_owned(),
-                });
-                None
-            }
-        },
-    };
-    if let Some(source) = root_source {
-        if source != "legacy" && source != "aggregated" {
-            issues.push(Issue {
-                code: "invalid_request",
-                path: vec!["rootSource".into()],
-                message: GENERIC.to_owned(),
-            });
-        }
+    let root_source = root.get("rootSource").and_then(Value::as_str);
+    if root.contains_key("rootSource") && !matches!(root_source, Some("legacy" | "aggregated")) {
+        issues.push(Issue {
+            code: "invalid_request",
+            path: vec!["rootSource".into()],
+            message: "Invalid option: expected one of \"legacy\"|\"aggregated\"".to_owned(),
+        });
     }
 
     // timeRange object {from,to} offset datetimes
@@ -625,90 +617,20 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         }
     }
 
-    // mode literal
-    require_type(&root, "mode", "string", &mut issues);
-    let mut mode_delta = false;
-    if let Some(Value::String(m)) = root.get("mode") {
-        if m == "delta" {
-            mode_delta = true;
-        } else {
-            issues.push(Issue {
-                code: "invalid_request",
-                path: vec!["mode".into()],
-                message: GENERIC.to_owned(),
-            });
-        }
+    let (mode_delta, delta_limit, can_refine) = delta::validate(root, &mut issues);
+    delta::push_unrecognized(root, &REQUEST_KEYS, &mut issues);
+    if can_refine {
+        delta::refine(root, mode_delta, &mut issues);
     }
 
-    // top-level after / limit (delta only)
-    let top_after = root.get("after");
-    let top_limit = root.get("limit");
-    if let Some(Value::String(s)) = top_after {
-        if s.is_empty() {
-            issues.push(Issue {
-                code: "invalid_request",
-                path: vec!["after".into()],
-                message: GENERIC.to_owned(),
-            });
-        }
-    } else if top_after.is_some() {
-        issues.push(Issue {
-            code: "invalid_request",
-            path: vec!["after".into()],
-            message: GENERIC.to_owned(),
-        });
-    }
-    if let Some(l) = top_limit {
-        match coerce_int(l) {
-            Some(v) if (1..=100).contains(&v) => {}
-            _ => issues.push(Issue {
-                code: "invalid_request",
-                path: vec!["limit".into()],
-                message: GENERIC.to_owned(),
-            }),
-        }
-    }
-
-    // unrecognized top-level keys
-    push_unrecognized(&root, &mut issues);
-
-    // superRefine
-    if root_source == Some("aggregated") && mode_delta {
-        issues.push(Issue {
-            code: "invalid_request",
-            path: vec!["rootSource".into()],
-            message: GENERIC.to_owned(),
-        });
-    }
-    if mode_delta {
-        for field in ["page", "pagination", "group", "orderBy"] {
-            if root.get(field).is_some() {
-                issues.push(Issue {
-                    code: "invalid_request",
-                    path: vec![field.into()],
-                    message: GENERIC.to_owned(),
-                });
-            }
-        }
-    } else {
-        for field in ["after", "limit"] {
-            if root.get(field).is_some() {
-                issues.push(Issue {
-                    code: "invalid_request",
-                    path: vec![field.into()],
-                    message: GENERIC.to_owned(),
-                });
-            }
-        }
-    }
-    if root.get("page").is_some() && pagination_present {
+    if can_refine && root.get("page").is_some() && pagination_present {
         issues.push(Issue {
             code: "invalid_request",
             path: vec!["pagination".into()],
             message: PAGINATION_CONFLICT.to_owned(),
         });
     }
-    if group_present && pagination_present {
+    if can_refine && group_present && pagination_present {
         issues.push(Issue {
             code: "invalid_request",
             path: vec!["pagination".into()],
@@ -772,6 +694,22 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         return Err(Rejection::Unsupported(NON_ENV_WHERE.to_owned()));
     }
 
+    if mode_delta {
+        return Ok(Plan {
+            from_iso,
+            to_iso,
+            planned,
+            limit: delta_limit,
+            binding: String::new(),
+            grouped: false,
+            cursor_sort: None,
+            cursor_trace: None,
+            cursor_thread: None,
+            offset: None,
+            delta: Some(delta::Request::new(root.get("after").and_then(Value::as_str))),
+        });
+    }
+
     // binding over normalized selection
     let mut material = serde_json::Map::new();
     if group_present {
@@ -816,11 +754,6 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         }
     }
 
-    if mode_delta {
-        return Err(Rejection::Unsupported(
-            "Delta trace queries are not supported by this server".to_owned(),
-        ));
-    }
     if pagination_present {
         if planned
             .as_ref()
@@ -857,6 +790,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
             cursor_sort: None,
             cursor_trace: None,
             cursor_thread: None,
+            delta: None,
             offset: Some(OffsetPlan {
                 page: offset_page,
                 per_page: offset_per_page,
@@ -888,6 +822,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         cursor_trace,
         cursor_thread,
         offset: None,
+        delta: None,
     })
 }
 
@@ -953,30 +888,18 @@ fn push_strict(
     }
 }
 
-fn push_unrecognized(root: &serde_json::Map<String, Value>, issues: &mut Vec<Issue>) {
-    const ALLOWED: [&str; 10] = [
-        "rootSource",
-        "timeRange",
-        "where",
-        "group",
-        "orderBy",
-        "page",
-        "pagination",
-        "mode",
-        "after",
-        "limit",
-    ];
-    for key in root.keys() {
-        if !ALLOWED.contains(&key.as_str()) {
-            issues.push(Issue {
-                code: "invalid_request",
-                path: vec![],
-                message: GENERIC.to_owned(),
-            });
-            return;
-        }
-    }
-}
+const REQUEST_KEYS: [&str; 10] = [
+    "rootSource",
+    "timeRange",
+    "where",
+    "group",
+    "orderBy",
+    "page",
+    "pagination",
+    "mode",
+    "after",
+    "limit",
+];
 
 pub(super) fn parse_offset(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s)

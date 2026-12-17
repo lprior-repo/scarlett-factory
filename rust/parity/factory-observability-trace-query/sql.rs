@@ -199,7 +199,7 @@ FROM wire ORDER BY position"#
     (sql, binds)
 }
 
-fn wire_projection() -> String {
+pub(super) fn wire_projection() -> String {
     format!(
         r#"jsonb_build_object(
     'traceId', p."traceId",

@@ -80,7 +80,7 @@ pub(super) fn render_offset(
     }))
 }
 
-fn js_coerce_offset(value: &Value) -> f64 {
+pub(super) fn js_coerce_offset(value: &Value) -> f64 {
     match value {
         Value::Null => 0.0,
         Value::Bool(flag) => {

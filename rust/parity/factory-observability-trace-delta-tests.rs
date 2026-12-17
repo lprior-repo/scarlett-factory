@@ -600,7 +600,7 @@ async fn delta_hides_deleted_root() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn branches_delta_stays_501_and_capabilities_flag_rejects_true() -> Result<(), Box<dyn Error>>
+async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised() -> Result<(), Box<dyn Error>>
 {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -625,8 +625,8 @@ async fn branches_delta_stays_501_and_capabilities_flag_rejects_true() -> Result
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         caps["capabilities"]["deltaPolling"],
-        json!(false),
-        "capabilities must reject deltaPolling true while traces delta is pg-backed"
+        json!(true),
+        "the local PostgreSQL store supports trace query delta"
     );
     assert_eq!(
         caps["observabilityStorageType"],
