@@ -132,7 +132,7 @@ fn text_content(text: &str) -> Value {
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
         storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
-        storage::Error::AgentChanged => error(StatusCode::CONFLICT, headers, source.to_string()),
+        storage::Error::AgentChanged | storage::Error::Referenced => error(StatusCode::CONFLICT, headers, source.to_string()),
         _ => internal(headers, source),
     }
 }

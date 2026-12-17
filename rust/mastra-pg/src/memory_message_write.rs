@@ -11,6 +11,20 @@ use crate::memory_messages::{
 use crate::memory_threads::{FENCES, MESSAGES, MemoryThreadError};
 use crate::workflow_write_fence::{RunWriteFence, assert_claim_fence};
 
+fn map_lineage_error(error: sqlx::Error) -> MemoryThreadError {
+    let is_lineage = error.as_database_error().is_some_and(|database| {
+        matches!(
+            database.constraint(),
+            Some("mastra_responses_anchor_immutable" | "mastra_responses_anchor_referenced")
+        )
+    });
+    if is_lineage {
+        MemoryThreadError::ResponsesLineage
+    } else {
+        MemoryThreadError::Database(error)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MessageUpdate<'a> {
     pub id: &'a str,
@@ -73,7 +87,7 @@ pub async fn delete_messages(
     }
     let threads = owning_threads(&mut tx, ids).await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE id = ANY($1)");
-    sqlx::query(&sql).bind(ids).execute(&mut *tx).await?;
+    sqlx::query(&sql).bind(ids).execute(&mut *tx).await.map_err(map_lineage_error)?;
     bump_threads(&mut tx, &distinct_threads(threads)).await?;
     tx.commit().await?;
     Ok(())
@@ -158,7 +172,7 @@ async fn write_row(
         ContentBind::Set(text) => query.bind(text.as_deref()),
         ContentBind::Keep => query,
     };
-    query.execute(&mut **tx).await?;
+    query.execute(&mut **tx).await.map_err(map_lineage_error)?;
     Ok(())
 }
 
