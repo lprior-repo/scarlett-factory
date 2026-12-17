@@ -418,6 +418,8 @@ pub(super) fn feed_path(id: &str) -> String {
 struct CreateSession<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     resource_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    factory_project_id: Option<&'a str>,
     session_id: &'a str,
     thread_id: &'a str,
 }
@@ -433,11 +435,13 @@ pub(super) async fn create_session(
     session_id: &str,
     thread_id: &str,
     resource_id: Option<&str>,
+    factory_project_id: Option<&str>,
 ) -> Result<CreatedSession, ApiError> {
     post(
         "/api/agent-controller/code/sessions",
         &CreateSession {
             resource_id,
+            factory_project_id,
             session_id,
             thread_id,
         },

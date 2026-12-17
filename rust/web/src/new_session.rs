@@ -24,7 +24,7 @@ fn DraftSession(
 ) -> Element {
     let mut created = use_resource(use_reactive!(|draft_session_id| async move {
         let resource = settings::draft_resource_id().await?;
-        api::create_session(&draft_session_id, &draft_session_id, resource.as_deref())
+        api::create_session(&draft_session_id, &draft_session_id, resource.as_deref(), Some(&project_id))
             .await
             .map_err(|error| error.to_string())
     }));
@@ -82,7 +82,7 @@ pub(crate) fn WorkspaceNewSession(
 ) -> Element {
     let mut created = use_resource(use_reactive!(
         |(workspace_id, draft_session_id)| async move {
-            api::create_session(&workspace_id, &draft_session_id, None).await
+            api::create_session(&workspace_id, &draft_session_id, None, Some(&project_id)).await
         }
     ));
 

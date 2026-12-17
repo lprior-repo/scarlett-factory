@@ -54,7 +54,12 @@ INSERT INTO factory_projects (
    'anthropic/claude-x', 'factory', 'high',
    '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
    false, NULL, false, 30, false, false,
-   '2026-02-01 00:00:00+00', '2026-02-01 00:00:12+00', '2026-02-01 00:00:12+00');
+   '2026-02-01 00:00:00+00', '2026-02-01 00:00:12+00', '2026-02-01 00:00:12+00),
+  ('5c000000-0000-4000-8000-0000000000c4', 'local', 'local', 'Source control second', NULL,
+   'anthropic/claude-x', 'factory', 'high',
+   '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+   false, NULL, false, 30, false, false,
+   '2026-02-01 00:00:13+00');
 
 INSERT INTO factory_project_source_control_connections (
   id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at
@@ -64,7 +69,9 @@ INSERT INTO factory_project_source_control_connections (
   ('5c000000-0000-4000-8000-0000000000d2', '5c000000-0000-4000-8000-0000000000c1', 'gitlab',
    '5c000000-0000-4000-8000-0000000000a2', 'local', '2026-02-02 10:00:01+00'),
   ('5c000000-0000-4000-8000-0000000000d3', '5c000000-0000-4000-8000-0000000000c3', 'github',
-   '5c000000-0000-4000-8000-0000000000a3', 'other-user', '2026-02-02 10:00:02+00');
+   '5c000000-0000-4000-8000-0000000000a3', 'other-user', '2026-02-02 10:00:02+00),
+  ('5c000000-0000-4000-8000-0000000000d4', '5c000000-0000-4000-8000-0000000000c4', 'github',
+   '5c000000-0000-4000-8000-0000000000a1', 'local', '2026-02-02 10:00:03+00');
 
 INSERT INTO factory_project_repositories (
   id, connection_id, repository_id, branch, setup_command, teardown_command, position, in_environment,
@@ -75,7 +82,10 @@ INSERT INTO factory_project_repositories (
    'configured', NULL, '2026-02-02 10:01:00+00', '2026-02-02 10:01:00+00'),
   ('5c000000-0000-4000-8000-0000000000e2', '5c000000-0000-4000-8000-0000000000d2',
    '5c000000-0000-4000-8000-0000000000b3', NULL, NULL, NULL, 2, true,
-   'unbuilt', NULL, '2026-02-02 10:01:01+00', '2026-02-02 10:01:01+00');
+   'unbuilt', NULL, '2026-02-02 10:01:01+00', '2026-02-02 10:01:01+00),
+  ('5c000000-0000-4000-8000-0000000000e3', '5c000000-0000-4000-8000-0000000000d4',
+   '5c000000-0000-4000-8000-0000000000b2', NULL, NULL, NULL, 1, true,
+   'configured', NULL, '2026-02-02 10:01:02+00', '2026-02-02 10:01:02+00');
 
 INSERT INTO source_control_sessions (
   id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch,

@@ -18,6 +18,9 @@ use tokio::sync::{Mutex, watch};
 
 use super::stream::{self, Events, Snapshot};
 use super::{controller_not_found, json_kind, native_json};
+use super::super::factory_source_control_session_create::{
+    self as source_control_sessions, NewSession, USER_SESSION_BRANCH_PREFIX,
+};
 use crate::units::{
     ProjectReads, factory_session_model_policy as model_context,
     factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
@@ -466,6 +469,7 @@ struct Create<'a> {
     resource: Option<&'a str>,
     thread: Option<&'a str>,
     tags: Map<String, Value>,
+    factory_project: Option<&'a str>,
 }
 
 impl<'a> Create<'a> {
@@ -494,6 +498,8 @@ impl<'a> Create<'a> {
             None => {}
         }
         let thread = optional_string(body, "threadId", &mut issues).filter(|id| !id.is_empty());
+        let factory_project = optional_string(body, "factoryProjectId", &mut issues)
+            .filter(|project| !project.is_empty());
         if !issues.is_empty() {
             return Err(issues);
         }
@@ -507,6 +513,7 @@ impl<'a> Create<'a> {
             resource,
             thread,
             tags,
+            factory_project,
         })
     }
 }
@@ -539,6 +546,12 @@ pub(super) enum CreateError {
     ForeignThread(String),
     #[error("Session {0} belongs to another resource")]
     ResourceChanged(String),
+    #[error("Factory not found")]
+    ProjectNotFound,
+    #[error("Factory project has no source-control repository")]
+    ProjectRepositoryMissing,
+    #[error("Session ID conflict")]
+    Conflict,
     #[error(transparent)]
     Policy(#[from] model_context::PolicyDenial),
     #[error(transparent)]
@@ -587,7 +600,10 @@ pub(super) enum BindOutcome {
 
 fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
     let status = match &error {
-        CreateError::Denied => StatusCode::NOT_FOUND,
+        CreateError::Denied
+        | CreateError::ProjectNotFound
+        | CreateError::ProjectRepositoryMissing => StatusCode::NOT_FOUND,
+        CreateError::Conflict => StatusCode::CONFLICT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let message = match error {
@@ -598,6 +614,79 @@ fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
         _ => error.to_string(),
     };
     native_json(status, json!({"error":message}), headers)
+}
+
+#[derive(sqlx::FromRow)]
+struct ProjectRepositoryLink {
+    link: String,
+    base_branch: String,
+}
+
+async fn associate_project(
+    pool: &PgPool,
+    project: &str,
+    session_id: &str,
+) -> Result<(), CreateError> {
+    if !super::super::factory_projects::is_uuid(project)
+        || project.bytes().any(|byte| byte.is_ascii_uppercase())
+    {
+        return Err(CreateError::ProjectNotFound);
+    }
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $1::uuid AND org_id = 'local')",
+    )
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    if !exists {
+        return Err(CreateError::ProjectNotFound);
+    }
+    let repository: Option<ProjectRepositoryLink> = sqlx::query_as(
+        "SELECT r.id::text AS link, COALESCE(r.branch, sr.default_branch) AS base_branch
+         FROM factory_project_repositories r
+         JOIN factory_project_source_control_connections c ON c.id = r.connection_id
+         JOIN source_control_repositories sr ON sr.id = r.repository_id
+             AND sr.installation_id = c.installation_id
+         WHERE c.factory_project_id = $1::uuid
+         ORDER BY r.position NULLS LAST, r.id
+         LIMIT 1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    let Some(repository) = repository else {
+        return Err(CreateError::ProjectRepositoryMissing);
+    };
+    let branch = format!("{USER_SESSION_BRANCH_PREFIX}{session_id}");
+    let session = NewSession {
+        session_id,
+        project_repository_id: &repository.link,
+        factory_project_id: project,
+        org_id: "local",
+        user_id: "local",
+        branch: &branch,
+        base_branch: &repository.base_branch,
+        title: None,
+        visibility: "org",
+    };
+    match source_control_sessions::create(pool, &session, chrono::Utc::now()).await {
+        Ok(_) => Ok(()),
+        Err(source_control_sessions::CreateError::UniqueViolation(_)) => {
+            match source_control_sessions::by_session_id(pool, session_id).await {
+                Ok(Some(existing))
+                    if existing.factory_project_id.as_deref() == Some(project)
+                        && existing.org_id == "local"
+                        && existing.user_id == "local" => Ok(()),
+                Ok(_) => Err(CreateError::Conflict),
+                Err(error) => Err(CreateError::Database(error)),
+            }
+        }
+        Err(source_control_sessions::CreateError::OwnershipMismatch(_))
+        | Err(source_control_sessions::CreateError::BranchHeld { .. }) => Err(CreateError::Conflict),
+        Err(source_control_sessions::CreateError::Database(error)) => {
+            Err(CreateError::Database(error))
+        }
+    }
 }
 
 fn body_field<'a>(body: Option<&'a Value>, field: &str) -> Option<&'a str> {
@@ -684,6 +773,11 @@ pub(super) async fn handle(
         Ok(thread) => thread,
         Err(error) => return error_response(error, headers),
     };
+    if let Some(project) = create.factory_project
+        && let Err(error) = associate_project(&storage.pool, project, id).await
+    {
+        return error_response(error, headers);
+    }
     let body =
         json!({"controllerId":"code","sessionId":id,"resourceId":resource,"threadId":thread});
     if let Some(resource) = live.is_none().then(|| resource.to_owned()) {
@@ -1109,6 +1203,181 @@ mod tests {
         );
         headers
     }
+
+    const PROJECT_FIRST: &str = "5c000000-0000-4000-8000-0000000000c1";
+    const PROJECT_SECOND: &str = "5c000000-0000-4000-8000-0000000000c4";
+    const PROJECT_FOREIGN: &str = "5c000000-0000-4000-8000-0000000000c3";
+    const PROJECT_BARE: &str = "5c000000-0000-4000-8000-0000000000c2";
+    const REPOSITORY_FIRST: &str = "5c000000-0000-4000-8000-0000000000e1";
+    const REPOSITORY_SECOND: &str = "5c000000-0000-4000-8000-0000000000e3";
+
+    async fn association_db() -> Result<replay_db_rs::ReplayDb, Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *storage_at(&db.url()).pool.acquire().await?).await?;
+        db.apply(include_str!("sql/web-project-source-control-fixtures.sql")).await?;
+        Ok(db)
+    }
+
+    async fn create_with_project(
+        storage: &ProjectReads,
+        project: Option<&str>,
+        session_id: &str,
+    ) -> Result<(StatusCode, String), Box<dyn std::error::Error>> {
+        let mut body = json!({"sessionId": session_id, "threadId": session_id});
+        if let Some(project) = project {
+            body["factoryProjectId"] = json!(project);
+        }
+        let response = handle(&registry(), storage, "code", Some(&body), false, &json_headers()).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+        Ok((status, String::from_utf8(bytes.to_vec())?))
+    }
+
+    async fn session_count(pool: &sqlx::PgPool, session_id: &str) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM source_control_sessions WHERE session_id = $1")
+            .bind(session_id)
+            .fetch_one(pool)
+            .await
+    }
+
+    async fn session_rows_payload(
+        storage: &ProjectReads,
+        project: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let rows = super::super::factory_session_rows::get(
+            &storage.pool,
+            project,
+            &[],
+            &["github"],
+            &factory_live_sessions::live_runs::LiveRunRegistry::default(),
+            &registry(),
+        )
+        .await?;
+        match rows {
+            super::super::factory_session_rows::Read::Native(payload) => Ok(payload),
+            _ => Err("expected native session rows".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_associates_session_with_project_repository() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let mut storage = storage_at(&db.url());
+        storage.integrations = &["github"];
+        let session_id = "assoc-durable-0001";
+        let (status, _) = create_with_project(&storage, Some(PROJECT_FIRST), session_id).await?;
+        assert_eq!(status, StatusCode::OK);
+        let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+            "SELECT factory_project_id, project_repository_id, user_id, branch, base_branch
+             FROM source_control_sessions WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(&storage.pool)
+        .await?;
+        let row = row.ok_or("missing durable session row")?;
+        assert_eq!(row.0, PROJECT_FIRST);
+        assert_eq!(row.1, REPOSITORY_FIRST);
+        assert_eq!(row.2, "local");
+        assert_eq!(row.3, format!("user/session-{session_id}"));
+        assert_eq!(row.4, "main");
+        let payload = session_rows_payload(&storage, PROJECT_FIRST).await?;
+        assert!(payload.contains(session_id), "session missing from rows: {payload}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_associates_session_with_second_project_repository() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let session_id = "assoc-durable-0002";
+        let (status, _) = create_with_project(&storage, Some(PROJECT_SECOND), session_id).await?;
+        assert_eq!(status, StatusCode::OK);
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT factory_project_id, project_repository_id, base_branch
+             FROM source_control_sessions WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(&storage.pool)
+        .await?;
+        let row = row.ok_or("missing durable session row")?;
+        assert_eq!(row.0, PROJECT_SECOND);
+        assert_eq!(row.1, REPOSITORY_SECOND);
+        assert_eq!(row.2, "develop");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn session_rows_stay_scoped_to_associated_project() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let mut storage = storage_at(&db.url());
+        storage.integrations = &["github"];
+        let session_id = "assoc-scope-0001";
+        let (status, _) = create_with_project(&storage, Some(PROJECT_FIRST), session_id).await?;
+        assert_eq!(status, StatusCode::OK);
+        let first = session_rows_payload(&storage, PROJECT_FIRST).await?;
+        let second = session_rows_payload(&storage, PROJECT_SECOND).await?;
+        assert!(first.contains(session_id), "session missing from its project rows: {first}");
+        assert!(!second.contains(session_id), "session leaked into another project rows: {second}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_rejects_project_from_another_org() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let (status, body) = create_with_project(&storage, Some(PROJECT_FOREIGN), "assoc-foreign-0001").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("Factory not found"), "{body}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_rejects_malformed_project_id() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let (status, body) = create_with_project(&storage, Some("not-a-uuid"), "assoc-bad-0001").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("Factory not found"), "{body}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_reports_project_without_repository() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let (status, body) = create_with_project(&storage, Some(PROJECT_BARE), "assoc-bare-0001").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(
+            body.contains("Factory project has no source-control repository"),
+            "{body}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_create_keeps_one_association_row() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let session_id = "assoc-repeat-0001";
+        let (first, _) = create_with_project(&storage, Some(PROJECT_FIRST), session_id).await?;
+        let (second, _) = create_with_project(&storage, Some(PROJECT_FIRST), session_id).await?;
+        assert_eq!(first, StatusCode::OK);
+        assert_eq!(second, StatusCode::OK);
+        assert_eq!(session_count(&storage.pool, session_id).await?, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_without_project_associates_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let db = association_db().await?;
+        let storage = storage_at(&db.url());
+        let session_id = "assoc-none-0001";
+        let (status, _) = create_with_project(&storage, None, session_id).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(session_count(&storage.pool, session_id).await?, 0);
+        Ok(())
+    }
+
 
     fn is_uuid(value: &str) -> bool {
         let bytes = value.as_bytes();
