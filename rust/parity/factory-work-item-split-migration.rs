@@ -1,23 +1,15 @@
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
-
-use super::factory_metrics_storage::SplitWindow;
+use sqlx::{PgConnection, types::Json};
 
 #[path = "factory-work-item-split-reconcile.rs"]
 mod reconcile;
 pub(crate) use reconcile::Error;
 pub(super) use reconcile::reconcile_legacy_card;
-use reconcile::{insert_card, lock_card};
+use reconcile::insert_card;
 
 pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
-const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
-const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
-    OR EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = $1)";
-const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
-    WHERE org_id = $1 AND factory_project_id = $2 AND provider = $3 AND external_id = $4)";
 
 const HASH_FIELDS: &[&str] = &[
     "id",
@@ -98,150 +90,6 @@ struct SplitCard {
     updated_at: Option<DateTime<Utc>>,
     hash: Option<String>,
     source: Option<SourceRow>,
-}
-
-pub(super) async fn copy_legacy_card_on(
-    connection: &mut PgConnection,
-    window: &SplitWindow,
-    org_id: &str,
-    project: Option<&str>,
-    card_id: &str,
-) -> Result<bool, sqlx::Error> {
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !exists {
-        return Ok(false);
-    }
-    let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
-        .bind(org_id)
-        .bind(card_id)
-        .bind(project)
-        .fetch_optional(&mut *connection)
-        .await?
-    else {
-        return Ok(false);
-    };
-    copy_legacy_row_on(connection, window, &row).await
-}
-
-pub(super) async fn copy_legacy_card(
-    pool: &PgPool,
-    window: &SplitWindow,
-    org_id: &str,
-    project: Option<&str>,
-    card_id: &str,
-) -> Result<bool, sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !exists {
-        return Ok(false);
-    }
-    let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
-        .bind(org_id)
-        .bind(card_id)
-        .bind(project)
-        .fetch_optional(&mut *connection)
-        .await?
-    else {
-        return Ok(false);
-    };
-    if !window.pending() {
-        return Ok(false);
-    }
-    drop(connection);
-    copy_legacy_row(pool, window, &row).await
-}
-
-pub(super) async fn copy_legacy_card_owned(
-    connection: &mut PgConnection,
-    window: &SplitWindow,
-    org_id: &str,
-    card_id: &str,
-) -> Result<bool, sqlx::Error> {
-    let mut transaction = connection.begin().await?;
-    match copy_legacy_card_on(&mut transaction, window, org_id, None, card_id).await {
-        Ok(copied) => {
-            transaction.commit().await?;
-            Ok(copied)
-        }
-        Err(failure) if unique_violation(&failure) => {
-            transaction.rollback().await?;
-            Ok(false)
-        }
-        Err(failure) => {
-            transaction.rollback().await?;
-            Err(failure)
-        }
-    }
-}
-
-pub(super) async fn copy_legacy_row(
-    pool: &PgPool,
-    window: &SplitWindow,
-    row: &Value,
-) -> Result<bool, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    match copy_legacy_row_on(&mut transaction, window, row).await {
-        Ok(copied) => {
-            transaction.commit().await?;
-            Ok(copied)
-        }
-        Err(failure) if unique_violation(&failure) => {
-            transaction.rollback().await?;
-            Ok(false)
-        }
-        Err(failure) => {
-            transaction.rollback().await?;
-            Err(failure)
-        }
-    }
-}
-
-pub(super) async fn copy_legacy_row_on(
-    connection: &mut PgConnection,
-    window: &SplitWindow,
-    row: &Value,
-) -> Result<bool, sqlx::Error> {
-    if !window.pending() {
-        return Ok(false);
-    }
-    let Some(card_id) = text(row, "id") else {
-        return Ok(false);
-    };
-    let done: bool = sqlx::query_scalar(DONE_SQL)
-        .bind(card_id)
-        .fetch_one(&mut *connection)
-        .await?;
-    let card = if done {
-        None
-    } else {
-        let work_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-            .fetch_one(&mut *connection)
-            .await?;
-        split_legacy_work_item(row, &work_id)
-    };
-    let source_conflict: bool = match card
-        .as_ref()
-        .and_then(|card| card.source.as_ref().map(|source| (card, source)))
-    {
-        Some((card, source)) => {
-            sqlx::query_scalar(SOURCE_CONFLICT_SQL)
-                .bind(&card.org_id)
-                .bind(&card.project)
-                .bind(&source.provider)
-                .bind(&source.external_id)
-                .fetch_one(&mut *connection)
-                .await?
-        }
-        None => false,
-    };
-    match card {
-        Some(card) if !source_conflict => write_card(connection, &card).await,
-        _ => Ok(false),
-    }
 }
 
 fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
@@ -664,19 +512,6 @@ pub(super) async fn insert_split_card(
     };
     card.hash = None;
     insert_card(connection, &card).await?;
-    Ok(true)
-}
-
-async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
-    lock_card(connection, &card.id, &card.org_id, &card.project).await?;
-    let done: bool = sqlx::query_scalar(DONE_SQL)
-        .bind(&card.id)
-        .fetch_one(&mut *connection)
-        .await?;
-    if done {
-        return Ok(false);
-    }
-    insert_card(connection, card).await?;
     Ok(true)
 }
 
