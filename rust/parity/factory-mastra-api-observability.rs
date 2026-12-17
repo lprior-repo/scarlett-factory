@@ -37,6 +37,9 @@ pub(super) async fn handle(
                 );
             }
         };
+        if path == "/api/observability/traces/query" {
+            return completed_trace_query(&storage.pool, &headers, body, local).await;
+        }
         let numeric = match path.as_str() {
             "/api/observability/metrics/aggregate" => Some(Signal::Metric),
             "/api/observability/feedback/aggregate" => Some(Signal::Feedback),
@@ -245,6 +248,29 @@ fn local_enabled(_request: &Request) -> bool {
     local
 }
 
+async fn completed_trace_query(
+    pool: &sqlx::PgPool,
+    headers: &axum::http::HeaderMap,
+    body: axum::body::Bytes,
+    local: bool,
+) -> Response {
+    let parsed = match media::parse(headers, body).await {
+        Ok(parsed) => parsed,
+        Err(error) => return media::bad_request(headers, error),
+    };
+    match super::observability_trace_query::handle(pool, parsed, local).await {
+        Ok((status, body)) => native_json(status, body, headers),
+        Err(error) => {
+            tracing::warn!(%error, "Completed trace query failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error querying traces"}),
+                headers,
+            )
+        }
+    }
+}
+
 async fn delete_traces(pool: &sqlx::PgPool, request: Request) -> Response {
     let local = local_enabled(&request);
     let (parts, body) = request.into_parts();
@@ -359,10 +385,6 @@ fn query_error(path: &str, is_empty_object: bool) -> (StatusCode, Value) {
         );
     }
     match path {
-        "/api/observability/traces/query" => trace_query_error(
-            "Invalid input: expected object, received undefined",
-            "The trace query is invalid",
-        ),
         "/api/observability/threads/query" => {
             trace_query_error("Invalid input", "The trace query is invalid")
         }
