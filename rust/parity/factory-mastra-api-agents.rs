@@ -969,32 +969,7 @@ pub(super) async fn execute_tool(
         Ok(call) => call,
         Err(response) => return response,
     };
-    let task = factory_mastra_task_tools::TaskTool::parse(&tool_id);
-    if task.is_none() && listing_name(&tool_id).is_none() {
-        if REGISTRY_SNAPSHOT["toolDetails"].get(&tool_id).is_none() {
-            return not_found("Tool not found".to_owned(), &request);
-        }
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": "native_route_unavailable"}),
-            request.headers(),
-        );
-    }
-    if let Some(task_tool) = task {
-        return super::native_raw_json(
-            StatusCode::OK,
-            task_tool.http_answer(&data),
-            request.headers(),
-        );
-    }
-    match listing(&tool_id) {
-        Some(value) => native_json(StatusCode::OK, value, request.headers()),
-        None => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "Listing snapshot is missing this tool"}),
-            request.headers(),
-        ),
-    }
+    dispatch_tool(&tool_id, &data, &request)
 }
 
 async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
@@ -1016,16 +991,23 @@ async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> 
     ))
 }
 
-fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
+fn parse_tool_body(
+    bytes: &[u8],
+    headers: &HeaderMap,
+) -> Result<serde_json::Map<String, Value>, Response> {
     if bytes.is_empty() {
         return Err(root_not_expected("undefined", headers));
     }
     let payload = serde_json::from_slice::<Value>(bytes)
         .map_err(|error| malformed_json(bytes, &error, headers))?;
-    let mut object = match payload {
-        Value::Object(object) => object,
-        other => return Err(root_not_object(&other, headers)),
-    };
+    match payload {
+        Value::Object(object) => Ok(object),
+        other => Err(root_not_object(&other, headers)),
+    }
+}
+
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
+    let mut object = parse_tool_body(bytes, headers)?;
     let data = object.remove("data").ok_or_else(|| {
         native_json(
             StatusCode::BAD_REQUEST,
@@ -1045,6 +1027,34 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
         ));
     }
     Ok(data)
+}
+
+fn dispatch_tool(tool_id: &str, data: &Value, request: &Request) -> Response {
+    if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(tool_id) {
+        return super::native_raw_json(
+            StatusCode::OK,
+            task_tool.http_answer(data),
+            request.headers(),
+        );
+    }
+    if listing_name(tool_id).is_some() {
+        return match listing(tool_id) {
+            Some(value) => native_json(StatusCode::OK, value, request.headers()),
+            None => native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Listing snapshot is missing this tool"}),
+                request.headers(),
+            ),
+        };
+    }
+    if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
+        return not_found("Tool not found".to_owned(), request);
+    }
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error": "native_route_unavailable"}),
+        request.headers(),
+    )
 }
 
 pub(super) fn listing(tool_id: &str) -> Option<Value> {
@@ -1141,18 +1151,89 @@ pub(super) async fn get_agent_tool(
     else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
-    let Some(tool) = agent
+    let Some(tool) = assigned_tool(agent, &tool_id) else {
+        return not_found("Tool not found".to_owned(), &request);
+    };
+    native_json(StatusCode::OK, tool.clone(), request.headers())
+}
+
+fn assigned_tool<'a>(agent: &'a Value, tool_id: &str) -> Option<&'a Value> {
+    agent
         .get("tools")
         .and_then(Value::as_object)
         .and_then(|tools| {
             tools
                 .values()
-                .find(|tool| tool.get("id").and_then(Value::as_str) == Some(tool_id.as_str()))
+                .find(|tool| tool.get("id").and_then(Value::as_str) == Some(tool_id))
         })
-    else {
-        return not_found("Tool not found".to_owned(), &request);
+}
+
+pub(super) async fn execute_agent_tool(
+    Path((agent_id, tool_id)): Path<(String, String)>,
+    request: Request,
+) -> Response {
+    if !factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    if request.method() != Method::POST {
+        return factory_request_gate::not_found(&request);
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, 1_048_576).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                &parts.headers,
+            );
+        }
     };
-    native_json(StatusCode::OK, tool.clone(), request.headers())
+    let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
+    let mut object = match parse_tool_body(&bytes, request.headers()) {
+        Ok(object) => object,
+        Err(response) => return response,
+    };
+    let Some(data) = object.remove("data") else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
+            request.headers(),
+        );
+    };
+    if let Some(context) = object.get("requestContext") {
+        if !context.is_object() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "Invalid request body",
+                    "issues": [{
+                        "field": "requestContext",
+                        "message": format!(
+                            "Invalid input: expected record, received {}",
+                            json_type_name(Some(context))
+                        ),
+                    }]
+                }),
+                request.headers(),
+            );
+        }
+    }
+    let registry = registry();
+    let Some(agent) = registry
+        .get("agentDetails")
+        .and_then(|agents| agents.get(&agent_id))
+    else {
+        return not_found(format!("Agent with id {agent_id} not found"), &request);
+    };
+    if assigned_tool(agent, &tool_id).is_none() {
+        return not_found("Tool not found".to_owned(), &request);
+    }
+    dispatch_tool(&tool_id, &data, &request)
 }
 
 pub(super) async fn get_agent_skill(
@@ -1332,3 +1413,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-tools-mounted-tests.rs"]
+mod agent_tools_mounted_tests;

@@ -1062,6 +1062,10 @@ pub fn router(
             any(factory_mastra_api_agents::get_agent_tool),
         )
         .route(
+            "/api/agents/{agent_id}/tools/{tool_id}/execute",
+            any(factory_mastra_api_agents::execute_agent_tool),
+        )
+        .route(
             "/api/agents/{agent_id}/voice/listener",
             any(factory_mastra_api_agent_voice::get_listener),
         )
