@@ -169,7 +169,10 @@ async fn unknown_tool_for_known_agent_is_rejected() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(body_json(response).await, json!({"error": "Tool not found"}));
+    assert_eq!(
+        body_json(response).await,
+        json!({"error": "Tool not found"})
+    );
 }
 
 #[tokio::test]
@@ -181,7 +184,10 @@ async fn tool_not_assigned_to_agent_is_rejected() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(body_json(response).await, json!({"error": "Tool not found"}));
+    assert_eq!(
+        body_json(response).await,
+        json!({"error": "Tool not found"})
+    );
 }
 
 #[tokio::test]
@@ -193,7 +199,10 @@ async fn listing_unassigned_to_agent_is_rejected() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(body_json(response).await, json!({"error": "Tool not found"}));
+    assert_eq!(
+        body_json(response).await,
+        json!({"error": "Tool not found"})
+    );
 }
 
 #[tokio::test]

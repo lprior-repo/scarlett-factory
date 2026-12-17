@@ -113,8 +113,15 @@ impl Mounted {
         Ok(mounted)
     }
 
-    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Reply, TestError> {
-        let request = self.client.request(method, format!("{}{path}", self.origin));
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Reply, TestError> {
+        let request = self
+            .client
+            .request(method, format!("{}{path}", self.origin));
         let request = match body {
             Some(value) => request.json(&value),
             None => request,
@@ -138,7 +145,11 @@ impl Mounted {
 
     async fn seed_draft(&self) -> Result<String, TestError> {
         let (status, draft) = self
-            .send(Method::POST, VERSIONS, Some(json!({"changeMessage":"candidate"})))
+            .send(
+                Method::POST,
+                VERSIONS,
+                Some(json!({"changeMessage":"candidate"})),
+            )
             .await?;
         assert_eq!(status, StatusCode::OK, "{draft}");
         assert_eq!(draft["versionNumber"], 2);
@@ -194,7 +205,10 @@ impl Mounted {
         )
         .fetch_one(&self.pool)
         .await?;
-        assert_eq!(invalid, 0, "all active versions must resolve for their parent");
+        assert_eq!(
+            invalid, 0,
+            "all active versions must resolve for their parent"
+        );
         Ok(())
     }
 }
@@ -248,6 +262,122 @@ async fn snapshot(pool: &PgPool, id: &str) -> sqlx::Result<(Option<Value>, Vec<V
 }
 
 #[tokio::test]
+async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    app.seed_agent().await?;
+
+    let (status, listing) = app.send(Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(listing["subject"]["source"], "stored");
+    assert_eq!(
+        listing["subject"]["editor"],
+        json!({"instructions":true,"tools":{"description":true},"model":true}),
+    );
+
+    let unauthorized = app
+        .client
+        .patch(format!("{}{AGENT}", app.origin))
+        .header(
+            rig_reqwest::reqwest::header::ORIGIN,
+            "https://foreign.example",
+        )
+        .json(&json!({"instructions":"cross-origin mutation"}))
+        .send()
+        .await?;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    let (agent, versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(
+        agent.as_ref().and_then(|value| value["authorId"].as_str()),
+        Some("local")
+    );
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["instructions"], "initial instructions");
+
+    let (status, detail) = app
+        .send(Method::GET, "/api/agents/subject?status=published", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["source"], "stored");
+    assert_eq!(detail["editor"], listing["subject"]["editor"]);
+    let (status, conflict) = app
+        .send(Method::POST, AGENTS, Some(json!({
+            "id":"code-agent",
+            "name":"Conflicting stored agent",
+            "instructions":"Do not shadow the registered agent"
+        })))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    let (agent, versions) = snapshot(&app.pool, "code-agent").await?;
+    assert!(agent.is_none() && versions.is_empty());
+
+    let edit = json!({
+        "instructions":"edited under the advertised contract",
+        "tools":{"fixture":{"id":"fixture","description":"edited description"}},
+        "model":{"provider":"openai","name":"gpt-4o"}
+    });
+    let (status, changed) = app.send(Method::PATCH, AGENT, Some(edit)).await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let (status, readback) = app
+        .send(Method::GET, "/api/agents/subject?status=draft", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    assert_eq!(
+        readback["instructions"],
+        "edited under the advertised contract"
+    );
+    assert_eq!(
+        readback["tools"]["fixture"]["description"],
+        "edited description"
+    );
+    assert_eq!(readback["model"]["name"], "gpt-4o");
+
+    sqlx::query(r#"UPDATE mastra_agents SET "authorId"='other-org' WHERE id='subject'"#)
+        .execute(&app.pool)
+        .await?;
+    let (status, listing) = app.send(Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert!(listing.get("subject").is_none());
+    let (status, catalog) = app.send(Method::GET, AGENTS, None).await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(catalog["agents"], json!([]));
+    assert_eq!(
+        app.send(Method::GET, "/api/agents/subject", None).await?.0,
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(
+        app.send(
+            Method::PATCH,
+            AGENT,
+            Some(json!({"instructions":"unauthorized"}))
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(
+        app.send(Method::DELETE, AGENT, None).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let (agent, versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(
+        agent.as_ref().and_then(|value| value["authorId"].as_str()),
+        Some("other-org")
+    );
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["instructions"], "initial instructions");
+    assert_eq!(
+        versions[1]["instructions"],
+        "edited under the advertised contract"
+    );
+    assert_eq!(
+        versions[1]["tools"]["fixture"]["description"],
+        "edited description"
+    );
+    assert_eq!(versions[1]["model"]["name"], "gpt-4o");
+    Ok(())
+}
+
+#[tokio::test]
 async fn delete_before_activation_returns_not_found() -> Result<(), TestError> {
     let app = Mounted::start().await?;
     let active = app.seed_agent().await?;
@@ -256,11 +386,17 @@ async fn delete_before_activation_returns_not_found() -> Result<(), TestError> {
     let activate = format!("{version}/activate");
     app.install(DELETE_GATE).await?;
     let (deleted, rejected) = app
-        .ordered((Method::DELETE, &version, None), (Method::POST, &activate, None))
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::POST, &activate, None),
+        )
         .await?;
     assert_eq!(
         deleted,
-        (StatusCode::OK, json!({"success":true,"message":"Version 2 deleted successfully"})),
+        (
+            StatusCode::OK,
+            json!({"success":true,"message":"Version 2 deleted successfully"})
+        ),
     );
     assert_eq!(rejected, missing_version(&candidate));
     assert_eq!(persisted_numbers(&app.pool).await?, [1]);
@@ -277,15 +413,24 @@ async fn activation_before_delete_rejects_deleting_active_version() -> Result<()
     let activate = format!("{version}/activate");
     app.install(ACTIVATE_GATE).await?;
     let (activated, rejected) = app
-        .ordered((Method::POST, &activate, None), (Method::DELETE, &version, None))
+        .ordered(
+            (Method::POST, &activate, None),
+            (Method::DELETE, &version, None),
+        )
         .await?;
     assert_eq!(
         activated,
-        (StatusCode::OK, json!({"success":true,"activeVersionId":candidate,"message":"Version 2 is now active"})),
+        (
+            StatusCode::OK,
+            json!({"success":true,"activeVersionId":candidate,"message":"Version 2 is now active"})
+        ),
     );
     assert_eq!(
         rejected,
-        (StatusCode::BAD_REQUEST, json!({"error":"Cannot delete the active version. Activate a different version first."})),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Cannot delete the active version. Activate a different version first."})
+        ),
     );
     assert_eq!(persisted_numbers(&app.pool).await?, [1, 2]);
     app.assert_active(&candidate).await?;
@@ -307,7 +452,10 @@ async fn second_concurrent_delete_does_not_report_success() -> Result<(), TestEr
     let version = format!("{VERSIONS}/{candidate}");
     app.install(DELETE_GATE).await?;
     let (deleted, missing) = app
-        .ordered((Method::DELETE, &version, None), (Method::DELETE, &version, None))
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::DELETE, &version, None),
+        )
         .await?;
     assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
     assert_eq!(missing, missing_version(&candidate));
@@ -378,12 +526,18 @@ async fn version_create_cannot_append_after_concurrent_agent_delete() -> Result<
     app.seed_agent().await?;
     app.install(DELETE_GATE).await?;
     let (deleted, missing) = app
-        .ordered((Method::DELETE, AGENT, None), (Method::POST, VERSIONS, Some(json!({}))))
+        .ordered(
+            (Method::DELETE, AGENT, None),
+            (Method::POST, VERSIONS, Some(json!({}))),
+        )
         .await?;
     assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
     assert_eq!(
         missing,
-        (StatusCode::NOT_FOUND, json!({"error":"Agent with id subject not found"})),
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Agent with id subject not found"})
+        ),
     );
     assert_eq!(snapshot(&app.pool, "subject").await?, (None, vec![]));
     Ok(())
@@ -398,7 +552,10 @@ async fn restore_rechecks_source_after_concurrent_delete() -> Result<(), TestErr
     let restore = format!("{version}/restore");
     app.install(DELETE_GATE).await?;
     let (deleted, missing) = app
-        .ordered((Method::DELETE, &version, None), (Method::POST, &restore, None))
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::POST, &restore, None),
+        )
         .await?;
     assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
     assert_eq!(missing, missing_version(&candidate));
@@ -408,7 +565,8 @@ async fn restore_rechecks_source_after_concurrent_delete() -> Result<(), TestErr
 }
 
 #[tokio::test]
-async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers() -> Result<(), TestError> {
+async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers()
+-> Result<(), TestError> {
     let app = Mounted::start().await?;
     app.seed_agent().await?;
     app.install(
@@ -422,8 +580,16 @@ async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers() 
     app.install(INSERT_GATE).await?;
     let (patched, appended) = app
         .ordered(
-            (Method::PATCH, AGENT, Some(json!({"instructions":"changed under lock","autoPublish":true}))),
-            (Method::POST, VERSIONS, Some(json!({"changeMessage":"copy current draft"}))),
+            (
+                Method::PATCH,
+                AGENT,
+                Some(json!({"instructions":"changed under lock","autoPublish":true})),
+            ),
+            (
+                Method::POST,
+                VERSIONS,
+                Some(json!({"changeMessage":"copy current draft"})),
+            ),
         )
         .await?;
     assert_eq!(patched.0, StatusCode::OK, "{}", patched.1);
@@ -448,7 +614,8 @@ async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers() 
 }
 
 #[tokio::test]
-async fn second_patch_reads_config_and_metadata_after_first_patch_commits() -> Result<(), TestError> {
+async fn second_patch_reads_config_and_metadata_after_first_patch_commits() -> Result<(), TestError>
+{
     let app = Mounted::start().await?;
     let active = app.seed_agent().await?;
     app.install(INSERT_GATE).await?;
@@ -487,17 +654,25 @@ async fn second_patch_reads_config_and_metadata_after_first_patch_commits() -> R
 }
 
 #[tokio::test]
-async fn concurrent_version_create_and_restore_allocate_distinct_numbers() -> Result<(), TestError> {
+async fn concurrent_version_create_and_restore_allocate_distinct_numbers() -> Result<(), TestError>
+{
     let app = Mounted::start().await?;
     let initial = app.seed_agent().await?;
     let (status, patched) = app
-        .send(Method::PATCH, AGENT, Some(json!({"instructions":"later draft"})))
+        .send(
+            Method::PATCH,
+            AGENT,
+            Some(json!({"instructions":"later draft"})),
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{patched}");
     app.install(INSERT_GATE).await?;
     let restore = format!("{VERSIONS}/{initial}/restore");
     let (appended, restored) = app
-        .ordered((Method::POST, VERSIONS, Some(json!({}))), (Method::POST, &restore, None))
+        .ordered(
+            (Method::POST, VERSIONS, Some(json!({}))),
+            (Method::POST, &restore, None),
+        )
         .await?;
     assert_eq!(appended.0, StatusCode::OK, "{}", appended.1);
     assert_eq!(appended.1["versionNumber"], 3);
@@ -519,7 +694,10 @@ async fn concurrent_version_create_and_restore_allocate_distinct_numbers() -> Re
     Ok(())
 }
 
-async fn assert_create_and_patch_rollback(trigger: &str, drop_trigger: &str) -> Result<(), TestError> {
+async fn assert_create_and_patch_rollback(
+    trigger: &str,
+    drop_trigger: &str,
+) -> Result<(), TestError> {
     let app = Mounted::start().await?;
     let active = app.seed_agent().await?;
     let draft = app.seed_draft().await?;
@@ -536,7 +714,10 @@ async fn assert_create_and_patch_rollback(trigger: &str, drop_trigger: &str) -> 
     );
     assert_eq!(snapshot(&app.pool, "rejected").await?, (None, vec![]));
     let patch = json!({"metadata":{"updated":true},"instructions":"new config","autoPublish":true});
-    assert_eq!(app.send(Method::PATCH, AGENT, Some(patch.clone())).await?, failure);
+    assert_eq!(
+        app.send(Method::PATCH, AGENT, Some(patch.clone())).await?,
+        failure
+    );
     assert_eq!(snapshot(&app.pool, "subject").await?, before);
     app.assert_active(&active).await?;
     let (status, current) = app

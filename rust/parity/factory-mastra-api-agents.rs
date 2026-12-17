@@ -1,4 +1,4 @@
-use axum::extract::{Path, Request, State};
+use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
-use super::{Original, native_json};
+use super::{Original, ProjectReads, native_json};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -750,7 +750,13 @@ fn snapshot_unavailable(request: &Request) -> Response {
     )
 }
 
-pub(super) async fn list_agents(request: Request) -> Response {
+pub(super) async fn list_agents(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
+    >,
+    request: Request,
+) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
@@ -766,7 +772,23 @@ pub(super) async fn list_agents(request: Request) -> Response {
     } else {
         "agents"
     };
-    let agents = rendered_agents(key);
+    let mut agents = rendered_agents(key);
+    let stored =
+        match super::factory_mastra_api_stored_agents::editor_agents(&storage.pool, &readiness)
+            .await
+        {
+            Ok(agents) => agents,
+            Err(_) => return snapshot_unavailable(&request),
+        };
+    if let Some(agents) = agents.as_object_mut() {
+        for mut agent in stored {
+            let Some(id) = agent.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            super::factory_mastra_api_stored_agents::mark_editor_capabilities(&mut agent);
+            agents.entry(id).or_insert(agent);
+        }
+    }
     native_json(StatusCode::OK, agents, request.headers())
 }
 pub(super) async fn list_agent_providers(request: Request) -> Response {
@@ -1090,7 +1112,14 @@ pub(super) async fn browser_session(request: Request) -> Response {
     )
 }
 
-pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
+pub(super) async fn get_agent(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
+    >,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
@@ -1107,7 +1136,31 @@ pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) ->
         return response;
     }
     let Some(agent) = rendered_agent("agentDetails", &agent_id) else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
+        let query = normalized_query(&request);
+        let status = query
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("published");
+        let status = if status == "draft" {
+            "draft"
+        } else {
+            "published"
+        };
+        let agent = match super::factory_mastra_api_stored_agents::editor_agent(
+            &storage.pool,
+            &readiness,
+            &agent_id,
+            status,
+        )
+        .await
+        {
+            Ok(Some(agent)) => agent,
+            Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
+            Err(_) => return snapshot_unavailable(&request),
+        };
+        let mut agent = agent;
+        super::factory_mastra_api_stored_agents::mark_editor_capabilities(&mut agent);
+        return native_json(StatusCode::OK, agent, request.headers());
     };
     native_json(StatusCode::OK, agent, request.headers())
 }

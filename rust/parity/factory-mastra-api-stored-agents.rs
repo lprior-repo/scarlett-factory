@@ -218,18 +218,63 @@ fn parsed_version(mut version: Value) -> Value {
     version
 }
 
-async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
-    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" WHERE a.status='published' ORDER BY a.\"createdAt\" DESC")
-        .fetch_all(pool).await { Ok(rows) => rows, Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) };
-    let agents = rows
+pub(super) async fn editor_agents(
+    pool: &PgPool,
+    readiness: &Readiness,
+) -> Result<Vec<Value>, sqlx::Error> {
+    ensure_tables(pool, readiness).await?;
+    published_editor_agents(pool).await
+}
+
+async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
+    let rows = sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id WHERE a.status='published' AND a.\"authorId\"='local' ORDER BY a.\"createdAt\" DESC")
+        .fetch_all(pool).await?;
+    Ok(rows
         .into_iter()
-        .map(|row| {
+        .filter_map(|row| {
             let mut parent: Value = row.get("parent");
+            let id = parent.get("id").and_then(Value::as_str)?;
+            if super::factory_mastra_api_agents::agent_is_registered(id) {
+                return None;
+            }
             let version: Option<Value> = row.get("version");
             merged(&mut parent, version.as_ref());
-            parent
+            Some(parent)
         })
-        .collect::<Vec<_>>();
+        .collect())
+}
+
+pub(super) async fn editor_agent(
+    pool: &PgPool,
+    readiness: &Readiness,
+    id: &str,
+    status: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    ensure_tables(pool, readiness).await?;
+    if status != "draft" && status != "published" {
+        return Ok(None);
+    }
+    Ok(resolve(pool, id, status).await?.filter(|agent| {
+        agent.get("authorId").and_then(Value::as_str) == Some("local")
+            && agent.get("status").and_then(Value::as_str) == Some("published")
+    }))
+}
+
+pub(super) fn mark_editor_capabilities(agent: &mut Value) {
+    if let Some(record) = agent.as_object_mut() {
+        record.insert("source".to_owned(), json!("stored"));
+        record.insert(
+            "editor".to_owned(),
+            json!({"instructions":true,"tools":{"description":true},"model":true}),
+        );
+    }
+}
+
+async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
+    let agents = match published_editor_agents(pool).await {
+        Ok(agents) => agents,
+        Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    };
     let total = agents.len();
     native_json(
         StatusCode::OK,

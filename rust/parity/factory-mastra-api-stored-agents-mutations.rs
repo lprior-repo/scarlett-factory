@@ -81,7 +81,10 @@ impl Target {
                     Self::Agent => "Stored agent",
                     Self::Versions => "Agent",
                 };
-                (StatusCode::NOT_FOUND, format!("{label} with id {id} not found"))
+                (
+                    StatusCode::NOT_FOUND,
+                    format!("{label} with id {id} not found"),
+                )
             }
             WriteError::MissingVersion(version_id) => (
                 StatusCode::NOT_FOUND,
@@ -117,14 +120,19 @@ struct AgentWrite<'a> {
 impl<'a> AgentWrite<'a> {
     async fn lock(pool: &PgPool, id: &'a str) -> Result<Self, WriteError> {
         let mut tx = pool.begin_with(BEGIN).await?;
-        let active = sqlx::query_scalar::<_, Option<String>>(
-            r#"SELECT "activeVersionId" FROM mastra_agents WHERE id=$1 FOR UPDATE"#,
+        let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            r#"SELECT "activeVersionId", "authorId" FROM mastra_agents WHERE id=$1 AND status='published' FOR UPDATE"#,
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
+        .filter(|(_, author_id)| author_id.as_deref() == Some(CALLER_AUTHOR_ID))
         .ok_or(WriteError::MissingAgent)?;
-        Ok(Self { tx, id, active })
+        Ok(Self {
+            tx,
+            id,
+            active: row.0,
+        })
     }
 
     async fn insert(pool: &PgPool, id: &'a str, body: &Value) -> Result<Self, WriteError> {
@@ -147,7 +155,11 @@ impl<'a> AgentWrite<'a> {
         if inserted.rows_affected() != 1 {
             return Err(WriteError::DuplicateAgent);
         }
-        Ok(Self { tx, id, active: None })
+        Ok(Self {
+            tx,
+            id,
+            active: None,
+        })
     }
 
     async fn resolved(&mut self, status: &str) -> Result<Value, sqlx::Error> {
@@ -255,7 +267,9 @@ impl<'a> AgentWrite<'a> {
         config: &Value,
         message: Option<&str>,
     ) -> Result<Value, sqlx::Error> {
-        let (_, snapshot) = self.insert_version(config, message, json!([]), true).await?;
+        let (_, snapshot) = self
+            .insert_version(config, message, json!([]), true)
+            .await?;
         snapshot.map(parsed_version).ok_or(sqlx::Error::RowNotFound)
     }
 
@@ -293,6 +307,9 @@ pub(super) async fn create(pool: &PgPool, request: Request, headers: &HeaderMap)
 }
 
 async fn create_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, WriteError> {
+    if super::super::factory_mastra_api_agents::agent_is_registered(id) {
+        return Err(WriteError::DuplicateAgent);
+    }
     let mut writer = AgentWrite::insert(pool, id, body).await?;
     let changed = CONFIG.iter().map(|field| json!(field)).collect();
     let (version_id, _) = writer
@@ -332,13 +349,18 @@ async fn update_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, Wr
         _ => serde_json::Map::new(),
     };
     if let Some(patch) = body.get("metadata").and_then(Value::as_object) {
-        metadata.extend(patch.iter().map(|(key, value)| (key.clone(), value.clone())));
+        metadata.extend(
+            patch
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
     }
-    let updated = sqlx::query(r#"UPDATE mastra_agents SET metadata=$2,"updatedAt"=now() WHERE id=$1"#)
-        .bind(id)
-        .bind(Value::Object(metadata))
-        .execute(&mut *writer.tx)
-        .await?;
+    let updated =
+        sqlx::query(r#"UPDATE mastra_agents SET metadata=$2,"updatedAt"=now() WHERE id=$1"#)
+            .bind(id)
+            .bind(Value::Object(metadata))
+            .execute(&mut *writer.tx)
+            .await?;
     if updated.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound.into());
     }
@@ -350,7 +372,8 @@ async fn update_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, Wr
     if !fields.is_empty() {
         if let (Some(current), Some(patch)) = (config.as_object_mut(), body.as_object()) {
             current.extend(
-                patch.iter()
+                patch
+                    .iter()
                     .filter(|(field, _)| CONFIG.contains(&field.as_str()))
                     .map(|(field, value)| (field.clone(), value.clone())),
             );
@@ -377,10 +400,13 @@ pub(super) async fn agent_delete(pool: &PgPool, id: &str, headers: &HeaderMap) -
 
 async fn delete_agent(pool: &PgPool, id: &str) -> Result<Value, WriteError> {
     let mut tx = pool.begin_with(BEGIN).await?;
-    let deleted = sqlx::query("DELETE FROM mastra_agents WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    let deleted = sqlx::query(
+        "DELETE FROM mastra_agents WHERE id=$1 AND \"authorId\"=$2 AND status='published'",
+    )
+    .bind(id)
+    .bind(CALLER_AUTHOR_ID)
+    .execute(&mut *tx)
+    .await?;
     if deleted.rows_affected() != 1 {
         return Err(WriteError::MissingAgent);
     }
@@ -392,7 +418,12 @@ async fn delete_agent(pool: &PgPool, id: &str) -> Result<Value, WriteError> {
     Ok(json!({"success":true,"message":format!("Agent {id} deleted successfully")}))
 }
 
-async fn create_version(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
+async fn create_version(
+    pool: &PgPool,
+    id: &str,
+    request: Request,
+    headers: &HeaderMap,
+) -> Response {
     let body = read_body(request, headers).await;
     let writer = match AgentWrite::lock(pool, id).await {
         Ok(writer) => writer,
