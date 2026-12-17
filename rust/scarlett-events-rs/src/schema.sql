@@ -11,6 +11,16 @@ CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion (
     cost_usd double precision
 );
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
+    run_id text PRIMARY KEY REFERENCES scarlett.kickoff_completion(run_id)
+        DEFERRABLE INITIALLY DEFERRED,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192)
+);
+
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,

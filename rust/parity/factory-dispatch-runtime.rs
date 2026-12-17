@@ -48,6 +48,9 @@ use tokio::sync::watch;
 mod kickoff_settlement;
 use kickoff_settlement::{Attempt, Recovery};
 
+#[path = "factory-dispatch-telemetry-settlement.rs"]
+mod telemetry_settlement;
+
 type DispatchError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Clone)]
 pub(crate) struct Runtime {
@@ -295,6 +298,11 @@ impl Effects {
         let (mut tx, settlement) = attempt
             .resume(&self.storage.pool, SystemClock::now_ms())
             .await?;
+        if let Some(state) = &settlement
+            && let Some(receipt) = &state.completion
+        {
+            telemetry_settlement::settle(&mut tx, &state.run, state.attempt, receipt).await?;
+        }
         if !settlement.as_ref().is_some_and(kickoff_settlement::PendingSettlement::acknowledged) {
             attempt.verify_claim(&mut tx).await?;
         }
@@ -411,7 +419,7 @@ impl Effects {
                 };
             }
         };
-        if let Err(error) = persist_kickoff_completion(attempt, pool, &run.kickoff_id, at, &end).await {
+        if let Err(error) = persist_kickoff_completion(attempt, pool, run, at, &end, &meter).await {
             return settlement_failure(error);
         }
         match self.resume_kickoff(attempt).await {
@@ -427,12 +435,17 @@ impl Effects {
 async fn persist_kickoff_completion(
     attempt: &Attempt<'_>,
     pool: &PgPool,
-    run_id: &str,
+    run: &FactoryOpenRun,
     at: i64,
     end: &RunEnd<'_>,
+    meter: &TurnMeter,
 ) -> Result<(), kickoff_settlement::Error> {
+    let telemetry = telemetry_settlement::capture(meter);
     let persist = async || {
-        let mut tx = attempt.stage_completion(pool, run_id, at, end).await?;
+        let mut tx = attempt.stage_completion(pool, &run.kickoff_id, at, end).await?;
+        if let Some(telemetry) = &telemetry {
+            telemetry.stage(&mut tx, run, attempt.record.attempts, at).await?;
+        }
         attempt.verify_claim(&mut tx).await?;
         tx.commit()
             .await
@@ -865,6 +878,10 @@ fn work_item_of(card: &Value) -> WorkItem {
 }
 
 #[cfg(test)]
+#[path = "factory-dispatch-registration-tests.rs"]
+mod decision_registration_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -979,7 +996,8 @@ mod tests {
             .await?.pop().ok_or("registered decision not claimed")?;
         assert_eq!(row.idempotency_key, "registered");
         let outcome = dispatch_decision(&PgDecisionStore { pool: &pool }, &effects, &row, DispatchAttempt {
-            owner_id: "test", cycle_now_ms: now, clock: &SystemClock, lease_ms: LEASE_MS,
+            owner_id: row.lease_owner.as_deref().ok_or("registered decision has no owner")?,
+            cycle_now_ms: now, clock: &SystemClock, lease_ms: LEASE_MS,
         }).await.map_err(|error| format!("{error:?}"))?;
         assert!(matches!(outcome, mastra_pg::factory_dispatch_settle::Outcome::Completed));
         let state: (String, i32) = sqlx::query_as("SELECT status, delivery_generation FROM factory_deferred_decisions WHERE id=$1::uuid")

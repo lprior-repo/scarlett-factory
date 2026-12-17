@@ -211,6 +211,7 @@ pub(super) async fn handle(
         session: start.session,
         thread_title: start.thread_title,
         kickoff_key: start.kickoff_key,
+        deferred: None,
         card: Some(start.card),
         expected_binding: None,
         role: start.role,

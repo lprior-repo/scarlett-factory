@@ -126,7 +126,7 @@ pub(crate) const PENDING_START_COLUMNS: &str = "id::text AS id, org_id, factory_
 const CLAIMABLE: &str = "((status IN ('pending', 'retry') AND available_at <= to_timestamp($1::float8 / 1000::float8)) \
     OR (status = 'leased' AND lease_expires_at <= to_timestamp($1::float8 / 1000::float8)))";
 
-fn decision_claim_sql(filter: &str) -> String {
+fn decision_claim_sql(filter: &str, fenced: bool) -> String {
     format!(
         "WITH picked AS (
             SELECT id FROM factory_deferred_decisions
@@ -136,7 +136,7 @@ fn decision_claim_sql(filter: &str) -> String {
             FOR UPDATE SKIP LOCKED
         ), updated AS (
             UPDATE factory_deferred_decisions AS d
-            SET status = 'leased', attempts = d.attempts + 1, lease_owner = $3,
+            SET status = 'leased', attempts = d.attempts + 1, lease_owner = {owner},
                 lease_expires_at = to_timestamp($4::float8 / 1000::float8),
                 last_error = NULL, failure_code = NULL,
                 updated_at = to_timestamp($1::float8 / 1000::float8)
@@ -144,7 +144,12 @@ fn decision_claim_sql(filter: &str) -> String {
             WHERE d.id = picked.id
             RETURNING d.*
         )
-        SELECT {DECISION_COLUMNS} FROM updated ORDER BY created_at ASC"
+        SELECT {DECISION_COLUMNS} FROM updated ORDER BY created_at ASC",
+        owner = if fenced {
+            "$3::text || ':' || gen_random_uuid()::text"
+        } else {
+            "$3"
+        },
     )
 }
 
@@ -153,8 +158,9 @@ async fn claim_decisions(
     lease: LeaseClaim<'_>,
     filter: &str,
     org_id: Option<&str>,
+    fenced: bool,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let sql = decision_claim_sql(filter);
+    let sql = decision_claim_sql(filter, fenced);
     let query = sqlx::query(&sql)
         .bind(lease.now_ms as f64)
         .bind(lease.limit)
@@ -200,7 +206,7 @@ pub async fn claim_deferred_decisions(
     pool: &PgPool,
     claim: DecisionClaim<'_>,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    claim_decisions(pool, claim.lease, &lane_predicate(claim.lane), None).await
+    claim_decisions(pool, claim.lease, &lane_predicate(claim.lane), None, false).await
 }
 
 pub async fn claim_supported_decisions(
@@ -217,7 +223,7 @@ pub async fn claim_supported_decisions(
          AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))",
         lane_predicate(claim.lane)
     );
-    claim_decisions(pool, claim.lease, &filter, Some(org_id)).await
+    claim_decisions(pool, claim.lease, &filter, Some(org_id), true).await
 }
 
 pub async fn claim_gitlab_authoring(
@@ -236,7 +242,7 @@ pub async fn claim_gitlab_authoring(
         AND decision->>'idempotencyKey' = idempotency_key \
         AND NOT (decision ? 'untrustedPullRequestEvent') \
         AND NOT (decision ? 'prepareBinding')";
-    claim_decisions(pool, lease, filter, Some(org_id)).await
+    claim_decisions(pool, lease, filter, Some(org_id), false).await
 }
 
 pub async fn claim_pending_starts(

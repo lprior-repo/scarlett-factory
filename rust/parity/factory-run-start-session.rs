@@ -62,8 +62,8 @@ pub(super) async fn rename_thread(
     Ok(())
 }
 
-pub(super) async fn set_thread_setting(
-    pool: &PgPool,
+pub(super) async fn set_thread_setting<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     thread: &str,
     key: &str,
     value: &Value,
@@ -72,7 +72,7 @@ pub(super) async fn set_thread_setting(
         .bind(thread)
         .bind(key)
         .bind(Json(value))
-        .execute(pool)
+        .execute(executor)
         .await?;
     if written.rows_affected() == 0 {
         return Err(sqlx::Error::RowNotFound);

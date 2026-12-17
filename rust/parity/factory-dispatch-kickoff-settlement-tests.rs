@@ -327,7 +327,7 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
     fixture.attempt(NEW_OWNER).stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error)).await?.commit().await?;
     fixture.claim(6).await?;
     let (tx, state) = fixture.attempt(NEW_OWNER).resume(&fixture.pool, RESUMED).await?;
-    assert!(matches!(state, Some(state) if state.attempt == 5 && state.next() == Recovery::Settled));
+    assert_eq!(state.map(|state| (state.attempt, state.next())), Some((5, Recovery::Settled)));
     assert_eq!(fixture.pending().await?, ("leased".into(), 6, Some(NEW_OWNER.into())));
     tx.rollback().await?;
     assert_eq!(fixture.pending().await?, ("leased".into(), 6, Some(NEW_OWNER.into())));
