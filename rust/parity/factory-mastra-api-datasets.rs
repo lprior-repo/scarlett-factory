@@ -10,8 +10,11 @@ mod analysis;
 mod experiments;
 #[path = "factory-mastra-api-datasets-structured.rs"]
 mod structured;
+#[path = "factory-mastra-api-datasets-idempotency.rs"]
+mod idempotency;
 use analysis::*;
 use experiments::*;
+use idempotency::*;
 
 const BODY_LIMIT: usize = 4_718_592;
 const DATASET_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, metadata JSONB, \"inputSchema\" JSONB, \"groundTruthSchema\" JSONB, \"requestContextSchema\" JSONB, tags JSONB, \"targetType\" TEXT, \"targetIds\" JSONB, \"scorerIds\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"candidateKey\" TEXT, \"candidateId\" TEXT, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL)";
@@ -490,13 +493,9 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
-    let Some(input) = json_field(&value, "input") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"input is required"}),
-            &headers,
-        );
-    };
+    if let Some(rejection) = reject_item(&value) {
+        return item_rejection_response(rejection, &headers);
+    }
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -507,17 +506,26 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
             );
         }
     };
-    let version = match sqlx::query_scalar::<_,i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
-        Ok(Some(version)) => version, Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers), Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers),
-    };
-    let request_context = match json_field(&value, "requestContext") {
-        Some(value) => value,
-        None => "{\"factoryInteractive\":true,\"mastra__messageAuthor\":{\"id\":\"local\",\"name\":\"Local user\"},\"user\":{\"id\":\"local\",\"name\":\"Local user\",\"organizationId\":\"local\",\"organizationMembershipIds\":[\"local\"]}}".to_owned(),
-    };
-    let result = sqlx::query("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING (jsonb_strip_nulls(to_jsonb(mastra_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\"))")
-        .bind(dataset_id).bind(version).bind(value.get("externalId").and_then(Value::as_str)).bind(input).bind(json_field(&value,"groundTruth")).bind(request_context).bind(json_field(&value,"metadata")).bind(json_field(&value,"source")).bind(json_field(&value,"expectedTrajectory")).bind(json_field(&value,"toolMocks")).bind(value.get("unmockedToolPolicy").and_then(Value::as_str)).bind(json_field(&value,"scorerIds")).fetch_one(&mut *transaction).await;
-    let row = match result {
-        Ok(row) => row,
+    match lock_dataset_version(&mut transaction, dataset_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                &headers,
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error adding item to dataset"}),
+                &headers,
+            );
+        }
+    }
+    let items = [value.clone()];
+    let history = match fetch_identity_history(&mut transaction, dataset_id, &collect_external_ids(&items)).await {
+        Ok(history) => history,
         Err(_) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -526,17 +534,59 @@ async fn add_item(pool: &PgPool, request: Request, dataset_id: &str) -> Response
             );
         }
     };
-    if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers);
+    let plan = match plan_dataset_items(&items, &history) {
+        Ok(plan) => plan,
+        Err(_) => return identity_conflict_response(&headers),
+    };
+    match &plan.resolutions[0] {
+        ItemResolution::Replayed(item_id) => {
+            let projection = match current_item_projection(&mut transaction, dataset_id, item_id).await {
+                Ok(Some(projection)) => projection,
+                Ok(None) | Err(_) => {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error adding item to dataset"}),
+                        &headers,
+                    );
+                }
+            };
+            if transaction.commit().await.is_err() {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error adding item to dataset"}),
+                    &headers,
+                );
+            }
+            native_json(StatusCode::OK, projection, &headers)
+        }
+        ItemResolution::Inserted(index) => {
+            let item = &plan.inserts[*index];
+            let version = match sqlx::query_scalar::<_,i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
+                Ok(Some(version)) => version, Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers), Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers),
+            };
+            let projection = match insert_planned_item(&mut transaction, dataset_id, version, item).await {
+                Ok((_, projection)) => projection,
+                Err(_) => {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error adding item to dataset"}),
+                        &headers,
+                    );
+                }
+            };
+            if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() {
+                return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error adding item to dataset"}), &headers);
+            }
+            if transaction.commit().await.is_err() {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error adding item to dataset"}),
+                    &headers,
+                );
+            }
+            native_json(StatusCode::OK, projection, &headers)
+        }
     }
-    if transaction.commit().await.is_err() {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error adding item to dataset"}),
-            &headers,
-        );
-    }
-    native_json(StatusCode::OK, row.get::<Value, _>(0), &headers)
 }
 
 async fn get_item(pool: &PgPool, headers: &HeaderMap, dataset_id: &str, item_id: &str) -> Response {
@@ -739,6 +789,16 @@ async fn lock_dataset(
     )
 }
 
+async fn lock_dataset_version(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+) -> sqlx::Result<Option<i32>> {
+    Ok(sqlx::query_scalar::<_, i32>("SELECT version FROM mastra_datasets WHERE id=$1 FOR UPDATE")
+        .bind(dataset_id)
+        .fetch_optional(&mut **transaction)
+        .await?)
+}
+
 async fn purge_target_exists(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     dataset_id: &str,
@@ -835,20 +895,6 @@ async fn item_version(
     }
 }
 
-async fn insert_item(
-    connection: &mut sqlx::PgConnection,
-    dataset_id: &str,
-    version: i32,
-    item: &Value,
-) -> Result<Value, sqlx::Error> {
-    let Some(input) = json_field(item, "input") else {
-        return Ok(json!({"error":"input is required"}));
-    };
-    let request_context = json_field(item, "requestContext");
-    sqlx::query_scalar::<_, Value>("INSERT INTO mastra_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3,false,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12::jsonb,now(),now()) RETURNING jsonb_strip_nulls(to_jsonb(mastra_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\")")
-        .bind(dataset_id).bind(version).bind(item.get("externalId").and_then(Value::as_str)).bind(input).bind(json_field(item,"groundTruth")).bind(request_context).bind(json_field(item,"metadata")).bind(json_field(item,"source")).bind(json_field(item,"expectedTrajectory")).bind(json_field(item,"toolMocks")).bind(item.get("unmockedToolPolicy").and_then(Value::as_str)).bind(json_field(item,"scorerIds")).fetch_one(connection).await
-}
-
 async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> Response {
     let (headers, value) = match parse_body(request).await {
         Ok(parsed) => parsed,
@@ -864,6 +910,11 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
     if items.is_empty() {
         return native_json(StatusCode::OK, json!({"items":[],"count":0}), &headers);
     }
+    for item in items {
+        if let Some(rejection) = reject_item(item) {
+            return item_rejection_response(rejection, &headers);
+        }
+    }
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -874,33 +925,95 @@ async fn batch_add_items(pool: &PgPool, request: Request, dataset_id: &str) -> R
             );
         }
     };
-    let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
-        Ok(Some(version)) => version,
-        Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
-        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
+    match lock_dataset_version(&mut transaction, dataset_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                &headers,
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error batch inserting items"}),
+                &headers,
+            );
+        }
+    }
+    let history = match fetch_identity_history(&mut transaction, dataset_id, &collect_external_ids(items)).await {
+        Ok(history) => history,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error batch inserting items"}),
+                &headers,
+            );
+        }
     };
-    let mut added = Vec::with_capacity(items.len());
-    for item in items {
-        match insert_item(&mut transaction, dataset_id, version, item).await {
-            Ok(result) if result.get("error").is_none() => added.push(result),
-            Ok(_) => {
-                return native_json(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"input is required"}),
-                    &headers,
-                );
+    let plan = match plan_dataset_items(items, &history) {
+        Ok(plan) => plan,
+        Err(_) => return identity_conflict_response(&headers),
+    };
+    let mut inserted_projections: Vec<Option<Value>> = vec![None; plan.inserts.len()];
+    if !plan.inserts.is_empty() {
+        let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
+            Ok(Some(version)) => version,
+            Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
+            Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers),
+        };
+        for (index, item) in plan.inserts.iter().enumerate() {
+            match insert_planned_item(&mut transaction, dataset_id, version, item).await {
+                Ok((_, projection)) => inserted_projections[index] = Some(projection),
+                Err(_) => {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error batch inserting items"}),
+                        &headers,
+                    );
+                }
             }
-            Err(_) => {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error batch inserting items"}),
-                    &headers,
-                );
+        }
+        if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() {
+            return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers);
+        }
+    }
+    let mut added = Vec::with_capacity(plan.resolutions.len());
+    for resolution in &plan.resolutions {
+        match resolution {
+            ItemResolution::Inserted(index) => {
+                match inserted_projections.get(*index).cloned().flatten() {
+                    Some(projection) => added.push(projection),
+                    None => {
+                        return native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Error batch inserting items"}),
+                            &headers,
+                        );
+                    }
+                }
+            }
+            ItemResolution::Replayed(item_id) => {
+                match current_item_projection(&mut transaction, dataset_id, item_id).await {
+                    Ok(Some(projection)) => added.push(projection),
+                    Ok(None) | Err(_) => {
+                        return native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Error batch inserting items"}),
+                            &headers,
+                        );
+                    }
+                }
             }
         }
     }
-    if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() || transaction.commit().await.is_err() {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error batch inserting items"}), &headers);
+    if transaction.commit().await.is_err() {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error batch inserting items"}),
+            &headers,
+        );
     }
     native_json(
         StatusCode::OK,
