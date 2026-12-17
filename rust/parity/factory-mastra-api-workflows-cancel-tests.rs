@@ -12,6 +12,9 @@ use tower::ServiceExt;
 const WORKFLOW: &str = "code-agent-input-processor";
 const OTHER_WORKFLOW: &str = "code-agent-output-processor";
 
+#[path = "factory-mastra-api-workflows-resume-tests.rs"]
+mod resume_tests;
+
 async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
