@@ -38,6 +38,7 @@ pub(super) fn missing_key_stream_error(
     provider: &str,
     model_id: &str,
     message: &str,
+    run_id: &str,
     headers: &HeaderMap,
 ) -> Response {
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -46,11 +47,11 @@ pub(super) fn missing_key_stream_error(
     let step_result = json!({"isContinued":false,"reason":"error"});
     let messages = message_split(turns);
     let events = [
-        json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":agent_id,"messageId":STABLE_UUID}}),
-        json!({"type":"step-start","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"modelId":model_id,"provider":provider,"request":{},"startedAt":timestamp,"warnings":[]}}),
-        json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":{"error":{"message":message,"name":"Error"},"type":"error"}}),
-        json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"metadata":metadata,"output":output,"processorRetryCount":0,"stepResult":step_result,"messages":messages}}),
-        json!({"type":"finish","runId":STABLE_UUID,"from":"AGENT","payload":{"messageId":STABLE_UUID,"metadata":metadata,"output":output,"processorRetryCount":0,"stepResult":step_result,"stopCause":"model_finished","messages":messages}}),
+        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":agent_id,"messageId":STABLE_UUID}}),
+        json!({"type":"step-start","runId":run_id,"from":"AGENT","payload":{"messageId":STABLE_UUID,"modelId":model_id,"provider":provider,"request":{},"startedAt":timestamp,"warnings":[]}}),
+        json!({"type":"error","runId":run_id,"from":"AGENT","payload":{"error":{"message":message,"name":"Error"},"type":"error"}}),
+        json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":{"messageId":STABLE_UUID,"metadata":metadata,"output":output,"processorRetryCount":0,"stepResult":step_result,"messages":messages}}),
+        json!({"type":"finish","runId":run_id,"from":"AGENT","payload":{"messageId":STABLE_UUID,"metadata":metadata,"output":output,"processorRetryCount":0,"stepResult":step_result,"stopCause":"model_finished","messages":messages}}),
     ];
     sse_response(&events, true, headers)
 }

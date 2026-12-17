@@ -72,6 +72,7 @@ impl StreamFailure {
 }
 
 struct Projection {
+    run_id: String,
     ctx: StreamContext,
     agent_id: String,
     provider: AgentProvider,
@@ -110,7 +111,7 @@ impl Projection {
             self.started = true;
             event(
                 out,
-                json!({"type":"start","runId":STABLE_UUID,"from":"AGENT","payload":{"id":self.agent_id,"messageId":STABLE_UUID}}),
+                json!({"type":"start","runId":self.run_id,"from":"AGENT","payload":{"id":self.agent_id,"messageId":STABLE_UUID}}),
             );
         }
         if self.step_started {
@@ -137,7 +138,7 @@ impl Projection {
         }
         self.step_started = true;
         let provider = self.provider.name();
-        let step = json!({"runId":STABLE_UUID,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}});
+        let step = json!({"runId":self.run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}});
         if std::mem::take(&mut self.attachment_retry) {
             event_ref(out, &step);
         }
@@ -150,13 +151,20 @@ impl Projection {
             Some(_) => {}
             None => {
                 self.start(out);
-                with_item(out, self.provider, "text-start", json!({"id":id}), id);
+                with_item(
+                    self.run_id.as_str(),
+                    out,
+                    self.provider,
+                    "text-start",
+                    json!({"id":id}),
+                    id,
+                );
                 self.text_id = Some(id.to_owned());
             }
         }
         event(
             out,
-            json!({"type":"text-delta","runId":STABLE_UUID,"from":"AGENT","payload":{"id":id,"text":text}}),
+            json!({"type":"text-delta","runId":self.run_id,"from":"AGENT","payload":{"id":id,"text":text}}),
         );
     }
 
@@ -194,6 +202,7 @@ impl Projection {
     fn end_text(&mut self, out: &mut String) {
         if let Some(id) = self.text_id.take().as_deref() {
             with_item(
+                &self.run_id,
                 out,
                 self.provider,
                 "text-end",
@@ -223,7 +232,7 @@ impl Projection {
         prepend_boundary(&mut step, &self.boundary);
         event(
             out,
-            json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":step}),
+            json!({"type":"step-finish","runId":self.run_id,"from":"AGENT","payload":step}),
         );
         let mut finish = step;
         if let Some(tasks) = &self.tasks {
@@ -235,7 +244,7 @@ impl Projection {
         }
         event(
             out,
-            json!({"type":"finish","runId":STABLE_UUID,"from":"AGENT","payload":finish}),
+            json!({"type":"finish","runId":self.run_id,"from":"AGENT","payload":finish}),
         );
         out.push_str(DONE);
     }
@@ -246,7 +255,7 @@ impl Projection {
         }
         event(
             &mut out,
-            json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":{"error":{"message":failure.message()}}}),
+            json!({"type":"error","runId":self.run_id,"from":"AGENT","payload":{"error":{"message":failure.message()}}}),
         );
         out.push_str(DONE);
         Ok(out)
@@ -263,13 +272,20 @@ fn event_ref(out: &mut String, data: &Value) {
     out.push_str("\n\n");
 }
 
-fn with_item(out: &mut String, provider: AgentProvider, kind: &str, mut payload: Value, id: &str) {
+fn with_item(
+    run_id: &str,
+    out: &mut String,
+    provider: AgentProvider,
+    kind: &str,
+    mut payload: Value,
+    id: &str,
+) {
     if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
         payload["providerMetadata"] = json!({"openai":{"itemId":id}});
     }
     event(
         out,
-        json!({"type":kind,"runId":STABLE_UUID,"from":"AGENT","payload":payload}),
+        json!({"type":kind,"runId":run_id,"from":"AGENT","payload":payload}),
     );
 }
 
@@ -727,7 +743,7 @@ impl Relay {
             if let Some(failure) = failure {
                 event(
                     out,
-                    json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
+                    json!({"type":"error","runId":self.projection.run_id,"from":"AGENT","payload":failure.payload}),
                 );
             }
             self.projection.finish_step(
@@ -789,6 +805,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) memory: Option<StreamTurn>,
     pub(super) thread_scope: Option<(String, String)>,
     pub(super) framing: Framing,
+    pub(super) run_id: &'a str,
 }
 
 fn start_relay(input: RelayInput<'_>) -> Relay {
@@ -801,6 +818,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         retry,
         mut memory,
         thread_scope,
+        run_id,
         ..
     } = input;
     let now = memory
@@ -823,6 +841,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         decoder,
         framer: SseFramer::new(),
         projection: Projection {
+            run_id: run_id.to_owned(),
             ctx: StreamContext {
                 model_id: model_id.to_owned(),
                 timestamp: now.timestamp_millis(),
@@ -856,7 +875,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             pending: false,
         }),
         subscription: thread_scope
-            .map(|(resource, thread)| begin_thread_run(Some(&resource), &thread, STABLE_UUID)),
+            .map(|(resource, thread)| begin_thread_run(Some(&resource), &thread, run_id)),
         memory,
     }
 }

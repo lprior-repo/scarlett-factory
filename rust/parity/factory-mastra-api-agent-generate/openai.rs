@@ -17,6 +17,7 @@ pub(super) fn generate_result(
     provider_response: &Value,
     response_headers: &HeaderMap,
     headers: &HeaderMap,
+    run_id: &str,
 ) -> Response {
     let text = output_text(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
@@ -92,7 +93,7 @@ pub(super) fn generate_result(
     let body = json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
-        "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
+        "request":request_data,"response":response_data,"runId":run_id,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":[]
     });

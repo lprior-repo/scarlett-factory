@@ -7,8 +7,7 @@ use super::super::super::{
 use super::super::{task_events::Steps, task_wire};
 use super::AgentProvider;
 use super::{
-    Completion, Projection, Relay, STABLE_UUID, StreamFailure, StreamOutcome, StreamTurn,
-    WireRequest, event,
+    Completion, Projection, Relay, StreamFailure, StreamOutcome, StreamTurn, WireRequest, event,
 };
 use factory_turn::{
     responses_task_frames::{TaskFrame, TaskFrames},
@@ -180,10 +179,10 @@ fn payload(call: &ToolCall, provider: WireKind) -> Value {
     payload
 }
 
-fn emit(out: &mut String, kind: &str, payload: &Value) {
+fn emit(run_id: &str, out: &mut String, kind: &str, payload: &Value) {
     event(
         out,
-        json!({"type":kind,"runId":STABLE_UUID,"from":"AGENT","payload":payload}),
+        json!({"type":kind,"runId":run_id,"from":"AGENT","payload":payload}),
     );
 }
 
@@ -232,6 +231,7 @@ impl Projection {
                 }
                 if matches!(provider, WireKind::Anthropic) {
                     emit(
+                        &self.run_id,
                         out,
                         "tool-call-input-streaming-end",
                         &json!({"toolCallId":call.call_id()}),
@@ -244,7 +244,7 @@ impl Projection {
         };
         self.start(out);
         self.end_text(out);
-        emit(out, kind, &data);
+        emit(&self.run_id, out, kind, &data);
         Ok(())
     }
 }
@@ -314,7 +314,7 @@ impl Relay {
             } else {
                 listing(call.name()).ok_or(invalid)?
             };
-            emit(out, "tool-result", &invocation);
+            emit(&self.projection.run_id, out, "tool-result", &invocation);
             results.push(invocation);
         }
         turn.remaining -= 1;
@@ -346,7 +346,7 @@ impl Relay {
         step["stepResult"]["isContinued"] = more.into();
         if more {
             super::prepend_boundary(&mut step, &self.projection.boundary);
-            emit(out, "step-finish", &step);
+            emit(&self.projection.run_id, out, "step-finish", &step);
             if let Some(status) = &mut self.projection.status
                 && let Some(memory) = &mut self.memory
             {

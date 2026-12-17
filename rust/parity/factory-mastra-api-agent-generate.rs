@@ -94,6 +94,17 @@ const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
+fn request_run_id(input: &Value) -> Result<String, String> {
+    match input.get("runId") {
+        Some(Value::String(run_id)) => Ok(run_id.clone()),
+        Some(other) => Err(format!(
+            "Invalid input: expected string, received {}",
+            received_type(other)
+        )),
+        None => Ok(uuid::Uuid::new_v4().to_string()),
+    }
+}
+
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
@@ -184,6 +195,10 @@ pub(super) async fn handle(
         }
         Turns::Unsupported => return unavailable(&headers),
     };
+    let run_id = match request_run_id(&input) {
+        Ok(run_id) => run_id,
+        Err(message) => return invalid_request(&headers, "runId", &message),
+    };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
             &headers,
@@ -245,6 +260,7 @@ pub(super) async fn handle(
                 model_id,
                 action == "stream",
                 &turns,
+                &run_id,
                 &headers,
             ) {
                 return response;
@@ -332,7 +348,7 @@ pub(super) async fn handle(
     };
     if agent_id == "code-agent" && memory.is_none() {
         if action == "stream" {
-            return code_agent_stream_error(&turns, &headers);
+            return code_agent_stream_error(&turns, &run_id, &headers);
         }
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -383,6 +399,7 @@ pub(super) async fn handle(
                 model_id,
                 is_stream,
                 &turns,
+                &run_id,
                 &headers,
             )
             .unwrap_or_else(|| unavailable(&headers));
@@ -441,6 +458,7 @@ pub(super) async fn handle(
             memory,
             thread_scope,
             framing,
+            run_id: &run_id,
         })
         .await;
     }
@@ -461,7 +479,7 @@ pub(super) async fn handle(
             super::factory_mastra_api_agent_subscribe::begin_thread_run(
                 Some(resource),
                 thread,
-                STABLE_UUID,
+                &run_id,
             )
         });
     let response = match http.send_raw(&wire).await {
@@ -513,6 +531,7 @@ pub(super) async fn handle(
             &registered,
             stored.map(|run| (&storage.pool, run)),
             &headers,
+            &run_id,
         )
         .await;
         if let Some(guard) = thread_guard {
@@ -533,6 +552,7 @@ pub(super) async fn handle(
             &provider_headers,
             &headers,
             warnings,
+            &run_id,
         )
         .await;
         if let Some(guard) = thread_guard {
@@ -552,6 +572,7 @@ pub(super) async fn handle(
             &provider_response,
             &provider_headers,
             &headers,
+            &run_id,
         ),
         AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
             match text_completion::generate_body(
@@ -562,6 +583,7 @@ pub(super) async fn handle(
                 &provider_response,
                 &provider_headers,
                 warnings,
+                &run_id,
             ) {
                 Ok(mut body) => {
                     if let Some((thread, resource)) = ephemeral {
@@ -632,6 +654,7 @@ async fn tool_run_result(
     registered: &[&str],
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
+    run_id: &str,
 ) -> Response {
     let mut steps = match responses_tool_loop::run_classified(
         |request| async move {
@@ -689,7 +712,7 @@ async fn tool_run_result(
         user_text,
         created_at: &created_at,
         timestamp: now.timestamp_millis(),
-        run_id: STABLE_UUID,
+        run_id,
         message_id: &message_id,
         estimate: memory.as_ref().and_then(|(_, run)| run.estimator()),
     };
@@ -733,13 +756,14 @@ fn missing_key_response(
     model_id: &str,
     is_stream: bool,
     turns: &[request::Turn<'_>],
+    run_id: &str,
     headers: &HeaderMap,
 ) -> Option<Response> {
     let (status, error) =
         super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)?;
     Some(if is_stream {
         stream_events::missing_key_stream_error(
-            turns, agent_id, provider, model_id, &error, headers,
+            turns, agent_id, provider, model_id, &error, run_id, headers,
         )
     } else {
         native_json(status, json!({"error":error}), headers)
@@ -767,7 +791,7 @@ mod tool_failure_tests {
     use serde_json::{Value, json};
     use tokio::sync::oneshot;
 
-    use super::{HeaderMap, RigHttp, WireRequest, tool_run_result};
+    use super::{HeaderMap, RigHttp, STABLE_UUID, WireRequest, tool_run_result};
 
     fn call(name: &str) -> Value {
         json!({"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":name,"arguments":"{}"}]})
@@ -813,6 +837,7 @@ mod tool_failure_tests {
                 &["list-available-tools"],
                 None,
                 &HeaderMap::new(),
+                STABLE_UUID,
             ),
         )
         .await
@@ -866,6 +891,7 @@ mod tool_failure_tests {
             &["list-available-agents", "list-available-tools"],
             None,
             &HeaderMap::new(),
+            STABLE_UUID,
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -900,6 +926,7 @@ mod tool_failure_tests {
             &["unimplemented-tool"],
             None,
             &HeaderMap::new(),
+            STABLE_UUID,
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
@@ -914,3 +941,11 @@ mod tool_failure_tests {
 #[cfg(test)]
 #[path = "factory-mastra-api-agent-generate/anthropic_listing_tests.rs"]
 mod anthropic_listing_tests;
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-generate/run_id_tests.rs"]
+mod run_id_tests;
+
+#[cfg(test)]
+#[path = "factory-mastra-api-agent-generate/run_id_front_door_tests.rs"]
+mod run_id_front_door_tests;

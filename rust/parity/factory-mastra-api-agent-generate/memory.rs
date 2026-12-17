@@ -19,7 +19,7 @@ use super::request::{Turn, provider_request};
 use super::task_wire::TaskText;
 use super::text_completion::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
 use super::usage::{anthropic_usage, usage};
-use super::{STABLE_UUID, output_text, tokenx};
+use super::{output_text, tokenx};
 use factory_turn::turn_wire::WireKind;
 
 #[path = "notification.rs"]
@@ -1273,6 +1273,7 @@ pub(super) async fn complete(
     response_headers: &HeaderMap,
     headers: &HeaderMap,
     cache_warnings: Vec<Value>,
+    run_id: &str,
 ) -> Response {
     let reply = Reply::new(run.provider, provider_response);
     let warnings = match run.provider {
@@ -1362,7 +1363,7 @@ pub(super) async fn complete(
     let body = json!({
         "files":[],"finishReason":"stop","messages":stored,
         "providerMetadata":reply.provider_meta,"reasoning":[],"rememberedMessages":run.history,
-        "request":request_data,"response":final_response,"runId":STABLE_UUID,"sources":[],
+        "request":request_data,"response":final_response,"runId":run_id,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":reply.usage.clone(),
         "usedFallbackValue":false,"usage":reply.usage,"warnings":warnings
     });

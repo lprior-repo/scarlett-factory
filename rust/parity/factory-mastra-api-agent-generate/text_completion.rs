@@ -29,6 +29,7 @@ pub(super) fn generate_body(
     provider_response: &Value,
     response_headers: &HeaderMap,
     cache_warnings: Vec<Value>,
+    run_id: &str,
 ) -> Result<Value, &'static str> {
     let (text, finish_reason) = match provider {
         AgentProvider::Chat(chat) => chat_text(chat, provider_response)?,
@@ -126,7 +127,7 @@ pub(super) fn generate_body(
     let mut body = json!({
         "files":[],"finishReason":finish_reason,"messages":messages,
         "reasoning":[],"rememberedMessages":[],"request":request_data,
-        "response":response_data,"runId":STABLE_UUID,"sources":[],"steps":[step],
+        "response":response_data,"runId":run_id,"sources":[],"steps":[step],
         "text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":warnings
     });

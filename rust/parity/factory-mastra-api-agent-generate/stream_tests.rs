@@ -124,6 +124,7 @@ async fn test_relay(
             memory: None,
             thread_scope: None,
             framing: Framing::Sse,
+            run_id: STABLE_UUID,
         }),
     )
     .await
