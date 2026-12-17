@@ -112,7 +112,6 @@ impl Checkout {
         let mut index = self.keyword_index.0.lock().unwrap_or_else(PoisonError::into_inner);
         index.retain(|key, doc| self.resolve_path(key).and_then(|path| current(self, &path, &doc.content)).is_ok());
         let mut ranked = rank(&index, &query, min_score);
-        let top_k = if top_k == 0.0 { 5.0 } else { top_k };
         let count = if top_k < 0.0 { ranked.len().saturating_sub(-top_k as usize) } else { top_k as usize };
         ranked.truncate(count);
         let terms: HashSet<_> = query.iter().map(String::as_str).collect();

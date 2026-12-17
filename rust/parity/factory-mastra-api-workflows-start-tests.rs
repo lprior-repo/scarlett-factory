@@ -1,6 +1,6 @@
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{Method, Request, StatusCode},
 };
 use mastra_pg::{
@@ -46,13 +46,13 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     Ok((db, pool, mounted))
 }
 
-async fn request(
+async fn request_bytes(
     router: &Router,
     method: Method,
     path: &str,
     body: Body,
     expected: StatusCode,
-) -> TestResult<Value> {
+) -> TestResult<Bytes> {
     let req = Request::builder()
         .method(method)
         .uri(path)
@@ -64,6 +64,17 @@ async fn request(
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 65_536).await?;
     assert_eq!(status, expected, "{path}: {}", String::from_utf8_lossy(&bytes));
+    Ok(bytes)
+}
+
+async fn request(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Body,
+    expected: StatusCode,
+) -> TestResult<Value> {
+    let bytes = request_bytes(router, method, path, body, expected).await?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -144,6 +155,103 @@ async fn start_acknowledges_only_after_processor_result_is_observable() -> TestR
         .as_str()
         .is_some_and(|notice| notice.starts_with("Task list state may appear in the conversation")));
     assert_eq!(detail["steps"]["processor:mastracode-account-start-notice"]["status"], "success");
+    Ok(())
+}
+
+#[tokio::test]
+async fn started_run_keeps_terminal_contract_across_mounted_consumers() -> TestResult {
+    let (db, _pool, mounted) = mounted().await?;
+    let run_id = "started-terminal-output";
+    let input = json!({"phase":"outputStep", "messages":[], "stepNumber":17});
+    let started = post(
+        &mounted,
+        &format!("{OUTPUT}/start-async?runId={run_id}"),
+        json!({"inputData":input}),
+    )
+    .await?;
+    assert_eq!(started["runId"], run_id);
+    assert_eq!(started["input"], input);
+    assert_eq!(started["status"], "success");
+    assert_eq!(started["result"]["stepNumber"], 17);
+    assert_eq!(started["result"]["messageList"]["messages"], json!([]));
+
+    let (_fresh_pool, fresh) = router(&db.url());
+    let run = format!("{OUTPUT}/runs/{run_id}");
+    let before = get(&fresh, &run).await?;
+    assert_eq!(before["status"], "success");
+    assert_eq!(before["payload"], input);
+    assert_eq!(before["result"], started["result"]);
+    let path = |route| format!("{OUTPUT}/{route}?runId={run_id}");
+    assert_eq!(
+        request(
+            &fresh,
+            Method::POST,
+            &path("resume-async"),
+            Body::from("{}"),
+            StatusCode::CONFLICT,
+        )
+        .await?,
+        json!({"code":"WORKFLOW_RUN_NOT_SUSPENDED","error":"This workflow run was not suspended"}),
+    );
+    let stream = request_bytes(
+        &fresh,
+        Method::POST,
+        &path("resume-stream"),
+        Body::from("{}"),
+        StatusCode::OK,
+    )
+    .await?;
+    let events = stream
+        .strip_suffix(&[0x1e])
+        .ok_or("missing stream record terminator")?
+        .split(|byte| *byte == 0x1e)
+        .map(serde_json::from_slice::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let [start, finish] = events.as_slice() else {
+        return Err("terminal resume should only emit start and finish".into());
+    };
+    assert_eq!(start["type"], "workflow-start");
+    assert_eq!(finish["type"], "workflow-finish");
+    assert_eq!(finish["payload"]["workflowStatus"], "failed");
+    let error = &finish["payload"]["metadata"]["error"];
+    assert_eq!(error["code"], "WORKFLOW_RUN_NOT_SUSPENDED");
+    assert_eq!(
+        error["details"],
+        json!({"workflowId":OUTPUT_WORKFLOW,"runId":run_id,"status":"success"}),
+    );
+    assert_eq!(
+        post(&fresh, &path("restart-async"), json!({})).await?,
+        json!({
+            "runId":run_id, "status":"success", "input":input,
+            "steps":{"input":input}, "result":started["result"],
+        }),
+    );
+    assert_eq!(
+        post(&fresh, &format!("{run}/cancel"), json!({})).await?,
+        json!({"message":"Workflow run cancelled"}),
+    );
+    assert_eq!(get(&fresh, &run).await?, before);
+    assert_eq!(
+        request(
+            &fresh,
+            Method::POST,
+            &path("stream"),
+            Body::from("{}"),
+            StatusCode::CONFLICT,
+        )
+        .await?,
+        json!({"error": format!(
+            "Workflow run {run_id} already finished with status \"success\". Use /observe to read its stream back, or stream a new runId."
+        )}),
+    );
+    assert_eq!(
+        request(&fresh, Method::DELETE, &run, Body::empty(), StatusCode::OK).await?,
+        json!({"message":"Workflow run deleted"}),
+    );
+    assert_eq!(
+        request(&fresh, Method::GET, &run, Body::empty(), StatusCode::NOT_FOUND).await?,
+        json!({"error":"Workflow run not found"}),
+    );
     Ok(())
 }
 

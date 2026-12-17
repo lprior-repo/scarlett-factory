@@ -322,6 +322,107 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn mounted_queue_distinguishes_missing_card_from_broken_native_linkage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        use std::time::Duration;
+
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        let project = "bb193bc0-e112-4f28-88a0-bd904be90aa8";
+        db.apply(r#"
+            INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+            VALUES ('bb193bc0-e112-4f28-88a0-bd904be90aa8', 'local', 'owner', 'Local', now(), now());
+            CREATE TABLE IF NOT EXISTS work_items (
+                id uuid PRIMARY KEY,
+                org_id text NOT NULL,
+                factory_project_id text NOT NULL
+            );
+            INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id, deleted_at)
+            VALUES ('72000000-0000-4000-8000-000000000001', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', now());
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                available_at, created_at, updated_at)
+            VALUES ('bbc2ac60-42c6-4caf-818a-a07b4c85b701', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'eval-missing',
+                '72000000-0000-4000-8000-000000000001', 'job-missing-card', '[]',
+                '{"type":"invokeSkill","skillName":"missing-card"}', 'pending', 0,
+                now(), now(), now());
+        "#).await?;
+
+        let (_stop, shutdown) = watch::channel(false);
+        let mut mounted = storage.clone();
+        mounted.dispatch_enabled = false;
+        let runtime = units::DispatchRuntime::new(mounted.pool.clone(), shutdown);
+        let router = units::router(
+            mounted,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            units::Original::Disabled,
+            runtime,
+        );
+        let mut guard = storage.pool.begin().await?;
+        sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *guard)
+            .await?;
+        let legacy_lock_held: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() \
+             AND relation = 'work_items'::regclass AND mode = 'AccessExclusiveLock' AND granted)",
+        )
+        .fetch_one(&mut *guard)
+        .await?;
+        assert!(legacy_lock_held);
+
+        let (status, missing) = tokio::time::timeout(
+            Duration::from_secs(5),
+            queue_response(router.clone(), project),
+        )
+        .await??;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(missing["queuedCount"], 1);
+        assert_eq!(missing["queued"][0]["decisionId"], "bbc2ac60-42c6-4caf-818a-a07b4c85b701");
+        assert_eq!(missing["queued"][0]["workItem"], Value::Null);
+
+        db.apply(r#"
+            INSERT INTO factory_board_items (
+                id, org_id, factory_project_id, work_item_id, board, stages,
+                stage_history, sessions, created_by, created_at, updated_at
+            ) VALUES (
+                '72000000-0000-4000-8000-000000000002', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8',
+                '71000000-0000-4000-8000-000000000002', 'work', '["planning"]',
+                '[]', '{}', 'queue-linkage-test', now(), now()
+            );
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                available_at, created_at, updated_at)
+            VALUES ('bbc2ac60-42c6-4caf-818a-a07b4c85b702', 'local',
+                'bb193bc0-e112-4f28-88a0-bd904be90aa8', 'eval-broken',
+                '72000000-0000-4000-8000-000000000002', 'job-broken-card-link', '[]',
+                '{"type":"invokeSkill","skillName":"broken-card-link"}', 'pending', 0,
+                now(), now(), now());
+        "#).await?;
+        let (status, broken) = tokio::time::timeout(
+            Duration::from_secs(5),
+            queue_response(router, project),
+        )
+        .await??;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(broken["error"], "internal_error");
+        assert_eq!(
+            broken["message"],
+            "Board item 72000000-0000-4000-8000-000000000002 has no work item 71000000-0000-4000-8000-000000000002."
+        );
+
+        guard.rollback().await?;
+        drop(storage);
+        db.stop().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn mounted_queue_preserves_scoped_work_when_dispatcher_is_disabled()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
