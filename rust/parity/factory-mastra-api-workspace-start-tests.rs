@@ -138,6 +138,108 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
 }
 
 #[tokio::test]
+async fn mounted_workspace_search_is_disabled_for_materialized_pin() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+    assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started": true})));
+    let base = format!("{PREFIX}/{KEY}");
+    let (status, detail) = request(&router, Method::GET, &base, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["isWorkspaceConfigured"], true);
+    for capability in ["canBM25", "canVector", "canHybrid"] {
+        assert_eq!(detail["capabilities"][capability], false);
+    }
+    let read = format!("{base}/fs/read?path=proof%2Ftext.txt");
+    let pinned_text = (StatusCode::OK, json!({"path":"proof/text.txt","content":"snapshot λ\n","type":"file"}));
+    assert_eq!(request(&router, Method::GET, &read, None).await?, pinned_text);
+    let index = format!("{base}/index");
+    let disabled = (StatusCode::BAD_REQUEST, json!({"error":"Workspace does not have search configured"}));
+    for path in ["proof/text.txt", "proof/new.txt"] {
+        let body = json!({"path": path, "content":"postedonly", "metadata": {"fixture": true}});
+        assert_eq!(request(&router, Method::POST, &index, Some(body)).await?, disabled);
+    }
+    for (query, suffix, mode) in [
+        ("snapshot", "", "bm25"),
+        ("snapshot", "&mode=vector&topK=1", "vector"),
+        ("snapshot", "&mode=hybrid&minScore=0", "hybrid"),
+        ("postedonly", "", "bm25"),
+        ("notincheckout", "", "bm25"),
+    ] {
+        let search = format!("{base}/search?query={query}{suffix}");
+        assert_eq!(request(&router, Method::GET, &search, None).await?,
+            (StatusCode::OK, json!({"results": [], "query": query, "mode": mode})));
+    }
+    assert_eq!(request(&router, Method::GET, &read, None).await?, pinned_text);
+    assert!(!native.checkout().join("proof/new.txt").exists());
+
+    assert_eq!(request(&router, Method::DELETE, &format!("/web/user-sessions/{PUBLIC}"), None).await?.0,
+        StatusCode::OK);
+    assert_eq!(request(&router, Method::POST, &index, Some(json!({"path":"proof/text.txt","content":""}))).await?,
+        (StatusCode::NOT_FOUND, json!({"error":"No workspace configured"})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_search_and_index_validate_before_lookup() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+    assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started": true})));
+    let unauthenticated = Request::builder().method(Method::POST)
+        .uri(format!("{PREFIX}/{KEY}/index"))
+        .header("host", "localhost").header("origin", "https://foreign.example")
+        .header("content-type", "application/json").body(Body::from("["))?;
+    assert_eq!(request_json(&router, unauthenticated).await?,
+        (StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"})));
+    for id in [KEY, "unknown"] {
+        let base = format!("{PREFIX}/{id}");
+        let invalid_search = format!("{base}/search?query=&topK=nan&mode=other&minScore=Infinity");
+        assert_eq!(request(&router, Method::GET, &invalid_search, None).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[
+                {"field":"topK","message":"Invalid input: expected number, received NaN"},
+                {"field":"mode","message":"Invalid option: expected one of \"bm25\"|\"vector\"|\"hybrid\""},
+                {"field":"minScore","message":"Invalid input: expected number, received Infinity"}
+            ]})));
+        assert_eq!(request(&router, Method::GET, &format!("{base}/search?query="), None).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Search query is required"})));
+        assert_eq!(request(&router, Method::GET, &format!("{base}/search?query=first&query=second"), None).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[
+                {"field":"query","message":"Invalid input: expected string, received array"}
+            ]})));
+        let index = format!("{base}/index");
+        assert_eq!(request(&router, Method::POST, &index, Some(json!({"path":"","content":"","metadata":[]}))).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid request body","issues":[
+                {"field":"metadata","message":"Invalid input: expected record, received array"}
+            ]})));
+        assert_eq!(request(&router, Method::POST, &index, Some(json!({"path":"","content":""}))).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Path and content are required"})));
+        assert_eq!(request(&router, Method::POST, &index, None).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid request body","issues":[
+                {"field":"root","message":"Invalid input: expected object, received undefined"}
+            ]})));
+        let malformed = Request::builder().method(Method::POST).uri(&index)
+            .header("host", "localhost").header("content-type", "application/json")
+            .body(Body::from("["))?;
+        assert_eq!(request_json(&router, malformed).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid request body","issues":[
+                {"field":"body","message":"Unexpected end of JSON input"}
+            ]})));
+    }
+    let oversized = format!("{PREFIX}/{KEY}/search?query={}", "a".repeat(8192));
+    assert_eq!(request(&router, Method::GET, &oversized, None).await?,
+        (StatusCode::URI_TOO_LONG, json!({"error":"Workspace query is too large"})));
+    let oversized = Request::builder().method(Method::POST).uri(format!("{PREFIX}/{KEY}/index"))
+        .header("host", "localhost").header("content-type", "application/json")
+        .body(Body::from(vec![b' '; 4_718_593]))?;
+    assert_eq!(request_json(&router, oversized).await?,
+        (StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"Invalid request body"})));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_restart_rebuilds_owned_checkout_only() -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
