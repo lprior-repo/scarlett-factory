@@ -255,6 +255,44 @@ async fn terminal_resume_stream_reports_failure_without_running_steps() -> Resul
 }
 
 #[tokio::test]
+async fn suspended_runs_without_a_native_producer_are_not_reported_as_resumed()
+-> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let routes = ["resume", "resume-no-wait", "resume-async"];
+
+    for route in routes {
+        let run_id = format!("unsupported-{route}");
+        seed_run(&pool, WORKFLOW, &run_id, "suspended").await?;
+        let before = sqlx::query_scalar::<_, Value>(
+            "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(WORKFLOW)
+        .bind(&run_id)
+        .fetch_one(&pool)
+        .await?;
+        let (status, body) = request(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/{WORKFLOW}/{route}?runId={run_id}"),
+            Some(json!({"step":"processor:task-state","resumeData":{"ok":true}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}");
+        assert_eq!(body["error"], "native_route_unavailable", "{route}");
+        let after = sqlx::query_scalar::<_, Value>(
+            "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+        )
+        .bind(WORKFLOW)
+        .bind(&run_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(after, before, "{route} must not mutate a run without a producer");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancel_missing_run_returns_run_not_found() -> Result<(), Box<dyn Error>> {
     let (_db, router) = mounted_router().await?;
     let (status, body) = request(

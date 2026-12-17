@@ -46,7 +46,6 @@ pub(crate) async fn run_exists(
     Ok(exists || ephemeral_run_exists(workflow_id, run_id))
 }
 
-use super::factory_mastra_api_workflow_resume;
 use super::factory_mastra_api_workflow_stream;
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
@@ -144,6 +143,14 @@ async fn snapshot_for(pool: &PgPool, workflow_id: &str, run_id: &str) -> Option<
     .await
     .ok()
     .flatten()
+}
+
+fn native_route_unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"native_route_unavailable"}),
+        headers,
+    )
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
@@ -964,15 +971,17 @@ pub(super) async fn handle(
                         {
                             return response;
                         }
-                        if segments.get(1) == Some(&"resume-no-wait") {
-                            return native_json(StatusCode::OK, json!({"runId":run_id}), headers);
-                        }
-                        if segments.get(1) == Some(&"resume-async")
-                            && let Some(response) =
-                                resume_async_conflict(&storage.pool, workflow_id, run_id, headers)
-                                    .await
+                        if matches!(
+                            segments.get(1).copied(),
+                            Some("resume" | "resume-no-wait" | "resume-async")
+                        ) && let Some(response) =
+                            resume_async_conflict(&storage.pool, workflow_id, run_id, headers)
+                                .await
                         {
                             return response;
+                        }
+                        if matches!(segments.get(1).copied(), Some("resume" | "resume-no-wait")) {
+                            return native_route_unavailable(headers);
                         }
                         if segments.get(1) == Some(&"restart-async")
                             && let Some(response) = restart_async_terminal_result(
@@ -1002,41 +1011,31 @@ pub(super) async fn handle(
                         ) = segments.get(1).copied()
                             && let Some(snapshot) =
                                 snapshot_for(&storage.pool, workflow_id, run_id).await
-                            && factory_mastra_api_workflow_resume::handles(route, &snapshot)
+                            && route == "resume-stream"
+                            && let Some(status) = snapshot["status"].as_str()
+                            && matches!(
+                                status,
+                                "success" | "failed" | "bailed" | "canceled" | "tripwire" | "skipped"
+                            )
                         {
-                            let is_json = request
-                                .headers()
-                                .get(header::CONTENT_TYPE)
-                                .and_then(|value| value.to_str().ok())
-                                .is_some_and(|value| value.starts_with("application/json"));
-                            let bytes = match to_bytes(request.into_body(), 1_048_576).await {
-                                Ok(bytes) => bytes,
-                                Err(_) => return invalid_body("root", "Invalid input", headers),
-                            };
-                            let body = match route {
-                                "time-travel-async" | "time-travel-stream" => {
-                                    match time_travel_body(&bytes, is_json, headers) {
-                                        Ok(body) => Some(body),
-                                        Err(response) => return response,
-                                    }
-                                }
-                                "resume-async" | "resume-stream" if !bytes.is_empty() => {
-                                    match serde_json::from_slice::<Value>(&bytes) {
-                                        Ok(body) if body.is_object() => Some(body),
-                                        _ => return invalid_body("root", "Invalid input", headers),
-                                    }
-                                }
-                                _ => None,
-                            };
-                            return factory_mastra_api_workflow_resume::native_response(
-                                route,
+                            return factory_mastra_api_workflow_resume::terminal_resume_stream(
                                 workflow_id,
                                 run_id,
-                                &snapshot,
-                                body.as_ref(),
-                                Utc::now().timestamp_millis(),
+                                status,
                                 headers,
                             );
+                        }
+                        if matches!(
+                            segments.get(1).copied(),
+                            Some(
+                                "resume-async"
+                                    | "resume-stream"
+                                    | "time-travel-async"
+                                    | "time-travel-stream"
+                                    | "restart-async"
+                            )
+                        ) {
+                            return native_route_unavailable(headers);
                         }
                         if let Some("start-async" | "stream" | "stream-legacy") =
                             segments.get(1).copied()
@@ -1115,6 +1114,9 @@ pub(super) async fn handle(
                     _ => None,
                 };
                 if let Some(message) = message {
+                    if segments.get(1) == Some(&"resume") {
+                        return native_route_unavailable(headers);
+                    }
                     return native_json(StatusCode::OK, json!({"message":message}), headers);
                 }
             }
@@ -1164,11 +1166,7 @@ pub(super) async fn handle(
                 )
             )
         {
-            return native_json(
-                StatusCode::NOT_IMPLEMENTED,
-                json!({"error":"native_route_unavailable"}),
-                headers,
-            );
+            return native_route_unavailable(headers);
         }
         return plain_not_found(headers);
     }
