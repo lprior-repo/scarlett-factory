@@ -111,7 +111,7 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         (StatusCode::NOT_FOUND, json!({"input":"hi","agent_id":"draft-agent"})),
         (StatusCode::NOT_FOUND, json!({"input":"hi","agent_id":"private-agent"})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"processor-agent"})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"tool-agent"})),
+        (StatusCode::OK, json!({"input":"hi","agent_id":"tool-agent"})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"workflow-builder"})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":"memoryless-agent","store":true})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"stream":true})),
@@ -764,8 +764,9 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 21, "no tool continuations or injected calls");
+    assert_eq!(requests.len(), 22, "no tool continuations or injected calls");
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "hi", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false, None),

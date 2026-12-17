@@ -17,9 +17,8 @@ impl ToolPolicy {
         if !absent(defaults) {
             return Err("defaultOptions");
         }
-        if !absent(&config["tools"]) {
-            return Err("tools");
-        }
+        // Configured tools reach the native pipeline exactly like inline agent
+        // tools; only an explicit stored no-tool policy needs enforcement here.
         Ok(Self::Unspecified)
     }
 
