@@ -1,16 +1,3 @@
-//! Native POST trace-field and value discovery over completed canonical roots.
-//!
-//! Pinned contract: observability-new-endpoints-B8cU0TgV.js GET_TRACE_QUERY_FIELDS /
-//! GET_TRACE_QUERY_VALUES handlers (zod strict args schemas, `traceQueryValidationError`
-//! envelope, canonical descriptor filter chain, trace aggregate discovery block),
-//! dashboard-17UeClzI.cjs `TRA…ry`/registry constructors and pg
-//! index.js `compilePostgresTraceQueryObservedFields`/`compilePostgresTraceQueryValues`.
-//! Native roots reuse observability_traces::COMPLETED_CURRENT_ROOTS_WHERE; path
-//! normalization reuses observability_trace_query::normalize_path. The local store
-//! mirrors pinned PG store features (trace-query-discovery, root-duration, context
-//! fields, timing, outcome, root-span fields), so every canonical field stays and
-//! the trace aggregate block is present.
-
 #[cfg(test)]
 #[path = "factory-observability-trace-field-discovery-tests.rs"]
 mod tests;
@@ -18,13 +5,14 @@ mod tests;
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgPool, Row};
 use tokio::sync::Semaphore;
 
 use super::factory_js_text::is_whitespace;
+use super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
 use super::observability_trace_query::normalize_path;
 
-const DOMAIN_UNAVAILABLE: &str = "Observability trace discovery is unavailable in local mode";
+const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const SEARCH_MAX_CHARS: usize = 256;
 const PATH_MAX_BYTES: usize = 128;
@@ -81,9 +69,6 @@ fn js_trim(value: &str) -> String {
     value.trim_matches(is_whitespace).to_string()
 }
 
-/// JS `new Date(string)` lenient instant for the `from` earlier than `to` custom
-/// check: overflow components roll over (Feb 30 becomes Mar 2) and invalid strings
-/// are NaN, which never triggers the comparison.
 fn js_lenient_instant(raw: &str) -> Option<DateTime<Utc>> {
     let text = raw.trim();
     let (date_part, time_part) = match text.split_once(['T', 't']) {
@@ -398,8 +383,9 @@ fn validate_discovery(parsed: Option<&Value>, values_route: bool) -> Result<Plan
     for key in root.keys() {
         if !matches!(
             key.as_str(),
-            "timeRange" | "predicateScope" | "search" | "limit" | "path"
-        ) {
+            "timeRange" | "predicateScope" | "search" | "limit"
+        ) && !(values_route && key == "path")
+        {
             unknown.push(key.clone());
         }
     }
@@ -712,7 +698,12 @@ fn aggregate_block() -> Value {
 const BASELINE_CONDITION: &str = "COALESCE(s.\"payload\" ->> 'organizationId', 'local') = 'local' AND COALESCE(s.\"payload\" ->> 'userId', 'local') = 'local'";
 const RELATED_SCOPE: &str = "(s.\"organizationId\" IS NULL OR s.\"organizationId\" = 'local') AND (s.\"userId\" IS NULL OR s.\"userId\" = 'local')";
 
-fn field_expr(_scope: Scope, path: &str, alias: &str) -> String {
+fn field_expr(scope: Scope, path: &str, alias: &str) -> String {
+    if scope == Scope::Spans && matches!(path, "model" | "provider") {
+        return format!(
+            "COALESCE({alias}.\"{path}\", CASE WHEN jsonb_typeof({alias}.\"attributes\" -> '{path}') = 'string' THEN {alias}.\"attributes\" ->> '{path}' END)"
+        );
+    }
     if path == "status" {
         return format!("CASE WHEN {alias}.\"error\" IS NOT NULL THEN 'error' ELSE 'success' END");
     }
@@ -762,7 +753,7 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
     let path = plan.path.as_deref().unwrap_or("name");
     let extract = match plan.scope {
         Scope::Trace if path == "tags" => {
-            "SELECT value FROM (SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(r.\"tags\") = 'array' THEN r.\"tags\" ELSE '[]'::jsonb END) AS value FROM root_scope r) t"
+            "SELECT value FROM (SELECT DISTINCT r.\"traceId\", tag #>> '{}' AS value FROM root_scope r CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.\"tags\") = 'array' THEN r.\"tags\" ELSE '[]'::jsonb END) tag WHERE jsonb_typeof(tag) = 'string') t"
                 .to_string()
         }
         Scope::Trace if plan.metadata_key.is_some() => {
@@ -776,14 +767,6 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
             "SELECT {}::text AS value FROM root_scope r",
             field_expr(plan.scope, path, "r")
         ),
-        Scope::Spans if path.starts_with("metadata.") => {
-            let key = path.trim_start_matches("metadata.");
-            binds.push(key.to_string().into());
-            let key_bind = format!("${}", binds.len());
-            format!(
-                "SELECT COALESCE(s.\"attributes\" ->> {key_bind}, s.\"metadata\" ->> {key_bind})::text AS value FROM public.mastra_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {RELATED_SCOPE}"
-            )
-        }
         Scope::Spans => format!(
             "SELECT {}::text AS value FROM public.mastra_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {RELATED_SCOPE}",
             field_expr(plan.scope, path, "s")
@@ -829,32 +812,21 @@ async fn run_fields(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
         }));
     }
     let (sql, binds) = observed_query(plan);
-    let mut query = sqlx::query(&sql);
-    for bind in &binds {
-        query = match bind {
-            Value::String(text) => query.bind(text.as_str()),
-            Value::Number(number) => match number.as_i64() {
-                Some(integer) => query.bind(integer),
-                None => query.bind(number.as_f64().unwrap_or(0.0)),
-            },
-            other => query.bind(other.clone()),
-        };
-    }
-    let rows = query.fetch_all(pool).await?;
+    let rows = fetch(pool, &sql, &binds).await?;
     let observed: Vec<Value> = rows
-        .iter()
+        .into_iter()
         .map(|row| {
-            let path: String = row.try_get("path").unwrap_or_default();
-            let occurrences: i64 = row.try_get("occurrences").unwrap_or_default();
-            json!({
+            let path: String = row.try_get("path")?;
+            let occurrences: i64 = row.try_get("occurrences")?;
+            Ok(json!({
                 "path": path,
                 "valueKind": "string",
                 "operators": STRING_OPS,
                 "valueSuggestions": true,
                 "occurrences": occurrences,
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<_, sqlx::Error>>()?;
     let truncated = observed.len() > plan.limit as usize;
     let observed: Vec<Value> = observed.into_iter().take(plan.limit as usize).collect();
     Ok(json!({
@@ -867,29 +839,52 @@ async fn run_fields(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
 
 async fn run_values(pool: &PgPool, plan: &Plan) -> Result<Value, sqlx::Error> {
     let (sql, binds) = values_query(plan);
-    let mut query = sqlx::query(&sql);
-    for bind in &binds {
-        query = match bind {
-            Value::String(text) => query.bind(text.as_str()),
-            Value::Number(number) => match number.as_i64() {
-                Some(integer) => query.bind(integer),
-                None => query.bind(number.as_f64().unwrap_or(0.0)),
-            },
-            other => query.bind(other.clone()),
-        };
-    }
-    let rows = query.fetch_all(pool).await?;
+    let rows = fetch(pool, &sql, &binds).await?;
     let values: Vec<Value> = rows
-        .iter()
+        .into_iter()
         .map(|row| {
-            let value: String = row.try_get("value").unwrap_or_default();
-            let count: i64 = row.try_get("count").unwrap_or_default();
-            json!({"value": value, "count": count})
+            let value: String = row.try_get("value")?;
+            let count: i64 = row.try_get("count")?;
+            Ok(json!({"value": value, "count": count}))
         })
-        .collect();
+        .collect::<Result<_, sqlx::Error>>()?;
     let truncated = values.len() > plan.limit as usize;
     let values: Vec<Value> = values.into_iter().take(plan.limit as usize).collect();
     Ok(json!({"values": values, "valuesTruncated": truncated}))
+}
+
+async fn fetch(
+    pool: &PgPool,
+    sql: &str,
+    binds: &[Value],
+) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    connection.close_on_drop();
+    let mut transaction = connection.begin_with("BEGIN READ ONLY").await?;
+    let outcome = async {
+        sqlx::query(STATEMENT_TIMEOUT_SQL)
+            .execute(&mut *transaction)
+            .await?;
+        let mut query = sqlx::query(sql);
+        for bind in binds {
+            query = match bind {
+                Value::String(text) => query.bind(text.as_str()),
+                Value::Number(number) if number.is_i64() => query.bind(number.as_i64()),
+                _ => return Err(sqlx::Error::Protocol("invalid trace discovery bind".into())),
+            };
+        }
+        query.fetch_all(&mut *transaction).await
+    }
+    .await;
+    match transaction.rollback().await {
+        Ok(()) => connection.return_to_pool().await,
+        Err(error) => return outcome.and(Err(error)),
+    }
+    outcome
+}
+
+fn resource_payload() -> Value {
+    json!({"code": "TRACE_QUERY_RESOURCE_LIMIT", "message": "The query exceeded its resource limits"})
 }
 
 fn timeout_payload() -> Value {
@@ -936,10 +931,7 @@ pub(super) async fn handle(
         ));
     }
     let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": "Trace query is busy"}),
-        ));
+        return Ok((StatusCode::SERVICE_UNAVAILABLE, resource_payload()));
     };
     let outcome = tokio::time::timeout(QUERY_DEADLINE, async {
         if values_route {
@@ -956,13 +948,7 @@ pub(super) async fn handle(
                 return Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload()));
             }
             if is_resource_limit(&error) {
-                return Ok((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    json!({
-                        "code": "TRACE_QUERY_RESOURCE_LIMIT",
-                        "message": "The query exceeded its resource limits",
-                    }),
-                ));
+                return Ok((StatusCode::SERVICE_UNAVAILABLE, resource_payload()));
             }
             Err(error.to_string())
         }

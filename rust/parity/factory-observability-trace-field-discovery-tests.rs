@@ -1,7 +1,3 @@
-//! Mounted parity tests for native POST trace-field/value discovery over
-//! completed canonical roots, seeded independently across trace metadata and
-//! tags, child spans, score events and feedback events.
-
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -377,7 +373,19 @@ async fn values_trace_tags_distinct() -> TestResult {
         "Entity",
         "success",
         json!({}),
-        json!(["alpha", "beta", "alpha"]),
+        json!(["alpha", "beta", "alpha", 42]),
+        ROOT_TIME,
+    )
+    .await?;
+    seed_root(
+        &pool,
+        "trace-tags-second",
+        "root-tags-second",
+        "Second fixture",
+        "Entity",
+        "success",
+        json!({}),
+        json!(["alpha"]),
         ROOT_TIME,
     )
     .await?;
@@ -449,6 +457,28 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
     seed_child(&pool, "trace-multi", "child-1", "Tool call", "root-multi").await?;
     seed_child(&pool, "trace-multi", "child-2", "Tool call", "root-multi").await?;
     seed_child(&pool, "trace-multi", "child-3", "Web fetch", "root-multi").await?;
+    sqlx::query(r#"UPDATE public.mastra_ai_spans SET attributes = '{"model":"legacy-model","provider":"legacy-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-1'"#).execute(&pool).await?;
+    sqlx::query(r#"UPDATE public.mastra_ai_spans SET model = 'typed-model', provider = 'typed-provider', attributes = '{"model":"shadow-model","provider":"shadow-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-2'"#).execute(&pool).await?;
+    sqlx::query(r#"UPDATE public.mastra_ai_spans SET attributes = '{"model":42,"provider":false}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-3'"#).execute(&pool).await?;
+    for (path, legacy, typed) in [
+        ("model", "legacy-model", "typed-model"),
+        ("provider", "legacy-provider", "typed-provider"),
+    ] {
+        let (status, payload) = post(
+            &router,
+            VALUES,
+            json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "spans", "path": path}),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            payload,
+            json!({"values":[{"value":legacy,"count":1},{"value":typed,"count":1}],"valuesTruncated":false})
+        );
+    }
+    let (status, payload) = post(&router, VALUES, json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "spans", "path": "metadata.model"})).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(payload["issues"][0]["path"], json!(["path"]));
     seed_event(&pool, "score", "score-1", "trace-multi", json!({"traceId": "trace-multi", "scorerId": "hallucination", "scoreSource": "auto", "score": 0.1})).await?;
     seed_event(&pool, "score", "score-2", "trace-multi", json!({"traceId": "trace-multi", "scorerId": "hallucination", "scoreSource": "auto", "score": 0.2})).await?;
     seed_event(&pool, "score", "score-3", "trace-multi", json!({"traceId": "trace-multi", "scorerId": "relevance", "scoreSource": "manual", "score": 0.8})).await?;
@@ -500,6 +530,42 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
 }
 
 #[tokio::test]
+async fn contended_discovery_returns_timeout_then_reads_after_release() -> TestResult {
+    let (fixture, router) = fx().await?;
+    seed_root(
+        &fixture.pool,
+        "trace-timeout",
+        "root-timeout",
+        "Timeout fixture",
+        "Timeout entity",
+        "success",
+        json!({"phase":"warm"}),
+        json!([]),
+        ROOT_TIME,
+    )
+    .await?;
+    let mut blocker = fixture.pool.begin().await?;
+    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await?;
+    let (status, payload) = post(&router, FIELDS, body_json("trace")).await?;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(
+        payload,
+        json!({"code":"TRACE_QUERY_EXECUTION_TIMEOUT","message":"The query exceeded its execution timeout"})
+    );
+    blocker.rollback().await?;
+    let (status, payload) = post(&router, FIELDS, body_json("trace")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        payload["observedFields"][0]["path"],
+        json!("metadata.phase")
+    );
+    assert_eq!(payload["observedFields"][0]["occurrences"], json!(1));
+    Ok(())
+}
+
+#[tokio::test]
 async fn fields_validation_envelopes_match_pinned_zod() -> TestResult {
     let (_fixture, router) = fx().await?;
     let (status, payload) = post(&router, FIELDS, json!({"predicateScope": "trace"})).await?;
@@ -546,13 +612,13 @@ async fn fields_validation_envelopes_match_pinned_zod() -> TestResult {
     let (status, payload) = post(
         &router,
         FIELDS,
-        json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "trace", "zzz": 1}),
+        json!({"timeRange": {"from": FROM, "to": TO}, "predicateScope": "trace", "path": "name"}),
     )
     .await?;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let issues = payload["issues"].as_array().ok_or("issues missing")?;
     assert_eq!(issues[0]["path"], json!([]));
-    assert_eq!(issues[0]["message"], json!("Unrecognized key: \"zzz\""));
+    assert_eq!(issues[0]["message"], json!("Unrecognized key: \"path\""));
 
     let (status, payload) = post(
         &router,
