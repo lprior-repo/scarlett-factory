@@ -25,11 +25,13 @@ mod sql;
 #[path = "factory-observability-trace-query/tests.rs"]
 mod tests;
 
-use super::observability_events::SIGNAL_STATEMENT_TIMEOUT;
+use super::factory_js_text::is_whitespace;
+use super::observability_numeric_aggregate::STATEMENT_TIMEOUT_SQL;
 use super::observability_traces::SCOPE;
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use cursor::{decode_cursor, encode_cursor, sha256_hex, stable_stringify};
+use futures_util::TryStreamExt;
 use predicate::{coerce_int, json_type_name, plan_predicate, validate_predicate};
 use preview::read_preview;
 use serde_json::{Value, json};
@@ -38,6 +40,7 @@ use sqlx::Connection;
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const MAX_TRACE_BYTES: usize = 8 * 1024 * 1024;
 const ROOT_UNDEFINED: &str = "Invalid input: expected object, received undefined";
 static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const GENERIC: &str = "The value does not match the trace-query request contract";
@@ -147,13 +150,25 @@ impl Planned {
     }
 }
 
+pub(super) enum Reply {
+    Json(StatusCode, Value),
+    Encoded(Vec<u8>),
+}
+
+fn resource_limit() -> Reply {
+    Reply::Json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limits"}),
+    )
+}
+
 pub(super) async fn handle(
     pool: &sqlx::PgPool,
     parsed: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<Reply, String> {
     match parse_query(parsed) {
-        Err(Rejection::Validation(issues)) => Ok((
+        Err(Rejection::Validation(issues)) => Ok(Reply::Json(
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({
                 "code":"TRACE_QUERY_INVALID",
@@ -163,34 +178,38 @@ pub(super) async fn handle(
                 })).collect::<Vec<_>>(),
             }),
         )),
-        Err(Rejection::CursorMalformed) => Ok((
+        Err(Rejection::CursorMalformed) => Ok(Reply::Json(
             StatusCode::BAD_REQUEST,
             json!({"code":"TRACE_QUERY_CURSOR_MALFORMED","message":"The query cursor is malformed"}),
         )),
-        Err(Rejection::CursorConflict) => Ok((
+        Err(Rejection::CursorConflict) => Ok(Reply::Json(
             StatusCode::CONFLICT,
             json!({"code":"TRACE_QUERY_CURSOR_CONFLICT","message":"The cursor does not match the query"}),
         )),
-        Err(Rejection::Unsupported(message)) => Ok((
+        Err(Rejection::Unsupported(message)) => Ok(Reply::Json(
             StatusCode::NOT_IMPLEMENTED,
             json!({"code":"TRACE_QUERY_UNSUPPORTED","message":message}),
         )),
         Ok(plan) => {
             if !local {
-                return Ok((
+                return Ok(Reply::Json(
                     StatusCode::NOT_IMPLEMENTED,
                     json!({"error": DOMAIN_UNAVAILABLE}),
                 ));
             }
             let Ok(_permit) = ADMISSION.try_acquire() else {
-                return Ok((
+                return Ok(Reply::Json(
                     StatusCode::SERVICE_UNAVAILABLE,
                     json!({"error":"Trace query is busy"}),
                 ));
             };
             match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan)).await {
-                Ok(result) => result,
-                Err(_) => Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload())),
+                Ok(Ok(page)) => encode_page(&render_page(page, &plan.binding)?),
+                Ok(Err(ReadFailure::Budget)) => Ok(resource_limit()),
+                Ok(Err(ReadFailure::Database(error))) if !is_statement_timeout(&error) => {
+                    Err(error.to_string())
+                }
+                _ => Ok(Reply::Json(StatusCode::GATEWAY_TIMEOUT, timeout_payload())),
             }
         }
     }
@@ -535,7 +554,7 @@ fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
             message: GENERIC.to_owned(),
         }]));
     };
-    if from_dt >= to_dt {
+    if from_dt.timestamp_millis() >= to_dt.timestamp_millis() {
         return Err(Rejection::Validation(vec![Issue {
             code: "invalid_time_range",
             path: vec!["timeRange".into()],
@@ -732,44 +751,56 @@ pub(super) fn parse_offset(s: &str) -> Option<DateTime<Utc>> {
         .map(|dt| dt.with_timezone(&Utc))
 }
 
-async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Value), String> {
+#[derive(Debug)]
+enum ReadFailure {
+    Database(sqlx::Error),
+    Budget,
+}
+
+impl From<sqlx::Error> for ReadFailure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_whitespace)
+}
+
+struct TracePage {
+    rows: Vec<String>,
+    has_more: bool,
+}
+
+async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<TracePage, ReadFailure> {
     // Acquire and mark close-on-drop before BEGIN so a connection cancelled
     // mid-BEGIN is discarded rather than returned to the pool dirty.
-    let mut connection = pool.acquire().await.map_err(db)?;
+    let mut connection = pool.acquire().await?;
     connection.close_on_drop();
-    let mut transaction = connection.begin_with("BEGIN READ ONLY").await.map_err(db)?;
+    let mut transaction = connection.begin_with("BEGIN READ ONLY").await?;
     let outcome = async {
-        sqlx::query(SIGNAL_STATEMENT_TIMEOUT)
+        sqlx::query(STATEMENT_TIMEOUT_SQL)
             .execute(&mut *transaction)
             .await?;
         fetch_query(&mut *transaction, plan).await
     }
     .await;
-    let finalized = transaction.rollback().await;
-    match outcome {
-        Ok(response) => {
-            finalized.map_err(db)?;
-            connection.return_to_pool().await;
-            Ok(response)
-        }
+    match transaction.rollback().await {
+        Ok(()) => connection.return_to_pool().await,
         Err(error) => {
-            if let Err(finalize_error) = finalized {
-                tracing::warn!(%finalize_error, "Trace query transaction did not close cleanly");
-            }
-            if is_statement_timeout(&error) {
-                return Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload()));
-            }
-            Err(error.to_string())
+            tracing::warn!(%error, "Trace query transaction did not close cleanly");
+            return outcome.and(Err(ReadFailure::Database(error)));
         }
     }
+    outcome
 }
 
 async fn fetch_query(
     connection: &mut sqlx::postgres::PgConnection,
     plan: &Plan,
-) -> Result<(StatusCode, Value), sqlx::Error> {
+) -> Result<TracePage, ReadFailure> {
     let sql = build_sql(plan);
-    let mut query = sqlx::query_scalar::<_, Value>(&sql);
+    let mut query = sqlx::query_as::<_, (bool, Option<String>)>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);
     if let Some(lit) = &plan.env_literal {
         query = query.bind(lit);
@@ -778,53 +809,80 @@ async fn fetch_query(
         query = query.bind(sort).bind(trace);
     }
     query = query.bind(plan.limit + 1);
-    // Each row is the single jsonb "trace" projection column.
-    let rows: Vec<Value> = query.fetch_all(connection).await?;
-
-    let limit = plan.limit.max(1) as usize;
-    let mut next = None;
-    if rows.len() > limit {
-        let last = &rows[limit - 1];
-        // Opaque continuation carries the full-precision micros sort key, not the
-        // millisecond wire timestamp.
-        let sort_value = last.get("_sortAt").cloned().unwrap_or(Value::Null);
-        let trace_id = last
-            .get("traceId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if !trace_id.is_empty() {
-            next = Some(encode_cursor(&plan.binding, sort_value, &trace_id));
+    let mut stream = query.fetch(connection);
+    let mut bytes = 0;
+    let mut page = TracePage {
+        rows: Vec::new(),
+        has_more: false,
+    };
+    while let Some((lookahead, row)) = stream.try_next().await? {
+        if lookahead {
+            page.has_more = true;
+            continue;
         }
+        let row = row.ok_or(ReadFailure::Budget)?;
+        bytes += row.len();
+        if bytes > MAX_TRACE_BYTES {
+            return Err(ReadFailure::Budget);
+        }
+        page.rows.push(row);
     }
-    let traces: Vec<Value> = rows
-        .into_iter()
-        .take(limit)
-        .filter_map(|mut trace| {
-            let Value::Object(map) = &mut trace else {
-                return None;
-            };
-            // Read-side preview trim/fill pinned to Mastra preview-compat semantics.
-            for (preview_key, raw_key, payload_key) in [
-                ("inputPreview", "_inputRaw", "_inputPayload"),
-                ("outputPreview", "_outputRaw", "_outputPayload"),
-                ("errorPreview", "_errorRaw", "_errorPayload"),
-            ] {
-                let raw = map.remove(raw_key);
-                let payload = map.remove(payload_key).unwrap_or(Value::Null);
-                let computed = read_preview(raw.as_ref(), &payload);
-                map.insert(preview_key.to_owned(), computed);
-            }
-            map.remove("_sortAt");
-            if trace.is_object() { Some(trace) } else { None }
-        })
-        .collect();
-    Ok((
-        StatusCode::OK,
-        json!({"traces": traces, "page": {"next": next}}),
-    ))
+    Ok(page)
 }
 
-fn db(error: sqlx::Error) -> String {
-    error.to_string()
+fn render_page(page: TracePage, binding: &str) -> Result<Value, String> {
+    let mut traces = Vec::with_capacity(page.rows.len());
+    let mut next = None;
+    let row_count = page.rows.len();
+    for (index, row) in page.rows.into_iter().enumerate() {
+        let mut trace: serde_json::Map<String, Value> =
+            serde_json::from_str(&row).map_err(|error| error.to_string())?;
+        let sort = trace.remove("_sortAt");
+        if page.has_more && index + 1 == row_count {
+            let trace_id = trace
+                .get("traceId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            if let Some((trace_id, sort)) = trace_id.zip(sort) {
+                next = Some(encode_cursor(binding, sort, trace_id));
+            }
+        }
+        for (key, raw, payload) in [
+            ("inputPreview", "_inputRaw", "_inputPayload"),
+            ("outputPreview", "_outputRaw", "_outputPayload"),
+            ("errorPreview", "_errorRaw", "_errorPayload"),
+        ] {
+            let raw = trace.remove(raw);
+            let payload = trace.remove(payload).unwrap_or(Value::Null);
+            trace.insert(key.to_owned(), read_preview(raw.as_ref(), &payload));
+        }
+        traces.push(trace);
+    }
+    Ok(json!({"traces": traces, "page": {"next": next}}))
+}
+
+fn encode_page(page: &Value) -> Result<Reply, String> {
+    struct CappedBody(Vec<u8>);
+    impl std::io::Write for CappedBody {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > MAX_TRACE_BYTES - self.0.len() {
+                return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut body = CappedBody(Vec::new());
+    match serde_json::to_writer(&mut body, page) {
+        Ok(()) => Ok(Reply::Encoded(body.0)),
+        Err(error) if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) => {
+            Ok(resource_limit())
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }

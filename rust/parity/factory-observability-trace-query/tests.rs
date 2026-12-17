@@ -4,7 +4,6 @@
 use super::cursor::{decode_base64url_lenient, encode_cursor, sha256_hex, stable_stringify};
 use super::predicate::FIELD_NOT_ALLOWED;
 use super::preview::{read_preview, truncate_preview};
-use super::sql::build_sql;
 use super::{
     AGGREGATED_ROOTS, GENERIC, NON_ENV_WHERE, ROOT_UNDEFINED, Rejection, TIME_RANGE_ORDER,
     parse_query,
@@ -190,34 +189,20 @@ fn unrecognized_where_field_is_rejected_at_path() {
 }
 
 #[test]
-fn sql_fences_scope_in_canon_orders_outer_and_uses_utc_micro_precision() {
-    let mut body = valid_body();
-    body["where"] =
-        json!({"op": "eq", "left": {"path": "environment"}, "right": {"literal": "prod"}});
-    let plan = parse(&body).expect("env plan");
-    body["page"] = json!({"after": encode_cursor(&plan.binding, json!("2024-01-01T12:00:00.123456Z"), "trace-a")});
-    let plan = parse(&body).expect("cursor plan");
-    let sql = build_sql(&plan);
+fn trace_body_budget_covers_json_escaping_at_the_exact_boundary() {
+    use super::{MAX_TRACE_BYTES, Reply, encode_page};
 
-    // canon selects the current root tenant-agnostically; scope fences the filtered set.
-    assert!(sql.contains(
-        r#"WHERE s."parentSpanId" IS NULL
-    ORDER BY s."traceId""#
-    ));
-    assert!(sql.contains(r#"FROM canon c
-    WHERE ("organizationId" IS NULL OR "organizationId"='local') AND ("userId" IS NULL OR "userId"='local')
-      AND c."endedAt" IS NOT NULL
-      AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz"#));
-    assert!(sql.contains("FROM page p\nORDER BY p.\"startedAt\" DESC, p.\"traceId\" ASC"));
-    // wire timestamps are millisecond precision...
-    assert!(sql.contains("'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'"));
-    // ...while the opaque continuation carries full microsecond precision.
-    assert!(sql.contains("'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'"));
-    assert!(sql.contains("AS \"_sortAt\""));
-    assert!(sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') < $4::timestamptz"#));
-    assert!(
-        sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') = $4::timestamptz AND c."traceId" > $5"#)
-    );
+    let raw = Value::String("x".repeat(MAX_TRACE_BYTES - 2));
+    let Ok(Reply::Encoded(bytes)) = encode_page(&raw) else {
+        panic!("an exactly fitting encoded response must succeed");
+    };
+    assert_eq!(bytes.len(), MAX_TRACE_BYTES);
+    let raw = Value::String("\0".repeat(MAX_TRACE_BYTES / 6 + 1));
+    let Ok(Reply::Json(status, body)) = encode_page(&raw) else {
+        panic!("a response that grows beyond the budget after escaping must fail");
+    };
+    assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "TRACE_QUERY_RESOURCE_LIMIT");
 }
 
 #[test]

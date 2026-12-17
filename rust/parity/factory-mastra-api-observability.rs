@@ -247,8 +247,10 @@ async fn completed_trace_query(
         Ok(parsed) => parsed,
         Err(error) => return media::bad_request(headers, error),
     };
-    match super::observability_trace_query::handle(pool, parsed, local).await {
-        Ok((status, body)) => native_json(status, body, headers),
+    use super::observability_trace_query::{Reply, handle};
+    match handle(pool, parsed, local).await {
+        Ok(Reply::Json(status, body)) => native_json(status, body, headers),
+        Ok(Reply::Encoded(body)) => super::native_raw_json(StatusCode::OK, body, headers),
         Err(error) => {
             tracing::warn!(%error, "Completed trace query failed");
             native_json(

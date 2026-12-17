@@ -11,6 +11,8 @@
 //! extractMessages 809-813, textFromContent 815-827, signalText 829-838,
 //! lastMessageText 840-848, textField 849-855; core/dist/observability-D7RNOAPx.js
 //! PREVIEW_MAX_LENGTH 1035, truncatePreview 1036-1042.
+use super::super::factory_js_text::{json_stringify, json_value};
+use super::js_trim;
 use serde_json::Value;
 
 /// Preview cap pinned to Mastra `PREVIEW_MAX_LENGTH` (observability-D7RNOAPx.js:1035).
@@ -20,21 +22,18 @@ const PREVIEW_ELLIPSIS: char = '\u{2026}';
 /// Pins Mastra `truncatePreview` (observability-D7RNOAPx.js:1036-1042): trim, empty to null,
 /// cap at `max` UTF-16 code units with a high-surrogate-safe cut plus `…`.
 pub(super) fn truncate_preview(text: &str, max: usize) -> Option<String> {
-    let trimmed = text.trim();
+    let trimmed = js_trim(text);
     if trimmed.is_empty() {
         return None;
     }
-    let units: Vec<u16> = trimmed.encode_utf16().collect();
-    if units.len() <= max {
-        return Some(trimmed.to_owned());
+    let mut units = 0;
+    for (index, character) in trimmed.char_indices() {
+        units += character.len_utf16();
+        if units > max {
+            return Some(format!("{}{PREVIEW_ELLIPSIS}", &trimmed[..index]));
+        }
     }
-    let end = if max > 0 && units[max - 1] >= 0xD800 && units[max - 1] <= 0xDBFF {
-        max - 1
-    } else {
-        max
-    };
-    let head = String::from_utf16_lossy(&units[..end]);
-    Some(format!("{head}{PREVIEW_ELLIPSIS}"))
+    Some(trimmed.to_owned())
 }
 
 fn is_message(value: &Value) -> bool {
@@ -90,11 +89,10 @@ fn last_message_text(messages: &[Value], accept: impl Fn(&str) -> bool) -> Optio
         if !accept(role) {
             continue;
         }
-        let text = text_from_content(message.get("content").unwrap_or(&Value::Null))
-            .trim()
-            .to_owned();
-        if !text.is_empty() {
-            return Some(text);
+        let text = text_from_content(message.get("content").unwrap_or(&Value::Null));
+        let trimmed = js_trim(&text);
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
         }
     }
     None
@@ -109,10 +107,11 @@ fn signal_text(value: &Value) -> Option<String> {
     if !map.contains_key("contents") {
         return None;
     }
-    let text = text_from_content(&map["contents"]).trim().to_owned();
+    let content = text_from_content(&map["contents"]);
+    let text = js_trim(&content);
     let signal_type = map.get("type").and_then(Value::as_str);
     if signal_type == Some("user") || signal_type == Some("user-message") {
-        return if text.is_empty() { None } else { Some(text) };
+        return (!text.is_empty()).then(|| text.to_owned());
     }
     let tag_name = map.get("tagName").and_then(Value::as_str);
     let label = if tag_name == Some("skill") {
@@ -139,7 +138,7 @@ fn signal_text(value: &Value) -> Option<String> {
 fn text_field(value: &Value) -> Option<String> {
     for key in ["text", "message"] {
         if let Some(field) = value.get(key).and_then(Value::as_str) {
-            if !field.trim().is_empty() {
+            if !js_trim(field).is_empty() {
                 return Some(field.to_owned());
             }
         }
@@ -165,8 +164,9 @@ pub(super) fn build_preview(payload: &Value) -> Option<String> {
             return truncate_preview(&text, PREVIEW_MAX_LENGTH);
         }
     }
-    let serialized = serde_json::to_string(payload).ok()?;
-    truncate_preview(&serialized, PREVIEW_MAX_LENGTH)
+    let json = serde_json::to_vec(payload).ok()?;
+    let value = json_value(&json).ok()?;
+    truncate_preview(&json_stringify(&value), PREVIEW_MAX_LENGTH)
 }
 
 /// Pins Mastra `readPreview` supplied-then-fill semantics for trace rows
@@ -174,7 +174,7 @@ pub(super) fn build_preview(payload: &Value) -> Option<String> {
 /// a missing preview is built from the payload column.
 pub(super) fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {
     if let Some(raw) = raw.and_then(Value::as_str) {
-        let trimmed = raw.trim();
+        let trimmed = js_trim(raw);
         return if trimmed.is_empty() {
             Value::Null
         } else {

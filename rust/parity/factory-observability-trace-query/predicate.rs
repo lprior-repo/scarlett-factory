@@ -4,7 +4,7 @@
 //! registry / operator allowlists (dashboard-C3Cm0dWp.js planPredicate /
 //! getTraceQueryFieldRule). Produces a [`Planned`] tree consumed by the parent
 //! module's `parse_query`; only exact environment equality survives to SQL.
-use super::{GENERIC, Issue, Planned};
+use super::{GENERIC, Issue, Planned, js_trim};
 use serde_json::Value;
 
 const COMPARISON_OPERANDS: &str =
@@ -252,9 +252,13 @@ pub(super) fn coerce_int(value: &Value) -> Option<i64> {
 }
 
 fn normalize_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let unwrapped = if trimmed.starts_with("${") && trimmed.ends_with('}') {
-        trimmed[2..trimmed.len() - 1].trim().to_owned()
+    let trimmed = js_trim(raw);
+    let unwrapped = if let Some(template) = trimmed
+        .strip_prefix("${")
+        .and_then(|p| p.strip_suffix('}'))
+        .filter(|p| !p.is_empty() && !p.contains('}'))
+    {
+        js_trim(template).to_owned()
     } else {
         trimmed.to_owned()
     };

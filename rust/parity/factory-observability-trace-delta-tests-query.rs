@@ -53,6 +53,15 @@ async fn completed_trace_query_pages_each_visible_root_once() -> TestResult<()> 
     seed(&fx, "superseded-peer", "winner", timestamp, true).await?;
     seed(&fx, "superseded-pending", "older", timestamp, true).await?;
     seed(&fx, "superseded-pending", "winner", timestamp, false).await?;
+    seed(&fx, "superseded-outside", "older", timestamp, true).await?;
+    seed(
+        &fx,
+        "superseded-outside",
+        "winner",
+        "2026-02-11T00:00:01",
+        true,
+    )
+    .await?;
     sqlx::query(
         r#"UPDATE mastra_ai_spans SET "userId"='peer'
            WHERE "traceId"='peer' OR ("traceId"='superseded-peer' AND "spanId"='winner')"#,
@@ -168,12 +177,13 @@ async fn completed_trace_query_fills_only_missing_previews() -> TestResult<()> {
     sqlx::query(r#"UPDATE mastra_ai_spans SET
         "inputPreview" = '   retained input   ',
         "outputPreview" = NULL,
-        "errorPreview" = '   ',
+        "errorPreview" = $2,
         "input" = '"must not replace supplied input"'::jsonb,
         "output" = $1,
         "error" = '"must not replace blank error"'::jsonb
         WHERE "traceId" = 'preview' AND "spanId" = 'root'"#)
         .bind(json!({"messages":[{"role":"user","content":[{"type":"text","text":"  final answer  "}]},{"role":"assistant","content":"not the user preview"}]}))
+        .bind("\u{feff}")
         .execute(&fx.pool)
         .await?;
     let router = router_for(&fx).await?;
@@ -185,6 +195,28 @@ async fn completed_trace_query_fills_only_missing_previews() -> TestResult<()> {
     assert!(row.get("errorPreview").is_some_and(Value::is_null));
     assert!(row.get("_outputPayload").is_none());
     assert_eq!(row["status"], "error");
+    Ok(())
+}
+
+#[tokio::test]
+async fn completed_trace_query_budgets_emitted_rows_not_lookahead() -> TestResult<()> {
+    let fx = fixture().await?;
+    seed(&fx, "normal", "root", "2026-02-10T12:00:00", true).await?;
+    seed(&fx, "large", "root", "2026-02-10T11:00:00", true).await?;
+    sqlx::query(r#"UPDATE mastra_ai_spans SET "output" = CASE WHEN "traceId" = 'normal' THEN '1.0'::jsonb ELSE to_jsonb(repeat('x', 8500000)) END, "environment" = 'local'"#)
+        .execute(&fx.pool).await?;
+    let router = router_for(&fx).await?;
+    let mut plan = selection();
+    plan["where"] = json!({"op":"eq","left":{"path":"\u{feff}environment\u{feff}"},"right":{"literal":"local"}});
+    plan["page"] = json!({"limit":1});
+    let body = submit(&router, plan.to_string(), StatusCode::OK).await?;
+    assert_eq!(body["traces"][0]["traceId"], "normal");
+    assert_eq!(body["traces"][0]["outputPreview"], "1");
+    assert!(body["page"]["next"].is_string());
+    plan["page"]["after"] = body["page"]["next"].clone();
+    let body = submit(&router, plan.to_string(), StatusCode::SERVICE_UNAVAILABLE).await?;
+    assert_eq!(body["code"], "TRACE_QUERY_RESOURCE_LIMIT");
+    assert!(body.get("traces").is_none());
     Ok(())
 }
 
@@ -253,6 +285,16 @@ async fn completed_trace_query_distinguishes_invalid_input_from_an_unsupported_p
     )
     .await?;
     assert_eq!(rejected["issues"][0]["path"], json!(["page"]));
+    let mut short_range = selection();
+    short_range["timeRange"] =
+        json!({"from":"2026-02-10T00:00:00.000100Z","to":"2026-02-10T00:00:00.000900Z"});
+    let rejected = submit(
+        &router,
+        short_range.to_string(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(rejected["issues"][0]["code"], "invalid_time_range");
     Ok(())
 }
 
