@@ -468,6 +468,7 @@ async fn fetch(
         }
         let expression = if typed {
             match key.as_str() {
+                "metricId" => "\"id\"".to_owned(),
                 "executionSource" => EXECUTION_SOURCE_PROJECTION.to_owned(),
                 "timestamp" => "\"timestamp\"::text".to_owned(),
                 "value" => gated_measure("value"),

@@ -144,6 +144,40 @@ async fn typed_name_grouping_sums_values_and_reports_the_cost_summary() -> TestR
 }
 
 #[tokio::test]
+async fn metric_ids_group_by_canonical_event_id_not_metric_name_or_payload_id() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router();
+    let time = "2026-02-10T12:00:00Z";
+    let mut first = metric(3.0, time);
+    first["metricId"] = json!("payload-id-a");
+    f.event("event-a", time, first).await?;
+    let mut second = metric(2.0, time);
+    second["metricId"] = json!("payload-id-b");
+    f.event("event-b", time, second).await?;
+    let result = breakdown(
+        &router,
+        json!({"name":["latency"],"groupBy":["metricId"],"aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(
+        result["groups"].as_array().map(|groups| groups.len()),
+        Some(2)
+    );
+    assert_eq!(
+        group(&result, 0)["dimensions"],
+        json!({"metricId":"event-a"})
+    );
+    assert_eq!(group(&result, 0)["value"], json!(3));
+    assert_eq!(
+        group(&result, 1)["dimensions"],
+        json!({"metricId":"event-b"})
+    );
+    assert_eq!(group(&result, 1)["value"], json!(2));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mixed_cost_units_report_null_and_missing_costs_report_null_summary() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
