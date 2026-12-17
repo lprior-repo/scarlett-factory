@@ -3,7 +3,10 @@ use mastra_sessions::suspended_runs::belongs_to_thread;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
-use crate::workflow_legacy_snapshot::{decode_snapshot, status_expression};
+use crate::workflow_step_reads::{
+    SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError,
+    load_suspended_workflow_snapshots,
+};
 
 pub fn suspended_workflow_names(durable_loop_workflow: Option<&str>) -> Vec<&str> {
     let mut names = vec!["agentic-loop", "durable-agentic-loop"];
@@ -78,45 +81,25 @@ pub async fn suspended_runs_for_thread(
     durable_loop_workflow: Option<&str>,
     thread_id: Option<&str>,
     resource_id: Option<&str>,
-) -> Result<Vec<SuspendedRun>, sqlx::Error> {
-    let snapshot_type: String = sqlx::query_scalar(
-        "SELECT data_type FROM information_schema.columns \
-         WHERE table_schema = current_schema() AND table_name = 'mastra_workflow_snapshot' \
-           AND column_name = 'snapshot'",
-    )
-    .fetch_one(pool)
-    .await?;
-    let status = status_expression("snapshot", &snapshot_type);
-    let resource = resource_id.filter(|id| !id.is_empty());
-    let resource_filter = if resource.is_some() {
-        " AND (\"resourceId\" = $2 OR \"resourceId\" IS NULL)"
-    } else {
-        ""
-    };
-    let query = format!(
-        "SELECT run_id, workflow_name, \"resourceId\", snapshot::text AS snapshot \
-         FROM mastra_workflow_snapshot \
-         WHERE workflow_name = ANY($1::text[]) AND {status} = 'suspended'{resource_filter} \
-         ORDER BY array_position($1::text[], workflow_name), \"createdAt\" DESC"
-    );
+) -> Result<Vec<SuspendedRun>, SuspendedWorkflowReadError> {
     let workflows = suspended_workflow_names(durable_loop_workflow);
-    let mut statement = sqlx::query(&query).bind(workflows);
-    if let Some(resource) = resource {
-        statement = statement.bind(resource);
-    }
-    let raw_rows = statement.fetch_all(pool).await?;
-    let mut rows = Vec::with_capacity(raw_rows.len());
-    for row in raw_rows {
-        let raw: String = row.try_get("snapshot")?;
-        let snapshot =
-            decode_snapshot(&raw).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-        rows.push(SuspendedRow {
-            run_id: row.try_get("run_id")?,
-            workflow_name: row.try_get("workflow_name")?,
-            row_resource_id: row.try_get("resourceId")?,
-            snapshot,
-        });
-    }
+    let filter = SuspendedWorkflowFilter {
+        workflow_names: &workflows,
+        resource: resource_id
+            .filter(|id| !id.is_empty())
+            .map_or(SuspendedResource::Any, SuspendedResource::ExactOrMissing),
+        ..Default::default()
+    };
+    let rows = load_suspended_workflow_snapshots(pool, filter)
+        .await?
+        .into_iter()
+        .map(|row| SuspendedRow {
+            run_id: row.run_id,
+            workflow_name: row.workflow_name,
+            row_resource_id: row.resource_id,
+            snapshot: row.snapshot,
+        })
+        .collect();
     Ok(runs_for_thread(rows, agent_id, thread_id, resource_id))
 }
 

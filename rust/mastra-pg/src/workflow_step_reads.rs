@@ -6,7 +6,18 @@ use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 
-const STEP_ENTRIES: &str = r#"
+#[path = "workflow_suspended_reads.rs"]
+mod suspended;
+pub(crate) use suspended::load_suspended_workflow_snapshots;
+pub use suspended::{
+    SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowReadError, SuspendedWorkflowRow,
+    load_suspended_workflow_metadata,
+};
+
+macro_rules! step_entries_sql {
+    ($filter:literal) => {
+        concat!(
+            r#"
 (
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'seq', x.seq, 'first_seq', x.first_seq, 'kind', x.kind, 'step_id', x.step_id,
@@ -19,12 +30,21 @@ const STEP_ENTRIES: &str = r#"
         OVER (PARTITION BY e.step_id) AS first_seq
     FROM public.mastra_workflow_run_entries e
     WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id
-      AND e.kind IN ('step', 'step-patch') AND e.step_id = ANY($3::text[])
-      AND ($4::int IS NULL OR e.seq <= $4::int)
+      AND e.kind IN ('step', 'step-patch') "#,
+            $filter,
+            r#"
   ) x
   WHERE x.seq >= x.step_seq
 )
-"#;
+"#
+        )
+    };
+}
+
+const STEP_ENTRIES: &str = step_entries_sql!(
+    "AND e.step_id = ANY($3::text[]) AND ($4::int IS NULL OR e.seq <= $4::int)"
+);
+const ALL_STEP_ENTRIES: &str = step_entries_sql!("");
 
 #[derive(Debug, Error)]
 pub enum WorkflowStepReadError {
@@ -125,7 +145,14 @@ fn project_step_entries(
 ) -> Result<Map<String, Value>, WorkflowStepReadError> {
     let Json(entries): Json<Vec<EntryRow>> = row.try_get("entries")?;
     let (journal, absent_results) = decode_step_entries(entries)?;
-    let latest = latest_step_results(&journal, None)?;
+    materialize_steps(&journal, &absent_results)
+}
+
+fn materialize_steps(
+    journal: &[WorkflowRunEntry],
+    absent_results: &HashSet<String>,
+) -> Result<Map<String, Value>, WorkflowStepReadError> {
+    let latest = latest_step_results(journal, None)?;
     Ok(latest
         .into_iter()
         .filter(|(step_id, _)| !absent_results.contains(*step_id))
