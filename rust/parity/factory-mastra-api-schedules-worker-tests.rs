@@ -114,6 +114,7 @@ async fn deleting_and_recreating_a_schedule_keeps_both_runs_at_the_same_slot()
         &pool,
         "/api/schedules/recreated",
         &axum::http::HeaderMap::new(),
+        None,
     )
     .await;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
@@ -472,11 +473,10 @@ async fn external_table_lock_during_pump_rolls_back_and_retries_exactly_once()
         .await?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(super::run(
-        pool.clone(),
-        shutdown_rx,
-        ScheduleWake::default(),
-    ));
+    let worker_pool = pool.clone();
+    let worker = tokio::spawn(async move {
+        super::run_due(&worker_pool, shutdown_rx, &ScheduleWake::default()).await
+    });
 
     // Synchronize on actual PG lock state, not sleeps: the pump backend must be
     // observably blocked by the blocker before any assertion is made.

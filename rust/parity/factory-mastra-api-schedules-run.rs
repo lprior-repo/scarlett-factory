@@ -12,38 +12,69 @@ use uuid::Uuid;
 use super::super::factory_mastra_api_workflows::{
     WorkflowRunStart, is_processor_workflow, persist_scheduled_processor,
 };
-use super::{ScheduleRow, database_error, lock_schedule, native_json, schedule_not_found};
+use super::{
+    RequestAuth, ScheduleRow, database_error, lock_schedule, native_json, schedule_agent,
+    schedule_not_found,
+};
 
 pub(super) const SNAPSHOT_CONSTRAINT_ERROR: &str =
     "Scheduled workflow snapshot persistence was rejected by a database constraint";
 
 #[tracing::instrument(skip_all)]
-pub(super) async fn handle(pool: &PgPool, id: &str, headers: HeaderMap) -> Response {
-    match manual(pool, id).await {
-        Ok(Some(body)) => native_json(StatusCode::OK, body, &headers),
-        Ok(None) => schedule_not_found(&headers),
+pub(super) async fn handle(
+    pool: &PgPool,
+    id: &str,
+    headers: &HeaderMap,
+    caller: Option<&RequestAuth>,
+) -> Response {
+    match manual(pool, id, caller).await {
+        Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
+        Ok(None) => schedule_not_found(headers),
         Err(error) => {
             tracing::error!(%error, "Could not settle manual schedule run");
-            database_error(&headers)
+            database_error(headers)
         }
     }
 }
 
-async fn manual(pool: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
+async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::Result<Option<Value>> {
     let mut transaction = pool.begin().await?;
     let Some(row) = lock_schedule(&mut transaction, id).await? else {
         return Ok(None);
     };
-    let scheduled_fire_at = Utc::now().timestamp_millis();
+    if !schedule_agent::accessible(&row, caller) {
+        return Ok(None);
+    }
+    let actual = Utc::now();
+    let scheduled_fire_at = actual.timestamp_millis();
     let claim_id = format!("manual_{}", Uuid::new_v4());
-    settle_workflow(
-        &mut transaction,
-        &row,
-        &claim_id,
-        scheduled_fire_at,
-        "manual",
-    )
-    .await?;
+    if schedule_agent::is_native(&row) {
+        schedule_agent::enqueue(
+            &mut transaction,
+            &row,
+            &claim_id,
+            scheduled_fire_at,
+            "manual",
+        )
+        .await?;
+    } else if schedule_agent::is_agent(&row) {
+        let outcome = Outcome {
+            run_id: None,
+            error: Some(schedule_agent::legacy_failure(&row.target.0).to_owned()),
+        };
+        record_trigger(
+            &mut transaction,
+            &row,
+            &claim_id,
+            scheduled_fire_at,
+            actual,
+            "manual",
+            &outcome,
+        )
+        .await?;
+    } else {
+        settle_workflow(&mut transaction, &row, &claim_id, scheduled_fire_at, "manual").await?;
+    }
     transaction.commit().await?;
     Ok(Some(
         json!({"scheduleId":id,"claimId":claim_id,"scheduledFireAt":scheduled_fire_at}),
@@ -192,21 +223,6 @@ fn native_target(target: &Value) -> Result<&str, String> {
             )),
             None => Err("Scheduled workflow has no workflowId".to_owned()),
         },
-        Some("agent") => Err(
-            if target
-                .get("threadId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty())
-                && target
-                    .get("resourceId")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty)
-            {
-                "resourceId required when threadId is set".to_owned()
-            } else {
-                "Scheduled agent execution requires a native controller session binding".to_owned()
-            },
-        ),
         _ => Err("Unsupported schedule target type".to_owned()),
     }
 }
