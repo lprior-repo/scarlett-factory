@@ -5,12 +5,13 @@ use sqlx::PgPool;
 
 use super::{Create, compose, error, internal, unsupported};
 use super::super::factory_mastra_api_agents::agent_is_registered;
-use super::super::factory_mastra_api_stored_agents::get_resolved;
+use super::super::factory_mastra_api_stored_agents::{get_resolved, tool_policy::ToolPolicy};
 
 pub(super) struct Agent {
     pub config: Value,
     pub model: String,
     pub version: String,
+    pub tool_policy: ToolPolicy,
 }
 
 pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &str) -> bool {
@@ -34,6 +35,7 @@ pub(super) async fn resolve(
     )).ok_or_else(|| error(StatusCode::NOT_FOUND, headers, format!("Agent with id {id} not found")))?;
     let version = config["resolvedVersionId"].as_str().filter(|version| !version.is_empty())
         .ok_or_else(|| unsupported(headers, "published agent version"))?.to_owned();
+    let tool_policy = ToolPolicy::resolve(&config).map_err(|field| unsupported(headers, field))?;
     let model = check_config(&config, input.model, input.store).map_err(|field| unsupported(headers, field))?;
     compose::resolve(pool, &mut config["instructions"], compose::Inputs {
         scope: caller, body: input.request_context, query,
@@ -42,11 +44,11 @@ pub(super) async fn resolve(
             compose::Error::Storage(_) => internal(headers, &source),
             _ => error(StatusCode::BAD_REQUEST, headers, source.to_string()),
         })?;
-    Ok(Agent { config, model, version })
+    Ok(Agent { config, model, version, tool_policy })
 }
 
 fn check_config(config: &Value, model_override: Option<&str>, store: bool) -> Result<String, &'static str> {
-    for field in ["modelList", "tools", "defaultOptions", "workflows", "agents", "integrationTools", "toolProviders", "inputProcessors", "outputProcessors", "scorers", "requestContextSchema", "mcpClients", "workspace", "skills", "durable", "browser"] {
+    for field in ["modelList", "workflows", "agents", "integrationTools", "toolProviders", "inputProcessors", "outputProcessors", "scorers", "requestContextSchema", "mcpClients", "workspace", "skills", "durable", "browser"] {
         if !matches!(config.get(field), None | Some(Value::Null))
             && !empty_container(&config[field])
             && !(matches!(field, "browser" | "durable") && config[field] == false)

@@ -15,6 +15,8 @@ use super::{ProjectReads, local_mutation_request, native_json};
 mod mutation_tests;
 #[path = "factory-mastra-api-stored-agents-mutations.rs"]
 mod mutations;
+#[path = "factory-mastra-api-stored-tool-policy.rs"]
+pub(super) mod tool_policy;
 
 const BODY_LIMIT: usize = 1_048_576;
 const CONFIG: [&str; 21] = [

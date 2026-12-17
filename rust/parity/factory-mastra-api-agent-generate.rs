@@ -1,17 +1,15 @@
 #![forbid(unsafe_code)]
 
 use axum::body::{HttpBody, to_bytes};
-
 use axum::extract::{Extension, Request};
-
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-
 use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
+use super::factory_mastra_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
 
@@ -193,8 +191,8 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
-    let (agent, stored_model) = match rendered {
-        Some(agent) => (agent, None),
+    let (agent, stored_model, tool_policy) = match rendered {
+        Some(agent) => (agent, None, ToolPolicy::Unspecified),
         None => match stored::resolve(
             &storage.pool,
             agent_id,
@@ -203,7 +201,10 @@ pub(super) async fn handle(
         )
         .await
         {
-            Ok(stored) => (stored.config, Some(format!("openai/{}", stored.model))),
+            Ok(stored) => {
+                let model = format!("openai/{}", stored.model);
+                (stored.config, Some(model), stored.tool_policy)
+            }
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
@@ -255,8 +256,9 @@ pub(super) async fn handle(
             ),
         );
     }
-    let Some(tools) = active_tool_definitions(&input, &agent) else {
-        return unavailable(&headers);
+    let tools = match active_tool_definitions(&input, &agent, tool_policy) {
+        Some(tools) => tools,
+        None => return unavailable(&headers),
     };
     let model = match input.get("model") {
         None => stored_model.as_deref().unwrap_or(""),
@@ -502,6 +504,7 @@ pub(super) async fn handle(
                 task_wire::attach(&mut wire, &tools, kind);
             }
         }
+        tool_policy.apply(&mut wire.body);
         let response = match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => response,
             Ok(response) => return provider_status_error(response.status, &headers),
@@ -540,6 +543,7 @@ pub(super) async fn handle(
         AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
         AgentProvider::Chat(_) => Vec::new(),
     };
+    tool_policy.apply(&mut wire.body);
     let stored = stored.map(|(run, _)| run);
     let thread_scope = stored
         .as_ref()
@@ -563,10 +567,12 @@ pub(super) async fn handle(
                 return response;
             }
         };
-    let result = if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
-        && responses_tool_loop::has_tool_calls(&provider_response)
-    {
-        let active = active_tool_names(&input);
+    let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))
+        && responses_tool_loop::has_tool_calls(&provider_response);
+    let result = if has_tool_calls && tool_policy == ToolPolicy::Disabled {
+        Err(response_text::invalid_response(&headers))
+    } else if has_tool_calls {
+        let active = request::active_tool_names(&input);
         let registered: Vec<&str> = tools
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
@@ -673,16 +679,6 @@ fn provider_transport_error(
         json!({"error":"Model provider request failed"}),
         headers,
     )
-}
-
-fn active_tool_names(input: &Value) -> Vec<&str> {
-    input
-        .get("activeTools")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]

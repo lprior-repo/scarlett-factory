@@ -111,7 +111,7 @@ async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
     let execution = input.execution();
-    let result = execute_response_text(&agent.model, &execution, &agent.config, input.text_format.as_ref(), headers).await?;
+    let result = execute_response_text(&agent.model, &execution, &agent.config, agent.tool_policy, input.text_format.as_ref(), headers).await?;
     let record = Record::new(&input, &agent.model, created_at, &result)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, headers, "Invalid or unsupported text response from model provider"))?;
     if input.store {

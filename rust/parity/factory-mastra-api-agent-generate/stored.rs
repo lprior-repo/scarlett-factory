@@ -3,12 +3,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_mastra_api_responses::compose;
-use super::super::factory_mastra_api_stored_agents::get_resolved;
+use super::super::factory_mastra_api_stored_agents::{get_resolved, tool_policy::ToolPolicy};
 
-const UNSUPPORTED_FIELDS: [&str; 16] = [
+const UNSUPPORTED_FIELDS: [&str; 14] = [
     "modelList",
-    "tools",
-    "defaultOptions",
     "workflows",
     "agents",
     "integrationTools",
@@ -27,6 +25,7 @@ const UNSUPPORTED_FIELDS: [&str; 16] = [
 pub(super) struct StoredAgent {
     pub config: Value,
     pub model: String,
+    pub tool_policy: ToolPolicy,
 }
 
 pub(super) enum StoredAgentError {
@@ -106,6 +105,7 @@ pub(super) async fn resolve(
         .as_str()
         .filter(|version| !version.is_empty())
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
+    let tool_policy = ToolPolicy::resolve(&config).map_err(StoredAgentError::Unsupported)?;
     let model = check_config(&config, options.model, options.prompt.is_some())?;
     if let Some(context) = options.prompt {
         compose::resolve(pool, &mut config["instructions"], context)
@@ -117,7 +117,11 @@ pub(super) async fn resolve(
                 source => StoredAgentError::Prompt(source),
             })?;
     }
-    Ok(StoredAgent { config, model })
+    Ok(StoredAgent {
+        config,
+        model,
+        tool_policy,
+    })
 }
 
 fn visible(author: Option<&str>, visibility: Option<&str>, caller: &str) -> bool {

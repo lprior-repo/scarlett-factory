@@ -1,6 +1,6 @@
 use super::attachment::Attachment;
 use super::provider::WireEndpoint;
-use super::{AgentProvider, STABLE_UUID};
+use super::{AgentProvider, STABLE_UUID, ToolPolicy};
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
@@ -12,7 +12,21 @@ use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
+pub(super) fn active_tool_names(input: &Value) -> Vec<&str> {
+    input
+        .get("activeTools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+pub(super) fn active_tool_definitions(
+    input: &Value,
+    agent: &Value,
+    tool_policy: ToolPolicy,
+) -> Option<Vec<Value>> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
         None => None,
         Some(active) => Some(
@@ -24,6 +38,9 @@ pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Ve
         ),
     };
     let mut definitions = Vec::new();
+    if tool_policy == ToolPolicy::Disabled {
+        return Some(definitions);
+    }
     let tools = agent.get("tools").and_then(Value::as_object);
     for tool in tools.into_iter().flat_map(|tools| tools.values()) {
         let id = tool.get("id")?.as_str()?;

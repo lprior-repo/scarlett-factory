@@ -5,7 +5,9 @@ use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-use super::{native_json, provider_http, provider_status_error, provider_transport_error, request};
+use super::{
+    ToolPolicy, native_json, provider_http, provider_status_error, provider_transport_error, request,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in super::super) enum TextFormat {
@@ -80,6 +82,7 @@ pub(in super::super) async fn execute(
     model: &str,
     input: &Value,
     agent: &Value,
+    tool_policy: ToolPolicy,
     format: Option<&TextFormat>,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
@@ -120,6 +123,7 @@ pub(in super::super) async fn execute(
     }
     apply_openai_instruction_roles(model, &mut wire.body);
     wire.body["store"] = json!(false);
+    tool_policy.apply(&mut wire.body);
     let http = provider_http(WireKind::OpenAi, &mut wire)
         .ok_or_else(|| {
             native_json(

@@ -596,7 +596,35 @@ async fn child(url: &str) -> TestResult {
     check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await?;
-    check_json_schema(&fixture).await
+    check_json_schema(&fixture).await?;
+    check_disabled_tools(&fixture).await
+}
+
+async fn check_disabled_tools(fixture: &Fixture) -> TestResult {
+    let agent = "mounted-disabled-tools";
+    let mut config = config(agent);
+    config["tools"] = json!({"list-available-agents":{}});
+    config["defaultOptions"] = json!({"toolChoice":"none"});
+    fixture.seed(config).await?;
+    let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Tools disabled."
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["output"][0]["content"][0]["text"], TEST_REPLY);
+    assert_eq!(body["tools"], json!([]));
+
+    let before = fixture.counts().await?;
+    let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Unexpected disabled tool.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(fixture.counts().await?, before);
+
+    let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":[{"type":"function_call_output","call_id":"fake","output":"{}"}]
+    }))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    Ok(())
 }
 
 async fn check_stored_format(fixture: &Fixture, response: &Value, agent: &str, format: &Value) -> TestResult {
@@ -694,7 +722,11 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 ("completed", Value::Null)
             };
             let fail = prompt == Some("Provider failure.");
-            let tool = prompt == Some("Unexpected tool.");
+            let tool = match prompt {
+                Some("Unexpected disabled tool.") => Some("list-available-agents"),
+                Some("Unexpected tool.") => Some("unexpected"),
+                _ => None,
+            };
             let revoke_access = prompt == Some("Publication race.");
             let content = match prompt {
                 Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
@@ -712,9 +744,9 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
             if fail {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
-            if tool {
+            if let Some(name) = tool {
                 return Json(json!({"id":UPSTREAM_ID,"status":"completed","output":[{
-                    "id":"fc_fixture","type":"function_call","name":"unexpected","call_id":"call_fixture","arguments":"{}"
+                    "id":"fc_fixture","type":"function_call","name":name,"call_id":"call_fixture","arguments":"{}"
                 }]})).into_response();
             }
             if revoke_access {
@@ -732,7 +764,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 19, "invalid or unsupported requests must not call the provider");
+    assert_eq!(requests.len(), 21, "no tool continuations or injected calls");
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
@@ -753,10 +785,17 @@ fn assert_provider_calls(captured: &Captured) {
         (MODEL, CONFIGURED_INSTRUCTIONS, "Freeform schema prompt.", false, Some(json!({"type":"json_schema","strict":false,"name":"freeform","schema":{"type":"object","additionalProperties":true}}))),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Lax schema prompt.", false, Some(json!({"type":"json_schema","strict":false,"name":"lax","schema":{"type":"object","properties":{"n":{"type":"integer"}}}}))),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Implicit schema prompt.", false, Some(json!({"type":"json_schema","strict":true,"name":"implicit","schema":{"type":"object","properties":{"v":{"type":"string"}},"required":["v"],"additionalProperties":false}}))),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Tools disabled.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected disabled tool.", false, None),
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
         assert!(body.get("tools").is_none());
+        if matches!(prompt, "Tools disabled." | "Unexpected disabled tool.") {
+            assert_eq!(body["tool_choice"], "none");
+        } else {
+            assert!(body.get("tool_choice").is_none());
+        }
         if prompt != "Compose via generate." {
             assert_eq!(body["store"], false);
         }
