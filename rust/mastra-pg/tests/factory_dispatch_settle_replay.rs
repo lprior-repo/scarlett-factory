@@ -1,14 +1,15 @@
 use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::future::{Future, ready};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use mastra_contracts::factory_dispatch_settle::AttemptError;
+use mastra_contracts::factory_dispatch_settle::{AttemptError, Settled};
 use mastra_pg::factory_dispatch_leases::{DecisionFailure, DeferredDecisionRow, LeaseIdentity};
 use mastra_pg::factory_dispatch_settle::{
-    Admission, DecisionEffects, DecisionStore, DispatchAttempt, WriteClock, dispatch_decision,
+    Admission, DecisionEffects, DecisionStore, DispatchAttempt, Outcome, WriteClock, dispatch_decision,
 };
 use serde_json::{Map, Value, json};
+use tokio::sync::Notify;
 
 const FIXTURE: &str = include_str!("fixtures/dispatch_decision_replay.json");
 const OWNER: &str = "owner";
@@ -132,6 +133,7 @@ fn write_entry(
 struct FakeStore<'a> {
     log: &'a Log,
     knobs: &'a Knobs,
+    renewal: Option<(&'a Notify, Result<bool, &'static str>)>,
 }
 
 impl FakeStore<'_> {
@@ -141,7 +143,7 @@ impl FakeStore<'_> {
         method: &str,
         now_ms: i64,
         accepted: bool,
-    ) -> Result<bool, Infallible> {
+    ) -> Result<bool, &'static str> {
         self.log.push(Value::Object(write_entry(
             identity, method, now_ms, accepted,
         )));
@@ -150,22 +152,28 @@ impl FakeStore<'_> {
 }
 
 impl DecisionStore for FakeStore<'_> {
-    type Error = Infallible;
+    type Error = &'static str;
 
     fn renew(
         &self,
         _: LeaseIdentity<'_>,
         _: i64,
         _: i64,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
-        ready(Ok(true))
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
+        ready(match self.renewal {
+            Some((seen, outcome)) => {
+                seen.notify_one();
+                outcome
+            }
+            None => Ok(true),
+        })
     }
 
     fn propose(
         &self,
         identity: LeaseIdentity<'_>,
         now_ms: i64,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
         ready(self.write(
             identity,
             "proposeDeferredDecision",
@@ -178,7 +186,7 @@ impl DecisionStore for FakeStore<'_> {
         &self,
         identity: LeaseIdentity<'_>,
         now_ms: i64,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
         ready(self.write(
             identity,
             "completeDeferredDecision",
@@ -191,7 +199,7 @@ impl DecisionStore for FakeStore<'_> {
         &self,
         identity: LeaseIdentity<'_>,
         now_ms: i64,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
         ready(self.write(identity, "supersedeLeasedDecision", now_ms, true))
     }
 
@@ -200,7 +208,7 @@ impl DecisionStore for FakeStore<'_> {
         identity: LeaseIdentity<'_>,
         available_at_ms: i64,
         now_ms: i64,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
         let mut entry = write_entry(identity, "postponeDeferredDecision", now_ms, true);
         entry.insert("availableAtMs".to_owned(), json!(available_at_ms));
         self.log.push(Value::Object(entry));
@@ -211,7 +219,7 @@ impl DecisionStore for FakeStore<'_> {
         &self,
         identity: LeaseIdentity<'_>,
         failure: DecisionFailure<'_>,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+    ) -> impl Future<Output = Result<bool, &'static str>> + Send {
         let mut entry = write_entry(identity, "failDeferredDecision", failure.now_ms, true);
         entry.insert("availableAtMs".to_owned(), json!(failure.available_at_ms));
         entry.insert("lastError".to_owned(), json!(failure.last_error));
@@ -229,6 +237,7 @@ impl DecisionStore for FakeStore<'_> {
 struct FakeEffects<'a> {
     log: &'a Log,
     knobs: &'a Knobs,
+    after_renewal: Option<&'a Notify>,
 }
 
 impl DecisionEffects for FakeEffects<'_> {
@@ -266,7 +275,12 @@ impl DecisionEffects for FakeEffects<'_> {
                 }
             }
         };
-        ready(result)
+        async move {
+            if let Some(after_renewal) = self.after_renewal {
+                after_renewal.notified().await;
+            }
+            result
+        }
     }
 }
 
@@ -289,10 +303,12 @@ async fn replay(scenario: &Value) -> Check<Vec<Value>> {
     let store = FakeStore {
         log: &log,
         knobs: &knobs,
+        renewal: None,
     };
     let effects = FakeEffects {
         log: &log,
         knobs: &knobs,
+        after_renewal: None,
     };
     let now = int(&scenario["cycleNowMs"], "cycleNowMs")?;
     let clock = QueueClock(Mutex::new(
@@ -327,6 +343,62 @@ async fn dispatch_decision_replays_js_capture() -> Check<()> {
                 "scenario {name}:\n  actual   {actual:?}\n  expected {expected:?}"
             ));
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn renewal_failure_after_effect_defers_without_advancing_generation() -> Check<()> {
+    let scenarios: Vec<Value> = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
+    let scenario = required(scenarios.first(), "scenario")?;
+    let mut row = row_from(scenario)?;
+    row.decision = json!({"type": "sendMessage"});
+    row.approved_at_ms = Some(0);
+    let now = int(&scenario["cycleNowMs"], "cycleNowMs")?;
+    let knobs = Knobs {
+        effect: Effect::Ok,
+        complete: true,
+        propose: true,
+        board_error: None,
+    };
+    for renewal in [Ok(false), Err("storage unavailable")] {
+        let log = Log::default();
+        let renewed = Notify::new();
+        let store = FakeStore {
+            log: &log,
+            knobs: &knobs,
+            renewal: Some((&renewed, renewal)),
+        };
+        let effects = FakeEffects {
+            log: &log,
+            knobs: &knobs,
+            after_renewal: Some(&renewed),
+        };
+        let attempt = DispatchAttempt {
+            owner_id: OWNER,
+            cycle_now_ms: now,
+            clock: &|| now,
+            lease_ms: 30,
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            dispatch_decision(&store, &effects, &row, attempt),
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            outcome,
+            Outcome::Settled(Settled::Postponed {
+                available_at_ms: now + 10_000
+            })
+        );
+        let calls = log.take();
+        let [effect, write] = calls.as_slice() else {
+            return Err(format!("expected an effect and one settlement: {calls:?}"));
+        };
+        assert_eq!(effect["method"], "sendMessage");
+        assert_eq!(write["method"], "postponeDeferredDecision");
     }
     Ok(())
 }

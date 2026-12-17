@@ -1,5 +1,74 @@
 CREATE SCHEMA IF NOT EXISTS scarlett;
 
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion (
+    run_id text PRIMARY KEY,
+    owner_id text NOT NULL,
+    at_ms bigint NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted')),
+    model text,
+    failure_class text,
+    tokens bigint,
+    cost_usd double precision
+);
+
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_completion_telemetry (
+    run_id text PRIMARY KEY REFERENCES scarlett.kickoff_completion(run_id)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192)
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.kickoff_completion_telemetry'::regclass
+          AND confrelid = 'scarlett.kickoff_completion'::regclass
+          AND conname = 'kickoff_completion_telemetry_run_id_fkey'
+          AND contype = 'f' AND confdeltype = 'c'
+    ) THEN
+        ALTER TABLE scarlett.kickoff_completion_telemetry
+            DROP CONSTRAINT IF EXISTS kickoff_completion_telemetry_run_id_fkey,
+            ADD CONSTRAINT kickoff_completion_telemetry_run_id_fkey
+                FOREIGN KEY (run_id) REFERENCES scarlett.kickoff_completion(run_id)
+                ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+    ELSIF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'scarlett.kickoff_completion_telemetry'::regclass
+          AND conname = 'kickoff_completion_telemetry_run_id_fkey' AND NOT convalidated
+    ) THEN
+        ALTER TABLE scarlett.kickoff_completion_telemetry
+            VALIDATE CONSTRAINT kickoff_completion_telemetry_run_id_fkey;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS scarlett.kickoff_telemetry_drain (
+    run_id text PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    attempt bigint NOT NULL,
+    started_at_ms bigint,
+    at_ms bigint NOT NULL,
+    evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 8192),
+    outcome text NOT NULL CHECK (outcome IN ('complete', 'error', 'interrupted'))
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'scarlett.kickoff_telemetry_drain'::regclass
+          AND attname = 'started_at_ms' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE scarlett.kickoff_telemetry_drain ADD COLUMN started_at_ms bigint;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS kickoff_telemetry_drain_by_scope
+    ON scarlett.kickoff_telemetry_drain (org_id, at_ms, run_id);
+
 CREATE TABLE IF NOT EXISTS scarlett.event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key text NOT NULL UNIQUE,

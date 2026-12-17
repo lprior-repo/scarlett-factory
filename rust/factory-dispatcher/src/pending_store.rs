@@ -4,8 +4,8 @@ use factory_run_start::pending_start::{
 use factory_run_start::session::RunBinding;
 use mastra_contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure, retry_at_ms};
 use mastra_pg::factory_dispatch_leases::{
-    LeaseIdentity, PendingStartFailure, complete_pending_start, defer_pending_start,
-    fail_pending_start, renew_pending_start,
+    LeaseIdentity, PendingClaimUpdate, PendingStartFailure, begin_claim_transaction,
+    complete_pending_start, fail_pending_start, update_pending_claim,
 };
 use sqlx::PgPool;
 
@@ -22,19 +22,23 @@ impl PgPendingStartStore {
         &self,
         record: &PendingStart,
         available_at_ms: i64,
-        now_ms: i64,
     ) -> Result<bool, sqlx::Error> {
-        defer_pending_start(&self.pool, identity(self, record), available_at_ms, now_ms).await
+        self.update_claim(record, PendingClaimUpdate::Defer { until_ms: available_at_ms }).await
     }
 
     pub async fn renew(&self, record: &PendingStart, until_ms: i64) -> Result<bool, sqlx::Error> {
-        renew_pending_start(
-            &self.pool,
-            identity(self, record),
-            until_ms,
-            SystemClock::now_ms(),
-        )
-        .await
+        self.update_claim(record, PendingClaimUpdate::Renew { until_ms }).await
+    }
+
+    pub async fn complete_claim(&self, record: &PendingStart) -> Result<bool, sqlx::Error> {
+        self.update_claim(record, PendingClaimUpdate::Complete).await
+    }
+
+    async fn update_claim(&self, record: &PendingStart, update: PendingClaimUpdate) -> Result<bool, sqlx::Error> {
+        let mut tx = begin_claim_transaction(&self.pool).await?;
+        let updated = update_pending_claim(&mut tx, identity(self, record), &record.binding_id, record.attempts, update).await?;
+        tx.commit().await?;
+        Ok(updated)
     }
 
     pub async fn settle_failure(
@@ -48,19 +52,11 @@ impl PgPendingStartStore {
             factory_run_start::StartError::Unknown(_) => FailureCode::Unknown,
             factory_run_start::StartError::Stopped => return Ok(false),
         };
-        let failed = fail_pending_start(
-            &self.pool,
-            identity(self, record),
-            PendingStartFailure {
-                terminal: is_terminal_failure(record.attempts, code),
-                available_at_ms: retry_at_ms(now_ms, record.attempts),
-                now_ms: SystemClock::now_ms(),
-            },
-        )
-        .await
-        .map_err(|error| factory_run_start::StartError::unknown(error.to_string()))?
-        .is_some();
-        Ok(failed)
+        self.update_claim(record, PendingClaimUpdate::Fail {
+            terminal: is_terminal_failure(record.attempts, code),
+            retry_at_ms: retry_at_ms(now_ms, record.attempts),
+            run_attempt: record.attempts,
+        }).await.map_err(|error| factory_run_start::StartError::unknown(error.to_string()))
     }
 }
 

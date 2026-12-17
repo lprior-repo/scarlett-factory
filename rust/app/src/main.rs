@@ -444,12 +444,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    let native_features =
+        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let split_dry_run =
+        launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run");
+    let dispatch_enabled = native_features && !split_dry_run;
     units::observability_store::ensure_schema(&pool).await?;
     match scarlett_events_rs::ensure_schema(&pool).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
+        Err(error) if dispatch_enabled => {
+            return Err(std::io::Error::other(format!("kickoff dispatcher schema: {error}")).into());
+        }
         Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
     }
-    if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
+    if split_dry_run {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
                 .fetch_one(&mut *connection)
@@ -476,7 +484,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         None => None,
     };
     let split_window = units::SplitWindow::default();
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
+    if !split_dry_run {
         units::begin_split_window(&pool, &split_window).await?;
         let opened = units::migrate_open_legacy_cards(&pool, &split_window).await?;
         eprintln!("work item split open pass copied {opened} legacy card(s)");
@@ -497,8 +505,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let integration_readiness =
         units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
     let mcp_configuration = units::mcp_metadata::discover();
-    let native_features =
-        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let catalog_state = if native_features {
         catalog_environment::catalog_state()
     } else {
@@ -568,8 +574,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
-    let dispatch_enabled = native_features
-        && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
     let dispatch_ledger = factory_dispatcher::slots::SlotsLedger::new();
     let dispatch_limits =
         mastra_contracts::factory_dispatch_policy::DispatchLimits::new(Some(8.0), Some(2.0));
