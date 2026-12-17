@@ -17,6 +17,7 @@ const REPOSITORY: &str = "7b000000-0000-4000-8000-000000000004";
 const KEY: &str = "mfw-7b000000-0000-4000-8000-000000000002-7b000000-0000-4000-8000-000000000001-web-factory";
 const PREFIX: &str = "/api/workspaces";
 const IO_DEADLINE: Duration = Duration::from_secs(5);
+const MAX_TEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SEED: &str = "
 INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
 VALUES ('7b000000-0000-4000-8000-000000000003', 'local', 'local', 'Replay checkout', now(), now());
@@ -130,7 +131,7 @@ async fn request(router: &Router, method: Method, path: &str, body: Option<Value
 async fn request_json(router: &Router, request: Request<Body>) -> TestResult<(StatusCode, Value)> {
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let bytes = to_bytes(response.into_body(), MAX_TEST_RESPONSE_BYTES).await?;
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
@@ -429,13 +430,28 @@ async fn mounted_workspace_flags_encodings_and_budgets() -> TestResult {
     assert_eq!(fixture.fs(Method::GET, "list?path=a&recursive=true", None).await?, (StatusCode::OK, json!({"path":"a","entries":[{"name":"b","type":"directory"},{"name":"b/text","type":"file"}]})));
     assert_eq!(fixture.fs(Method::DELETE, "delete?path=a&force=1", None).await?.0, StatusCode::BAD_REQUEST);
 
-    let too_large = 3 * 1024 * 1024 + 1;
-    fs::File::create(fixture.checkout.join("huge"))?.set_len(too_large)?;
+    let max_file_bytes = 3 * 1024 * 1024;
+    fs::write(fixture.checkout.join("max-sized"), vec![b'x'; max_file_bytes])?;
+    let (status, body) = fixture.fs(Method::GET, "read?path=max-sized", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["path"], "max-sized");
+    assert_eq!(body["type"], "file");
+    let expected_content = "x".repeat(max_file_bytes);
+    assert_eq!(body["content"].as_str(), Some(expected_content.as_str()));
+    let too_large = max_file_bytes + 1;
+    fs::File::create(fixture.checkout.join("huge"))?.set_len(u64::try_from(too_large)?)?;
     assert_eq!(fixture.fs(Method::GET, "read?path=huge&encoding=base64", None).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
     fs::create_dir(fixture.checkout.join("many"))?;
-    for i in 0..1025 {
+    for i in 0..1024 {
         fs::write(fixture.checkout.join(format!("many/{i}")), [])?;
     }
+    let (status, boundary) = fixture.fs(Method::GET, "list?path=many", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let entries = boundary["entries"].as_array().ok_or("bounded list entries")?;
+    assert_eq!(entries.len(), 1024);
+    assert!(entries.contains(&json!({"name":"0", "type":"file"})));
+    assert!(entries.contains(&json!({"name":"1023", "type":"file"})));
+    fs::write(fixture.checkout.join("many/1024"), [])?;
     assert_eq!(fixture.fs(Method::GET, "list?path=many", None).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
     Ok(())
 }
