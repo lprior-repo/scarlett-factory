@@ -248,13 +248,21 @@ pub(super) async fn get(
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    let running: HashSet<String> = live_runs.active_thread_ids().into_iter().collect();
+    let running_threads: HashSet<String> = live_runs.active_thread_ids().into_iter().collect();
+    let mut running = running_threads.clone();
     let mut parked = HashSet::new();
     for session in &sessions {
-        if running.contains(&session.session_id)
-            && registry.waiting_for_approval(&session.session_id).await
-        {
-            parked.insert(session.session_id.as_str());
+        let active = running_threads.contains(&session.session_id)
+            || (!running_threads.is_empty()
+                && registry
+                    .thread_for(&session.session_id)
+                    .await
+                    .is_some_and(|thread| running_threads.contains(&thread)));
+        if active {
+            running.insert(session.session_id.clone());
+            if registry.waiting_for_approval(&session.session_id).await {
+                parked.insert(session.session_id.as_str());
+            }
         }
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting, &running, &parked) else {
@@ -302,12 +310,7 @@ pub(super) async fn activity(
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
-    if let Some(message) = null_session_error(&cards) {
-        return Ok(Read::ServerError(message));
-    }
-    let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
-        return Ok(Read::ServerError("Failed to build session activity"));
-    };
+    let activity = cold_activity(&sessions, &cards, &awaiting);
     Ok(Read::Native(serde_json::to_string(&activity)?))
 }
 
@@ -358,28 +361,16 @@ fn cold_activity<'a>(
     sessions: &[Session],
     cards: &'a [Value],
     awaiting: &HashSet<String>,
-) -> Option<ColdActivity<'a>> {
-    let placements = cards.iter().try_fold(HashMap::new(), |mut index, card| {
-        let id = card.get("id")?.as_str()?;
-        let refs = session_refs(card)?;
-        if refs.iter().any(|reference| reference.is_null()) {
-            return None;
-        }
-        index.extend(
-            refs.iter()
-                .filter_map(|reference| reference.get("sessionId")?.as_str())
-                .map(|session| (session, id)),
-        );
-        Some(index)
-    })?;
+) -> ColdActivity<'a> {
+    let placements = card_session_index(cards);
     let card_statuses: BTreeMap<_, _> = sessions
         .iter()
         .filter(|session| session.source() == "board:work")
-        .filter_map(|session| placements.get(session.session_id.as_str()).copied())
-        .filter(|card| awaiting.contains(*card))
-        .map(|card| (card, "waiting"))
+        .filter_map(|session| placements.get(session.session_id.as_str()))
+        .filter(|(card, _)| awaiting.contains(*card))
+        .map(|(card, _)| (*card, "waiting"))
         .collect();
-    Some(ColdActivity {
+    ColdActivity {
         running_session_ids: [],
         parked_session_ids: [],
         session_held_card_ids: [],
@@ -388,70 +379,7 @@ fn cold_activity<'a>(
             waiting: card_statuses.len(),
         },
         card_statuses,
-    })
-}
-
-fn session_refs(card: &Value) -> Option<Vec<&Value>> {
-    match card.get("sessions")? {
-        Value::Object(refs) => Some(refs.values().collect()),
-        Value::Array(refs) => Some(refs.iter().collect()),
-        Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(Vec::new()),
-        Value::Null => None,
     }
-}
-
-fn has_null_session_ref(card: &Value) -> bool {
-    session_refs(card).is_some_and(|refs| refs.iter().any(|reference| reference.is_null()))
-}
-
-fn has_null_sessions(card: &Value) -> bool {
-    card.get("sessions") == Some(&Value::Null)
-}
-
-const NULL_SESSIONS: &str = "Cannot convert undefined or null to object";
-const NULL_REF_BRANCH: &str = "Cannot read properties of null (reading 'branch')";
-const NULL_REF_STARTED_BY: &str = "Cannot read properties of null (reading 'startedBy')";
-
-fn null_session_error(cards: &[Value]) -> Option<&'static str> {
-    if !cards
-        .iter()
-        .any(|card| has_null_sessions(card) || has_null_session_ref(card))
-    {
-        return None;
-    }
-    for card in cards.iter().filter(|card| !is_pull_request(card)) {
-        if has_null_sessions(card) {
-            return Some(NULL_SESSIONS);
-        }
-        if has_null_session_ref(card) {
-            return Some(NULL_REF_BRANCH);
-        }
-    }
-    let relations = RelationIndex::new(cards, false);
-    for (position, card) in cards.iter().enumerate() {
-        if has_null_sessions(card) {
-            return Some(NULL_SESSIONS);
-        }
-        if session_refs(card).is_some_and(|refs| refs.is_empty()) {
-            continue;
-        }
-        if has_null_session_ref(card) {
-            return Some(NULL_REF_STARTED_BY);
-        }
-        if change_request_of(card).is_some() {
-            continue;
-        }
-        for related in relations.related_cards(&[position], usize::MAX).0 {
-            let related = &cards[related];
-            if has_null_sessions(related) {
-                return Some(NULL_SESSIONS);
-            }
-            if has_null_session_ref(related) {
-                return Some(NULL_REF_STARTED_BY);
-            }
-        }
-    }
-    None
 }
 
 impl Session {
@@ -828,7 +756,7 @@ fn card_lead<'a>(
     ["triage", "plan", "work", "review", "chat"]
         .iter()
         .find_map(|key| sessions.get(*key).and_then(session_ref))
-        .or_else(|| sessions.values().next().and_then(session_ref))
+        .or_else(|| sessions.values().find_map(session_ref))
 }
 
 struct Lane<'a> {
@@ -867,7 +795,7 @@ fn session_entries<'a>(
     running: &HashSet<String>,
     parked: &HashSet<&str>,
 ) -> Option<Vec<Entry<'a>>> {
-    let placements = card_session_index(cards)?;
+    let placements = card_session_index(cards);
     let relations = RelationIndex::new(cards, false);
     let lanes = cards
         .iter()
@@ -1317,32 +1245,32 @@ fn card_context_sessions<'a>(
     Some(out)
 }
 
-fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
-    let mut index: HashMap<&str, (&str, &str)> = HashMap::new();
+fn card_session_index(cards: &[Value]) -> HashMap<&str, (&str, &str)> {
+    let mut index: HashMap<&str, Option<(&str, &str)>> = HashMap::new();
     for card in cards {
-        let id = card.get("id")?.as_str()?;
-        let sessions = match card.get("sessions") {
-            Some(Value::Object(sessions)) => sessions,
-            Some(Value::Null) | None => continue,
-            _ => return None,
+        let (Some(id), Some(sessions)) =
+            (card.get("id").and_then(Value::as_str), card_sessions(card))
+        else {
+            continue;
         };
-        let (plan, others): (Vec<_>, Vec<_>) =
-            sessions.iter().partition(|(key, _)| key.as_str() == "plan");
-        for (_, value) in others.into_iter().chain(plan) {
-            let reference = session_ref(value)?;
-            match index.entry(reference.session_id) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert((id, reference.thread_id));
-                }
-                std::collections::hash_map::Entry::Occupied(slot) => {
-                    if slot.get().0 != id {
-                        return None;
-                    }
-                }
+        let values = sessions
+            .iter()
+            .filter(|(key, _)| key.as_str() != "plan")
+            .map(|(_, value)| value)
+            .chain(sessions.get("plan"));
+        for reference in values.filter_map(session_ref) {
+            let entry = index
+                .entry(reference.session_id)
+                .or_insert(Some((id, reference.thread_id)));
+            if entry.is_some_and(|(other, _)| other != id) {
+                *entry = None;
             }
         }
     }
-    Some(index)
+    index
+        .into_iter()
+        .filter_map(|(session, link)| Some((session, link?)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1407,17 +1335,59 @@ mod card_session_tests {
                 "work": {"sessionId": "s", "threadId": "t2"}
             }
         })];
-        let index = card_session_index(&cards).expect("index");
+        let index = card_session_index(&cards);
         assert_eq!(index.get("s"), Some(&("c1", "t2")));
     }
 
     #[test]
-    fn session_filed_under_two_cards_delegates() {
+    fn ambiguous_placement_keeps_the_session_visible_without_a_card() {
         let cards = [
-            json!({"id": "c1", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
-            json!({"id": "c2", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
+            json!({"id": "c1", "sessions": {"work": {"sessionId": "session", "threadId": "t"}}}),
+            json!({"id": "c2", "sessions": {"work": {"sessionId": "session", "threadId": "t"}}}),
+            json!({"id": "c3", "sessions": {"work": {"sessionId": "session", "threadId": "t"}}}),
         ];
-        assert!(card_session_index(&cards).is_none());
+        let sessions = [session()];
+        let entries = session_entries(
+            &sessions,
+            &cards,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        )
+        .expect("entries");
+        let [entry] = entries.as_slice() else {
+            panic!("expected one visible session")
+        };
+        assert_eq!(entry.session.session_id, "session");
+        assert!(entry.card.is_none());
+    }
+
+    #[test]
+    fn invalid_placements_do_not_hide_a_valid_card_link() {
+        let cards = [
+            json!({"id": "legacy", "sessions": {"plan": "old-id"}}),
+            json!({"id": "array", "sessions": [{"sessionId": "session", "threadId": "not-canonical"}]}),
+            json!({"id": "active", "sessions": {"other": {"sessionId": "partial"}, "secondary": {"sessionId": "session", "threadId": "thread"}}}),
+        ];
+        let sessions = [session()];
+        let entries = session_entries(
+            &sessions,
+            &cards,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        )
+        .expect("entries");
+        let [entry] = entries.as_slice() else {
+            panic!("expected one visible session")
+        };
+        assert_eq!(
+            entry
+                .card
+                .as_ref()
+                .map(|link| (link.id, link.thread_id, link.lead)),
+            Some(("active", "thread", true))
+        );
     }
 
     #[test]
@@ -1428,7 +1398,7 @@ mod card_session_tests {
             json!({"id": "null", "sessions": null}),
             json!({"id": "active", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
         ];
-        let index = card_session_index(&cards).expect("session index");
+        let index = card_session_index(&cards);
         assert_eq!(index.get("s"), Some(&("active", "t")));
     }
 

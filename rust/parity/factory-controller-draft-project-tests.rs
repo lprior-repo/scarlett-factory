@@ -70,7 +70,12 @@ impl Mounted {
         })
     }
 
-    async fn request(&self, method: Method, path: &str, body: Body) -> TestResult<(StatusCode, Value)> {
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+    ) -> TestResult<(StatusCode, Value)> {
         let response = self
             .app
             .clone()
@@ -168,6 +173,54 @@ impl Mounted {
     }
 }
 
+#[tokio::test]
+async fn project_sidebar_reads_sessions_with_malformed_card_placements() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let linked = "5c000000-0000-4000-8000-000000000102";
+    let malformed = "5c000000-0000-4000-8000-000000000103";
+    for (work, id, sessions) in [
+        (
+            "5c000000-0000-4000-8000-000000000101",
+            linked,
+            json!({"work":{"sessionId":"existing-project-session","threadId":"canonical-thread"}}),
+        ),
+        (
+            "5c000000-0000-4000-8000-000000000104",
+            malformed,
+            json!({"planning":"untyped-thread","review":null}),
+        ),
+    ] {
+        sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES ($1::uuid, 'local', $2, 'Visible board session', now(), now())")
+            .bind(work)
+            .bind(FIRST)
+            .execute(&mounted.pool)
+            .await?;
+        sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at) VALUES ($1::uuid, 'local', $2, $3::uuid, 'work', '[\"planning\"]', '[]', $4, 'local', now(), now())")
+            .bind(id)
+            .bind(FIRST)
+            .bind(work)
+            .bind(sessions)
+            .execute(&mounted.pool)
+            .await?;
+    }
+    let rows = mounted.project_rows(FIRST).await?;
+    let row = rows["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .filter_map(|group| group["rows"].as_array())
+        .flatten()
+        .find(|row| row["session"]["sessionId"] == "existing-project-session")
+        .expect("visible sidebar session");
+    assert_eq!(row["card"]["id"], linked);
+    assert_eq!(row["threadId"], "canonical-thread");
+    let path = format!("/web/factory/projects/{FIRST}/session-activity");
+    let (status, activity) = mounted.request(Method::GET, &path, Body::empty()).await?;
+    assert_eq!(status, StatusCode::OK, "{activity}");
+    assert_eq!(activity["cards"]["working"], 0);
+    Ok(())
+}
+
 fn repository_in_rows<'a>(snapshot: &'a Value, session: &str) -> Option<&'a str> {
     snapshot["groups"]
         .as_array()?
@@ -192,7 +245,9 @@ async fn creates_new_threads_with_account_resource_and_per_project_repositories(
         assert_eq!(mounted.association(session).await?, None);
         let expected = json!({"controllerId":"code","sessionId":session,"threadId":session,"resourceId":"local"});
         for _ in 0..2 {
-            let (status, body) = mounted.create(session, session, Some(json!(project))).await?;
+            let (status, body) = mounted
+                .create(session, session, Some(json!(project)))
+                .await?;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(body, expected);
         }
@@ -220,10 +275,16 @@ async fn creates_new_threads_with_account_resource_and_per_project_repositories(
     assert_eq!(mounted.thread_count().await?, thread_count + 2);
     let first = mounted.project_rows(FIRST).await?;
     let second = mounted.project_rows(SECOND).await?;
-    assert_eq!(repository_in_rows(&first, "draft-project-first"), Some(FIRST_REPO));
+    assert_eq!(
+        repository_in_rows(&first, "draft-project-first"),
+        Some(FIRST_REPO)
+    );
     assert_eq!(repository_in_rows(&first, "draft-project-second"), None);
     assert_eq!(repository_in_rows(&second, "draft-project-first"), None);
-    assert_eq!(repository_in_rows(&second, "draft-project-second"), Some(SECOND_REPO));
+    assert_eq!(
+        repository_in_rows(&second, "draft-project-second"),
+        Some(SECOND_REPO)
+    );
     Ok(())
 }
 
@@ -259,10 +320,12 @@ async fn rejects_unavailable_projects_without_committing_either_row() -> TestRes
             .assert_rejected(session, session, json!(project), StatusCode::NOT_FOUND)
             .await?;
     }
-    sqlx::query("UPDATE factory_project_repositories SET in_environment = false WHERE id::text = $1")
-        .bind(SECOND_REPO)
-        .execute(&mounted.pool)
-        .await?;
+    sqlx::query(
+        "UPDATE factory_project_repositories SET in_environment = false WHERE id::text = $1",
+    )
+    .bind(SECOND_REPO)
+    .execute(&mounted.pool)
+    .await?;
     let excluded = "draft-project-excluded";
     mounted
         .assert_rejected(excluded, excluded, json!(SECOND), StatusCode::NOT_FOUND)
@@ -295,7 +358,9 @@ async fn rejects_session_and_branch_conflicts_without_committing_a_thread() -> T
         )
         .await?;
 
-    let (status, body) = mounted.create(existing, "live-workspace-thread", None).await?;
+    let (status, body) = mounted
+        .create(existing, "live-workspace-thread", None)
+        .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         mounted.registry.thread_for(existing).await.as_deref(),
@@ -320,10 +385,7 @@ async fn rejects_session_and_branch_conflicts_without_committing_a_thread() -> T
     mounted
         .assert_rejected(conflicting, conflicting, json!(FIRST), StatusCode::CONFLICT)
         .await?;
-    assert_eq!(
-        mounted.association(existing).await?,
-        existing_association
-    );
+    assert_eq!(mounted.association(existing).await?, existing_association);
     Ok(())
 }
 
