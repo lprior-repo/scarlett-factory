@@ -197,7 +197,7 @@ pub(super) fn conditions_for(
 /// by length then bytes), so ties break deterministically on original key
 /// bytes instead. Stored labels that are arrays mirror Object.entries index
 /// keys; other shapes normalize to an empty object like the pinned writer.
-fn normalized_labels_expression() -> String {
+pub(super) fn normalized_labels_expression() -> String {
     let ws = format!("'{JS_TRIM_CHARS}'");
     format!(
         "COALESCE((SELECT jsonb_object_agg(key, value) FROM (
@@ -222,7 +222,7 @@ fn normalized_labels_expression() -> String {
 /// Pinned toPgJson repair for the request-side label filter: strip NUL from
 /// each string (PostgreSQL rejects NUL in text payloads) and fail with the
 /// pinned collision message when two keys are equal after repair.
-fn repair_labels_for_pg(labels: &Value) -> Result<Value, AggregateError> {
+pub(super) fn repair_labels_for_pg(labels: &Value) -> Result<Value, AggregateError> {
     let Some(object) = labels.as_object() else {
         return Ok(labels.clone());
     };
