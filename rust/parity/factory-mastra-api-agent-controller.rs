@@ -11,6 +11,13 @@ mod threads;
 #[path = "factory-mastra-api-agent-controller-thread-messages.rs"]
 mod thread_messages;
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "storage primitive not wired to controller routes")
+)]
+#[path = "factory-mastra-api-agent-controller-memory-vectors.rs"]
+mod memory_vectors;
+
 #[path = "factory-mastra-api-agent-controller-stream.rs"]
 mod stream;
 
