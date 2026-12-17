@@ -15,7 +15,7 @@ use sqlx::{Connection, PgPool, Row};
 /// equality and count_distinct must project through the same expression so a
 /// legacy row carrying only `source` counts under the same predicate that
 /// filters it.
-const EXECUTION_SOURCE_PROJECTION: &str =
+pub(super) const EXECUTION_SOURCE_PROJECTION: &str =
     "COALESCE(payload->>'executionSource', payload->>'source')";
 
 /// Exact ECMAScript `String.prototype.trim` character set (WhiteSpace union
@@ -197,7 +197,7 @@ pub(super) fn conditions_for(
 /// by length then bytes), so ties break deterministically on original key
 /// bytes instead. Stored labels that are arrays mirror Object.entries index
 /// keys; other shapes normalize to an empty object like the pinned writer.
-fn normalized_labels_expression() -> String {
+pub(super) fn normalized_labels_expression() -> String {
     let ws = format!("'{JS_TRIM_CHARS}'");
     format!(
         "COALESCE((SELECT jsonb_object_agg(key, value) FROM (
@@ -248,7 +248,10 @@ fn repair_json_value(value: &Value) -> Value {
     }
 }
 
-fn value_expression(signal: Signal, request: &Request) -> Result<String, AggregateError> {
+pub(super) fn value_expression(
+    signal: Signal,
+    request: &Request,
+) -> Result<String, AggregateError> {
     let measure =
         format!("CASE WHEN {MEASURE_GATE_VALUE} THEN (payload->>'value')::double precision END");
     Ok(match request.aggregation {

@@ -240,6 +240,7 @@ impl PeriodSource {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct CommonFilters {
     pub(super) start_ms: Option<i64>,
     pub(super) end_ms: Option<i64>,
@@ -249,6 +250,7 @@ pub(super) struct CommonFilters {
     pub(super) tags: Vec<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct MetricFilters {
     pub(super) common: CommonFilters,
     pub(super) trace_ids: Vec<String>,
@@ -284,11 +286,11 @@ pub(super) struct Request {
     pub(super) feedback_filters: Option<FeedbackFilters>,
 }
 
-fn static_member(members: &[&'static str], name: &str) -> Option<&'static str> {
+pub(super) fn static_member(members: &[&'static str], name: &str) -> Option<&'static str> {
     members.iter().copied().find(|member| *member == name)
 }
 
-fn root_issue(received: &str) -> (StatusCode, Value) {
+pub(super) fn root_issue(received: &str) -> (StatusCode, Value) {
     (
         StatusCode::BAD_REQUEST,
         json!({
@@ -308,7 +310,7 @@ fn bad_request(issues: Vec<(String, String)>) -> (StatusCode, Value) {
     )
 }
 
-fn json_type_name(value: &Value) -> &'static str {
+pub(super) fn json_type_name(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -327,14 +329,14 @@ fn string_issue(field: &str, value: Option<&Value>) -> (String, String) {
     )
 }
 
-fn string_issue_message(value: &Value) -> String {
+pub(super) fn string_issue_message(value: &Value) -> String {
     format!(
         "Invalid input: expected string, received {}",
         json_type_name(value)
     )
 }
 
-fn enum_issue(members: &[&'static str]) -> String {
+pub(super) fn enum_issue(members: &[&'static str]) -> String {
     let list = members
         .iter()
         .map(|member| format!("\"{member}\""))
@@ -365,7 +367,7 @@ fn enum_field(
     }
 }
 
-fn optional_enum(
+pub(super) fn optional_enum(
     root: &serde_json::Map<String, Value>,
     key: &str,
     members: &[&'static str],
@@ -396,7 +398,7 @@ fn string_field_path(
     }
 }
 
-fn string_array(
+pub(super) fn string_array(
     value: &Value,
     field: &str,
     issues: &mut Vec<(String, String)>,
@@ -650,7 +652,7 @@ fn validate_feedback(
     }
 }
 
-fn validate_metric_filters(
+pub(super) fn validate_metric_filters(
     filters_root: &serde_json::Map<String, Value>,
     issues: &mut Vec<(String, String)>,
 ) -> MetricFilters {

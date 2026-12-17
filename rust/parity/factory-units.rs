@@ -251,6 +251,8 @@ mod observability_discovery;
 mod observability_events;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
+#[path = "factory-observability-metric-breakdown.rs"]
+mod observability_metric_breakdown;
 #[path = "factory-observability-numeric-aggregate.rs"]
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
@@ -264,6 +266,9 @@ mod observability_score_aggregate;
 mod observability_score_aggregate_tests;
 #[path = "factory-observability-score-breakdown.rs"]
 mod observability_score_breakdown;
+#[cfg(test)]
+#[path = "factory-observability-metric-breakdown-tests.rs"]
+mod observability_metric_breakdown_tests;
 #[cfg(test)]
 #[path = "factory-observability-score-breakdown-tests.rs"]
 mod observability_score_breakdown_tests;
