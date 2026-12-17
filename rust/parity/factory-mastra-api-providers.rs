@@ -1,13 +1,18 @@
 use axum::{
     body::to_bytes,
-    extract::Request,
+    extract::{Extension, Request},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
+use mastra_pg::tool_provider_connections::{
+    ToolProviderConnectionKey, delete_tool_provider_connection,
+};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use std::path::PathBuf;
 
-use super::native_json;
+use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::{ProjectReads, native_json};
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
 #[derive(Clone, Default)]
@@ -444,6 +449,15 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     {
         issues.push(field_issue("force", "Invalid input"));
     }
+    if request.method() == Method::DELETE
+        && query_value(request, "toolkit")
+            .is_some_and(|value| value.is_empty())
+    {
+        issues.push(field_issue(
+            "toolkit",
+            "Too small: expected string to have >=1 characters",
+        ));
+    }
     issues
 }
 async fn provider_read(
@@ -706,6 +720,7 @@ fn not_found(request: &Request) -> Response {
 }
 
 async fn handle_tool_provider(
+    pool: &PgPool,
     request: Request,
     path: String,
     config: &ProviderRegistryConfig,
@@ -740,13 +755,81 @@ async fn handle_tool_provider(
     if !issues.is_empty() {
         return validation_errors("query parameters", issues, request.headers());
     }
+    if request.method() == Method::DELETE {
+        return delete_connection(pool, request, &path).await;
+    }
     if request.method() != Method::GET {
         return provider_write_unavailable(request.headers(), config);
     }
     provider_read(&path, request, config).await
 }
 
-pub(super) async fn handle(request: Request) -> Response {
+async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Response {
+    let headers = request.headers().clone();
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return request_auth_error(error, &headers),
+    };
+    let Some((provider_id, connection_id)) = connection_path_identity(path) else {
+        return not_found(&request);
+    };
+    let provider_id = super::hono_decode_component(provider_id).into_owned();
+    let connection_id = super::hono_decode_component(connection_id).into_owned();
+    let toolkit = query_value(&request, "toolkit");
+    match delete_tool_provider_connection(
+        pool,
+        ToolProviderConnectionKey {
+            author_id: &auth.user_id,
+            provider_id: &provider_id,
+            toolkit: toolkit.as_deref(),
+            connection_id: &connection_id,
+        },
+    )
+    .await
+    {
+        Ok(true) => native_json(StatusCode::OK, json!({"ok": true, "revoked": false}), &headers),
+        Ok(false) => connection_not_found(&headers),
+        Err(_) => connection_delete_failed(&headers),
+    }
+}
+
+fn request_auth_error(auth_error: RequestAuthError, headers: &HeaderMap) -> Response {
+    match auth_error {
+        RequestAuthError::AuthRequired => error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
+        RequestAuthError::OrgRequired => {
+            error(StatusCode::FORBIDDEN, "organization_required", headers)
+        }
+    }
+}
+
+fn connection_not_found(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::FORBIDDEN,
+        "You do not have permission to disconnect this connection",
+        headers,
+    )
+}
+
+fn connection_delete_failed(headers: &HeaderMap) -> Response {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Error disconnecting tool provider connection",
+        headers,
+    )
+}
+
+fn connection_path_identity(path: &str) -> Option<(&str, &str)> {
+    let tail = path.strip_prefix("/api/tool-providers/")?;
+    let (provider_id, route) = tail.split_once('/')?;
+    let connection_id = route.strip_prefix("connections/")?;
+    (!provider_id.is_empty() && !connection_id.is_empty() && !connection_id.contains('/'))
+        .then_some((provider_id, connection_id))
+}
+
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let config = request
         .extensions()
@@ -771,7 +854,7 @@ pub(super) async fn handle(request: Request) -> Response {
         if !tool_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return handle_tool_provider(request, path, &config).await;
+        return handle_tool_provider(&storage.pool, request, path, &config).await;
     }
     if provider_route {
         if !processor_provider_route_matches(request.method(), &path) {

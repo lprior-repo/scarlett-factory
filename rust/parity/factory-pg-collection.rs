@@ -103,12 +103,11 @@ pub(crate) struct CollectionSchema {
     pub indexes: &'static [Index],
 }
 
-fn column_ddl(column: &Column) -> String {
+fn column_ddl(column: &Column, inline_key: bool) -> String {
     let mut ddl = format!("\"{}\" {}", column.name, column.ty.ddl());
-    if column.is_key() {
+    if inline_key && column.is_key() {
         ddl.push_str(" PRIMARY KEY");
-    }
-    if !column.nullable && !column.is_key() {
+    } else if !column.nullable || column.is_key() {
         ddl.push_str(" NOT NULL");
     }
     match column.default {
@@ -131,14 +130,29 @@ fn quoted_columns(columns: &[&str]) -> String {
         .join(", ")
 }
 
-fn create_table_sql(schema: &CollectionSchema) -> String {
-    let columns = schema
+fn create_table_sql(schema: &CollectionSchema, key: &[&str]) -> String {
+    let mut columns = schema
         .columns
         .iter()
-        .map(column_ddl)
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("CREATE TABLE IF NOT EXISTS \"{}\" ({columns})", schema.name)
+        .map(|column| column_ddl(column, key.len() == 1))
+        .collect::<Vec<_>>();
+    if key.len() > 1 {
+        columns.push(format!("PRIMARY KEY ({})", quoted_columns(key)));
+    }
+    format!(
+        "CREATE TABLE IF NOT EXISTS \"{}\" ({})",
+        schema.name,
+        columns.join(", ")
+    )
+}
+
+fn primary_key_columns(schema: &CollectionSchema) -> Vec<&'static str> {
+    schema
+        .columns
+        .iter()
+        .filter(|column| column.is_key())
+        .map(|column| column.name)
+        .collect()
 }
 
 fn unique_index_sql(schema: &CollectionSchema, index: &Index) -> String {
@@ -177,12 +191,13 @@ pub(crate) async fn ensure_collection(
     pool: &PgPool,
     schema: &CollectionSchema,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(&create_table_sql(schema)).execute(pool).await?;
+    let key = primary_key_columns(schema);
+    sqlx::query(&create_table_sql(schema, &key)).execute(pool).await?;
     for column in schema.columns {
         sqlx::query(&format!(
             "ALTER TABLE \"{}\" ADD COLUMN IF NOT EXISTS {}",
             schema.name,
-            column_ddl(column)
+            column_ddl(column, key.len() == 1)
         ))
         .execute(pool)
         .await?;
@@ -281,9 +296,52 @@ mod tests {
     #[test]
     fn create_statement_matches_original_column_ddl() {
         assert_eq!(
-            create_table_sql(&SCHEMA),
+            create_table_sql(&SCHEMA, &primary_key_columns(&SCHEMA)),
             "CREATE TABLE IF NOT EXISTS \"sample\" (\"id\" UUID PRIMARY KEY, \"org_id\" TEXT NOT NULL, \"note\" TEXT, \"label\" TEXT NOT NULL DEFAULT 'it''s', \"count\" BIGINT NOT NULL DEFAULT 0)"
         );
+    }
+
+    const COMPOSITE: CollectionSchema = CollectionSchema {
+        name: "composite_sample",
+        columns: &[
+            Column::new("userId", ColumnType::Text).primary_key(),
+            Column::new("entityType", ColumnType::Text).primary_key(),
+            Column::new("entityId", ColumnType::Text).primary_key(),
+            Column::new("createdAt", ColumnType::TimestampNoTz),
+        ],
+        unique_indexes: &[],
+        indexes: &[],
+    };
+
+    #[test]
+    fn composite_key_renders_single_table_level_primary_key() {
+        let key = primary_key_columns(&COMPOSITE);
+        assert_eq!(key, ["userId", "entityType", "entityId"]);
+        assert_eq!(
+            create_table_sql(&COMPOSITE, &key),
+            "CREATE TABLE IF NOT EXISTS \"composite_sample\" (\"userId\" TEXT NOT NULL, \"entityType\" TEXT NOT NULL, \"entityId\" TEXT NOT NULL, \"createdAt\" TIMESTAMP NOT NULL, PRIMARY KEY (\"userId\", \"entityType\", \"entityId\"))"
+        );
+    }
+
+    #[test]
+    fn every_mastra_schema_renders_exactly_one_primary_key() {
+        for schema in crate::mastra_schemas::all_mastra_schemas() {
+            let key = primary_key_columns(&schema);
+            let sql = create_table_sql(&schema, &key);
+            let clauses = sql.matches("PRIMARY KEY").count();
+            assert_eq!(
+                clauses, 1,
+                "{} must render exactly one PRIMARY KEY, got {clauses}: {sql}",
+                schema.name
+            );
+            if key.len() > 1 {
+                assert!(
+                    sql.contains(&format!("PRIMARY KEY ({})", quoted_columns(&key))),
+                    "{} must render a table-level composite key: {sql}",
+                    schema.name
+                );
+            }
+        }
     }
 
     #[test]
@@ -308,7 +366,7 @@ mod tests {
         assert_eq!(
             format!(
                 "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS {}",
-                column_ddl(&column)
+                column_ddl(&column, false)
             ),
             "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS \"new_col\" TEXT"
         );
@@ -320,9 +378,21 @@ mod tests {
         assert_eq!(
             format!(
                 "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS {}",
-                column_ddl(&column)
+                column_ddl(&column, false)
             ),
             "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS \"required\" TEXT NOT NULL"
+        );
+    }
+
+    #[test]
+    fn add_column_key_column_carries_not_null_without_inline_key() {
+        let column = Column::new("entityType", ColumnType::Text).primary_key();
+        assert_eq!(
+            format!(
+                "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS {}",
+                column_ddl(&column, false)
+            ),
+            "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS \"entityType\" TEXT NOT NULL"
         );
     }
 
