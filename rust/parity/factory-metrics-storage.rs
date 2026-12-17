@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
+use sqlx::{Executor, PgPool, Postgres, Row};
 
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 use super::factory_intake_registry::{RegistryError, registry_snapshot};
@@ -232,44 +232,6 @@ impl OverviewInputs {
             board_outcome(board.and_then(|index| self.boards.get(index)), stage)
         })?)
     }
-}
-
-pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
-
-const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
-     FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
-const MARKER_TABLE_SQL: &str = "SELECT to_regclass('factory_work_item_split_state') IS NOT NULL";
-const FINISHED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
-     WHERE id = 'work_item_split' AND legacy_id = $1 \
-     AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)";
-
-pub(super) async fn legacy_split_pending(
-    connection: &mut PgConnection,
-) -> Result<bool, sqlx::Error> {
-    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !legacy_exists {
-        return Ok(false);
-    }
-    let Some((latest_id, latest_ms)): Option<(String, i64)> = sqlx::query_as(LATEST_LEGACY_SQL)
-        .fetch_optional(&mut *connection)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let marker_exists: bool = sqlx::query_scalar(MARKER_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !marker_exists {
-        return Ok(true);
-    }
-    let finished: bool = sqlx::query_scalar(FINISHED_SQL)
-        .bind(latest_id)
-        .bind(latest_ms)
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(!finished)
 }
 
 #[derive(Clone, Default)]

@@ -1,254 +1,142 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use serde_json::Value;
-use sqlx::PgPool;
-use tokio::sync::watch;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::factory_feed_events::bump_board_version;
-use super::factory_intake_registry::registry;
-use super::factory_metrics_storage::{LEGACY_TABLE_SQL, SplitWindow, legacy_split_pending};
-use super::factory_work_item_split_migration::copy_legacy_row;
-use super::factory_work_item_terminal::{Boards, open_pass_terminal};
+use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_split_migration::{Error, LEGACY_TABLE_SQL, reconcile_legacy_card};
 
 const PAGE_SIZE: i64 = 200;
-
-const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_state (\
-    id text PRIMARY KEY, \
-    legacy_updated_at timestamptz, \
-    legacy_id text, \
+const LATEST_ID_SQL: &str = "SELECT id::text FROM work_items ORDER BY id DESC LIMIT 1";
+const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_state (
+    id text PRIMARY KEY, legacy_updated_at timestamptz, legacy_id text,
     completed_at timestamptz NOT NULL)";
-const LATEST_LEGACY_SQL: &str = "SELECT updated_at::text, id::text FROM work_items \
-    ORDER BY updated_at DESC, id DESC LIMIT 1";
-const PAGE_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    ORDER BY w.org_id, w.factory_project_id, w.created_at, w.id::text LIMIT $1 OFFSET $2";
-const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
-    (id, legacy_updated_at, legacy_id, completed_at) \
-    VALUES ('work_item_split', $1::timestamptz, $2, now()) \
-    ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at, \
-    legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
+const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state
+    (id, legacy_updated_at, legacy_id, completed_at)
+    SELECT version.id, l.updated_at, l.id::text, now()
+    FROM (VALUES ('work_item_split_v2'), ('work_item_split')) AS version(id)
+    LEFT JOIN LATERAL (SELECT id, updated_at FROM work_items
+        ORDER BY updated_at DESC, id DESC LIMIT 1) l ON true
+    ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at,
+        legacy_id = excluded.legacy_id, completed_at = excluded.completed_at
+    WHERE (factory_work_item_split_state.legacy_updated_at, factory_work_item_split_state.legacy_id)
+        IS DISTINCT FROM (excluded.legacy_updated_at, excluded.legacy_id)";
+const PAGE_SQL: &str = "SELECT l.id::text, l.org_id, l.factory_project_id FROM work_items l
+    LEFT JOIN factory_board_items b ON b.id = l.id
+    LEFT JOIN factory_board_item_tombstones t ON t.id = l.id
+    LEFT JOIN factory_work_items w ON w.id = CASE
+        WHEN b.work_item_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        THEN b.work_item_id::uuid END
+    WHERE ($1::text IS NULL OR l.id > $1::text::uuid)
+      AND ($2::text IS NULL OR l.id <= $2::text::uuid)
+      AND NOT (
+        (t.id IS NOT NULL AND b.id IS NULL AND t.org_id = l.org_id
+            AND t.factory_project_id = l.factory_project_id)
+        OR (t.id IS NULL AND b.id IS NOT NULL AND w.id IS NOT NULL
+            AND jsonb_typeof(b.stages) = 'array'
+            AND b.org_id = l.org_id AND b.factory_project_id = l.factory_project_id
+            AND w.org_id = l.org_id AND w.factory_project_id = l.factory_project_id))
+    ORDER BY l.id LIMIT $3";
 
-pub(crate) async fn begin_split_window(
-    pool: &PgPool,
-    window: &SplitWindow,
-) -> Result<(), sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if legacy_exists {
-        sqlx::query(STATE_DDL).execute(&mut *connection).await?;
-    }
-    window.set(legacy_split_pending(&mut connection).await?);
-    Ok(())
-}
+type Candidate = (String, String, String);
 
-pub(crate) async fn backfill_legacy_cards(
-    pool: &PgPool,
-    window: &SplitWindow,
-) -> Result<usize, sqlx::Error> {
-    if !window.pending() {
-        return Ok(0);
-    }
-    let mut connection = pool.acquire().await?;
-    let Some((watermark_at, watermark_id)): Option<(String, String)> =
-        sqlx::query_as(LATEST_LEGACY_SQL)
-            .fetch_optional(&mut *connection)
-            .await?
-    else {
-        window.set(false);
+pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -> Result<usize, Error> {
+    let Some(through) = begin_split_window(pool, window).await? else {
         return Ok(0);
     };
-    drop(connection);
     let mut copied = 0;
-    let mut written = BTreeSet::new();
-    let mut offset = 0;
-    loop {
-        let page: Vec<Value> = sqlx::query_scalar(PAGE_SQL)
-            .bind(PAGE_SIZE)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?;
-        for row in &page {
-            let (Some(org), Some(project)) = (
-                row.get("org_id").and_then(Value::as_str),
-                row.get("factory_project_id").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            if copy_legacy_row(pool, window, row).await? {
-                copied += 1;
-                written.insert((org.to_owned(), project.to_owned()));
-            }
-        }
-        if (page.len() as i64) < PAGE_SIZE {
-            break;
-        }
-        offset += PAGE_SIZE;
+    let mut after = None;
+    while let Some(batch) = split_batch(pool, after.as_deref(), &through).await? {
+        copied += batch.written;
+        after = Some(batch.last_id);
     }
-    for (org, project) in &written {
-        bump_board_version(pool, org, project).await?;
-    }
-    sqlx::query(RECORD_SQL)
-        .bind(watermark_at)
-        .bind(watermark_id)
-        .execute(pool)
-        .await?;
     window.set(false);
     Ok(copied)
 }
 
-pub(crate) async fn run_split_backfill(
-    pool: &PgPool,
-    window: &SplitWindow,
-    mut stop: watch::Receiver<bool>,
-) {
-    let mut delay = std::time::Duration::from_secs(5);
-    loop {
-        let attempt = tokio::select! {
-            biased;
-            _ = stop.wait_for(|stopped| *stopped) => return,
-            result = backfill_legacy_cards(pool, window) => result,
-        };
-        match attempt {
-            Ok(copied) => {
-                eprintln!("work item split backfill copied {copied} legacy card(s)");
-                return;
-            }
-            Err(error) => {
-                eprintln!(
-                    "[factory] work item split backfill failed: {error}; retrying in {}s",
-                    delay.as_secs()
-                );
-                tokio::select! {
-                    biased;
-                    _ = stop.wait_for(|stopped| *stopped) => return,
-                    () = tokio::time::sleep(delay) => {}
-                }
-                delay = (delay * 2).min(std::time::Duration::from_secs(300));
-            }
-        }
-    }
-}
-
-const OPEN_PAGE_SIZE: i64 = 500;
-const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects \
-    WHERE org_id = $1 AND id::text = $2)";
-
-pub(crate) async fn migrate_open_legacy_cards(
-    pool: &PgPool,
-    window: &SplitWindow,
-) -> Result<usize, sqlx::Error> {
-    if !window.pending() {
-        return Ok(0);
-    }
-    let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
-    let mut copied = 0;
-    let mut written = BTreeSet::new();
-    let mut offset = 0;
-    loop {
-        let page: Vec<Value> = sqlx::query_scalar(PAGE_SQL)
-            .bind(OPEN_PAGE_SIZE)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?;
-        for row in &page {
-            let (Some(org), Some(project)) = (
-                row.get("org_id").and_then(Value::as_str),
-                row.get("factory_project_id").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let key = (org.to_owned(), project.to_owned());
-            if !projects.contains_key(&key) {
-                let boards = load_project_boards(pool, org, project).await?;
-                projects.insert(key.clone(), boards);
-            }
-            let board = row.get("board").and_then(Value::as_str);
-            let stages: Vec<String> = row
-                .get("stages")
-                .and_then(|stages| serde_json::from_value(stages.clone()).ok())
-                .unwrap_or_default();
-            let terminal =
-                open_pass_terminal(projects.get(&key).and_then(Option::as_ref), board, &stages);
-            if terminal {
-                continue;
-            }
-            if copy_legacy_row(pool, window, row).await? {
-                copied += 1;
-                written.insert(key);
-            }
-        }
-        if (page.len() as i64) < OPEN_PAGE_SIZE {
-            break;
-        }
-        offset += OPEN_PAGE_SIZE;
-    }
-    for (org, project) in &written {
-        bump_board_version(pool, org, project).await?;
-    }
-    Ok(copied)
-}
-
-async fn load_project_boards(
-    pool: &PgPool,
-    org: &str,
-    project: &str,
-) -> Result<Option<Boards>, sqlx::Error> {
-    let listed: bool = sqlx::query_scalar(PROJECT_EXISTS_SQL)
-        .bind(org)
-        .bind(project)
-        .fetch_one(pool)
-        .await?;
-    if !listed {
+async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Option<String>, sqlx::Error> {
+    let mut tx = split_transaction(pool).await?;
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL).fetch_one(&mut *tx).await?;
+    if !exists {
+        tx.commit().await?;
+        window.set(false);
         return Ok(None);
     }
-    Ok(registry(pool, org, project).await.ok().map(|boards| {
-        boards
-            .into_iter()
-            .map(|board| (board.arrival.id, board.arrival.phase_kinds))
-            .collect()
-    }))
+    lock_legacy(&mut tx).await?;
+    sqlx::query(STATE_DDL).execute(&mut *tx).await?;
+    let through = if candidates(&mut tx, None, None, 1).await?.is_empty() {
+        sqlx::query(RECORD_SQL).execute(&mut *tx).await?;
+        None
+    } else {
+        sqlx::query("DELETE FROM factory_work_item_split_state WHERE id IN ('work_item_split_v2', 'work_item_split')")
+            .execute(&mut *tx)
+            .await?;
+        Some(sqlx::query_scalar(LATEST_ID_SQL).fetch_one(&mut *tx).await?)
+    };
+    tx.commit().await?;
+    window.set(through.is_some());
+    Ok(through)
+}
+
+async fn split_transaction(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL statement_timeout = '60s'").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
+async fn lock_legacy(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE").execute(conn).await?;
+    Ok(())
+}
+
+async fn candidates(
+    conn: &mut PgConnection,
+    after: Option<&str>,
+    through: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    sqlx::query_as(PAGE_SQL)
+        .bind(after)
+        .bind(through)
+        .bind(limit)
+        .fetch_all(conn)
+        .await
+}
+
+struct Batch {
+    last_id: String,
+    written: usize,
+}
+
+async fn split_batch(pool: &PgPool, after: Option<&str>, through: &str) -> Result<Option<Batch>, Error> {
+    let mut tx = split_transaction(pool).await?;
+    lock_legacy(&mut tx).await?;
+    let page = candidates(&mut tx, after, Some(through), PAGE_SIZE).await?;
+    let Some((last_id, _, _)) = page.last() else {
+        if !candidates(&mut tx, None, None, 1).await?.is_empty() {
+            return Err(Error::LegacyChanged);
+        }
+        sqlx::query(RECORD_SQL).execute(&mut *tx).await?;
+        tx.commit().await?;
+        return Ok(None);
+    };
+    let last_id = last_id.clone();
+    let mut projects = BTreeSet::new();
+    let mut written = 0;
+    for (id, org, project) in page {
+        if reconcile_legacy_card(&mut tx, &id, &org, &project).await? {
+            written += 1;
+            projects.insert((org, project));
+        }
+    }
+    for (org, project) in projects {
+        bump_board_version(&mut *tx, &org, &project).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(Batch { last_id, written }))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::factory_metrics_storage::SplitWindow;
-    use super::super::factory_work_item_split_migration::plan_card;
-    use super::{run_split_backfill, watch};
-
-    #[test]
-    fn already_split_card_is_not_copied_again() {
-        assert_eq!(plan_card(true, Some(1), false), None);
-    }
-
-    #[test]
-    fn source_owned_by_another_card_is_skipped() {
-        assert_eq!(plan_card(false, Some(1), true), None);
-    }
-
-    #[test]
-    fn malformed_legacy_row_is_skipped() {
-        assert_eq!(plan_card::<u8>(false, None, false), None);
-    }
-
-    #[test]
-    fn pending_card_is_planned_for_insert() {
-        assert_eq!(plan_card(false, Some(7), false), Some(7));
-    }
-
-    #[tokio::test]
-    async fn stopped_backfill_returns_while_a_pass_is_in_flight() -> Result<(), sqlx::Error> {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://scarlett@127.0.0.1:1/none")?;
-        let window = SplitWindow::default();
-        window.set(true);
-        let (stop, stop_rx) = watch::channel(false);
-        let backfill =
-            tokio::spawn(async move { run_split_backfill(&pool, &window, stop_rx).await });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        stop.send_replace(true);
-        let finished = tokio::time::timeout(std::time::Duration::from_secs(2), backfill).await;
-        assert!(finished.is_ok_and(|joined| joined.is_ok()));
-        Ok(())
-    }
-}
+#[path = "factory-work-item-split-tests.rs"]
+mod tests;

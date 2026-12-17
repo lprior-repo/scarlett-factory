@@ -583,13 +583,9 @@ mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
 pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_session_thread_move::migrate_sessions;
-pub(crate) use factory_work_item_split_pass::{
-    begin_split_window, migrate_open_legacy_cards, run_split_backfill,
-};
+pub(crate) use factory_work_item_split_pass::complete_legacy_split;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
-#[path = "factory-work-item-terminal.rs"]
-mod factory_work_item_terminal;
 #[path = "factory-work-item-transition.rs"]
 mod factory_work_item_transition;
 #[path = "factory-work-item-transition-store.rs"]

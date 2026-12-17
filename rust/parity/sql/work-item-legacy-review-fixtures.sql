@@ -22,6 +22,7 @@ DELETE FROM work_items WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00
 DELETE FROM factory_work_item_sources WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00000000005_'
   OR work_item_id LIKE '71900000-%';
 DELETE FROM factory_board_items WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00000000005_';
+DELETE FROM factory_board_item_tombstones WHERE id IN ('76900000-0000-4000-8000-000000000001', '76900000-0000-4000-8000-000000000002');
 DELETE FROM factory_work_items WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00000000005_';
 DELETE FROM factory_board_phases WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00000000005_';
 DELETE FROM factory_boards WHERE factory_project_id LIKE 'a1000000-0000-4000-8000-00000000005_';
@@ -34,7 +35,7 @@ SELECT ('a1000000-0000-4000-8000-0000000000' || n)::uuid, 'local', 'local', 'Leg
 FROM unnest(ARRAY['51', '52', '53', '54']) n
 ON CONFLICT (id) DO NOTHING;
 
--- Legacy rows the finished split already copied; the list must not read them.
+-- Tombstoned legacy rows; the list must not read them.
 INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages, stage_history, sessions,
   metadata, revision, created_by, created_at, updated_at)
 VALUES
@@ -42,6 +43,9 @@ VALUES
   'Legacy row never listed', '["review"]', '[]', '{}', '{}', 1, 'local', '2026-01-01', '2026-01-01'),
  ('76900000-0000-4000-8000-000000000002', 'local', 'a1000000-0000-4000-8000-000000000051', 'work',
   'Legacy work row never listed', '["intake"]', '[]', '{}', '{}', 1, 'local', '2026-01-02', '2026-01-02T00:00:00.123Z');
+INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id, deleted_at)
+SELECT id, org_id, factory_project_id, '2026-01-01'
+FROM work_items WHERE id IN ('76900000-0000-4000-8000-000000000001', '76900000-0000-4000-8000-000000000002');
 INSERT INTO factory_work_item_split_state (id, legacy_updated_at, legacy_id, completed_at)
 SELECT 'work_item_split', updated_at, id::text, '2026-01-03'
 FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1
