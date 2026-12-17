@@ -6,8 +6,6 @@ use sqlx::{Connection, PgPool, Row};
 
 const INVALID_QUERY: &str = "Invalid query parameters";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-const DELTA_UNSUPPORTED: &str = "Delta polling is not supported by the local store";
-const LIMIT_ONLY_DELTA: &str = "`limit` is only allowed when `mode=delta`";
 const STRING_MISSING: &str = "Invalid input: expected string, received undefined";
 const STRING_ARRAY: &str = "Invalid input: expected string, received array";
 const NUMBER_NAN: &str = "Invalid input: expected number, received NaN";
@@ -86,12 +84,11 @@ pub(super) async fn read_metric(
         Ok(params) => params,
         Err(response) => return Ok(response),
     };
-    if is_delta_query(query) {
-        let error = client.map_or(DOMAIN_UNAVAILABLE, |_| DELTA_UNSUPPORTED);
-        return Ok((StatusCode::NOT_IMPLEMENTED, json!({"error": error})));
-    }
     let Some(client) = client else {
-        return Ok(unavailable_metric(&params));
+        return Ok((
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error": DOMAIN_UNAVAILABLE}),
+        ));
     };
     let Ok(_permit) = METRIC_ADMISSION.try_acquire() else {
         return Ok((
@@ -227,28 +224,6 @@ fn parse_limit(raw: &str) -> Result<i64, Vec<&'static str>> {
 
 fn issues_body(issues: &[(&str, &'static str)]) -> Value {
     json!({"error": INVALID_QUERY, "issues": issues.iter().map(|(field, message)| json!({"field": field, "message": message})).collect::<Vec<_>>()})
-}
-
-fn is_delta_query(query: Option<&str>) -> bool {
-    super::factory_hono_query::pairs(query)
-        .into_iter()
-        .filter(|(key, _)| key == "mode")
-        .map(|(_, value)| value)
-        .last()
-        .is_some_and(|mode| mode == "delta")
-}
-
-fn unavailable_metric(params: &MetricParams) -> (StatusCode, Value) {
-    if params.limit.is_some() {
-        return (
-            StatusCode::BAD_REQUEST,
-            json!({"error": INVALID_QUERY, "issues": [{"field": "limit", "message": LIMIT_ONLY_DELTA}]}),
-        );
-    }
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": DOMAIN_UNAVAILABLE}),
-    )
 }
 
 #[derive(Debug)]
@@ -555,38 +530,11 @@ mod tests {
     }
 
     #[test]
-    fn delta_detection_uses_last_mode_value() {
-        assert!(is_delta_query(Some("mode=delta")));
-        assert!(is_delta_query(Some("mode=page&mode=delta")));
-        assert!(!is_delta_query(Some("mode=page&mode=delta&mode=page")));
-        assert!(!is_delta_query(None));
-    }
-
-    #[test]
     fn limit_absent_leaves_sql_uncapped() {
         assert!(!metric_names_sql(None).contains("LIMIT"));
         assert!(metric_names_sql(Some(10)).ends_with("LIMIT $2"));
         assert!(!metric_label_values_sql(None).contains("LIMIT"));
         assert!(metric_label_values_sql(Some(5)).ends_with("LIMIT $4"));
         assert!(!METRIC_LABEL_KEYS_SQL.contains("LIMIT"));
-    }
-
-    #[test]
-    fn unavailable_respects_limit_presence() {
-        let with_limit = unavailable_metric(&MetricParams {
-            limit: Some(10),
-            ..MetricParams::default()
-        });
-        assert_eq!(with_limit.0, StatusCode::BAD_REQUEST);
-        assert_eq!(
-            with_limit.1,
-            json!({"error":"Invalid query parameters","issues":[{"field":"limit","message":"`limit` is only allowed when `mode=delta`"}]})
-        );
-        let without_limit = unavailable_metric(&MetricParams::default());
-        assert_eq!(without_limit.0, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(
-            without_limit.1,
-            json!({"error":"Observability storage domain is not available"})
-        );
     }
 }

@@ -19,11 +19,13 @@
 //! - zod validation order metricName -> labelKey -> prefix -> limit; missing
 //!   params report only the missing fields; repeated scalars report
 //!   `received array`; limit coercion reproduces js_number/zod messages.
-//! - mode=delta (last value wins) rejects with the local-store delta message;
-//!   validation precedes delta detection.
+//! - mode=delta rides along untouched: the pinned zod query schema strips it
+//!   before pickParams and the store never consumes it, so delta answers the
+//!   exact same 200 page as the plain route; validation still precedes the
+//!   store gate (invalid limit + delta is 400, not 501).
 //! - Without the local storage gate the router declares null capabilities and
-//!   answers reads with the domain-unavailable body; limit without
-//!   mode=delta rejects with the limit-only-delta issue.
+//!   answers reads with the domain-unavailable body regardless of limit or
+//!   mode, mirroring getObservabilityStore firing after zod validation.
 //! - Orphan payload shapes contribute nothing: nameless/empty/null names,
 //!   non-object labels, absent label keys, empty-string and null label values,
 //!   foreign org/user rows, wrong-kind rows, and out-of-window rows.
@@ -38,7 +40,6 @@ const VALUES_PATH: &str = "/api/observability/discovery/metric-label-values";
 const CAPABILITIES_PATH: &str = "/api/observability/capabilities";
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-const DELTA_UNSUPPORTED: &str = "Delta polling is not supported by the local store";
 const INVALID_QUERY: &str = "Invalid query parameters";
 const STRING_MISSING: &str = "Invalid input: expected string, received undefined";
 const STRING_ARRAY: &str = "Invalid input: expected string, received array";
@@ -97,6 +98,9 @@ async fn discovery(
     } else {
         format!("{path}?{query}")
     };
+    // Mounted fixtures are independent, but share the production admission gate.
+    static TEST_ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = TEST_ADMISSION.lock().await;
     get_json(router, &full).await
 }
 
@@ -595,7 +599,7 @@ async fn mounted_metric_discovery_rejects_missing_and_repeated_params_in_schema_
 }
 
 #[tokio::test]
-async fn mounted_metric_discovery_delta_mode_is_rejected_and_last_mode_wins() -> TestResult {
+async fn mounted_metric_discovery_mode_is_stripped_and_delta_serves_the_plain_page() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     insert_metric(
@@ -606,26 +610,45 @@ async fn mounted_metric_discovery_delta_mode_is_rejected_and_last_mode_wins() ->
     )
     .await?;
 
-    let delta_body = json!({"error": DELTA_UNSUPPORTED});
-    for (path, query) in [
-        (NAMES_PATH, "mode=delta"),
-        (NAMES_PATH, "mode=page&mode=delta"),
-        (KEYS_PATH, "metricName=cpu&mode=delta"),
-        (VALUES_PATH, "metricName=cpu&labelKey=region&mode=delta"),
-        // A validated limit does not preempt the delta rejection.
-        (NAMES_PATH, "limit=5&mode=delta"),
+    insert_metric(&fx.pool, "d-mem", &json!({"name":"memory.used"}), 1).await?;
+
+    for (path, query, with_mode, expected) in [
+        (
+            NAMES_PATH,
+            "",
+            "mode=delta",
+            json!({"names":["cpu.usage","memory.used"]}),
+        ),
+        (
+            NAMES_PATH,
+            "limit=1",
+            "limit=1&mode=page&mode=delta&locale=en&cursor=abc",
+            json!({"names":["cpu.usage"]}),
+        ),
+        (
+            KEYS_PATH,
+            "metricName=cpu.usage",
+            "metricName=cpu.usage&mode=delta",
+            json!({"keys":["region"]}),
+        ),
+        (
+            VALUES_PATH,
+            "metricName=cpu.usage&labelKey=region&prefix=us",
+            "metricName=cpu.usage&labelKey=region&prefix=us&mode=delta",
+            json!({"values":["us-east"]}),
+        ),
     ] {
-        let (status, body) = discovery(&router, path, query).await?;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}?{query}");
-        assert_eq!(body, delta_body, "{path}?{query}");
+        let plain = discovery(&router, path, query).await?;
+        assert_eq!(plain, (StatusCode::OK, expected), "{path}?{query}");
+        assert_eq!(
+            discovery(&router, path, with_mode).await?,
+            plain,
+            "{path}?{with_mode}"
+        );
     }
 
-    // Last mode value wins: mode=delta followed by mode=page is a plain page.
-    let (status, body) = discovery(&router, NAMES_PATH, "mode=delta&mode=page").await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["names"], json!(["cpu.usage"]));
-
-    // Validation precedes delta detection: an invalid limit still 400s.
+    // Validation precedes the store gate: an invalid limit still 400s with
+    // delta riding along.
     let (status, body) = discovery(&router, NAMES_PATH, "limit=0&mode=delta").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body, issues_body(vec![issue("limit", LIMIT_TOO_SMALL_ONE)]));
@@ -656,19 +679,14 @@ async fn mounted_metric_discovery_unavailable_router_declares_null_capabilities_
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
 
-    // limit without mode=delta rejects with the limit-only-delta issue even
-    // while the domain itself is unavailable.
+    // A validated limit rides along on the unavailable domain: the store gate
+    // fires after zod validation and reports the domain, never a limit issue.
     let (status, body) = discovery(&router, NAMES_PATH, "limit=5").await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body,
-        issues_body(vec![issue("limit", LIMIT_NO_MODE)]),
-        "limit-only-delta message must match the pinned signal-delta contract"
-    );
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
 
-    // mode=delta on the unavailable domain reports the domain, not the local
-    // store delta message.
-    let (status, body) = discovery(&router, NAMES_PATH, "mode=delta").await?;
+    // mode=delta on the unavailable domain reports the domain as well.
+    let (status, body) = discovery(&router, NAMES_PATH, "mode=delta&limit=5").await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body, json!({"error": DOMAIN_UNAVAILABLE}));
 
