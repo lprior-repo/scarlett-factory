@@ -19,6 +19,10 @@ use super::factory_mastra_api_conversations::ConversationScope;
 const CHILD: &str = "SCARLETT_RESPONSES_NATIVE_CHILD";
 const RESPONSES: &str = "/api/v1/responses";
 const AGENTS: &str = "/api/stored/agents";
+const BLOCKS: &str = "/api/stored/prompt-blocks";
+const PROMPT_AGENT: &str = "mounted-composed-agent";
+const COMPOSED_INSTRUCTIONS: &str = "Literal {{city}}\n\nLegacy prose\n\nPublished in Montréal; unknown=.\n\nInline for Ada.\n\nLast";
+const FILTERED_INSTRUCTIONS: &str = "Literal {{city}}\n\nLegacy prose\n\nInline for Ada.\n\nLast";
 const AGENT: &str = "mounted-response-agent";
 const OWNER: &str = "mounted-owner";
 const MODEL: &str = "gpt-4o-mini";
@@ -290,6 +294,141 @@ async fn check_json_object(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+async fn publish_prompt_fixture(fixture: &Fixture) -> TestResult {
+    let (status, created) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+        "id":"published-block","name":"Published block","content":"Published in {{city}}; unknown={{unknown}}.",
+        "metadata":{"tag":"kept"},
+        "rules":{"operator":"AND","conditions":[
+            {"field":"city","operator":"equals","value":"  MONTRÉAL  "},
+            {"operator":"OR","conditions":[{"field":"count","operator":"greater_than","value":4},
+                {"field":"count","operator":"less_than","value":0}]}
+        ]}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["metadata"], json!({"tag":"kept","mastra.resourceId":"local"}));
+    let v1 = created["resolvedVersionId"].as_str().ok_or("no prompt version")?;
+    let activate = format!("{BLOCKS}/published-block/versions/{v1}/activate");
+    let (status, result) = fixture.send(Method::POST, &activate, None, Some(json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["activeVersionId"], v1);
+    let (status, patched) = fixture.send(Method::PATCH, &format!("{BLOCKS}/published-block"), None, Some(json!({
+        "content":"DRAFT must not reach the provider", "rules":{"operator":"OR","conditions":[]},
+        "metadata":{"edited":true}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["activeVersionId"], v1);
+    assert_ne!(patched["resolvedVersionId"], v1);
+    assert_eq!(patched["hasDraft"], true);
+    assert_eq!(patched["metadata"], json!({"tag":"kept","edited":true,"mastra.resourceId":"local"}));
+    for id in ["draft-one", "draft-two"] {
+        let (status, draft) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+            "id":id,"name":"Unpublished block","content":"Draft"
+        }))).await?;
+        assert_eq!(status, StatusCode::OK, "{draft}");
+        assert_eq!(draft["status"], "draft");
+    }
+    Ok(())
+}
+
+async fn run_composed(fixture: &Fixture, id: &str, context: &Value) -> TestResult<[(StatusCode, Value); 2]> {
+    let responses = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":id,"input":"Compose via Responses.","requestContext":context
+    }))).await?;
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"city":"Montréal"}"#).finish();
+    let generate = fixture.send(Method::POST, &format!("/api/agents/{id}/generate?{query}"), None, Some(json!({
+        "messages":"Compose via generate.","requestContext":context
+    }))).await?;
+    Ok([responses, generate])
+}
+
+async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
+    publish_prompt_fixture(fixture).await?;
+    let mut agent = config(PROMPT_AGENT);
+    agent["instructions"] = json!([
+        {"type":"text","content":"Literal {{city}}"},
+        "Legacy prose",
+        {"type":"prompt_block_ref","id":" published-block ","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"not_exists"}]}},
+        {"type":"prompt_block_ref","id":"published-block","rules":{"operator":"AND","conditions":[{"field":"tags","operator":"exists"}]}},
+        {"type":"prompt_block_ref","id":"  "},
+        {"type":"prompt_block","content":"Inline for {{person.name}}.","rules":{"operator":"AND","conditions":[{"field":"enabled","operator":"equals","value":false}]}},
+        {"type":"prompt_block","content":"Spoofed identity.","rules":{"operator":"AND","conditions":[{"field":"mastra__resourceId","operator":"exists"}]}},
+        {"type":"text","content":"Last"}
+    ]);
+    fixture.seed(agent).await?;
+    let mut context = json!({"city":"Montréal","count":5,"person":{"name":"Ada"},"enabled":false,
+        "tags":[],"mastra__resourceId":"not-a-trusted-scope"});
+    let (status, response) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":PROMPT_AGENT,"input":"Compose via Responses.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["output"][0]["content"][0]["text"], TEST_REPLY);
+    context["city"] = json!("wrong body value");
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("requestContext", r#"{"city":"Montréal"}"#).finish();
+    let (status, result) = fixture.send(Method::POST, &format!("/api/agents/{PROMPT_AGENT}/generate?{query}"), None, Some(json!({
+        "messages":"Compose via generate.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["text"], TEST_REPLY);
+    context["city"] = json!("Montréal");
+    context["count"] = json!(0);
+    let (status, filtered) = fixture.send(Method::POST, RESPONSES, None, Some(json!({
+        "agent_id":PROMPT_AGENT,"input":"Filter via active rule.","requestContext":context
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(filtered["output"][0]["content"][0]["text"], TEST_REPLY);
+    check_prompt_rejections(fixture).await
+}
+
+async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
+    let (status, legacy) = fixture.send(Method::POST, BLOCKS, None, Some(json!({
+        "id":"legacy-unscoped","name":"Legacy block","content":"No trustworthy ownership"
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    let version = legacy["resolvedVersionId"].as_str().ok_or("no legacy prompt version")?;
+    let activate = format!("{BLOCKS}/legacy-unscoped/versions/{version}/activate");
+    assert_eq!(fixture.send(Method::POST, &activate, None, Some(json!({}))).await?.0, StatusCode::OK);
+    sqlx::query("UPDATE mastra_prompt_blocks SET metadata=NULL WHERE id='legacy-unscoped'")
+        .execute(&fixture.pool).await?;
+    let (status, denied) = fixture.send(Method::PATCH, &format!("{BLOCKS}/legacy-unscoped"), None,
+        Some(json!({"metadata":{"tag":"cannot claim"}}))).await?;
+    assert_eq!((status, denied), (StatusCode::NOT_FOUND, json!({"error":"Stored resource not found"})));
+    for (id, ids, error) in [
+        ("prompt-unresolved", vec!["draft-one", "missing-b", " legacy-unscoped ", "missing-b"],
+            "Unable to verify referenced prompt blocks: missing-b, legacy-unscoped. Resolve these references and try again."),
+        ("prompt-unpublished", vec!["draft-two", "draft-one", "draft-two"],
+            "Unable to use unpublished referenced prompt blocks: draft-two, draft-one. Publish these prompt blocks and try again."),
+    ] {
+        let mut agent = config(id);
+        agent["instructions"] = json!(ids.iter().map(|id| json!({"type":"prompt_block_ref","id":id})).collect::<Vec<_>>());
+        fixture.seed(agent).await?;
+        for result in run_composed(fixture, id, &json!({})).await? {
+            assert_eq!(result, (StatusCode::BAD_REQUEST, json!({"error":error})));
+        }
+    }
+    let mut deep = json!({"operator":"AND","conditions":[{"field":"enabled","operator":"exists"}]});
+    for _ in 0..3 {
+        deep = json!({"operator":"AND","conditions":[deep]});
+    }
+    let mut agent = config("prompt-over-budget");
+    agent["instructions"] = json!([{"type":"prompt_block","content":"Never sent","rules":deep}]);
+    fixture.seed(agent).await?;
+    let mut agent = config("prompt-over-output");
+    agent["instructions"] = json!([{"type":"prompt_block","content":"{{word}}".repeat(12)}]);
+    fixture.seed(agent).await?;
+    for (id, context) in [
+        ("prompt-over-budget", json!({})),
+        (PROMPT_AGENT, json!({"city":"x".repeat(16_385)})),
+        ("prompt-over-output", json!({"word":"x".repeat(12_000)})),
+    ] {
+        for result in run_composed(fixture, id, &context).await? {
+            assert_eq!(result, (StatusCode::BAD_REQUEST, json!({"error":"Prompt block composition exceeds the native execution budget"})));
+        }
+    }
+    Ok(())
+}
+
 async fn check_access_race(fixture: &Fixture) -> TestResult {
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
@@ -305,6 +444,7 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
+    check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await
 }
@@ -329,6 +469,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
                 Some("Stripped JSON.") => json!([{"type":"output_text","text":"{\"stripped\":true}"}]),
                 Some("Inline JSON.") => json!([{"type":"output_text","text":"{\"inline\":1}"}]),
+                Some("Compose via generate.") => json!([{"type":"output_text","text":TEST_REPLY}]),
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
             captured.lock().expect("capture lock").push((headers, body));
@@ -355,13 +496,16 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 10, "invalid or unsupported requests must not call the provider");
+    assert_eq!(requests.len(), 13, "invalid or unsupported requests must not call the provider");
     for ((headers, body), (model, instructions, prompt, json_object)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false),
+        (MODEL, COMPOSED_INSTRUCTIONS, "Compose via Responses.", false),
+        (MODEL, COMPOSED_INSTRUCTIONS, "Compose via generate.", false),
+        (MODEL, FILTERED_INSTRUCTIONS, "Filter via active rule.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false),
         (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true),
@@ -371,7 +515,9 @@ fn assert_provider_calls(captured: &Captured) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
         assert!(body.get("tools").is_none());
-        assert_eq!(body["store"], false);
+        if prompt != "Compose via generate." {
+            assert_eq!(body["store"], false);
+        }
         assert_ne!(body["stream"], true);
         assert!(body.get("text").is_none(), "injection mode must not put text.format on the wire");
         let turns = body["input"].as_array().expect("provider input messages");

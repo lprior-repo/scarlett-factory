@@ -7,6 +7,7 @@ pub(super) async fn versions(
     method: Method,
     request: Request,
     headers: &axum::http::HeaderMap,
+    prompt_scope: Option<&str>,
 ) -> Response {
     if tail.is_empty() && method == Method::GET {
         let versions = match list_versions(pool, kind, id).await {
@@ -105,10 +106,12 @@ pub(super) async fn versions(
             &config,
             body.get("changeMessage").and_then(Value::as_str),
             Value::Array(fields),
+            prompt_scope,
         )
         .await
         {
             Ok(value) => native_json(StatusCode::OK, value, headers),
+            Err(sqlx::Error::RowNotFound) if prompt_scope.is_some() => prompt_not_found(headers),
             Err(_) => error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -211,15 +214,18 @@ pub(super) async fn versions(
     }
     if tail.len() == 3 && tail[2] == "activate" && method == Method::POST {
         let sql = format!(
-            "UPDATE {} SET \"activeVersionId\"=$2,status='published',\"updatedAt\"=now() WHERE id=$1",
-            kind.table()
+            "UPDATE {} SET \"activeVersionId\"=$2,status='published',\"updatedAt\"=now() WHERE id=$1 AND ($3::text IS NULL OR (metadata -> $4::text = to_jsonb($3::text) AND EXISTS (SELECT 1 FROM {} WHERE id=$2 AND \"{}\"=$1)))",
+            kind.table(), kind.versions(), kind.parent_column()
         );
         return match sqlx::query(&sql)
             .bind(id)
             .bind(&version_id)
+            .bind(prompt_scope)
+            .bind(SCOPE_KEY)
             .execute(pool)
             .await
         {
+            Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => prompt_not_found(headers),
             Ok(_) => native_json(
                 StatusCode::OK,
                 json!({"success":true,"message":format!("Version {} is now active",version.get("versionNumber").and_then(Value::as_i64).unwrap_or_default()),"activeVersionId":version_id}),
@@ -263,10 +269,12 @@ pub(super) async fn versions(
             &current,
             Some(&format!("Restored from version {number}")),
             Value::Array(fields),
+            prompt_scope,
         )
         .await
         {
             Ok(value) => native_json(StatusCode::OK, value, headers),
+            Err(sqlx::Error::RowNotFound) if prompt_scope.is_some() => prompt_not_found(headers),
             Err(_) => error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -301,13 +309,19 @@ pub(super) async fn versions(
             }
             Ok(None) => (),
         }
-        let sql = format!("DELETE FROM {} WHERE id=$1 AND \"{}\"=$2", kind.versions(), kind.parent_column());
+        let sql = format!("DELETE FROM {} WHERE id=$1 AND \"{}\"=$2 AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM {} WHERE id=$2 AND metadata -> $4::text = to_jsonb($3::text) AND \"activeVersionId\" IS DISTINCT FROM $1 FOR UPDATE))",
+            kind.versions(), kind.parent_column(), kind.table());
         return match sqlx::query(&sql)
             .bind(&version_id)
             .bind(id)
+            .bind(prompt_scope)
+            .bind(SCOPE_KEY)
             .execute(pool)
             .await
         {
+            Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => {
+                error(StatusCode::CONFLICT, "Prompt block version changed during deletion", headers)
+            }
             Ok(_) => native_json(
                 StatusCode::OK,
                 json!({"success":true,"message":format!("Version {} deleted successfully",version.get("versionNumber").and_then(Value::as_i64).unwrap_or_default())}),

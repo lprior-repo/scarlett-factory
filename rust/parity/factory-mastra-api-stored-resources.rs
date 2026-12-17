@@ -10,6 +10,7 @@ use super::{ProjectReads, local_mutation_request, native_json};
 #[path = "factory-mastra-api-stored-resources-versions.rs"]
 mod version_routes;
 
+use super::factory_mastra_api_responses::compose::{SCOPE_KEY, scope};
 use super::factory_mastra_api_stored_agents::{invalid_body, read_body};
 use super::factory_request_auth::resolve_request_auth;
 const PROMPT_FIELDS: [&str; 5] = [
@@ -274,6 +275,7 @@ async fn create_version(
     config: &Value,
     message: Option<&str>,
     changed: Value,
+    prompt_scope: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
     let fields = kind.fields();
     let config_exprs = fields
@@ -312,10 +314,11 @@ async fn create_version(
     values.extend(config_exprs);
     values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned()]);
     let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({}) RETURNING to_jsonb({}.*)",
+        "INSERT INTO {} ({}) SELECT {} WHERE $5::text IS NULL OR EXISTS (SELECT 1 FROM {} WHERE id=$1 AND metadata -> $6::text = to_jsonb($5::text) FOR UPDATE) RETURNING to_jsonb({}.*)",
         kind.versions(),
         columns.join(","),
         values.join(","),
+        kind.table(),
         kind.versions()
     );
     sqlx::query(&sql)
@@ -323,6 +326,8 @@ async fn create_version(
         .bind(config)
         .bind(changed)
         .bind(message)
+        .bind(prompt_scope)
+        .bind(SCOPE_KEY)
         .fetch_one(pool)
         .await
         .map(|row| response_config(kind, &row.get(0)))
@@ -497,6 +502,7 @@ async fn create(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    let prompt_scope = matches!(kind, Kind::Prompt).then(|| scope(request.extensions()).to_owned());
     let scorer_auth = match kind {
         Kind::Prompt => None,
         Kind::Scorer => match resolve_request_auth(&request) {
@@ -549,10 +555,11 @@ async fn create(
             None,
         ),
     };
+    let scoped = prompt_scope.as_deref().map(|scope| scoped_metadata(body.get("metadata"), scope));
     let insert = sqlx::query(sql)
         .bind(&id)
         .bind(body.get("authorId").and_then(Value::as_str))
-        .bind(body.get("metadata"));
+        .bind(scoped.as_ref().or_else(|| body.get("metadata")));
     let insert = match org {
         Some(org) => insert.bind(org),
         None => insert,
@@ -575,7 +582,7 @@ async fn create(
         }
     }
     let changed = Value::Array(kind.fields().iter().map(|field| json!(field)).collect());
-    if create_version(pool, kind, &id, &body, Some("Initial version"), changed)
+    if create_version(pool, kind, &id, &body, Some("Initial version"), changed, prompt_scope.as_deref())
         .await
         .is_err()
     {
@@ -595,6 +602,16 @@ async fn create(
     }
 }
 
+fn scoped_metadata(metadata: Option<&Value>, scope: &str) -> Value {
+    let mut metadata = metadata.and_then(Value::as_object).cloned().unwrap_or_default();
+    metadata.insert(SCOPE_KEY.to_owned(), json!(scope));
+    Value::Object(metadata)
+}
+
+fn prompt_not_found(headers: &axum::http::HeaderMap) -> Response {
+    error(StatusCode::NOT_FOUND, "Stored resource not found", headers)
+}
+
 async fn update(
     pool: &PgPool,
     kind: Kind,
@@ -602,6 +619,7 @@ async fn update(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    let prompt_scope = matches!(kind, Kind::Prompt).then(|| scope(request.extensions()).to_owned());
     let body = match read_body(request, headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -629,6 +647,11 @@ async fn update(
             headers,
         );
     };
+    if let Some(scope) = prompt_scope.as_deref()
+        && parent["metadata"][SCOPE_KEY].as_str() != Some(scope)
+    {
+        return prompt_not_found(headers);
+    }
     let latest = match latest_version(pool, kind, id).await {
         Ok(value) => value,
         Err(_) => {
@@ -666,43 +689,37 @@ async fn update(
             .cloned()
             .unwrap_or_default();
         let patch = metadata.as_object().cloned().unwrap_or_default();
-        Value::Object(old.into_iter().chain(patch).collect())
+        let mut merged: Map<String, Value> = old.into_iter().chain(patch).collect();
+        if let Some(scope) = prompt_scope.as_deref() {
+            merged.insert(SCOPE_KEY.to_owned(), json!(scope));
+        }
+        Value::Object(merged)
     });
     let sql = format!(
-        "UPDATE {} SET \"updatedAt\"=now(),\"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata) WHERE id=$1",
+        "UPDATE {} SET \"updatedAt\"=now(),\"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata) WHERE id=$1 AND ($4::text IS NULL OR metadata -> $5::text = to_jsonb($4::text))",
         kind.table()
     );
-    if sqlx::query(&sql)
+    match sqlx::query(&sql)
         .bind(id)
         .bind(body.get("authorId").and_then(Value::as_str))
         .bind(metadata)
+        .bind(prompt_scope.as_deref())
+        .bind(SCOPE_KEY)
         .execute(pool)
         .await
-        .is_err()
     {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => return prompt_not_found(headers),
+        Ok(_) => (),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
     }
-    if !changed.is_empty()
-        && create_version(
-            pool,
-            kind,
-            id,
-            &Value::Object(config),
-            Some("Auto-saved after edit"),
-            Value::Array(changed),
-        )
-        .await
-        .is_err()
-    {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+    if !changed.is_empty() {
+        match create_version(pool, kind, id, &Value::Object(config), Some("Auto-saved after edit"),
+            Value::Array(changed), prompt_scope.as_deref()).await
+        {
+            Ok(_) => (),
+            Err(sqlx::Error::RowNotFound) if prompt_scope.is_some() => return prompt_not_found(headers),
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        }
     }
     match get_resolved(pool, kind, id, "draft").await {
         Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
@@ -718,6 +735,7 @@ async fn delete_resource(
     pool: &PgPool,
     kind: Kind,
     id: &str,
+    prompt_scope: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let exists = sqlx::query(&format!(
@@ -761,18 +779,18 @@ async fn delete_resource(
             );
         }
     };
-    let parent_sql = format!("DELETE FROM {} WHERE id=$1", kind.table());
+    let parent_sql = format!("DELETE FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text))", kind.table());
     let versions_sql = format!(
         "DELETE FROM {} WHERE \"{}\"=$1",
         kind.versions(),
         kind.parent_column()
     );
-    if sqlx::query(&parent_sql)
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-        || sqlx::query(&versions_sql)
+    match sqlx::query(&parent_sql).bind(id).bind(prompt_scope).bind(SCOPE_KEY).execute(&mut *tx).await {
+        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => return prompt_not_found(headers),
+        Ok(_) => (),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    }
+    if sqlx::query(&versions_sql)
             .bind(id)
             .execute(&mut *tx)
             .await
@@ -876,7 +894,10 @@ pub(super) async fn handle(
                 }
             }
             Method::PATCH => update(&storage.pool, kind, id, request, &headers).await,
-            Method::DELETE => delete_resource(&storage.pool, kind, id, &headers).await,
+            Method::DELETE => {
+                let prompt_scope = matches!(kind, Kind::Prompt).then(|| scope(request.extensions()));
+                delete_resource(&storage.pool, kind, id, prompt_scope, &headers).await
+            }
             _ => error(
                 StatusCode::METHOD_NOT_ALLOWED,
                 "Method Not Allowed",
@@ -895,36 +916,23 @@ pub(super) async fn handle(
             return native_json(StatusCode::BAD_REQUEST, body, &headers);
         }
     }
-    let exists = sqlx::query(&format!(
-        "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
-        kind.table()
-    ))
-    .bind(id)
-    .fetch_one(&storage.pool)
-    .await;
-    match exists {
-        Ok(row) if !row.get::<bool, _>(0) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                format!("{} with id {id} not found", kind.noun()),
-                &headers,
-            );
-        }
-        Err(_) => {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                &headers,
-            );
-        }
-        _ => (),
+    let prompt_scope = (matches!(kind, Kind::Prompt) && matches!(method, Method::POST | Method::DELETE))
+        .then(|| scope(request.extensions()).to_owned());
+    let sql = format!("SELECT $2::text IS NULL OR COALESCE(metadata -> $3::text = to_jsonb($2::text), false) FROM {} WHERE id=$1", kind.table());
+    match sqlx::query_scalar::<_, bool>(&sql).bind(id).bind(prompt_scope.as_deref()).bind(SCOPE_KEY)
+        .fetch_optional(&storage.pool).await
+    {
+        Ok(Some(true)) => (),
+        Ok(Some(false)) => return prompt_not_found(&headers),
+        Ok(None) => return error(StatusCode::NOT_FOUND, format!("{} with id {id} not found", kind.noun()), &headers),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", &headers),
     }
     let tail = if segments.len() == 2 {
         &segments[2..]
     } else {
         &segments[1..]
     };
-    version_routes::versions(&storage.pool, kind, id, tail, method, request, &headers).await
+    version_routes::versions(&storage.pool, kind, id, tail, method, request, &headers, prompt_scope.as_deref()).await
 }
 
 pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
