@@ -1027,6 +1027,12 @@ SELECT jsonb_build_object(
     'inputPreview', p."inputPreview",
     'outputPreview', p."outputPreview",
     'errorPreview', p."errorPreview",
+    '_inputRaw', p."inputPreview",
+    '_outputRaw', p."outputPreview",
+    '_errorRaw', p."errorPreview",
+    '_inputPayload', p."input",
+    '_outputPayload', p."output",
+    '_errorPayload', p."error",
     'threadId', p."threadId",
     'resourceId', p."resourceId",
     'startedAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_MS}),
@@ -1130,11 +1136,22 @@ async fn fetch_query(
     let traces: Vec<Value> = rows
         .into_iter()
         .take(limit)
-        .filter_map(|trace| {
-            let mut trace = trace;
-            if let Value::Object(map) = &mut trace {
-                map.remove("_sortAt");
+        .filter_map(|mut trace| {
+            let Value::Object(map) = &mut trace else {
+                return None;
+            };
+            // Read-side preview trim/fill pinned to Mastra preview-compat semantics.
+            for (preview_key, raw_key, payload_key) in [
+                ("inputPreview", "_inputRaw", "_inputPayload"),
+                ("outputPreview", "_outputRaw", "_outputPayload"),
+                ("errorPreview", "_errorRaw", "_errorPayload"),
+            ] {
+                let raw = map.remove(raw_key);
+                let payload = map.remove(payload_key).unwrap_or(Value::Null);
+                let computed = read_preview(raw.as_ref(), &payload);
+                map.insert(preview_key.to_owned(), computed);
             }
+            map.remove("_sortAt");
             if trace.is_object() {
                 Some(trace)
             } else {
@@ -1143,6 +1160,173 @@ async fn fetch_query(
         })
         .collect();
     Ok((StatusCode::OK, json!({"traces": traces, "page": {"next": next}})))
+}
+
+/// Preview cap pinned to Mastra `PREVIEW_MAX_LENGTH` (observability-D7RNOAPx.js:1035).
+const PREVIEW_MAX_LENGTH: usize = 100;
+const PREVIEW_ELLIPSIS: char = '\u{2026}';
+
+/// Pins Mastra `truncatePreview` (observability-D7RNOAPx.js:1036-1042): trim, empty to null,
+/// cap at `max` UTF-16 code units with a high-surrogate-safe cut plus `…`.
+fn truncate_preview(text: &str, max: usize) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let units: Vec<u16> = trimmed.encode_utf16().collect();
+    if units.len() <= max {
+        return Some(trimmed.to_owned());
+    }
+    let end = if max > 0 && units[max - 1] >= 0xD800 && units[max - 1] <= 0xDBFF {
+        max - 1
+    } else {
+        max
+    };
+    let head = String::from_utf16_lossy(&units[..end]);
+    Some(format!("{head}{PREVIEW_ELLIPSIS}"))
+}
+
+fn is_message(value: &Value) -> bool {
+    value.is_object() && value.get("role").and_then(Value::as_str).is_some()
+}
+
+/// Pins Mastra `textFromContent` (constants-CFWgIaqA.js:815-827).
+fn text_from_content(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => {
+            let joined: Vec<String> = parts
+                .iter()
+                .map(|part| match part {
+                    Value::String(s) => s.clone(),
+                    Value::Object(map)
+                        if map.get("type").and_then(Value::as_str) == Some("text") =>
+                    {
+                        map.get("text").and_then(Value::as_str).unwrap_or("").to_owned()
+                    }
+                    _ => String::new(),
+                })
+                .filter(|part| !part.is_empty())
+                .collect();
+            joined.join(" ")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Pins Mastra `extractMessages` (constants-CFWgIaqA.js:809-813).
+fn extract_messages(value: &Value) -> Option<&Vec<Value>> {
+    let list = match value {
+        Value::Object(map) if map.contains_key("messages") => &map["messages"],
+        other => other,
+    };
+    match list {
+        Value::Array(list) if list.iter().any(is_message) => Some(list),
+        _ => None,
+    }
+}
+
+/// Pins Mastra `lastMessageText` (constants-CFWgIaqA.js:840-848).
+fn last_message_text(messages: &[Value], accept: impl Fn(&str) -> bool) -> Option<String> {
+    for message in messages.iter().rev() {
+        if !is_message(message) {
+            continue;
+        }
+        let role = message.get("role").and_then(Value::as_str)?;
+        if !accept(role) {
+            continue;
+        }
+        let text = text_from_content(message.get("content").unwrap_or(&Value::Null)).trim().to_owned();
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// Pins Mastra `signalText` (constants-CFWgIaqA.js:829-838).
+fn signal_text(value: &Value) -> Option<String> {
+    let map = value.as_object()?;
+    if map.get("__isCreatedSignal").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    if !map.contains_key("contents") {
+        return None;
+    }
+    let text = text_from_content(&map["contents"]).trim().to_owned();
+    let signal_type = map.get("type").and_then(Value::as_str);
+    if signal_type == Some("user") || signal_type == Some("user-message") {
+        return if text.is_empty() { None } else { Some(text) };
+    }
+    let tag_name = map.get("tagName").and_then(Value::as_str);
+    let label = if tag_name == Some("skill") {
+        map.get("attributes")
+            .and_then(|attributes| attributes.get("name"))
+            .and_then(Value::as_str)
+            .map(|name| format!("Skill {name}"))
+    } else {
+        None
+    };
+    let label = label.or_else(|| tag_name.map(str::to_owned)).or_else(|| {
+        signal_type.map(str::to_owned).or_else(|| Some("signal".to_owned()))
+    })?;
+    if text.is_empty() {
+        Some(label)
+    } else {
+        Some(format!("{label}: {text}"))
+    }
+}
+
+/// Pins Mastra `textField` (constants-CFWgIaqA.js:849-855).
+fn text_field(value: &Value) -> Option<String> {
+    for key in ["text", "message"] {
+        if let Some(field) = value.get(key).and_then(Value::as_str) {
+            if !field.trim().is_empty() {
+                return Some(field.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Pins Mastra `previewOf`/`buildPreview` (constants-CFWgIaqA.js:873-889).
+fn build_preview(payload: &Value) -> Option<String> {
+    if payload.is_null() {
+        return None;
+    }
+    if let Some(text) = payload.as_str() {
+        return truncate_preview(text, PREVIEW_MAX_LENGTH);
+    }
+    if let Some(messages) = extract_messages(payload) {
+        let text = last_message_text(messages, |role| role == "user")
+            .or_else(|| last_message_text(messages, |role| role != "system"));
+        return text.and_then(|text| truncate_preview(&text, PREVIEW_MAX_LENGTH));
+    }
+    if payload.is_object() {
+        if let Some(text) = signal_text(payload).or_else(|| text_field(payload)) {
+            return truncate_preview(&text, PREVIEW_MAX_LENGTH);
+        }
+    }
+    let serialized = serde_json::to_string(payload).ok()?;
+    truncate_preview(&serialized, PREVIEW_MAX_LENGTH)
+}
+
+/// Pins Mastra `readPreview` supplied-then-fill semantics for trace rows
+/// (pg/dist/index.js:18857-18868): a stored preview is trimmed (empty to null, no cap);
+/// a missing preview is built from the payload column.
+fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {
+    if let Some(raw) = raw.and_then(Value::as_str) {
+        let trimmed = raw.trim();
+        return if trimmed.is_empty() {
+            Value::Null
+        } else {
+            Value::String(trimmed.to_owned())
+        };
+    }
+    match build_preview(payload) {
+        Some(text) if !text.is_empty() => Value::String(text),
+        _ => Value::Null,
+    }
 }
 
 fn db(error: sqlx::Error) -> String {
@@ -1346,5 +1530,94 @@ mod tests {
             Some(b"{\"version\":1}".as_slice())
         );
         assert!(decode_base64url_lenient(&format!("!!{encoded}")).is_some());
+    }
+
+    // Synthetic read-side preview fixtures; no live DB/API/provider execution.
+    #[test]
+    fn stored_preview_is_trimmed_without_truncation() {
+        let got = read_preview(Some(&json!("  hello world  ")), &Value::Null);
+        assert_eq!(got, json!("hello world"));
+        // The supplied branch does not cap length.
+        let long = "x".repeat(150);
+        let got = read_preview(Some(&json!(long.clone())), &Value::Null);
+        assert_eq!(got, json!(long));
+    }
+
+    #[test]
+    fn whitespace_only_stored_preview_is_null() {
+        let got = read_preview(Some(&json!("   \t\n ")), &Value::Null);
+        assert_eq!(got, Value::Null);
+    }
+
+    #[test]
+    fn missing_preview_fills_from_string_payload_with_ellipsis() {
+        let payload = json!("a".repeat(150));
+        let got = read_preview(None, &payload);
+        assert_eq!(got, json!(format!("{}…", "a".repeat(100))));
+    }
+
+    #[test]
+    fn short_string_payload_preview_is_not_truncated() {
+        let got = read_preview(None, &json!("short body"));
+        assert_eq!(got, json!("short body"));
+    }
+
+    #[test]
+    fn message_list_preview_uses_last_user_message() {
+        let payload = json!({"messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "first"},
+            {"role": "user", "content": "  second  "}
+        ]});
+        let got = read_preview(None, &payload);
+        assert_eq!(got, json!("second"));
+    }
+
+    #[test]
+    fn message_list_falls_back_to_last_non_system_message() {
+        let payload = json!({"messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "assistant text"}
+        ]});
+        let got = read_preview(None, &payload);
+        assert_eq!(got, json!("assistant text"));
+    }
+
+    #[test]
+    fn object_text_field_preview_is_trimmed() {
+        let got = read_preview(None, &json!({"text": "  body text  "}));
+        assert_eq!(got, json!("body text"));
+    }
+
+    #[test]
+    fn object_message_field_preview_used_when_text_absent() {
+        let got = read_preview(None, &json!({"message": "msg body"}));
+        assert_eq!(got, json!("msg body"));
+    }
+
+    #[test]
+    fn signal_preview_is_labelled_by_tag() {
+        let payload = json!({"__isCreatedSignal": true, "type": "tool", "tagName": "skill", "attributes": {"name": "search"}, "contents": "did thing"});
+        let got = read_preview(None, &payload);
+        assert_eq!(got, json!("Skill search: did thing"));
+    }
+
+    #[test]
+    fn jsonb_payload_falls_back_to_compact_json() {
+        let got = read_preview(None, &json!({"b": 1, "a": 2}));
+        assert_eq!(got, json!("{\"b\":1,\"a\":2}"));
+    }
+
+    #[test]
+    fn truncate_preview_cuts_before_high_surrogate() {
+        // 99 ASCII chars then one astral char: UTF-16 index 99 is a high surrogate.
+        let text = format!("{}😀", "a".repeat(99));
+        let got = truncate_preview(&text, 100).expect("truncated");
+        assert_eq!(got, format!("{}…", "a".repeat(99)));
+    }
+
+    #[test]
+    fn truncate_preview_empty_after_trim_is_none() {
+        assert_eq!(truncate_preview("   ", 100), None);
     }
 }
