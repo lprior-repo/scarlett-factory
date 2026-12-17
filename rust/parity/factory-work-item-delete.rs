@@ -80,3 +80,7 @@ pub(super) async fn handle(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "factory-work-item-delete-mounted-tests.rs"]
+mod mounted_tests;

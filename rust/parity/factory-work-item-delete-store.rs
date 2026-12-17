@@ -26,7 +26,7 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     .fetch_optional(pool)
     .await?;
     let Some(project) = project else {
-        return delete_legacy(pool, org, id).await;
+        return Ok(Outcome::NotFound);
     };
     let (_guard, mut tx) = factory_work_item_parent::begin(pool, org, &project).await?;
     sqlx::query(
@@ -44,7 +44,7 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
         .await?;
     let card: Option<(String, String, String)> = sqlx::query_as(
         "SELECT b.id::text, b.work_item_id, w.title FROM factory_board_items b \
-         LEFT JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
+         JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
          WHERE b.org_id = $1 AND b.id = $2::uuid AND b.factory_project_id = $3 FOR UPDATE OF b",
     )
     .bind(org)
@@ -131,113 +131,6 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     .bind(&project)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
-    bump_board_version(pool, org, &project).await?;
-    for child_project in &other_projects {
-        bump_board_version(pool, org, child_project).await?;
-    }
-    Ok(Outcome::Deleted {
-        id,
-        title,
-        project,
-        other_projects,
-        unfollowed,
-    })
-}
-
-async fn delete_legacy(pool: &PgPool, org: &str, id: &str) -> Result<Outcome, sqlx::Error> {
-    let legacy_table: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-        .fetch_one(pool)
-        .await?;
-    if !legacy_table {
-        return Ok(Outcome::NotFound);
-    }
-    let project: Option<String> = sqlx::query_scalar(
-        "SELECT w.factory_project_id FROM work_items w \
-         JOIN factory_projects p ON p.org_id = w.org_id AND p.id::text = w.factory_project_id \
-         WHERE w.org_id = $1 AND w.id = $2::uuid \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)",
-    )
-    .bind(org)
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-    let Some(project) = project else {
-        return Ok(Outcome::NotFound);
-    };
-    let (_guard, mut tx) = factory_work_item_parent::begin(pool, org, &project).await?;
-    let item: Option<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT w.id::text, w.title, w.external_source FROM work_items w \
-         JOIN factory_projects p ON p.org_id = w.org_id AND p.id::text = w.factory_project_id \
-         WHERE w.org_id = $1 AND w.id = $2::uuid AND w.factory_project_id = $3 \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
-           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id) \
-         FOR UPDATE OF w",
-    )
-    .bind(org)
-    .bind(id)
-    .bind(&project)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((id, title, external_source)) = item else {
-        return Ok(Outcome::NotFound);
-    };
-    let deleted = sqlx::query("DELETE FROM work_items WHERE org_id = $1 AND id = $2::uuid")
-        .bind(org)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    if deleted.rows_affected() == 0 {
-        return Ok(Outcome::NotFound);
-    }
-    let unfollowed = sqlx::query(
-        "DELETE FROM factory_work_item_subscriptions WHERE org_id = $1 AND work_item_id = $2",
-    )
-    .bind(org)
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
-    sqlx::query(
-        "UPDATE work_items SET parent_work_item_id = NULL, updated_at = date_trunc('milliseconds', statement_timestamp()) \
-         WHERE org_id = $1 AND parent_work_item_id = $2",
-    )
-    .bind(org)
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE factory_work_items SET parent_work_item_id = NULL, updated_at = date_trunc('milliseconds', statement_timestamp()) \
-         WHERE org_id = $1 AND parent_work_item_id = $2",
-    )
-    .bind(org)
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
-    let other_projects: Vec<String> = sqlx::query_scalar(
-        "WITH children AS (UPDATE factory_board_items SET parent_board_item_id = NULL, \
-           updated_at = date_trunc('milliseconds', statement_timestamp()), \
-           changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
-             date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-         WHERE org_id = $1 AND parent_board_item_id = $2 RETURNING factory_project_id) \
-         SELECT DISTINCT factory_project_id FROM children WHERE factory_project_id <> $3",
-    )
-    .bind(org)
-    .bind(&id)
-    .bind(&project)
-    .fetch_all(&mut *tx)
-    .await?;
-    if let Some(source) = external_source
-        && let (Some(kind), Some(external_id)) =
-            (source["type"].as_str(), source["externalId"].as_str())
-    {
-        let key = unprefixed_external_id(kind, source["workspaceId"].as_str(), external_id);
-        if !key.is_empty() {
-            purge_rule_state(&mut tx, org, &project, key).await?;
-        }
-    }
     tx.commit().await?;
     bump_board_version(pool, org, &project).await?;
     for child_project in &other_projects {

@@ -1,0 +1,191 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use serde_json::Value;
+use sqlx::PgPool;
+use tokio::sync::{Notify, watch};
+use tokio::time::timeout;
+use tower::ServiceExt;
+
+use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+
+const PROJECT: &str = "74000000-0000-4000-8000-000000000001";
+const CARD: &str = "74000000-0000-4000-8000-000000000002";
+const CHILD: &str = "74000000-0000-4000-8000-000000000003";
+const LEGACY_ONLY: &str = "74000000-0000-4000-8000-000000000005";
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    db.apply(
+        "CREATE TABLE work_items (
+            id uuid PRIMARY KEY, org_id text, factory_project_id text, board text, title text,
+            revision int, stages jsonb, stage_history jsonb, sessions jsonb, metadata jsonb,
+            external_source jsonb, created_by text, created_at timestamptz, updated_at timestamptz
+         );
+         INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+         VALUES ('74000000-0000-4000-8000-000000000001', 'local', 'local', 'Fixture', now(), now());
+         INSERT INTO work_items VALUES
+         ('74000000-0000-4000-8000-000000000002', 'local', '74000000-0000-4000-8000-000000000001',
+          NULL, 'Card', 3, '[]', '[]', '{}', NULL, NULL, 'local', now(), now()),
+         ('74000000-0000-4000-8000-000000000003', 'local', '74000000-0000-4000-8000-000000000001',
+          NULL, 'Child', 2, '[]', '[]', '{}', NULL, NULL, 'local', now(), now());",
+    )
+    .await?;
+    assert_eq!(
+        units::complete_legacy_split(&pool, &storage.split_window).await?,
+        2
+    );
+    db.apply(
+        "INSERT INTO work_items
+          SELECT '74000000-0000-4000-8000-000000000005', org_id, factory_project_id, 'review',
+                 'Legacy only', 3, '[\"review\"]', '[]', '{}', NULL, NULL, 'local', now(), now()
+          FROM work_items WHERE id = '74000000-0000-4000-8000-000000000002';
+         UPDATE factory_board_items SET parent_board_item_id = '74000000-0000-4000-8000-000000000002'
+          WHERE id = '74000000-0000-4000-8000-000000000003';
+         INSERT INTO factory_work_item_subscriptions
+          (id, org_id, factory_project_id, work_item_id, session_id, thread_id, resource_id, user_id, reason, created_at)
+         VALUES ('74000000-0000-4000-8000-000000000008', 'local',
+          '74000000-0000-4000-8000-000000000001', '74000000-0000-4000-8000-000000000002',
+          'session', 'thread', 'resource', 'local', 'manual', now());
+         INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at)
+         VALUES ('74000000-0000-4000-8000-000000000009', 'local',
+          '74000000-0000-4000-8000-000000000001', 'before-delete', now());",
+    )
+    .await?;
+    let (_shutdown, receiver) = watch::channel(false);
+    let runtime = units::DispatchRuntime::new(pool.clone(), receiver);
+    let router = units::router(
+        storage,
+        Arc::default(),
+        Arc::new(Notify::new()),
+        units::Original::Disabled,
+        runtime,
+    );
+    Ok((db, router, pool))
+}
+
+async fn delete(router: &Router, card: &str) -> TestResult<(StatusCode, Value)> {
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/web/factory/work-items/{card}"))
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let payload = serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+    Ok((status, payload))
+}
+
+#[tokio::test]
+async fn mounted_delete_uses_only_normalized_cards_and_cleans_normalized_state() -> TestResult {
+    let (db, router, pool) = fixture().await?;
+    let work_id: String = sqlx::query_scalar(
+        "SELECT work_item_id FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(CARD)
+    .fetch_one(&pool)
+    .await?;
+    let child_changed_before: String = sqlx::query_scalar(
+        "SELECT changed_at::text FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(CHILD)
+    .fetch_one(&pool)
+    .await?;
+    let version_before: String = sqlx::query_scalar(
+        "SELECT version FROM factory_board_versions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+
+    let mut legacy_lock = pool.begin().await?;
+    sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *legacy_lock)
+        .await?;
+
+    let (status, payload) = delete(&router, CARD).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["ok"], true);
+
+    let tombstone: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_item_tombstones WHERE id = $1::uuid AND org_id = 'local' AND factory_project_id = $2)",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    let card_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE id = $1::uuid)",
+    )
+    .bind(CARD)
+    .fetch_one(&pool)
+    .await?;
+    let work_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_work_items WHERE id = $1::uuid)",
+    )
+    .bind(work_id)
+    .fetch_one(&pool)
+    .await?;
+    let subscription_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_work_item_subscriptions WHERE org_id = 'local' AND work_item_id = $1)",
+    )
+    .bind(CARD)
+    .fetch_one(&pool)
+    .await?;
+    let child_parent: Option<String> = sqlx::query_scalar(
+        "SELECT parent_board_item_id FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(CHILD)
+    .fetch_one(&pool)
+    .await?;
+    let child_changed_after: String = sqlx::query_scalar(
+        "SELECT changed_at::text FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(CHILD)
+    .fetch_one(&pool)
+    .await?;
+    let version_after: String = sqlx::query_scalar(
+        "SELECT version FROM factory_board_versions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert!(tombstone);
+    assert!(!card_exists);
+    assert!(!work_exists);
+    assert!(!subscription_exists);
+    assert_eq!(child_parent, None);
+    assert_ne!(child_changed_after, child_changed_before);
+    assert_ne!(version_after, version_before);
+
+    let (status, payload) = delete(&router, LEGACY_ONLY).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(payload["error"], "Work item not found");
+    let legacy_tombstone: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_item_tombstones WHERE id = $1::uuid)",
+    )
+    .bind(LEGACY_ONLY)
+    .fetch_one(&pool)
+    .await?;
+    assert!(!legacy_tombstone);
+
+    legacy_lock.rollback().await?;
+    let legacy_card_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM work_items WHERE org_id = 'local' AND id = $1::uuid)",
+    )
+    .bind(LEGACY_ONLY)
+    .fetch_one(&pool)
+    .await?;
+    assert!(legacy_card_exists);
+    drop(db);
+    Ok(())
+}
