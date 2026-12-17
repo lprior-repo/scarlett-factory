@@ -1630,7 +1630,7 @@
       "id": "factory-intake-order-legacy",
       "retired_script": "rust/parity/replay-factory-intake-order-legacy.sh",
       "kind": "http_recorder",
-      "summary": "legacy dry-run intake order read, write, reroute preview: %s HTTP cases, zero fallback",
+      "summary": "legacy dry-run intake order read, write, reroute preview and apply with idempotent second apply: %s HTTP cases, zero fallback",
       "cli_args": [
         "LAB",
         "NATIVE_RUST_ANYTHING",
@@ -1647,18 +1647,23 @@
       "ready_probe": "GET /health",
       "ready_timeout_secs": 60,
       "input_files": [
-        "bootstrap.jsonl",
-        "factory-intake-order-legacy-inputs.jsonl",
-        "inputs.jsonl",
-        "schema.jsonl"
+        "factory-intake-order-legacy-reroute-apply.jsonl"
       ],
-      "sql_files": [],
+      "sql_files": [
+        "whole-schema-mastra.sql",
+        "whole-schema-boards.sql",
+        "whole-schema-projects-runs.sql",
+        "whole-schema-work-items.sql",
+        "whole-schema-intake-integrations.sql",
+        "factory-intake-order-legacy-seed.sql"
+      ],
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
         "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
-        "TZ": "UTC"
+        "TZ": "UTC",
+        "MASTRA_FACTORY_WORK_ITEM_SPLIT": "dry-run"
       },
       "cargo_test": null,
       "delegate_target": null,

@@ -92,12 +92,7 @@ pub(super) async fn reroute(
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
     match reroute_inner(&storage.pool, &project, operation, &feed, request.headers()).await {
-        Ok(Some((status, body))) => native_json(status, body, request.headers()),
-        Ok(None) => native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            request.headers(),
-        ),
+        Ok((status, body)) => native_json(status, body, request.headers()),
         Err(error) if matches!(operation, Reroute::Apply) => {
             write_error("reroute", error, request.headers())
         }
@@ -114,19 +109,16 @@ async fn reroute_inner(
     operation: Reroute,
     feed: &Feed,
     headers: &HeaderMap,
-) -> Result<Option<Reply>, OrderError> {
+) -> Result<Reply, OrderError> {
     if !project_exists(pool, LOCAL, project).await? {
-        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
-    }
-    if matches!(operation, Reroute::Apply) && split_pending(pool, LOCAL, project).await? {
-        return Ok(None);
+        return Ok((StatusCode::NOT_FOUND, not_found()));
     }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
     let body = match operation {
         Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),
         Reroute::Apply => apply_reroute(pool, project, plan, feed, headers).await?,
     };
-    Ok(Some((StatusCode::OK, body)))
+    Ok((StatusCode::OK, body))
 }
 
 async fn apply_reroute(
@@ -485,4 +477,240 @@ pub(super) async fn routes(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fresh_schema::tests::Lab;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::any;
+    use sqlx::types::Json;
+    use tower::ServiceExt;
+
+    const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
+    const ITEM: &str = "33333333-3333-4333-8333-333333333333";
+
+    const LEGACY_WORK_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS work_items (
+        id uuid NOT NULL PRIMARY KEY,
+        org_id text NOT NULL,
+        factory_project_id text NOT NULL,
+        board text,
+        external_source jsonb,
+        source_key text,
+        claim_key text,
+        parent_work_item_id text,
+        title text NOT NULL,
+        description text,
+        stages jsonb NOT NULL,
+        stage_history jsonb NOT NULL,
+        sessions jsonb NOT NULL,
+        metadata jsonb,
+        triage_type text,
+        autonomy_armed_at timestamp with time zone,
+        plans_preapproved_at timestamp with time zone,
+        accepted_at timestamp with time zone,
+        comment_count integer DEFAULT 0 NOT NULL,
+        feed_activity_at timestamp with time zone,
+        revision integer DEFAULT 1 NOT NULL,
+        created_by text NOT NULL,
+        created_at timestamp with time zone NOT NULL,
+        updated_by text NOT NULL,
+        updated_at timestamp with time zone NOT NULL
+    )";
+
+    fn storage(pool: PgPool) -> Result<ProjectReads, Box<dyn std::error::Error>> {
+        let sandbox_key = crate::units::SandboxEnvKey::from_config(
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        )
+        .ok_or("synthetic sandbox key")?;
+        let readiness_pool = pool.clone();
+        Ok(ProjectReads {
+            pool,
+            split_window: crate::units::SplitWindow::default(),
+            integrations: &[],
+            session_repository_registered: false,
+            version_control_configured: false,
+            #[cfg(target_os = "linux")]
+            session_workspace_map: None,
+            sessions: std::sync::Arc::new(dev::session_runtime::test_registry()),
+            native_features: false,
+            mcp_configuration: None,
+            github_configured: false,
+            dispatch_enabled: false,
+            sandbox_env_key: sandbox_key.clone(),
+            cold_model_catalog: false,
+            bm25_search: false,
+            catalog_state: crate::catalog_environment::CatalogState::Unavailable,
+            provider_check_client: Default::default(),
+            gitlab: None,
+            github_webhook_secret: String::new(),
+            github_app: None,
+            github_token: None,
+            gitlab_webhook_secret: String::new(),
+            integrations_readiness: crate::units::IntegrationReadiness::new(
+                readiness_pool,
+                sandbox_key,
+            ),
+            run_slots: factory_dispatcher::slots::SlotsLedger::new(),
+            dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
+                Some(8.0),
+                Some(2.0),
+            ),
+            vector_store: None,
+        })
+    }
+
+    async fn request_reroute(
+        app: &Router,
+        project: &str,
+        method: Method,
+    ) -> Result<Value, Box<dyn std::error::Error>> {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/web/factory/projects/{project}/intake-routes/reroute"))
+            .header("host", "127.0.0.1")
+            .body(Body::empty())?;
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 65_536).await?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    async fn seed(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+        sqlx::raw_sql(LEGACY_WORK_ITEMS_DDL).execute(pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+             VALUES ($1::uuid, 'local', 'factory', 'Reroute Parity', now(), now()) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_definition_versions \
+                (id, org_id, factory_project_id, version, updated_at, seeded_boards, applied_migrations) \
+             VALUES (gen_random_uuid(), 'local', $1, gen_random_uuid()::text, now(), '[\"work\"]', \
+                '[\"work-phase-runners-v1\",\"self-review-switch-v1\",\"auto-run-switch-v1\",\"work-phase-outcomes-v1\"]') \
+             ON CONFLICT (org_id, factory_project_id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_boards \
+                (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at) \
+             VALUES (gen_random_uuid(), 'local', $1, 'work', 'Work', 0, 1, 'factory', now(), 'factory', now()), \
+                    (gen_random_uuid(), 'local', $1, 'review', 'Code Review', 1, 1, 'factory', now(), 'factory', now()) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_board_phases \
+                (id, org_id, factory_project_id, board_key, phase_key, position, name, kind) \
+             VALUES (gen_random_uuid(), 'local', $1, 'work', 'intake', 0, 'Intake', 'resting'), \
+                    (gen_random_uuid(), 'local', $1, 'review', 'intake', 0, 'Intake', 'resting') \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_intake_route_locks \
+                (id, org_id, factory_project_id, locked_at, seeded_defaults) \
+             VALUES (gen_random_uuid(), 'local', $1, now(), \
+                '[\"outside-authors\",\"outside-author-pull-requests\",\"pull-requests\",\"closed-completed\",\"closed-canceled\",\"reopened\",\"pull-request-merged\",\"pull-request-closed\",\"pull-request-closed-issue\",\"pull-request-updated\",\"pull-request-review-requested\",\"linked-pull-request\",\"everything-else\"]') \
+             ON CONFLICT (org_id, factory_project_id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_intake_routes \
+                (id, org_id, factory_project_id, name, enabled, position, when_condition, board_key, phase_key, on_events, join_closed_issue, opened_files_pull_requests, outsider_pull_requests_gated, move_to_board_key, revision, created_by, created_at, updated_by, updated_at) \
+             VALUES ('44444444-4444-4444-8444-444444444444', 'local', $1, 'Intake issues go to Review', TRUE, 0, NULL, 'review', 'intake', '[\"work_item.opened\"]', FALSE, TRUE, FALSE, NULL, 1, 'factory', now(), 'factory', now()) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO work_items \
+                (id, org_id, factory_project_id, board, external_source, title, stages, stage_history, sessions, revision, created_by, created_at, updated_by, updated_at) \
+             VALUES ($1::uuid, 'local', $2, 'work', \
+                '{\"type\":\"issue\",\"integrationId\":\"github\",\"url\":\"https://github.com/acme/repo/issues/1\"}', \
+                'Reroute me to review', '[\"intake\"]', '[]', '{}', 1, 'factory', now(), 'factory', now()) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(ITEM)
+        .bind(PROJECT)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL, SCARLETT_PARITY_DISPOSABLE_DB=yes and MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run for a fresh disposable database"]
+    async fn legacy_dry_run_apply_moves_card_once_and_stays_idempotent()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(lab) = Lab::open("reroute_dry_run_apply").await? else {
+            return Ok(());
+        };
+        let pool = &lab.pool;
+        let outcome: Result<(), Box<dyn std::error::Error>> = async {
+            seed(pool).await?;
+            let app = Router::new()
+                .route(
+                    "/web/factory/projects/{id}/intake-routes/reroute",
+                    any(reroute),
+                )
+                .layer(Extension(storage(pool.clone())?))
+                .layer(Extension(Arc::new(Feed::default())));
+
+            let first = request_reroute(&app, PROJECT, Method::POST).await?;
+            assert_eq!(first, json!({"moved": 1, "skipped": 0}));
+
+            let moved: (Option<String>, i32, Json<Vec<String>>) = sqlx::query_as(
+                "SELECT board, revision, stages FROM work_items \
+                 WHERE org_id = 'local' AND id = $1::uuid",
+            )
+            .bind(ITEM)
+            .fetch_one(pool)
+            .await?;
+            assert_eq!(moved.0.as_deref(), Some("review"));
+            assert_eq!(moved.1, 2);
+            assert_eq!(moved.2.0, vec!["intake".to_owned()]);
+
+            let versions: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM factory_board_versions \
+                 WHERE org_id = 'local' AND factory_project_id = $1",
+            )
+            .bind(PROJECT)
+            .fetch_one(pool)
+            .await?;
+            assert_eq!(versions, 1);
+
+            let second = request_reroute(&app, PROJECT, Method::POST).await?;
+            assert_eq!(second, json!({"moved": 0, "skipped": 0}));
+
+            let preview = request_reroute(&app, PROJECT, Method::GET).await?;
+            assert_eq!(preview, json!({"total": 0, "moves": []}));
+
+            let final_revision: i32 = sqlx::query_scalar(
+                "SELECT revision FROM work_items WHERE org_id = 'local' AND id = $1::uuid",
+            )
+            .bind(ITEM)
+            .fetch_one(pool)
+            .await?;
+            assert_eq!(final_revision, 2);
+            Ok(())
+        }
+        .await;
+        outcome?;
+        lab.finish().await
+    }
 }
