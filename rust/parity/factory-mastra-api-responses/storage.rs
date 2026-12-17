@@ -14,6 +14,8 @@ pub(super) enum Error {
     AgentChanged,
     #[error("Access denied: thread belongs to a different resource")]
     Denied,
+    #[error("Stored Responses anchor is referenced by a later response")]
+    Referenced,
 }
 
 pub(super) async fn save(
@@ -199,7 +201,16 @@ pub(super) async fn delete(
         r#"DELETE FROM public.mastra_messages
            WHERE id=$1 AND thread_id=$2 AND "resourceId" IS NOT DISTINCT FROM $3
                AND role='assistant' AND content=$4"#,
-    ).bind(id).bind(&thread).bind(anchor.resource.as_deref()).bind(&anchor.content).execute(&mut *transaction).await?;
+    ).bind(id).bind(&thread).bind(anchor.resource.as_deref()).bind(&anchor.content).execute(&mut *transaction).await
+        .map_err(|source| {
+            if source.as_database_error().and_then(|database| database.constraint())
+                == Some("mastra_responses_anchor_referenced")
+            {
+                Error::Referenced
+            } else {
+                Error::Sql(source)
+            }
+        })?;
     transaction.commit().await?;
     Ok((result.rows_affected() == 1).then(|| json!({"id":id,"object":"response","deleted":true})))
 }
