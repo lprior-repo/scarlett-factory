@@ -278,6 +278,9 @@ async fn mounted_workspace_bm25_ranked_search_and_stale_documents() -> TestResul
     let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust%20ledger%20rust&minScore=1000"), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["results"].as_array().ok_or("results")?.len(), 0);
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust%20ledger%20rust&topK=0"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().ok_or("zero topK results")?.len(), 0);
     fs::write(fixture.checkout.join(alpha), "a completely different payload entirely")?;
     let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust"), None).await?;
     assert_eq!(status, StatusCode::OK);
