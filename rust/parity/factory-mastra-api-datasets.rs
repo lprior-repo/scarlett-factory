@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 mod analysis;
 #[path = "factory-mastra-api-datasets-experiments.rs"]
 mod experiments;
-#[path = "factory-mastra-api-datasets-structured.rs"]
-mod structured;
 #[path = "factory-mastra-api-datasets-idempotency.rs"]
 mod idempotency;
 #[path = "factory-mastra-api-datasets-item-writes.rs"]
 mod item_writes;
+#[path = "factory-mastra-api-datasets-managed.rs"]
+pub(crate) mod managed;
+#[path = "factory-mastra-api-datasets-structured.rs"]
+mod structured;
 #[path = "factory-mastra-api-datasets-targeted-scoring.rs"]
 pub(super) mod targeted_scoring;
 use analysis::*;
@@ -25,7 +27,7 @@ const DATASET_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_datasets (id TEXT P
 const ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_items (id TEXT NOT NULL, \"datasetId\" TEXT NOT NULL, \"datasetVersion\" INTEGER NOT NULL, \"externalId\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"validTo\" INTEGER, \"isDeleted\" BOOLEAN NOT NULL DEFAULT FALSE, input JSONB NOT NULL, \"groundTruth\" JSONB, \"requestContext\" JSONB, metadata JSONB, source JSONB, \"expectedTrajectory\" JSONB, \"toolMocks\" JSONB, \"unmockedToolPolicy\" TEXT, \"scorerIds\" JSONB, \"createdAt\" TIMESTAMPTZ NOT NULL, \"updatedAt\" TIMESTAMPTZ NOT NULL, PRIMARY KEY (id, \"datasetVersion\"))";
 const ITEMS_IDENTITY_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS mastra_dataset_items_identity_idx ON mastra_dataset_items(\"datasetId\", \"externalId\")";
 const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_dataset_versions (id TEXT PRIMARY KEY, \"datasetId\" TEXT NOT NULL, version INTEGER NOT NULL, \"createdAt\" TIMESTAMPTZ NOT NULL, \"createdAtZ\" TIMESTAMP)";
-const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
+const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"startedAtZ\" TIMESTAMPTZ, \"completedAtZ\" TIMESTAMPTZ, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS mastra_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
 
 async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -39,7 +41,8 @@ async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
     .fetch_one(pool)
     .await?;
     if present {
-        return targeted_scoring::ScoringRuntime::ensure_schema(pool).await;
+        targeted_scoring::ScoringRuntime::ensure_schema(pool).await?;
+        return managed::ManagedDatasetRuntime::ensure_schema(pool).await;
     }
     initialize_storage(pool).await
 }
@@ -58,6 +61,7 @@ async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
         sqlx::query(ddl).execute(&mut *transaction).await?;
     }
     targeted_scoring::install(&mut transaction).await?;
+    managed::install(&mut transaction).await?;
     transaction.commit().await
 }
 
@@ -325,7 +329,16 @@ pub(super) async fn handle(
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,
         (Method::POST, []) => create_dataset(&storage.pool, request).await,
         (Method::PATCH, [id]) => update_dataset(&storage.pool, request, id).await,
-        (Method::DELETE, [id]) => delete_dataset(&storage.pool, request.headers(), id, query_value(&query, "organizationId").as_deref(), query_value(&query, "projectId").as_deref()).await,
+        (Method::DELETE, [id]) => {
+            delete_dataset(
+                &storage.pool,
+                request.headers(),
+                id,
+                query_value(&query, "organizationId").as_deref(),
+                query_value(&query, "projectId").as_deref(),
+            )
+            .await
+        }
         (Method::GET, [id, "items"]) => {
             dataset_items(&storage.pool, request.headers(), id, &query).await
         }
@@ -474,7 +487,13 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     }
 }
 
-async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organization_id: Option<&str>, project_id: Option<&str>) -> Response {
+async fn delete_dataset(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    id: &str,
+    organization_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Response {
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -486,17 +505,18 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
         }
     };
     let scoped = organization_id.is_some() || project_id.is_some();
-    let in_scope = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_datasets WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3) FOR UPDATE)",
+    let in_scope = match sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM mastra_datasets WHERE id=$1 AND ($2::text IS NULL OR \"organizationId\"=$2) AND ($3::text IS NULL OR \"projectId\"=$3) FOR UPDATE",
     )
     .bind(id)
     .bind(organization_id)
     .bind(project_id)
-    .fetch_one(&mut *transaction)
+    .fetch_optional(&mut *transaction)
     .await
     {
-        Ok(exists) => exists,
+        Ok(exists) => exists.is_some(),
         Err(_) => {
+            transaction.rollback().await.ok();
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error deleting dataset"}),
@@ -508,27 +528,66 @@ async fn delete_dataset(pool: &PgPool, headers: &HeaderMap, id: &str, organizati
         if scoped {
             return native_json(StatusCode::OK, json!({"success":true}), headers);
         }
-        return native_json(StatusCode::NOT_FOUND, json!({"error":"Dataset not found"}), headers);
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Dataset not found"}),
+            headers,
+        );
     }
-    if sqlx::query("SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE")
-        .bind(id)
-        .fetch_all(&mut *transaction)
-        .await
-        .is_err()
+    if let Err(error) = sqlx::query(
+        "SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_all(&mut *transaction)
+    .await
     {
+        transaction.rollback().await.ok();
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error deleting dataset"}),
             headers,
         );
     }
-    if targeted_scoring::discard(&mut transaction, Some(id), None, None).await.is_err()
-        || sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+    let active_managed_runs = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+        SELECT 1 FROM mastra_dataset_run_jobs
+        WHERE "datasetId"=$1 AND status IN ('pending','running')
+    )"#,
+    )
+    .bind(id)
+    .fetch_one(&mut *transaction)
+    .await;
+    match active_managed_runs {
+        Ok(true) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"Dataset has managed experiments that are still running"}),
+                headers,
+            );
+        }
+        Ok(false) => {}
+        Err(_) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error deleting dataset"}),
+                headers,
+            );
+        }
+    }
+    let del_jobs = sqlx::query("DELETE FROM mastra_dataset_run_jobs WHERE \"datasetId\"=$1")
         .bind(id)
         .execute(&mut *transaction)
-        .await
-        .is_err()
+        .await;
+    let discard = targeted_scoring::discard(&mut transaction, Some(id), None, None).await;
+    let del_results = sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$1)")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await;
+    if del_jobs.is_err() || discard.is_err() || del_results.is_err()
     {
+        transaction.rollback().await.ok();
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error deleting dataset"}),
@@ -607,8 +666,65 @@ async fn delete_item(
     dataset_id: &str,
     item_id: &str,
 ) -> Response {
-    match sqlx::query("UPDATE mastra_dataset_items SET \"isDeleted\"=true WHERE id=$1 AND \"datasetId\"=$2 AND \"validTo\" IS NULL").bind(item_id).bind(dataset_id).execute(pool).await {
-        Ok(result) if result.rows_affected()>0 => native_json(StatusCode::OK, json!({"success":true}), headers),
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error deleting dataset item"}),
+                headers,
+            );
+        }
+    };
+    if !matches!(lock_dataset(&mut transaction, dataset_id).await, Ok(true)) {
+        transaction.rollback().await.ok();
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Item not found: {item_id}")}),
+            headers,
+        );
+    }
+    let active_run = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+        SELECT 1 FROM mastra_dataset_run_jobs j
+        JOIN mastra_experiments e ON e.id=j."experimentId"
+        WHERE j."datasetId"=$1 AND j."itemId"=$2 AND j.status IN ('pending','running')
+        AND (e."datasetVersion" IS NULL OR e."datasetVersion" > (
+            SELECT COALESCE(MAX(version),0) FROM mastra_datasets WHERE id=$1
+        ))
+    )"#,
+    )
+    .bind(dataset_id)
+    .bind(item_id)
+    .fetch_one(&mut *transaction)
+    .await;
+    match active_run {
+        Ok(true) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"Dataset item is pinned by an active managed experiment"}),
+                headers,
+            );
+        }
+        Ok(false) => {}
+        Err(_) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error deleting dataset item"}),
+                headers,
+            );
+        }
+    }
+    match sqlx::query(r#"UPDATE mastra_dataset_items SET "isDeleted"=true WHERE id=$1 AND "datasetId"=$2 AND "validTo" IS NULL"#)
+        .bind(item_id).bind(dataset_id).execute(&mut *transaction).await {
+        Ok(result) if result.rows_affected()>0 => {
+            if transaction.commit().await.is_err() {
+                return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error deleting dataset item"}), headers);
+            }
+            native_json(StatusCode::OK, json!({"success":true}), headers)
+        }
         Ok(_) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item not found: {item_id}")}), headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error deleting dataset item"}), headers),
     }
@@ -629,7 +745,46 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
             );
         }
     };
-    match lock_item_for_update(&mut transaction, dataset_id, item_id).await {
+    if !matches!(lock_dataset(&mut transaction, dataset_id).await, Ok(true)) {
+        transaction.rollback().await.ok();
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Dataset not found: {dataset_id}")}),
+            &headers,
+        );
+    }
+    let active_run = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+        SELECT 1 FROM mastra_dataset_run_jobs j
+        JOIN mastra_experiments e ON e.id=j."experimentId"
+        WHERE j."datasetId"=$1 AND j."itemId"=$2 AND j.status IN ('pending','running')
+        AND (e."datasetVersion" IS NULL OR e."datasetVersion" > (
+            SELECT COALESCE(MAX(version),0) FROM mastra_datasets WHERE id=$1
+        ))
+    )"#,
+    )
+    .bind(dataset_id)
+    .bind(item_id)
+    .fetch_one(&mut *transaction)
+    .await;
+    if matches!(active_run, Ok(true)) {
+        transaction.rollback().await.ok();
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Dataset item is pinned by an active managed experiment"}),
+            &headers,
+        );
+    }
+    if matches!(active_run, Err(_)) {
+        transaction.rollback().await.ok();
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Dataset item is pinned by an active managed experiment (query error)"}),
+            &headers,
+        );
+    }
+    let item_update = lock_item_for_update(&mut transaction, dataset_id, item_id).await;
+    match item_update {
         Ok(ItemUpdate::Allowed) => {}
         Ok(ItemUpdate::MissingDataset) => {
             return native_json(
@@ -773,6 +928,8 @@ async fn purge_item(
     if sqlx::query("UPDATE mastra_dataset_items SET input='null'::jsonb,\"groundTruth\"=NULL,\"expectedTrajectory\"=NULL,\"toolMocks\"=NULL,\"unmockedToolPolicy\"=NULL,\"scorerIds\"=NULL,\"requestContext\"=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')),source=NULL WHERE id=$1 AND \"datasetId\"=$2")
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
         || sqlx::query("UPDATE mastra_experiment_results SET input='null'::jsonb,output=NULL,\"groundTruth\"=NULL,error=NULL,\"toolMockReport\"=NULL,tags=NULL,comment=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) WHERE \"itemId\"=$1 AND \"experimentId\" IN (SELECT id FROM mastra_experiments WHERE \"datasetId\"=$2)")
+        .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
+        || sqlx::query(r#"UPDATE mastra_dataset_run_jobs SET input='null'::jsonb,"groundTruth"=NULL,metadata=jsonb_build_object('__purged',true),"requestContext"=NULL WHERE "datasetId"=$2 AND "itemId"=$1"#)
             .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
         || targeted_scoring::discard(&mut transaction, Some(dataset_id), None, Some(item_id)).await.is_err()
         || transaction.commit().await.is_err() {
@@ -924,6 +1081,43 @@ async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -
             );
         }
     };
+    if !matches!(lock_dataset(&mut transaction, dataset_id).await, Ok(true)) {
+        transaction.rollback().await.ok();
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Dataset not found: {dataset_id}")}),
+            &headers,
+        );
+    }
+    let active = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+        SELECT 1 FROM mastra_dataset_run_jobs
+        WHERE "datasetId"=$1 AND "itemId"=ANY($2) AND status IN ('pending','running')
+    )"#,
+    )
+    .bind(dataset_id)
+    .bind(&item_ids)
+    .fetch_one(&mut *transaction)
+    .await;
+    match active {
+        Ok(true) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"One or more items are pinned by active managed experiments"}),
+                &headers,
+            );
+        }
+        Ok(false) => {}
+        Err(_) => {
+            transaction.rollback().await.ok();
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error bulk deleting items"}),
+                &headers,
+            );
+        }
+    }
     let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
         Ok(Some(version)) => version,
         Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),

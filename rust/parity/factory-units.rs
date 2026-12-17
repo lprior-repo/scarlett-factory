@@ -219,6 +219,7 @@ mod factory_mastra_api_background_tasks;
 mod factory_mastra_api_builder;
 #[path = "factory-mastra-api-datasets.rs"]
 mod factory_mastra_api_datasets;
+pub(crate) use factory_mastra_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_mastra_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-mastra-api-gate.rs"]
 mod factory_mastra_api_gate;
@@ -271,16 +272,16 @@ mod observability_metric_breakdown;
 #[cfg(test)]
 #[path = "factory-observability-metric-breakdown-tests.rs"]
 mod observability_metric_breakdown_tests;
-#[path = "factory-observability-metric-timeseries.rs"]
-mod observability_metric_timeseries;
-#[cfg(test)]
-#[path = "factory-observability-metric-timeseries-tests.rs"]
-mod observability_metric_timeseries_tests;
 #[path = "factory-observability-metric-percentiles.rs"]
 mod observability_metric_percentiles;
 #[cfg(test)]
 #[path = "factory-observability-metric-percentiles-tests.rs"]
 mod observability_metric_percentiles_tests;
+#[path = "factory-observability-metric-timeseries.rs"]
+mod observability_metric_timeseries;
+#[cfg(test)]
+#[path = "factory-observability-metric-timeseries-tests.rs"]
+mod observability_metric_timeseries_tests;
 #[path = "factory-observability-numeric-aggregate.rs"]
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]
@@ -326,8 +327,6 @@ pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWak
 mod factory_mastra_api_scores;
 #[path = "factory-mastra-api-scores-json.rs"]
 mod factory_mastra_api_scores_json;
-#[path = "factory-stored-judge-runtime.rs"]
-pub(crate) mod factory_stored_judge_runtime;
 #[path = "factory-mastra-api-stored-agent-schema.rs"]
 mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]
@@ -479,9 +478,6 @@ mod factory_session_model_context;
 mod factory_session_model_policy;
 #[path = "factory-session-mutations.rs"]
 mod factory_session_mutations;
-#[cfg(target_os = "linux")]
-#[path = "factory-session-workspace.rs"]
-pub(crate) mod factory_session_workspace;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-reads-project.rs"]
@@ -498,6 +494,9 @@ mod factory_session_title;
 mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
+#[cfg(target_os = "linux")]
+#[path = "factory-session-workspace.rs"]
+pub(crate) mod factory_session_workspace;
 #[path = "factory-skill-catalog.rs"]
 mod factory_skill_catalog;
 #[path = "factory-skill-originals.rs"]
@@ -530,6 +529,8 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
+#[path = "factory-stored-judge-runtime.rs"]
+pub(crate) mod factory_stored_judge_runtime;
 #[path = "factory-tenant-credentials.rs"]
 mod factory_tenant_credentials;
 #[path = "factory-tenant-model-fallback.rs"]
@@ -629,11 +630,11 @@ pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
 }
 
 pub(crate) use factory_catalog_routes::CustomProviders;
-pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
 pub(crate) use factory_intake_route_again_worker::run as run_route_again;
+pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_router::router;
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)

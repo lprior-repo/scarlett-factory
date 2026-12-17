@@ -326,3 +326,5 @@ async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>>
 mod experiments_tests;
 #[path = "factory-mastra-api-datasets-targeted-run-tests.rs"]
 mod targeted_run_tests;
+#[path = "factory-mastra-api-datasets-managed-tests.rs"]
+mod managed_tests;

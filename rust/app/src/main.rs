@@ -446,6 +446,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     units::ScoringRuntime::ensure_schema(&pool).await?;
+    units::ManagedDatasetRuntime::ensure_schema(&pool).await?;
     let native_features =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let dispatch_enabled = native_features;
@@ -453,7 +454,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match scarlett_events_rs::ensure_schema(&pool).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) if dispatch_enabled => {
-            return Err(std::io::Error::other(format!("kickoff dispatcher schema: {error}")).into());
+            return Err(
+                std::io::Error::other(format!("kickoff dispatcher schema: {error}")).into(),
+            );
         }
         Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
     }
@@ -478,7 +481,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
     let retired = workflow_import_boot::complete(&pool).await?;
-    eprintln!("workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)");
+    eprintln!(
+        "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
+    );
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     launch_root::report_fallbacks();
@@ -579,7 +584,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         version_control_configured,
         #[cfg(target_os = "linux")]
         session_workspace_map: std::env::var_os("SCARLETT_SESSION_WORKSPACE_MAP")
-            .map(|path| units::factory_session_workspace::Mappings::load(std::path::Path::new(&path)))
+            .map(|path| {
+                units::factory_session_workspace::Mappings::load(std::path::Path::new(&path))
+            })
             .transpose()?
             .map(Arc::new),
         native_features,
@@ -648,7 +655,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let stored_judge = units::factory_stored_judge_runtime::StoredJudgeConfig::from_process_env();
     let experiment_scoring = units::ScoringRuntime::new(stored_judge.clone());
     let experiment_scorers = tokio::spawn(
-        experiment_scoring.clone().run(projects.pool.clone(), stop.subscribe()),
+        experiment_scoring
+            .clone()
+            .run(projects.pool.clone(), stop.subscribe()),
+    );
+    let managed_dataset_runs = tokio::spawn(
+        units::ManagedDatasetRuntime::new().run(projects.pool.clone(), stop.subscribe()),
     );
     let schedule_wake = units::ScheduleWake::default();
     let schedules = dispatch_enabled.then(|| {
@@ -710,6 +722,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         notification_result,
         schedule_result,
         experiment_scoring_result,
+        managed_dataset_result,
         custom_provider_result,
         dispatch_result,
     ) = tokio::join!(
@@ -722,6 +735,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Some(experiment_scorers),
             units::ScoringRuntime::DRAIN_BUDGET,
         ),
+        drain_dispatch_worker(
+            "managed-dataset-runs",
+            Some(managed_dataset_runs),
+            Duration::from_secs(5)
+        ),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", dispatcher, Duration::from_secs(5)),
     );
@@ -731,6 +749,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     notification_result?;
     schedule_result?;
     experiment_scoring_result?;
+    managed_dataset_result?;
     custom_provider_result??;
     dispatch_result?;
     Ok(())

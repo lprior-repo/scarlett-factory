@@ -33,7 +33,7 @@ pub(in super::super) async fn run_experiment_item(
         experiment: experiment_id,
         item: item_id,
     };
-    let capture = match targeted_results::capture(pool, key).await {
+    let capture = match targeted_results::capture_manual(pool, key).await {
         Ok(Ok(capture)) => capture,
         Ok(Err(rejection)) => return rejected(&headers, key, rejection),
         Err(error) => return storage_error(&headers, error),
@@ -205,6 +205,10 @@ fn rejected(headers: &HeaderMap, key: RunKey<'_>, rejection: Rejected) -> Respon
             (StatusCode::NOT_FOUND, format!("Item {item} not found in dataset {dataset} at version {version}"))
         }
         Rejected::Changed => (StatusCode::CONFLICT, "Experiment or pinned dataset item changed during execution".to_owned()),
+        Rejected::Managed => (
+            StatusCode::CONFLICT,
+            "Managed experiment item runs are owned by the durable worker".to_owned(),
+        ),
         Rejected::UnsupportedScoring => (StatusCode::NOT_IMPLEMENTED, UNSUPPORTED_SCORING.to_owned()),
     };
     failure(headers, status, message)

@@ -10,14 +10,14 @@ use super::super::super::{
 use super::{PgPool, Value, output_processor::ProcessorError};
 
 #[derive(Clone, Copy)]
-pub(super) struct RunKey<'a> {
+pub(in super::super) struct RunKey<'a> {
     pub dataset: &'a str,
     pub experiment: &'a str,
     pub item: &'a str,
 }
 
 #[derive(PartialEq, sqlx::FromRow)]
-pub(super) struct Binding {
+pub(in super::super) struct Binding {
     pub target_type: Option<String>,
     pub target_id: Option<String>,
     pub pin: Option<i32>,
@@ -41,24 +41,24 @@ struct Parent {
 }
 
 #[derive(PartialEq, sqlx::FromRow)]
-pub(super) struct Revision {
-    version: i32,
-    pub input: Value,
+pub(in super::super) struct Revision {
+    pub(in super::super) version: i32,
+    pub(in super::super) input: Value,
     ground_truth: Option<Value>,
     metadata: Option<Value>,
-    pub context: Option<Value>,
+    pub(in super::super) context: Option<Value>,
     pub scorer_ids: Option<Value>,
 }
 
-pub(super) struct Capture {
-    pub binding: Binding,
-    pub revision: Revision,
-    pub dataset_scorer_ids: Option<Value>,
-    pub purge_metadata: Option<Value>,
+pub(in super::super) struct Capture {
+    pub(in super::super) binding: Binding,
+    pub(in super::super) revision: Revision,
+    pub(in super::super) dataset_scorer_ids: Option<Value>,
+    pub(in super::super) purge_metadata: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Rejected {
+pub(in super::super) enum Rejected {
     DatasetMissing,
     ExperimentMissing,
     Targetless,
@@ -66,14 +66,34 @@ pub(super) enum Rejected {
     ItemMissing(Option<i32>),
     Changed,
     UnsupportedScoring,
+    Managed,
 }
 
-type Inspection<T> = sqlx::Result<Result<T, Rejected>>;
+pub(in super::super) struct Settled {
+    pub result: Value,
+    pub job_id: Option<String>,
+}
+
+impl Capture {
+    pub(in super::super) fn scorer_ids(&self) -> Option<&Value> {
+        if self.purge_metadata.is_some() {
+            return None;
+        }
+        [
+            self.binding.scorer_ids.as_ref(),
+            self.revision.scorer_ids.as_ref(),
+            self.dataset_scorer_ids.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.is_null())
+        .filter(|value| !value.as_array().is_some_and(Vec::is_empty))
+    }
+}
+
+pub(in super::super) type Inspection<T> = sqlx::Result<Result<T, Rejected>>;
 
 async fn inspect(tx: &mut Transaction<'_, Postgres>, key: RunKey<'_>) -> Inspection<Capture> {
-    if !lock_dataset(tx, key.dataset).await? {
-        return Ok(Err(Rejected::DatasetMissing));
-    }
     let Some(parent) = lock_experiment(tx, key).await? else {
         return Ok(Err(Rejected::ExperimentMissing));
     };
@@ -147,33 +167,132 @@ async fn load_revision(
     .await
 }
 
-pub(super) async fn capture(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
+pub(in super::super) async fn capture(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
     let mut tx = pool.begin().await?;
+    if !lock_dataset(&mut tx, key.dataset).await? {
+        tx.rollback().await?;
+        return Ok(Err(Rejected::DatasetMissing));
+    }
     let captured = inspect(&mut tx, key).await?;
     tx.commit().await?;
     Ok(captured)
 }
 
-pub(super) struct Execution {
-    pub started_at: DateTime<Utc>,
-    pub completed_at: DateTime<Utc>,
-    pub outcome: Option<Result<Value, ProcessorError>>,
-}
-
-pub(super) struct Settled {
-    pub result: Value,
-    pub job_id: Option<String>,
-}
-
-impl Capture {
-    pub(super) fn scorer_ids(&self) -> Option<&Value> {
-        if self.purge_metadata.is_some() {
-            return None;
-        }
-        [self.binding.scorer_ids.as_ref(), self.revision.scorer_ids.as_ref(), self.dataset_scorer_ids.as_ref()]
-            .into_iter().flatten().find(|value| !value.is_null())
-            .filter(|value| !value.as_array().is_some_and(Vec::is_empty))
+pub(super) async fn capture_manual(pool: &PgPool, key: RunKey<'_>) -> Inspection<Capture> {
+    let mut tx = pool.begin().await?;
+    if !lock_dataset(&mut tx, key.dataset).await? {
+        tx.rollback().await?;
+        return Ok(Err(Rejected::DatasetMissing));
     }
+    let managed = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+        SELECT 1 FROM mastra_dataset_run_jobs
+        WHERE "datasetId"=$1 AND "experimentId"=$2
+    )"#,
+    )
+    .bind(key.dataset)
+    .bind(key.experiment)
+    .fetch_one(&mut *tx)
+    .await?;
+    if managed {
+        tx.rollback().await?;
+        return Ok(Err(Rejected::Managed));
+    }
+    match inspect(&mut tx, key).await? {
+        Ok(capture) => {
+            tx.commit().await?;
+            Ok(Ok(capture))
+        }
+        Err(rejection) => {
+            tx.commit().await?;
+            Ok(Err(rejection))
+        }
+    }
+}
+
+pub(in super::super) struct Execution {
+    pub(in super::super) started_at: DateTime<Utc>,
+    pub(in super::super) completed_at: DateTime<Utc>,
+    pub(in super::super) outcome: Option<Result<Value, ProcessorError>>,
+}
+
+pub(in super::super) async fn settle_managed(
+    pool: &PgPool,
+    key: RunKey<'_>,
+    claim_token: &str,
+    attempt: i32,
+    job_id: &str,
+    captured: Capture,
+    execution: Execution,
+) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    if !lock_dataset(&mut tx, key.dataset).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let current = match inspect(&mut tx, key).await? {
+        Ok(current) => current,
+        Err(_) => {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    };
+    let binding_changed = current.binding != captured.binding
+        || current.revision.version != captured.revision.version;
+    let unpurged_data_changed = current.purge_metadata.is_none()
+        && (current.revision != captured.revision
+            || current.dataset_scorer_ids != captured.dataset_scorer_ids
+            || captured.purge_metadata.is_some());
+    if binding_changed || unpurged_data_changed {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let succeeded = execution.outcome.as_ref().is_some_and(Result::is_ok);
+    let completed_at = execution.completed_at;
+    let Some(claim_attempt) = attempt.checked_add(1) else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    let acked = sqlx::query_scalar::<_, String>(
+        r#"UPDATE mastra_dataset_run_jobs
+           SET status=$4,"claimToken"=NULL,"leaseUntil"=NULL,"updatedAt"=statement_timestamp()
+           WHERE id=$1 AND "claimToken"=$2 AND attempt=$3 AND "leaseUntil">statement_timestamp() AND status='running'
+           RETURNING id"#,
+    )
+    .bind(job_id)
+    .bind(claim_token)
+    .bind(claim_attempt)
+    .bind(if succeeded { "succeeded" } else { "failed" })
+    .fetch_optional(&mut *tx)
+    .await?;
+    if acked.is_none() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    write_result(&mut tx, key, attempt, current, execution).await?;
+    sqlx::query(
+        r#"WITH counts AS (
+              SELECT count(*) FILTER (WHERE status='succeeded')::integer AS succeeded,
+                     count(*) FILTER (WHERE status='failed')::integer AS failed,
+                     count(*) FILTER (WHERE status IN ('succeeded','failed'))::integer AS done,
+                     count(*)::integer AS total
+              FROM mastra_dataset_run_jobs WHERE "experimentId"=$1
+          )
+          UPDATE mastra_experiments e
+          SET "succeededCount"=counts.succeeded,"failedCount"=counts.failed,
+              "skippedCount"=0,
+              status=CASE WHEN counts.done=counts.total THEN 'completed' ELSE 'running' END,
+              "completedAt"=CASE WHEN counts.done=counts.total THEN $2::timestamptz AT TIME ZONE 'UTC' ELSE NULL END,
+              "completedAtZ"=CASE WHEN counts.done=counts.total THEN $2::timestamptz AT TIME ZONE 'UTC' ELSE NULL END,
+              "updatedAt"=$2::timestamptz AT TIME ZONE 'UTC',"updatedAtZ"=$2::timestamptz AT TIME ZONE 'UTC'
+          FROM counts WHERE e.id=$1 AND e.status='running'"#,
+    )
+    .bind(key.experiment)
+    .bind(completed_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub(super) async fn settle(
@@ -185,6 +304,10 @@ pub(super) async fn settle(
     auth: Option<&RequestAuth>,
 ) -> Inspection<Settled> {
     let mut tx = pool.begin().await?;
+    if !lock_dataset(&mut tx, key.dataset).await? {
+        tx.rollback().await?;
+        return Ok(Err(Rejected::DatasetMissing));
+    }
     let current = match inspect(&mut tx, key).await? {
         Ok(current) => current,
         Err(rejection) => {
@@ -192,6 +315,18 @@ pub(super) async fn settle(
             return Ok(Err(rejection));
         }
     };
+    if sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM mastra_dataset_run_jobs
+        WHERE "datasetId"=$1 AND "experimentId"=$2)"#,
+    )
+    .bind(key.dataset)
+    .bind(key.experiment)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        tx.rollback().await?;
+        return Ok(Err(Rejected::Managed));
+    }
     let binding_changed = current.binding != captured.binding
         || current.revision.version != captured.revision.version;
     let unpurged_data_changed = current.purge_metadata.is_none()
@@ -202,8 +337,13 @@ pub(super) async fn settle(
         tx.rollback().await?;
         return Ok(Err(Rejected::Changed));
     }
+    let target_id = current.binding.target_id.clone();
     let admission = if let Some(references) = current.scorer_ids() {
-        let Some((auth, target_id)) = auth.zip(current.binding.target_id.as_deref()) else {
+        let Some(auth) = auth else {
+            tx.rollback().await?;
+            return Ok(Err(Rejected::UnsupportedScoring));
+        };
+        let Some(target_id) = target_id.as_deref() else {
             tx.rollback().await?;
             return Ok(Err(Rejected::UnsupportedScoring));
         };
@@ -218,7 +358,7 @@ pub(super) async fn settle(
     } else {
         None
     };
-    let result = write_result(&mut tx, key, attempt, &current, execution).await?;
+    let result = write_result(&mut tx, key, attempt, current, execution).await?;
     let job_id = targeted_scoring::reconcile(&mut tx, ItemAttempt {
         dataset: key.dataset, experiment: key.experiment, item: key.item, attempt,
     }, &result, admission).await?;
@@ -251,7 +391,7 @@ async fn write_result(
     tx: &mut Transaction<'_, Postgres>,
     key: RunKey<'_>,
     attempt: i32,
-    current: &Capture,
+    current: Capture,
     execution: Execution,
 ) -> sqlx::Result<Value> {
     sqlx::query("SET LOCAL TIME ZONE 'UTC'").execute(&mut **tx).await?;

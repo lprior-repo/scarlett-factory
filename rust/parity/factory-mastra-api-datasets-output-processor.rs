@@ -20,7 +20,11 @@ pub(super) fn supports_input(input: &Value) -> bool {
     input.get("phase").and_then(Value::as_str) == Some("outputStep") && !has_messages && empty_system
 }
 
-pub(super) fn execute(
+pub(in super::super) fn validate(input: &Value) -> Result<(), ProcessorError> {
+    OutputStep::decode(input).map(|_| ())
+}
+
+pub(in super::super) fn execute(
     input: &Value,
     processor_data: &Map<String, Value>,
 ) -> Result<Value, ProcessorError> {
@@ -42,7 +46,7 @@ tokio::task_local! {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum ProcessorError {
+pub(in super::super) enum ProcessorError {
     #[error("{0}")]
     Input(&'static str),
     #[error("Workflow tripwire: {0}")]
@@ -73,13 +77,29 @@ struct OutputStep<'a> {
 
 impl<'a> OutputStep<'a> {
     fn decode(input: &'a Value) -> Result<Self, ProcessorError> {
+        if input.get("phase").and_then(Value::as_str) != Some("outputStep") {
+            return Err(ProcessorError::Input(
+                "Native output processor requires the outputStep phase",
+            ));
+        }
         if input.get("messageList").is_some_and(|value| !value.is_null()) {
             return Err(ProcessorError::Input(
                 "checkedMessageList.makeMessageSourceChecker is not a function",
             ));
         }
-        if !input.get("messages").is_some_and(Value::is_array) {
-            return Err(ProcessorError::Input("Processor cyber-refusal-handler requires messageList or messages for processOutputStep phase"));
+        let Some(messages) = input.get("messages").and_then(Value::as_array) else {
+            return Err(ProcessorError::Input(
+                "Processor cyber-refusal-handler requires messageList or messages for processOutputStep phase",
+            ));
+        };
+        if !messages.is_empty()
+            || input.get("systemMessages").is_some_and(|value| {
+                !value.is_null() && !value.as_array().is_some_and(Vec::is_empty)
+            })
+        {
+            return Err(ProcessorError::Input(
+                "Native output processor requires empty messages and systemMessages",
+            ));
         }
         let state = input.get("state").filter(|value| !value.is_null());
         if state.is_some_and(|value| !value.is_object()) {
