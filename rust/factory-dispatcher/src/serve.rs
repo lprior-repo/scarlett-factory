@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use factory_feed::broker::Broker;
 use factory_feed::dispatch_wake::subscribe_dispatch_wakes;
-use factory_run_start::pending_start::{PendingStart, PendingStartStore};
+use factory_run_start::pending_start::PendingStart;
 use futures_util::future::FutureExt;
 use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_policy::SlotsInUse;
@@ -16,6 +16,7 @@ use mastra_pg::factory_dispatch_settle::{
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout_at};
 
 use crate::dispatcher::Dispatcher;
 use crate::effects::SystemClock;
@@ -29,6 +30,7 @@ pub trait PendingHandler: Clone + Send + Sync + 'static {
     fn run(
         &self,
         record: PendingStart,
+        owner: &str,
     ) -> impl Future<Output = Result<PendingStartDisposition, factory_run_start::StartError>> + Send;
 
     fn changed(&self, _project: &str) {}
@@ -38,6 +40,7 @@ pub trait PendingHandler: Clone + Send + Sync + 'static {
 pub enum PendingStartDisposition {
     Complete,
     Defer { available_at_ms: i64 },
+    Settled,
 }
 
 pub struct Serve<'a, DE, H> {
@@ -66,6 +69,46 @@ fn in_flight_busy(slots: SlotsInUse) -> bool {
     slots.run > 0 || slots.interactive > 0 || slots.bookkeeping > 0
 }
 
+async fn while_pending<T, F, R>(
+    task: impl Future<Output = T>,
+    cadence: Duration,
+    mut expires: Instant,
+    mut renew: F,
+) -> Option<T>
+where
+    F: FnMut() -> R,
+    R: Future<Output = Option<Instant>>,
+{
+    let heartbeat = async {
+        loop {
+            let next_tick = Instant::now() + cadence;
+            let renewed = timeout_at(expires, async {
+                tokio::time::sleep_until(next_tick).await;
+                renew().await
+            })
+            .await;
+            match renewed {
+                Ok(Some(next)) if next > Instant::now() => expires = next,
+                _ => break,
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = heartbeat => None,
+        result = task => Some(result),
+    }
+}
+
+fn pending_lease_deadline(expires_at_ms: i64) -> Option<Instant> {
+    let origin = Instant::now();
+    let remaining = u64::try_from(expires_at_ms.checked_sub(SystemClock::now_ms())?).ok()?;
+    if remaining == 0 {
+        return None;
+    }
+    origin.checked_add(Duration::from_millis(remaining))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_settlements<DE, H>(
     in_flight: &mut JoinSet<bool>,
@@ -80,7 +123,6 @@ fn spawn_settlements<DE, H>(
     H: PendingHandler,
 {
     let pool = dispatcher.pool().clone();
-    let owner = dispatcher.owner().to_owned();
     let cycle_now_ms = SystemClock::now_ms();
     for claimed in claims.decisions {
         let handler = pending_handler.clone();
@@ -88,11 +130,15 @@ fn spawn_settlements<DE, H>(
         let ledger = ledger.clone();
         let pool = pool.clone();
         let wake = wake.clone();
-        let owner = owner.clone();
         in_flight.spawn(async move {
+            let Some(owner_id) = claimed.row.lease_owner.as_deref() else {
+                ledger.release(claimed.slot);
+                wake.notify_one();
+                return false;
+            };
             let store = PgDecisionStore { pool: &pool };
             let attempt = DispatchAttempt {
-                owner_id: &owner,
+                owner_id,
                 cycle_now_ms,
                 clock: &SystemClock,
                 lease_ms: LEASE_MS,
@@ -113,17 +159,24 @@ fn spawn_settlements<DE, H>(
         });
     }
     for row in claims.pending_starts {
+        let (Some(owner_id), Some(expires)) = (
+            row.lease_owner.clone(),
+            row.lease_expires_at_ms.and_then(pending_lease_deadline),
+        ) else {
+            ledger.release(Slot::Run);
+            continue;
+        };
         let record = pending_start_from_row(row);
         let handler = pending_handler.clone();
         let ledger = ledger.clone();
         let wake = wake.clone();
-        let mut pending_store = PgPendingStartStore {
+        let pending_store = PgPendingStartStore {
             pool: pool.clone(),
-            owner_id: dispatcher.owner().to_owned(),
+            owner_id,
         };
         in_flight.spawn(async move {
             if record.message.is_none() {
-                let completed = pending_store.complete(&record).await.unwrap_or(false);
+                let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
                 if completed {
                     handler.changed(&record.factory_project_id);
                 }
@@ -131,23 +184,31 @@ fn spawn_settlements<DE, H>(
                 wake.notify_one();
                 return completed;
             }
-            let mut task = Box::pin(handler.run(record.clone()));
-            let mut heartbeat = tokio::time::interval(Duration::from_millis((LEASE_MS / 3) as u64));
-            heartbeat.tick().await;
-            let outcome = loop {
-                tokio::select! {
-                    result = &mut task => break Some(result),
-                    _ = heartbeat.tick() => {
-                        match pending_store.renew(&record, SystemClock::now_ms() + LEASE_MS).await {
-                            Ok(true) => {}
-                            Ok(false) | Err(_) => break None,
+            let outcome = while_pending(
+                handler.run(record.clone(), &pending_store.owner_id),
+                Duration::from_millis((LEASE_MS / 3) as u64),
+                expires,
+                || async {
+                    let until_ms = SystemClock::now_ms().checked_add(LEASE_MS)?;
+                    let deadline = pending_lease_deadline(until_ms)?;
+                    match pending_store.renew(&record, until_ms).await {
+                        Ok(true) => Some(deadline),
+                        Ok(false) => None,
+                        Err(error) => {
+                            eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
+                            None
                         }
                     }
-                }
-            };
+                },
+            )
+            .await;
             let worked = match outcome {
+                Some(Ok(PendingStartDisposition::Settled)) => {
+                    handler.changed(&record.factory_project_id);
+                    true
+                }
                 Some(Ok(PendingStartDisposition::Complete)) => {
-                    if pending_store.complete(&record).await.unwrap_or(false) {
+                    if pending_store.complete_claim(&record).await.unwrap_or(false) {
                         handler.changed(&record.factory_project_id);
                         true
                     } else {
@@ -156,7 +217,7 @@ fn spawn_settlements<DE, H>(
                 }
                 Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
                     if pending_store
-                        .defer(&record, available_at_ms, SystemClock::now_ms())
+                        .defer(&record, available_at_ms)
                         .await
                         .unwrap_or(false)
                     {
@@ -280,3 +341,6 @@ where
     }
     settled
 }
+
+#[cfg(test)]
+mod tests;

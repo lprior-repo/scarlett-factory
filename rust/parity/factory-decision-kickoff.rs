@@ -4,16 +4,17 @@ use std::sync::Arc;
 use factory_board_engine::factory_contract::{work_item_branch, work_item_branch_source};
 use mastra_contracts::factory::legacy_github_work_item_branch;
 use mastra_contracts::factory_dispatch_settle::AttemptError;
-use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
+use mastra_pg::factory_dispatch_leases::{DeferredDecisionRow, begin_claim_transaction};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::ProjectReads;
 use super::factory_feed_events::Feed;
+use super::factory_intake_registry::RegistryError;
 use super::factory_manual_run_start::{
-    self, Accepted, LiveController, SourceSession, StartRequest, Started,
+    self, Accepted, ControllerError, LiveController, SourceSession, StartError, StartRequest, Started,
 };
 use super::factory_run_review_scope::is_pull_request_review;
 use super::factory_session_repository::{CardSeed, RunTarget, local_run_target, run_target};
@@ -42,14 +43,61 @@ pub(super) fn kickoff_key(row: &DeferredDecisionRow) -> String {
     format!("decision:{}:{}", row.id, row.delivery_generation)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DecisionRegistration<'a>(&'a DeferredDecisionRow);
+
+impl DecisionRegistration<'_> {
+    pub(super) async fn begin(
+        self,
+        pool: &PgPool,
+    ) -> Result<Transaction<'static, Postgres>, StartError> {
+        let row = self.0;
+        let mut tx = begin_claim_transaction(pool).await?;
+        let held = sqlx::query_scalar::<_, bool>(
+            "UPDATE factory_deferred_decisions SET updated_at = clock_timestamp()
+             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+                 AND delivery_generation = $4 AND status = 'leased' AND lease_owner = $5
+                 AND lease_expires_at > clock_timestamp() RETURNING true",
+        )
+        .bind(&row.id)
+        .bind(&row.org_id)
+        .bind(&row.factory_project_id)
+        .bind(row.delivery_generation)
+        .bind(row.lease_owner.as_deref())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if held.is_none() {
+            return Err(StartError::DecisionLeaseLost);
+        }
+        Ok(tx)
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static LOSE_REGISTRATION_REPLY: std::cell::Cell<bool>;
+}
+
+pub(super) async fn commit_registration(tx: Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    tx.commit().await?;
+    #[cfg(test)]
+    if matches!(LOSE_REGISTRATION_REPLY.try_with(|lost| lost.replace(false)), Ok(true)) {
+        return Err(sqlx::Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(())
+}
+
 pub(super) async fn enqueue(
     storage: &ProjectReads,
     feed: &Arc<Feed>,
     row: &DeferredDecisionRow,
 ) -> Result<bool, AttemptError> {
+    let registration = DecisionRegistration(row);
     match row.decision.get("type").and_then(Value::as_str) {
-        Some("invokeSkill") => invoke_skill(storage, feed, row).await.map(|()| true),
-        Some("sendMessage") => send_message(storage, row).await,
+        Some("invokeSkill") => invoke_skill(storage, feed, row, registration)
+            .await
+            .map(|()| true),
+        Some("sendMessage") => send_message(storage, row, registration).await,
         _ => Err(AttemptError::plain("unsupported Factory decision effect")),
     }
 }
@@ -57,6 +105,7 @@ pub(super) async fn enqueue(
 async fn send_message(
     storage: &ProjectReads,
     row: &DeferredDecisionRow,
+    registration: DecisionRegistration<'_>,
 ) -> Result<bool, AttemptError> {
     let item = row
         .work_item_id
@@ -76,7 +125,7 @@ async fn send_message(
         Some(Value::String(role)) if !role.trim().is_empty() => Some(role.as_str()),
         _ => return Err(AttemptError::plain("invalid sendMessage role")),
     };
-    let mut tx = storage.pool.begin().await.map_err(failed)?;
+    let mut tx = registration.begin(&storage.pool).await.map_err(start_error)?;
     let bindings: Vec<(String, bool)> = sqlx::query_as(
         "SELECT id::text, stop_requested_at IS NOT NULL FROM factory_run_bindings \
          WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
@@ -89,7 +138,7 @@ async fn send_message(
     .bind(role)
     .fetch_all(&mut *tx)
     .await
-    .map_err(failed)?;
+    .map_err(storage_error)?;
     if bindings.is_empty() && row.decision["prepareBinding"] != true {
         return Ok(false);
     }
@@ -113,7 +162,7 @@ async fn send_message(
     .bind(message)
     .execute(&mut *tx)
     .await
-    .map_err(failed)?
+    .map_err(storage_error)?
     .rows_affected();
     if inserted == 0 {
         let prior: Option<(String, Option<String>)> = sqlx::query_as(
@@ -125,7 +174,7 @@ async fn send_message(
         .bind(&kickoff_key)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(failed)?;
+        .map_err(storage_error)?;
         if prior.as_ref().is_none_or(|(prior_binding, prior_message)| {
             prior_binding != binding_id || prior_message.as_deref() != Some(message)
         }) {
@@ -134,7 +183,7 @@ async fn send_message(
             ));
         }
     }
-    tx.commit().await.map_err(failed)?;
+    commit_registration(tx).await.map_err(commit_error)?;
     Ok(true)
 }
 
@@ -154,7 +203,7 @@ async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<Strin
         .collect::<Vec<Original<'_>>>();
     let overrides = skill_overrides::list_overrides(pool, LOCAL, project)
         .await
-        .map_err(failed)?;
+        .map_err(storage_error)?;
     let skills = skill_overrides::catalog(&originals, &overrides, &factory_skill_yaml::decode)
         .map_err(failed)?;
     let skill = skills
@@ -178,6 +227,7 @@ async fn invoke_skill(
     storage: &ProjectReads,
     feed: &Arc<Feed>,
     row: &DeferredDecisionRow,
+    registration: DecisionRegistration<'_>,
 ) -> Result<(), AttemptError> {
     let decision = &row.decision;
     let role = required_string(decision, "role")?;
@@ -211,7 +261,7 @@ async fn invoke_skill(
             "invokeSkill binding does not use a prepared Factory thread",
         ));
     }
-    let mut connection = pool.acquire().await.map_err(failed)?;
+    let mut connection = pool.acquire().await.map_err(storage_error)?;
     let repos = match &source {
         Some(source) => vec![ProjectRepository {
             provider: source.provider.clone(),
@@ -227,7 +277,7 @@ async fn invoke_skill(
             item,
         )
         .await
-        .map_err(failed)?;
+        .map_err(storage_error)?;
         (String::new(), ready_card(target)?)
     } else {
         let mut selected = Err(AttemptError::plain("Factory session repository not found"));
@@ -245,7 +295,7 @@ async fn invoke_skill(
                 },
             )
             .await
-            .map_err(failed)?;
+            .map_err(storage_error)?;
             match target {
                 RunTarget::BoundRepositoryMissing => continue,
                 RunTarget::Conflict(rejection) => {
@@ -271,7 +321,10 @@ async fn invoke_skill(
                 stored,
             )
             .await
-            .map_err(failed)?
+            .map_err(|error| match error {
+                RegistryError::Database(error) => storage_error(error),
+                other => failed(other),
+            })?
         } else {
             false
         };
@@ -285,7 +338,7 @@ async fn invoke_skill(
     let review_branch = if untrusted_checkout {
         super::factory_run_review_scope::review_branch(pool, item, &row.factory_project_id)
             .await
-            .map_err(failed)?
+            .map_err(storage_error)?
     } else {
         None
     };
@@ -345,6 +398,7 @@ async fn invoke_skill(
         session: &session_id,
         thread_title: title,
         kickoff_key: &kickoff_key,
+        deferred: Some(registration),
         card: Some(item),
         expected_binding: expected_binding.as_deref(),
         role,
@@ -367,7 +421,7 @@ async fn invoke_skill(
         &accepted,
     )
     .await
-    .map_err(failed)?
+    .map_err(start_error)?
     {
         Started::Prepared(_) => Ok(()),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
@@ -415,7 +469,7 @@ async fn create_session(
     .bind(legacy_github_work_item_branch(branch))
     .fetch_one(pool)
     .await
-    .map_err(failed)?;
+    .map_err(storage_error)?;
     let session = sessions::create(
         pool,
         &NewSession {
@@ -432,7 +486,10 @@ async fn create_session(
         chrono::Utc::now(),
     )
     .await
-    .map_err(failed)?;
+    .map_err(|error| match error {
+        sessions::CreateError::Database(error) => storage_error(error),
+        other => failed(other),
+    })?;
     Ok((
         session.session_id,
         SourceSession {
@@ -473,7 +530,7 @@ async fn binding_source(
     .bind(integrations)
     .fetch_optional(pool)
     .await
-    .map_err(failed)
+    .map_err(storage_error)
 }
 
 fn ready_card(
@@ -518,7 +575,7 @@ async fn project_repositories(
     .bind(&row.org_id)
     .fetch_all(&mut *connection)
     .await
-    .map_err(failed)
+    .map_err(storage_error)
 }
 
 fn decision_session_id(kickoff_key: &str) -> String {
@@ -541,4 +598,49 @@ fn required_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, AttemptEr
 
 fn failed(error: impl Display) -> AttemptError {
     AttemptError::plain(error.to_string())
+}
+
+fn start_error(error: StartError) -> AttemptError {
+    match error {
+        StartError::Database(error) | StartError::Controller(ControllerError::Database(error)) => {
+            storage_error(error)
+        }
+        StartError::Commit(error) => commit_error(error),
+        StartError::DecisionLeaseLost => postpone(),
+        other => failed(other),
+    }
+}
+
+fn commit_error(error: sqlx::Error) -> AttemptError {
+    let code = error.as_database_error().and_then(|error| error.code());
+    if code.as_deref().is_some_and(|code| code.starts_with("23")) {
+        return failed(error);
+    }
+    defer_storage_error(error)
+}
+
+fn storage_error(error: sqlx::Error) -> AttemptError {
+    let code = error.as_database_error().and_then(|error| error.code());
+    if matches!(error, sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::Protocol(_))
+        || code.as_deref().is_some_and(|code| {
+            code.starts_with("08")
+                || matches!(
+                    code,
+                    "40001" | "40003" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03"
+                )
+        })
+    {
+        return defer_storage_error(error);
+    }
+    failed(error)
+}
+
+fn defer_storage_error(error: sqlx::Error) -> AttemptError {
+    let sqlstate = error.as_database_error().and_then(|error| error.code());
+    tracing::warn!(?sqlstate, "Factory kickoff registration deferred after a storage error");
+    postpone()
+}
+
+fn postpone() -> AttemptError {
+    AttemptError::Postponed { available_at_ms: None }
 }
