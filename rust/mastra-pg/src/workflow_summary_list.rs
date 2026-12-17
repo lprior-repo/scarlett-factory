@@ -1,16 +1,18 @@
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row, Transaction};
 use thiserror::Error;
+
+use crate::workflow_state_reads::begin_read_snapshot;
 
 #[path = "workflow_run_list.rs"]
 mod run_list;
+pub use run_list::list_public_v2_workflow_runs as list_public_workflow_runs;
 pub use run_list::{
     PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListPage, WorkflowRunListRow,
-    WorkflowRunListTime, list_public_workflow_runs,
+    WorkflowRunListTime, list_public_v2_workflow_runs,
 };
 
-const SNAPSHOTS: &str = "mastra_workflow_snapshot";
-const RUNS: &str = "mastra_workflow_runs";
+const ORDER: &str = r#"p."createdAt" DESC, p.workflow_name, p.run_id"#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkflowRunSummaryFilter<'a> {
@@ -56,254 +58,227 @@ pub enum WorkflowRunSummaryError {
     Database(#[from] sqlx::Error),
 }
 
-#[derive(Clone, Debug)]
-struct WhereClauses<'a> {
-    v1: String,
-    v2: String,
-    binds: Vec<&'a str>,
+#[derive(Clone, Copy)]
+enum DateBound<'a> {
+    Zoned(&'a str),
+    WallMillis(i64),
 }
 
-fn ident(value: &str) -> Result<String, WorkflowRunSummaryError> {
-    if value.is_empty() || value.contains('\0') {
+impl<'a> DateBound<'a> {
+    fn zoned(value: Option<&'a str>) -> Option<Self> {
+        value.filter(|text| !text.is_empty()).map(Self::Zoned)
+    }
+
+    fn push(self, query: &mut QueryBuilder<'a, Postgres>) {
+        match self {
+            Self::Zoned(text) => {
+                query.push_bind(text).push("::text::timestamptz");
+            }
+            Self::WallMillis(ms) => {
+                query
+                    .push("(TIMESTAMP 'epoch' + make_interval(days => (")
+                    .push_bind(ms)
+                    .push("::bigint / 86400000)::int) + (")
+                    .push_bind(ms)
+                    .push("::bigint % 86400000)::int * INTERVAL '1 millisecond')");
+            }
+        }
+    }
+}
+
+struct RunScope<'a> {
+    workflow_name: Option<&'a str>,
+    resource_id: Option<&'a str>,
+    thread_id: Option<&'a str>,
+    status: Option<&'a str>,
+    from: Option<DateBound<'a>>,
+    to: Option<DateBound<'a>>,
+}
+
+struct V2ListPlan<'a> {
+    table: String,
+    scope: RunScope<'a>,
+}
+
+impl<'a> V2ListPlan<'a> {
+    fn new(schema: &str, scope: RunScope<'a>) -> Self {
+        let table = format!(r#""{}"."mastra_workflow_runs""#, schema.replace('"', "\"\""));
+        Self { table, scope }
+    }
+
+    fn push_scope(&self, query: &mut QueryBuilder<'a, Postgres>) {
+        let mut join = " WHERE ";
+        for (column, value) in [
+            ("p.workflow_name", self.scope.workflow_name),
+            ("p.status", self.scope.status),
+            (r#"p."resourceId""#, self.scope.resource_id),
+            (r#"p."threadId""#, self.scope.thread_id),
+        ] {
+            if let Some(value) = value.filter(|text| !text.is_empty()) {
+                query.push(join).push(column).push(" = ").push_bind(value);
+                join = " AND ";
+            }
+        }
+        for (comparison, bound) in [
+            (r#"p."createdAt" >= "#, self.scope.from),
+            (r#"p."createdAt" <= "#, self.scope.to),
+        ] {
+            if let Some(bound) = bound {
+                query.push(join).push(comparison);
+                bound.push(query);
+                join = " AND ";
+            }
+        }
+    }
+
+    fn page_query(&self, pagination: Option<(i64, i64)>) -> QueryBuilder<'a, Postgres> {
+        let mut query = QueryBuilder::new(format!(
+            r#"WITH page AS MATERIALIZED (
+                SELECT p.workflow_name, p.run_id, p."createdAt" FROM {} p"#,
+            self.table
+        ));
+        self.push_scope(&mut query);
+        query.push(" ORDER BY ").push(ORDER);
+        if let Some((limit, offset)) = pagination {
+            query
+                .push(" LIMIT ")
+                .push_bind(limit)
+                .push(" OFFSET ")
+                .push_bind(offset);
+        }
+        query.push(")");
+        query
+    }
+
+    fn run_join_target(&self) -> String {
+        format!(
+            "{} r ON (r.workflow_name, r.run_id) = (p.workflow_name, p.run_id)",
+            self.table
+        )
+    }
+
+    async fn total(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        pagination: Option<(i64, i64)>,
+        page_len: i64,
+    ) -> Result<i64, sqlx::Error> {
+        let Some((limit, offset)) = pagination else {
+            return Ok(page_len);
+        };
+        if page_len < limit && (page_len > 0 || offset == 0) {
+            return offset.checked_add(page_len).ok_or_else(|| {
+                sqlx::Error::Protocol("workflow run count exceeds the supported range".into())
+            });
+        }
+        let mut query = QueryBuilder::new(format!("SELECT count(*) FROM {} p", self.table));
+        self.push_scope(&mut query);
+        query.build_query_scalar().fetch_one(&mut **tx).await
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SummaryFields {
+    Public,
+    Background,
+}
+
+fn summary_projection(fields: SummaryFields) -> String {
+    let parent = match fields {
+        SummaryFields::Public => "",
+        SummaryFields::Background => {
+            r#",
+            'parentWorkflow', CASE
+                WHEN jsonb_typeof(r.header #> '{parentWorkflow,workflowId}') = 'string'
+                 AND jsonb_typeof(r.header #> '{parentWorkflow,runId}') = 'string'
+                 AND r.header #>> '{parentWorkflow,workflowId}' <> ''
+                 AND r.header #>> '{parentWorkflow,runId}' <> ''
+                THEN jsonb_build_object(
+                    'workflowId', r.header #> '{parentWorkflow,workflowId}',
+                    'runId', r.header #> '{parentWorkflow,runId}'
+                )
+            END"#
+        }
+    };
+    format!(
+        "jsonb_strip_nulls(jsonb_build_object(\n            'status', r.header -> 'status', 'timestamp', r.header -> 'timestamp'{parent}\n        ))"
+    )
+}
+
+fn summary_pagination(
+    filter: &WorkflowRunSummaryFilter<'_>,
+) -> Result<Option<(i64, i64)>, WorkflowRunSummaryError> {
+    let (Some(PerPage::Count(count)), Some(page)) = (filter.per_page, filter.page) else {
+        return Ok(None);
+    };
+    if count < 0 {
+        return Err(WorkflowRunSummaryError::InvalidArgument(
+            "perPage must be >= 0",
+        ));
+    }
+    let offset = page
+        .checked_mul(count)
+        .filter(|offset| *offset >= 0)
+        .ok_or(WorkflowRunSummaryError::InvalidArgument(
+            "invalid page offset",
+        ))?;
+    Ok(Some((count, offset)))
+}
+
+pub async fn list_v2_workflow_run_summaries(
+    pool: &PgPool,
+    filter: WorkflowRunSummaryFilter<'_>,
+) -> Result<WorkflowRunSummaryPage, WorkflowRunSummaryError> {
+    if filter.schema.is_empty() || filter.schema.contains('\0') {
         return Err(WorkflowRunSummaryError::InvalidArgument(
             "schema must be a non-empty SQL identifier",
         ));
     }
-    Ok(format!("\"{}\"", value.replace('"', "\"\"")))
-}
-
-async fn column_type(
-    pool: &PgPool,
-    schema: &str,
-    table: &str,
-    column: &str,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>("SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3")
-        .bind(schema).bind(table).bind(column).fetch_optional(pool).await
-}
-
-fn snapshot_summary(state: &str) -> String {
-    format!(
-        "(SELECT jsonb_strip_nulls(jsonb_build_object('status', r.status, 'timestamp', r.\"timestamp\", 'parentWorkflow', CASE WHEN jsonb_typeof(r.\"parentWorkflow\" -> 'workflowId') = 'string' AND jsonb_typeof(r.\"parentWorkflow\" -> 'runId') = 'string' AND r.\"parentWorkflow\" ->> 'workflowId' <> '' AND r.\"parentWorkflow\" ->> 'runId' <> '' THEN jsonb_build_object('workflowId', r.\"parentWorkflow\" -> 'workflowId', 'runId', r.\"parentWorkflow\" -> 'runId') END)) FROM (SELECT {state} AS state OFFSET 0) AS summary_source, jsonb_to_record(CASE WHEN jsonb_typeof(summary_source.state) = 'object' THEN summary_source.state END) AS r(status jsonb, \"timestamp\" jsonb, \"parentWorkflow\" jsonb))"
-    )
-}
-
-fn nonempty(value: Option<&str>) -> Option<&str> {
-    value.filter(|value| !value.is_empty())
-}
-
-fn where_clauses<'a>(
-    filter: &WorkflowRunSummaryFilter<'a>,
-    snapshot_jsonb: bool,
-    snapshot_resource: bool,
-    date_bound: fn(usize) -> String,
-) -> WhereClauses<'a> {
-    let mut binds = Vec::new();
-    let mut v1 = Vec::new();
-    let mut v2 = Vec::new();
-    let mut index = 1;
-    if let Some(value) = nonempty(filter.workflow_name) {
-        binds.push(value);
-        v1.push(format!("workflow_name = ${index}"));
-        v2.push(format!("workflow_name = ${index}"));
-        index += 1;
-    }
-    if let Some(value) = nonempty(filter.status) {
-        binds.push(value);
-        let status_expr = if snapshot_jsonb {
-            "snapshot ->> 'status'"
-        } else {
-            "regexp_replace(snapshot::text, '\\\\u(0000|[Dd][89A-Fa-f][0-9A-Fa-f]{2})', '', 'g')::jsonb ->> 'status'"
-        };
-        v1.push(format!("{status_expr} = ${index}"));
-        v2.push(format!("status = ${index}"));
-        index += 1;
-    }
-    if let Some(value) = nonempty(filter.resource_id) {
-        binds.push(value);
-        if snapshot_resource {
-            v1.push(format!("\"resourceId\" = ${index}"));
-        }
-        v2.push(format!("\"resourceId\" = ${index}"));
-        index += 1;
-    }
-    if let Some(value) = nonempty(filter.thread_id) {
-        binds.push(value);
-        if snapshot_jsonb {
-            v1.push(format!("COALESCE(jsonb_path_query_first(snapshot, '$.context.* ? (@.status == \"suspended\").suspendPayload.__streamState.messageList.memoryInfo.threadId') #>> '{{}}', snapshot #>> '{{context,input,messageListState,memoryInfo,threadId}}') = ${index}"));
-        }
-        v2.push(format!("\"threadId\" = ${index}"));
-        index += 1;
-    }
-    if let Some(value) = nonempty(filter.from_date) {
-        binds.push(value);
-        let condition = format!("\"createdAt\" >= {}", date_bound(index));
-        v1.push(condition.clone());
-        v2.push(condition);
-        index += 1;
-    }
-    if let Some(value) = nonempty(filter.to_date) {
-        binds.push(value);
-        let condition = format!("\"createdAt\" <= {}", date_bound(index));
-        v1.push(condition.clone());
-        v2.push(condition);
-    }
-    let join = |items: Vec<String>| {
-        if items.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", items.join(" AND "))
-        }
-    };
-    WhereClauses {
-        v1: join(v1),
-        v2: join(v2),
-        binds,
-    }
-}
-
-struct SnapshotColumns {
-    resource: bool,
-    created_z: bool,
-    updated_z: bool,
-}
-
-fn build_query(
-    schema: &str,
-    where_clauses: &WhereClauses<'_>,
-    snapshot: &str,
-    columns: SnapshotColumns,
-    limit: bool,
-) -> String {
-    let snapshots = format!("{schema}.\"{SNAPSHOTS}\"");
-    let runs = format!("{schema}.\"{RUNS}\"");
-    let resource = if columns.resource {
-        "\"resourceId\""
-    } else {
-        "NULL::text AS \"resourceId\""
-    };
-    let created_z = if columns.created_z {
-        "\"createdAtZ\""
-    } else {
-        "NULL::timestamptz AS \"createdAtZ\""
-    };
-    let updated_z = if columns.updated_z {
-        "\"updatedAtZ\""
-    } else {
-        "NULL::timestamptz AS \"updatedAtZ\""
-    };
-    let v1_summary = snapshot_summary(snapshot);
-    let v2_summary = snapshot_summary("header");
-    let branches = format!(
-        "SELECT workflow_name, run_id, {resource}, {v1_summary} AS snapshot, \"createdAt\", {created_z}, \"updatedAt\", {updated_z}, false AS is_journal FROM {snapshots} {} \
-         UNION ALL SELECT workflow_name, run_id, \"resourceId\", {v2_summary} AS snapshot, \"createdAt\", \"createdAtZ\", \"updatedAt\", \"updatedAtZ\", true AS is_journal FROM {runs} {}",
-        where_clauses.v1, where_clauses.v2,
+    let pagination = summary_pagination(&filter)?;
+    let plan = V2ListPlan::new(
+        filter.schema,
+        RunScope {
+            workflow_name: filter.workflow_name,
+            resource_id: filter.resource_id,
+            thread_id: filter.thread_id,
+            status: filter.status,
+            from: DateBound::zoned(filter.from_date),
+            to: DateBound::zoned(filter.to_date),
+        },
     );
-    let page_clause = if limit {
-        format!(
-            " LIMIT ${} OFFSET ${}",
-            where_clauses.binds.len() + 1,
-            where_clauses.binds.len() + 2
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "SELECT p.workflow_name, p.run_id, p.snapshot, p.\"resourceId\", p.is_journal, to_char(COALESCE(p.\"createdAtZ\", p.\"createdAt\") AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(COALESCE(p.\"updatedAtZ\", p.\"updatedAt\") AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at FROM ({branches} ORDER BY \"createdAt\" DESC{page_clause}) p ORDER BY p.\"createdAt\" DESC"
-    )
-}
-
-pub async fn list_workflow_run_summaries(
-    pool: &PgPool,
-    filter: WorkflowRunSummaryFilter<'_>,
-) -> Result<WorkflowRunSummaryPage, WorkflowRunSummaryError> {
-    let schema = ident(filter.schema)?;
-    let pagination = match (filter.per_page, filter.page) {
-        (Some(PerPage::Count(count)), Some(page)) => {
-            if count < 0 {
-                return Err(WorkflowRunSummaryError::InvalidArgument(
-                    "perPage must be >= 0",
-                ));
-            }
-            let offset = page
-                .checked_mul(count)
-                .filter(|offset| *offset >= 0)
-                .ok_or(WorkflowRunSummaryError::InvalidArgument(
-                    "invalid page offset",
-                ))?;
-            Some((count, offset))
-        }
-        _ => None,
-    };
-    let snapshot_type = column_type(pool, filter.schema, SNAPSHOTS, "snapshot").await?;
-    let columns = SnapshotColumns {
-        resource: column_type(pool, filter.schema, SNAPSHOTS, "resourceId")
-            .await?
-            .is_some(),
-        created_z: column_type(pool, filter.schema, SNAPSHOTS, "createdAtZ")
-            .await?
-            .is_some(),
-        updated_z: column_type(pool, filter.schema, SNAPSHOTS, "updatedAtZ")
-            .await?
-            .is_some(),
-    };
-    let snapshot_jsonb = snapshot_type.as_deref() == Some("jsonb");
-    let v1_snapshot = if snapshot_jsonb {
-        "snapshot"
-    } else {
-        "regexp_replace(snapshot::text, '\\\\u(0000|[Dd][89A-Fa-f][0-9A-Fa-f]{2})', '', 'g')::jsonb"
-    };
-    let clauses = where_clauses(&filter, snapshot_jsonb, columns.resource, |i| {
-        format!("${i}::timestamptz")
-    });
-    let sql = build_query(
-        &schema,
-        &clauses,
-        v1_snapshot,
-        columns,
-        pagination.is_some(),
-    );
-    let query = clauses
-        .binds
-        .iter()
-        .fold(sqlx::query(&sql), |q, text| q.bind(*text));
-    let query = match pagination {
-        Some((limit, offset)) => query.bind(limit).bind(offset),
-        None => query,
-    };
-    let rows = query.fetch_all(pool).await?;
-    let runs = rows
-        .into_iter()
-        .map(|row| {
-            Ok::<_, sqlx::Error>(WorkflowRunSummary {
+    let mut tx = begin_read_snapshot(pool).await?;
+    let mut query = plan.page_query(pagination);
+    let summary = summary_projection(SummaryFields::Background);
+    let runs_table = plan.run_join_target();
+    query.push(format!(
+        r#"
+        SELECT p.workflow_name, p.run_id, {summary} AS snapshot, r."resourceId",
+            to_char(COALESCE(r."createdAtZ", p."createdAt") AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+            to_char(COALESCE(r."updatedAtZ", r."updatedAt") AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+        FROM page p JOIN {runs_table}
+        ORDER BY {ORDER}
+        "#
+    ));
+    let runs = query
+        .build()
+        .try_map(|row: sqlx::postgres::PgRow| {
+            Ok(WorkflowRunSummary {
                 workflow_name: row.try_get("workflow_name")?,
                 run_id: row.try_get("run_id")?,
                 snapshot: row.try_get("snapshot")?,
                 resource_id: row.try_get("resourceId")?,
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
-                storage_version: row.try_get::<bool, _>("is_journal")?.then_some(2),
+                storage_version: Some(2),
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let page_len = runs.len() as i64;
-    let total = match pagination {
-        Some((limit, offset)) if page_len == limit || (page_len == 0 && offset > 0) => {
-            let count_sql = format!(
-                "SELECT (SELECT COUNT(*) FROM {schema}.\"{SNAPSHOTS}\" {}) + (SELECT COUNT(*) FROM {schema}.\"{RUNS}\" {})",
-                clauses.v1, clauses.v2
-            );
-            clauses
-                .binds
-                .iter()
-                .fold(sqlx::query_scalar::<_, i64>(&count_sql), |q, text| {
-                    q.bind(*text)
-                })
-                .fetch_one(pool)
-                .await?
-        }
-        Some((_, offset)) => offset + page_len,
-        None => page_len,
-    };
+        .fetch_all(&mut *tx)
+        .await?;
+    let len =
+        i64::try_from(runs.len()).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    let total = plan.total(&mut tx, pagination, len).await?;
+    tx.commit().await?;
     Ok(WorkflowRunSummaryPage { runs, total })
 }
