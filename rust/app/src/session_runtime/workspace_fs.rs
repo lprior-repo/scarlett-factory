@@ -99,6 +99,7 @@ pub struct Checkout {
     system_root: OwnedFd,
     configured_parent: String,
     relative: String,
+    pub(super) keyword_index: super::workspace_lexical::Index,
 }
 
 impl Checkout {
@@ -111,7 +112,7 @@ impl Checkout {
         let root = checkout_root(&system_root, &configured_parent, &relative)?;
         same_stat(&fs::fstat(&root)?, &fs::fstat(materialized)?)?;
         let git = open_at(&root, ".git", DIRECTORY)?;
-        Ok(Self { root, git, system_root, configured_parent, relative })
+        Ok(Self { root, git, system_root, configured_parent, relative, keyword_index: Default::default() })
     }
 
     pub fn resolve_path(&self, path: &str) -> Result<WorkspacePath, FsError> {
@@ -144,19 +145,24 @@ impl Checkout {
     }
 
     pub fn read(&self, path: &WorkspacePath) -> Result<Vec<u8>, FsError> {
+        self.read_bounded(path, MAX_FILE_BYTES)
+    }
+
+    pub(super) fn read_bounded(&self, path: &WorkspacePath, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+        let limit = max_bytes.min(MAX_FILE_BYTES);
         let pinned = open_at(&self.root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
         let expected = fs::fstat(&pinned)?;
         if kind(&expected)? != EntryKind::File {
             return Err(FsError::Unsafe);
         }
         let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
-        if size > MAX_FILE_BYTES {
+        if size > limit {
             return Err(FsError::Limit);
         }
         let file = reopen_regular(&pinned, &expected)?;
         let mut bytes = Vec::with_capacity(size);
-        File::from(file).take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_FILE_BYTES {
+        File::from(file).take((limit + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
             return Err(FsError::Limit);
         }
         Ok(bytes)

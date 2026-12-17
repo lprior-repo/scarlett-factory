@@ -1144,6 +1144,7 @@ pub(crate) mod test_support {
             dispatch_enabled: false,
             sandbox_env_key: sandbox_key,
             cold_model_catalog: false,
+            bm25_search: false,
             catalog_state: crate::catalog_environment::CatalogState::Unavailable,
             provider_check_client: Default::default(),
             gitlab: None,

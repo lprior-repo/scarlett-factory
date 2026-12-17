@@ -195,6 +195,8 @@ use native::execute;
 #[cfg(target_os = "linux")]
 pub(super) use native::detail;
 #[cfg(target_os = "linux")]
+pub(super) use native::failure;
+#[cfg(target_os = "linux")]
 pub(super) use super::registrations::discovery;
 
 #[cfg(not(target_os = "linux"))]

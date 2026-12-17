@@ -7,6 +7,8 @@ mod workspace;
 #[cfg(target_os = "linux")]
 pub mod workspace_fs;
 #[cfg(target_os = "linux")]
+mod workspace_lexical;
+#[cfg(target_os = "linux")]
 pub mod workspace_registration;
 #[cfg(target_os = "linux")]
 mod workspace_materialization;

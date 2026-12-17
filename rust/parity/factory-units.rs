@@ -715,6 +715,7 @@ pub struct ProjectReads {
     pub dispatch_enabled: bool,
     pub sandbox_env_key: SandboxEnvKey,
     pub cold_model_catalog: bool,
+    pub bm25_search: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
     pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,

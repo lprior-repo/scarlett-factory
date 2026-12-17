@@ -47,10 +47,14 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> TestResult<Self> {
-        Self::for_owner("local").await
+        Self::for_owner_with_bm25("local", false).await
     }
 
     async fn for_owner(owner: &str) -> TestResult<Self> {
+        Self::for_owner_with_bm25(owner, false).await
+    }
+
+    async fn for_owner_with_bm25(owner: &str, bm25: bool) -> TestResult<Self> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let temp = tempfile::tempdir()?;
         let parent = temp.path().join("sandboxes");
@@ -73,6 +77,7 @@ impl Fixture {
         let mut storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         storage.sessions = sessions.clone();
         storage.integrations = &["github"];
+        storage.bm25_search = bm25;
         let pool = sqlx::postgres::PgPoolOptions::new().max_connections(4).connect(&db.url()).await?;
         storage.pool = pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -222,6 +227,92 @@ async fn mounted_workspace_private_owner_and_org_visibility() -> TestResult {
         .bind(ROW).execute(&fixture.pool).await?;
     assert_eq!(fixture.send(Method::POST, &index, Some(json!({"path":"shared","content":"same organization"}))).await?,
         (StatusCode::NOT_FOUND, json!({"error":"No workspace configured"})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_bm25_ranked_search_and_stale_documents() -> TestResult {
+    let fixture = Fixture::for_owner_with_bm25("local", true).await?;
+    fixture.publish().await?;
+    let alpha = "alpha.txt";
+    let beta = "beta.txt";
+    fs::write(fixture.checkout.join(alpha), "the rust ledger compiles the rust ledger")?;
+    fs::write(fixture.checkout.join(beta), "the ledger compiles once")?;
+    let index = format!("/{KEY}/index");
+    let alpha_body = json!({"path": alpha, "content": "the rust ledger compiles the rust ledger"});
+    assert_eq!(fixture.send(Method::POST, &index, Some(alpha_body.clone())).await?,
+        (StatusCode::OK, json!({"success": true, "path": alpha})));
+    assert_eq!(fixture.send(Method::POST, &index, Some(json!({"path": beta, "content": "the ledger compiles once"}))).await?,
+        (StatusCode::OK, json!({"success": true, "path": beta})));
+    assert_eq!(fixture.send(Method::POST, &index, Some(alpha_body.clone())).await?,
+        (StatusCode::OK, json!({"success": true, "path": alpha})));
+    let (status, detail) = fixture.send(Method::GET, &format!("/{KEY}"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["capabilities"]["canBM25"], true);
+    assert_eq!(detail["capabilities"]["canVector"], false);
+    assert_eq!(detail["capabilities"]["canHybrid"], false);
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["query"], "rust");
+    assert_eq!(body["mode"], "bm25");
+    let results = body["results"].as_array().ok_or("results")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["id"], alpha);
+    assert_eq!(results[0]["content"], "the rust ledger compiles the rust ledger");
+    assert_eq!(results[0]["lineRange"], json!({"start": 1, "end": 1}));
+    assert_eq!(results[0]["scoreDetails"]["bm25"], results[0]["score"]);
+    assert!(results[0]["score"].as_f64().ok_or("score")? > 0.0);
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust%20ledger%20rust"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let results = body["results"].as_array().ok_or("results")?;
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["id"], alpha);
+    assert_eq!(results[1]["id"], beta);
+    assert!(results[0]["score"].as_f64().ok_or("score")? > results[1]["score"].as_f64().ok_or("score")?);
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust%20ledger%20rust&topK=1"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let results = body["results"].as_array().ok_or("results")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["id"], alpha);
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust%20ledger%20rust&minScore=1000"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().ok_or("results")?.len(), 0);
+    fs::write(fixture.checkout.join(alpha), "a completely different payload entirely")?;
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=rust"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().ok_or("results")?.len(), 0);
+    fs::remove_file(fixture.checkout.join(beta))?;
+    let (status, body) = fixture.send(Method::GET, &format!("/{KEY}/search?query=ledger"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().ok_or("results")?.len(), 0);
+    assert_eq!(fixture.send(Method::POST, &index, Some(json!({"path": beta, "content": "the ledger compiles once"}))).await?,
+        (StatusCode::NOT_FOUND, json!({"error": format!("Path \"{beta}\" not found")})));
+    assert_eq!(fixture.send(Method::GET, "/mfw-unknown/search?query=rust", None).await?,
+        (StatusCode::OK, json!({"results": [], "query": "rust", "mode": "bm25"})));
+    assert_eq!(fixture.send(Method::GET, &format!("/{KEY}/search?query=rust&mode=vector"), None).await?,
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "Vector search requires vector configuration."})));
+    assert_eq!(fixture.send(Method::GET, &format!("/{KEY}/search?query=rust&mode=hybrid"), None).await?,
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "Hybrid search requires both vector and BM25 configuration."})));
+    fixture.sessions.retire_materialized_checkout(&fixture.live).await?;
+    assert_eq!(fixture.send(Method::GET, &format!("/{KEY}/search?query=ledger"), None).await?,
+        (StatusCode::OK, json!({"results": [], "query": "ledger", "mode": "bm25"})));
+    assert_eq!(fixture.send(Method::POST, &index, Some(alpha_body)).await?,
+        (StatusCode::NOT_FOUND, json!({"error": "No workspace configured"})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_bm25_default_off_preserves_disabled_lane() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    fs::write(fixture.checkout.join("value"), "ledger compiles rust")?;
+    assert_eq!(fixture.send(Method::POST, &format!("/{KEY}/index"), Some(json!({"path": "value", "content": "ledger compiles rust"}))).await?,
+        (StatusCode::BAD_REQUEST, json!({"error": "Workspace does not have search configured"})));
+    assert_eq!(fixture.send(Method::GET, &format!("/{KEY}/search?query=rust"), None).await?,
+        (StatusCode::OK, json!({"results": [], "query": "rust", "mode": "bm25"})));
+    let (status, detail) = fixture.send(Method::GET, &format!("/{KEY}"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["capabilities"]["canBM25"], false);
     Ok(())
 }
 
