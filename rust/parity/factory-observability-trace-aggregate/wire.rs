@@ -11,6 +11,7 @@ pub(super) struct Body {
     dimensions: Vec<(String, String)>,
     measures: Vec<(String, String)>,
     interval: bool,
+    cost: bool,
 }
 
 impl Body {
@@ -31,6 +32,7 @@ impl Body {
                 .map(|(i, name)| (format!("m{i}"), name.clone()))
                 .collect(),
             interval: plan.width_s.is_some(),
+            cost: plan.has_cost(),
         }
     }
 
@@ -62,14 +64,17 @@ impl Body {
         let mut number = ryu_js::Buffer::new();
         for (i, (column, name)) in self.measures.iter().enumerate() {
             out.member(i, name)?;
-            match row.try_get::<Option<f64>, _>(column.as_str())? {
-                Some(value) if value.is_finite() => {
-                    out.bytes(number.format_finite(value).as_bytes())?
-                }
-                _ => out.bytes(b"null")?,
-            }
+            out.number(&mut number, row.try_get(column.as_str())?)?;
         }
-        out.bytes(b"}}")
+        out.bytes(b"}")?;
+        if self.cost {
+            out.bytes(b",\"cost\":{\"coverage\":")?;
+            out.number(&mut number, row.try_get("cost_coverage")?)?;
+            out.bytes(b",\"unit\":")?;
+            out.json(&row.try_get::<Option<&str>, _>("cost_unit")?)?;
+            out.bytes(b"}")?;
+        }
+        out.bytes(b"}")
     }
 
     pub(super) fn finish(mut self, truncated: bool) -> Result<Vec<u8>, DbFailure> {
@@ -97,6 +102,13 @@ impl Capped<'_> {
                 DbFailure::Other(error.to_string())
             }
         })
+    }
+
+    fn number(&mut self, buffer: &mut ryu_js::Buffer, value: Option<f64>) -> Result<(), DbFailure> {
+        match value {
+            Some(value) if value.is_finite() => self.bytes(buffer.format_finite(value).as_bytes()),
+            _ => self.bytes(b"null"),
+        }
     }
 
     fn member(&mut self, index: usize, name: &str) -> Result<(), DbFailure> {

@@ -12,13 +12,18 @@ use tower::ServiceExt as _;
 use super::super::observability_traces::delta_tests::{fixture, router_for};
 
 const PATH: &str = "/api/observability/traces/aggregate";
+static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
+
+#[path = "factory-observability-trace-aggregate/usage-tests.rs"]
+mod usage;
 
 async fn submit(app: &axum::Router, body: Value, status: StatusCode) -> Result<Value> {
     let req = Request::post(PATH)
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
+    let _request = REQUESTS.lock().await;
     let reply = timeout(Duration::from_secs(15), app.clone().oneshot(req)).await??;
     let actual = reply.status();
     let bytes = to_bytes(reply.into_body(), super::sql::BYTE_CAP).await?;
@@ -220,8 +225,7 @@ async fn validates_before_storage_and_rejects_outside_slice() -> Result<()> {
     assert_eq!(rejected["issues"][0]["path"], json!(["timeRange"]));
     assert_eq!(rejected["issues"][1]["path"], json!(["measures"]));
     for body in [
-        json!({"timeRange":window(),"measures":["tokens.input.sum"]}),
-        json!({"timeRange":window(),"measures":["count"],"where":{"scores":{"some":{"op":"exists","path":"spanId"}}}}),
+        json!({"timeRange":window(),"measures":["tokens.input.sum"],"where":{"scores":{"some":{"op":"exists","path":"spanId"}}}}),
         json!({"timeRange":window(),"measures":["count"],"where":{"feedback":{"some":{"op":"eq","left":{"path":"feedbackType"},"right":{"literal":"thumbs-up"}}}}}),
         json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"gt","left":{"path":"durationMs"},"right":{"literal":10}}}}}),
         json!({"timeRange":window(),"measures":["count"],"where":{"spans":{"some":{"op":"matches","left":{"path":"name"},"right":{"literal":"tool"}}}}}),
