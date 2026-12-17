@@ -9,6 +9,9 @@ use std::sync::Arc;
 use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
+#[path = "factory-mastra-api-observability-span-query/cursor_tests.rs"]
+mod cursor_tests;
+
 const FULL_SCHEMA: &str = r#"
     CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger
         LANGUAGE plpgsql

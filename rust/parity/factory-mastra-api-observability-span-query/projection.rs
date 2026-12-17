@@ -1,5 +1,5 @@
-use super::planner::to_iso_ms;
 use super::cursor::Cursor;
+use super::planner::to_iso_ms;
 use super::SpanQueryRequest;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -131,7 +131,7 @@ fn number_field(row: &PgRow, name: &str) -> Result<Value, ProjectionError> {
 
 pub(super) fn project_page(
     request: &SpanQueryRequest,
-    cursor: Option<&Cursor>,
+    _cursor: Option<&Cursor>,
     binding: &str,
     has_more: bool,
     page_rows: &[PgRow],
@@ -294,28 +294,27 @@ pub(super) fn project_page(
 
     let next = if has_more {
         let last_row = page_rows.last().ok_or(ProjectionError::Row(sqlx::Error::RowNotFound))?;
-        let sort_value: Value = match cursor.and_then(|cursor| cursor.sort_value.as_ref()) {
-            Some(sort_value) => sort_value.to_binding_json(),
-            None => match request.order_field.as_str() {
-                "startedAt" | "endedAt" => last_row
+        let sort_value: Value = match request.order_field.as_str() {
+            "startedAt" | "endedAt" => Value::String(
+                last_row
                     .try_get::<chrono::DateTime<chrono::Utc>, _>(request.order_field.as_str())
                     .map_err(ProjectionError::Row)?
-                    .pipe_iso_string(),
-                "durationMs" => last_row
-                    .try_get::<f64, _>("durationMs")
-                    .map_err(ProjectionError::Row)?
-                    .pipe_number(),
-                "timeToFirstChunkMs" | "timeToFirstTokenMs" => last_row
-                    .try_get::<Option<f64>, _>(request.order_field.as_str())
-                    .map_err(ProjectionError::Row)?
-                    .map(|value| value.pipe_number())
-                    .unwrap_or(Value::Null),
-                _ => last_row
-                    .try_get::<Option<String>, _>(request.order_field.as_str())
-                    .map_err(ProjectionError::Row)?
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-            },
+                    .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            ),
+            "durationMs" => last_row
+                .try_get::<f64, _>("durationMs")
+                .map_err(ProjectionError::Row)?
+                .pipe_number(),
+            "timeToFirstChunkMs" | "timeToFirstTokenMs" => last_row
+                .try_get::<Option<f64>, _>(request.order_field.as_str())
+                .map_err(ProjectionError::Row)?
+                .map(|value| value.pipe_number())
+                .unwrap_or(Value::Null),
+            _ => last_row
+                .try_get::<Option<String>, _>(request.order_field.as_str())
+                .map_err(ProjectionError::Row)?
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         };
         let envelope = json!({
             "version": 1,
@@ -350,18 +349,9 @@ trait NumberPipe {
     fn pipe_number(self) -> Value;
 }
 
-trait IsoPipe {
-    fn pipe_iso_string(self) -> Value;
-}
-
 impl NumberPipe for f64 {
     fn pipe_number(self) -> Value {
         serde_json::Number::from_f64(self).map(Value::Number).unwrap_or(Value::Null)
     }
 }
 
-impl IsoPipe for chrono::DateTime<chrono::Utc> {
-    fn pipe_iso_string(self) -> Value {
-        Value::String(to_iso_ms(self))
-    }
-}

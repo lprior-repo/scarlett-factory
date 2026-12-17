@@ -104,7 +104,9 @@ pub(super) fn decode_cursor(
             "model" | "provider" => Some(PlannedValue::Text(text.clone())),
             "startedAt" | "endedAt" => {
                 let dt = parse_offset_datetime(text).ok_or(CursorError::Malformed)?;
-                Some(PlannedValue::Timestamp(to_iso_ms(dt)))
+                Some(PlannedValue::Timestamp(
+                    dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                ))
             }
             _ => return Err(CursorError::Malformed),
         },
@@ -188,7 +190,12 @@ fn sha256_hex(input: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(super) fn build_binding(request: &SpanQueryRequest, planned: Option<&Planned>, org: &str) -> String {
+pub(super) fn build_binding(
+    request: &SpanQueryRequest,
+    planned: Option<&Planned>,
+    org: &str,
+    user_id: &str,
+) -> String {
     let mut map = serde_json::Map::new();
     map.insert("authorization".to_owned(), json!({}));
     map.insert(
@@ -196,7 +203,10 @@ pub(super) fn build_binding(request: &SpanQueryRequest, planned: Option<&Planned
         json!([{"direction": request.order_direction, "field": request.order_field}]),
     );
     map.insert("result".to_owned(), json!("spans"));
-    map.insert("scope".to_owned(), json!({"organizationId": org}));
+    map.insert(
+        "scope".to_owned(),
+        json!({"organizationId": org, "userId": user_id}),
+    );
     map.insert(
         "timeRange".to_owned(),
         json!({"from": to_iso_ms(request.from_dt), "to": to_iso_ms(request.to_dt)}),
@@ -207,3 +217,7 @@ pub(super) fn build_binding(request: &SpanQueryRequest, planned: Option<&Planned
     }
     sha256_hex(&stable_stringify(&Value::Object(map)))
 }
+
+#[cfg(test)]
+#[path = "cursor_binding_tests.rs"]
+mod binding_tests;

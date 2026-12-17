@@ -239,7 +239,7 @@ pub(super) async fn spans_query(
     }
 
     let org = auth.org_id.as_str();
-    let binding = build_binding(&request, planned.as_ref(), org);
+    let binding = build_binding(&request, planned.as_ref(), org, &auth.user_id);
     let cursor = match request.after.as_deref() {
         None => Ok(None),
         Some(after) => decode_cursor(after, &binding, &request.order_field, org),
