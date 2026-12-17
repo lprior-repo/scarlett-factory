@@ -517,7 +517,7 @@ pub(super) fn validate(
             matches!(
                 field.as_str(),
                 "name" | "filters.traceIds" | "filters.experimentIds" | "filters.name"
-            ) && (message.starts_with("Too small:") || message.starts_with("Too big:"))
+            ) && message.starts_with("Too small:")
         })
     {
         issues.push((
