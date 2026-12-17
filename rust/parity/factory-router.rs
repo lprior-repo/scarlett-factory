@@ -551,9 +551,7 @@ async fn work_items_or_original(
             request.headers(),
         ),
         Err(
-            error @ (WorkItemReadError::MissingWorkItem { .. }
-            | WorkItemReadError::Js(_)
-            | WorkItemReadError::LegacyChangedAt),
+            error @ (WorkItemReadError::MissingWorkItem { .. } | WorkItemReadError::Js(_)),
         ) => internal_error_message(error.to_string(), request.headers()),
         Err(error) => {
             eprintln!("Native work item lookup error: {error}");
