@@ -7,16 +7,16 @@ use futures_util::TryStreamExt;
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
 use sqlx::error::DatabaseError;
-use sqlx::{Row, postgres::PgPool, sqlx};
+use sqlx::{Row, postgres::PgPool};
 use tokio::sync::Semaphore;
 use tokio::time::Duration;
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::factory_js_text::json_type;
-use super::factory_observability_numeric_aggregate::{
+use super::observability_numeric_aggregate::{
     AggregateError, STATEMENT_TIMEOUT_SQL, finite_or_null,
 };
-use super::factory_observability_score_filters::{
+use super::observability_score_filters::{
     BASELINE_CONDITION, Bind, Filters, MEASURE_GATE, apply_filters, json_type_name, root_issue,
     string_issue, time_bound, validate_filters,
 };
@@ -176,7 +176,7 @@ fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     if validated.group_by.is_empty() && !validated.group_by_string {
         if let Some(values) = projection.get("groupBy") {
             match values.as_slice() {
-                [value] => validated.group_by_string = true,
+                [_] => validated.group_by_string = true,
                 _ => validated.group_by = values.clone(),
             }
         }
@@ -357,7 +357,7 @@ async fn timeseries(
     if let Some(array_literal) = &validated.score_source_array {
         binds.push(Bind::Text(array_literal.clone()));
         conditions.push(format!(
-            "{SOURCE_PROJECTION} = ANY(${1}::text[])",
+            "{SOURCE_PROJECTION} = ANY(${}::text[])",
             binds.len()
         ));
     }
@@ -508,7 +508,7 @@ async fn timeseries(
         ));
     }
     if resolved.is_empty() {
-        series.push(json!({"name": ungrouped_name, "points"}));
+        series.push(json!({"name": ungrouped_name, "points": points}));
     }
     Ok((StatusCode::OK, json!({"series": series})))
 }

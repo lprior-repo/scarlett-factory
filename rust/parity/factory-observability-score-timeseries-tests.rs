@@ -623,8 +623,10 @@ async fn filters_scope_rows_like_pinned_push_order() -> TestResult<()> {
         let mut payload = score(7.0);
         payload["source"] = json!("cli");
         payload["tags"] = json!(["release"]);
-        payload.remove("scoreSource");
-        payload.remove("executionSource");
+        if let Some(object) = payload.as_object_mut() {
+            object.remove("scoreSource");
+            object.remove("executionSource");
+        }
         payload
     })
     .await?;

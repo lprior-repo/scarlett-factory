@@ -47,10 +47,10 @@
 //! A confirmed rollback hands the socket back explicitly via PoolConnection::return_to_pool,
 //! which bypasses the mark.
 
-use super::factory_observability_numeric_aggregate::{
+use super::observability_numeric_aggregate::{
     AggregateError, STATEMENT_TIMEOUT_SQL, finite_or_null,
 };
-use super::factory_observability_score_filters::{
+use super::observability_score_filters::{
     BASELINE_CONDITION, Bind, ENTITY_TYPE_ISSUE, ENTITY_TYPES, EXECUTION_SOURCE_PROJECTION,
     FILTER_VALIDATION_KEYS, Filters, MEASURE_GATE, PUSH_EQ_KEYS, SCORE_SOURCE_PROJECTION,
     ScorerFilter, UNION_ISSUE, apply_filters, boolean_field, coerce_epoch_ms, json_type_name,
