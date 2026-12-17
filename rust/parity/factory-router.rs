@@ -19,6 +19,9 @@ use tokio::sync::Notify;
 use super::*;
 #[path = "factory-agent-reads.rs"]
 mod agent_reads;
+#[cfg(test)]
+#[path = "factory-channel-accounts-tests.rs"]
+mod channel_accounts_tests;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
 #[path = "factory-telemetry-activity.rs"]
@@ -974,8 +977,13 @@ async fn integration_status_or_original(request: Request) -> Response {
     if request.method() != Method::GET {
         return factory_request_gate::not_found(&request);
     }
-    if !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
-        && !factory_platform_connect::is_set("MASTRA_PLATFORM_SECRET_KEY")
+    // Platform credentials alone do not register a channel-account integration.
+    let channels_unregistered = request.uri().path() == "/web/channel-accounts";
+    let platform_unconfigured = || {
+        !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
+            && !factory_platform_connect::is_set("MASTRA_PLATFORM_SECRET_KEY")
+    };
+    if (channels_unregistered || platform_unconfigured())
         && let Some(body) = factory_disabled_integrations::body(request.uri().path())
     {
         return native_raw_json(StatusCode::OK, body, request.headers());
