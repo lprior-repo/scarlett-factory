@@ -474,9 +474,8 @@ async fn purged_result_retries_and_reviews_stay_redacted() -> Result<(), Box<dyn
         "{results_path}/{}",
         prior["id"].as_str().ok_or("result id missing")?
     );
-    let review = json!({"status":"reviewed","tags":["private"],"comment":"private"});
-    let (status, reviewed) =
-        path_request(&router, Method::PATCH, &row_path, review.clone()).await?;
+    let review = json!({"status":"needs-review","tags":["private"],"comment":"private"});
+    let (status, reviewed) = path_request(&router, Method::PATCH, &row_path, review).await?;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
     assert_eq!(reviewed["comment"], "private");
     assert_eq!(
@@ -488,17 +487,34 @@ async fn purged_result_retries_and_reviews_stay_redacted() -> Result<(), Box<dyn
         .await?,
         (StatusCode::OK, json!({"success":true}))
     );
-    let (status, replacement) = path_request(&router, Method::POST, results_path, body).await?;
+    let (status, purged) = empty_body_request(&router, Method::GET, results_path).await?;
+    assert_eq!(status, StatusCode::OK, "{purged}");
+    assert_eq!(purged["results"][0]["status"], "needs-review");
+    let (status, replacement) =
+        path_request(&router, Method::POST, results_path, body.clone()).await?;
     assert_eq!(status, StatusCode::OK, "{replacement}");
     assert_eq!(replacement["id"], prior["id"]);
     assert_eq!(replacement["createdAt"], prior["createdAt"]);
+    assert_eq!(replacement["status"], Value::Null);
+    let mut new_attempt = body;
+    new_attempt["attempt"] = json!(1);
+    let (status, added) = path_request(&router, Method::POST, results_path, new_attempt).await?;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(added["attempt"], 1);
+    assert_ne!(added["id"], prior["id"]);
+    let review = json!({"status":"complete","tags":["private"],"comment":"private"});
     let (status, reviewed) = path_request(&router, Method::PATCH, &row_path, review).await?;
     assert_eq!(status, StatusCode::OK, "{reviewed}");
-    assert_eq!(reviewed["status"], "reviewed");
+    assert_eq!(reviewed["status"], "complete");
     let (status, persisted) = empty_body_request(&router, Method::GET, results_path).await?;
     assert_eq!(status, StatusCode::OK, "{persisted}");
-    assert_eq!(persisted["pagination"]["total"], 1);
-    for result in [&replacement, &reviewed, &persisted["results"][0]] {
+    assert_eq!(persisted["pagination"]["total"], 2);
+    let rows = persisted["results"].as_array().ok_or("missing results")?;
+    assert!(
+        rows.iter()
+            .any(|row| row["id"] == prior["id"] && row["status"] == "complete")
+    );
+    for result in [&replacement, &reviewed, &added].into_iter().chain(rows) {
         for field in [
             "input",
             "output",

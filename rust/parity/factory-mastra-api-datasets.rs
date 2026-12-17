@@ -575,6 +575,38 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
             );
         }
     };
+    match lock_item_for_update(&mut transaction, dataset_id, item_id).await {
+        Ok(ItemUpdate::Allowed) => {}
+        Ok(ItemUpdate::MissingDataset) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                &headers,
+            );
+        }
+        Ok(ItemUpdate::MissingItem) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Item not found: {item_id}")}),
+                &headers,
+            );
+        }
+        Ok(ItemUpdate::Purged) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!("Purged dataset item cannot be updated: {item_id}")}),
+                &headers,
+            );
+        }
+        Err(error) => {
+            tracing::error!(%error, "Could not lock dataset item for update");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error updating dataset item"}),
+                &headers,
+            );
+        }
+    }
     let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version")
         .bind(dataset_id).fetch_optional(&mut *transaction).await {
         Ok(Some(version)) => version,
@@ -615,6 +647,39 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
         return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error updating dataset item"}), &headers);
     }
     native_json(StatusCode::OK, updated, &headers)
+}
+
+enum ItemUpdate {
+    Allowed,
+    MissingDataset,
+    MissingItem,
+    Purged,
+}
+
+async fn lock_item_for_update(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+    item_id: &str,
+) -> sqlx::Result<ItemUpdate> {
+    if !lock_dataset(transaction, dataset_id).await? {
+        return Ok(ItemUpdate::MissingDataset);
+    }
+    let purged = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM mastra_dataset_items h WHERE h.id=i.id
+              AND h."datasetId"=i."datasetId" AND h.metadata->'__purged'='true'::jsonb
+        ) FROM mastra_dataset_items i WHERE i.id=$1 AND i."datasetId"=$2
+          AND i."validTo" IS NULL AND NOT i."isDeleted" FOR UPDATE"#,
+    )
+    .bind(item_id)
+    .bind(dataset_id)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    Ok(match purged {
+        Some(true) => ItemUpdate::Purged,
+        Some(false) => ItemUpdate::Allowed,
+        None => ItemUpdate::MissingItem,
+    })
 }
 
 async fn purge_item(
@@ -665,11 +730,13 @@ async fn lock_dataset(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     dataset_id: &str,
 ) -> sqlx::Result<bool> {
-    Ok(sqlx::query_scalar::<_, i32>("SELECT 1 FROM mastra_datasets WHERE id=$1 FOR UPDATE")
-        .bind(dataset_id)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .is_some())
+    Ok(
+        sqlx::query_scalar::<_, i32>("SELECT 1 FROM mastra_datasets WHERE id=$1 FOR UPDATE")
+            .bind(dataset_id)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .is_some(),
+    )
 }
 
 async fn purge_target_exists(

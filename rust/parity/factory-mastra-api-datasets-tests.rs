@@ -243,5 +243,59 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
     Ok(())
 }
 
+#[tokio::test]
+async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let (status, first) = request(
+        &router,
+        Method::POST,
+        "",
+        json!({"input":{"sentinel":"original-secret"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let id = first["id"].as_str().ok_or("missing item id")?;
+    let item = format!("/{id}");
+    let (status, second) = request(
+        &router,
+        Method::PATCH,
+        &item,
+        json!({"input":{"sentinel":"edited-secret"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["datasetVersion"], 2);
+    let (status, purged) = request(
+        &router,
+        Method::DELETE,
+        &format!("{item}/purge"),
+        Value::Null,
+    )
+    .await?;
+    assert_eq!((status, purged), (StatusCode::OK, json!({"success":true})));
+    let restore =
+        json!({"input":{"sentinel":"restored-secret"},"metadata":{"note":"restored-secret"}});
+    assert_eq!(
+        request(&router, Method::PATCH, &item, restore).await?,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":format!("Purged dataset item cannot be updated: {id}")}),
+        )
+    );
+    assert_eq!(counts(&pool).await?, (2, 2, 2));
+    for path in [
+        &item,
+        &format!("{item}/versions/1"),
+        &format!("{item}/versions/2"),
+        &format!("{item}/history"),
+    ] {
+        let (status, row) = request(&router, Method::GET, path, Value::Null).await?;
+        assert_eq!(status, StatusCode::OK, "{row}");
+        assert!(!row.to_string().contains("secret"), "{row}");
+    }
+    Ok(())
+}
+
 #[path = "factory-mastra-api-datasets-experiments-tests.rs"]
 mod experiments_tests;

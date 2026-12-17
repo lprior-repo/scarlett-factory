@@ -821,9 +821,8 @@ async fn upsert_result(
                 "completedAt"=COALESCE($14::text::timestamptz,now()) AT TIME ZONE 'UTC',
                 "completedAtZ"=COALESCE($14::text::timestamptz,now()),
                 "retryCount"=0, attempt=$3::bigint::integer, "traceId"=$10,
-                tags=CASE WHEN $15 THEN NULL ELSE tags END,
-                comment=CASE WHEN $15 THEN NULL ELSE comment END,
-                "toolMockReport"=CASE WHEN $15 THEN NULL ELSE "toolMockReport" END
+                status=NULL, tags=NULL, "toolMockReport"=NULL,
+                comment=CASE WHEN $15 THEN NULL ELSE comment END
             WHERE id=(SELECT id FROM existing) RETURNING *
         ), inserted AS (
             INSERT INTO mastra_experiment_results(
