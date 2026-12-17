@@ -9,7 +9,6 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use chrono::{DateTime, Utc};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -21,6 +20,9 @@ use tower::ServiceExt as _;
 
 const PATH: &str = "/api/observability/scores/breakdown";
 const LIMIT: Duration = Duration::from_secs(8);
+/// Mirrors the native overflow issue text so the row/byte cap regressions
+/// assert the exact documented message rather than a re-derived string.
+const OVERFLOW_MESSAGE: &str = "Score breakdown result exceeds native limit";
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
 /// The native admission semaphore is process-wide and bounded to two
@@ -126,18 +128,6 @@ fn group(result: &Value, index: usize) -> &Value {
     groups
         .get(index)
         .unwrap_or_else(|| panic!("missing group {index} in {result}"))
-}
-
-/// Mirrors the pinned JS `Date.prototype.toString()` in the process-local zone
-/// so the timestamp dimension assertion is self-consistent with the runtime.
-fn js_date_string(time: DateTime<Utc>) -> String {
-    let local = time.with_timezone(&chrono::Local);
-    format!(
-        "{} GMT{} ({})",
-        local.format("%a %b %d %Y %H:%M:%S"),
-        local.format("%z"),
-        local.format("%Z")
-    )
 }
 
 #[tokio::test]
@@ -561,11 +551,252 @@ async fn timestamp_group_by_renders_js_date_string_in_local_zone() -> TestResult
         json!({"scorerId":"judge","groupBy":["timestamp"],"aggregation":"sum"}),
     )
     .await?;
-    let instant: DateTime<Utc> = time.parse().expect("valid timestamp");
+    // Independent oracle: the installed Node runtime renders Date.toString()
+    // for the same instant, so the assertion compares against the pinned wire
+    // format rather than a re-implementation of it.
+    let expected = std::process::Command::new("node")
+        .args(["-e", &format!("console.log(new Date('{time}').toString())")])
+        .output()
+        .map_err(|err| format!("node oracle: {err}"))?;
+    assert!(expected.status.success(), "node oracle failed");
+    let expected_str = String::from_utf8(expected.stdout)
+        .map_err(|err| format!("node oracle utf8: {err}"))?;
     assert_eq!(
         group(&result, 0)["dimensions"]["timestamp"],
-        json!(js_date_string(instant))
+        json!(expected_str.trim())
     );
     assert_eq!(group(&result, 0)["value"], json!(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn duplicate_group_by_key_collapses_to_single_dimension() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.event(
+        "score",
+        "dup-1",
+        "2026-02-10T12:00:00Z",
+        json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":3.0,"spanId":"s1"}),
+    )
+    .await?;
+    let dup = breakdown(
+        &router,
+        json!({"scorerId":"judge","groupBy":["spanId","spanId"],"aggregation":"sum"}),
+    )
+    .await?;
+    let single = breakdown(
+        &router,
+        json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(group(&dup, 0), group(&single, 0));
+    assert_eq!(group(&dup, 0)["dimensions"], json!({"spanId":"s1"}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_dimension_groups_report_exact_dimensions_and_order() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.event(
+        "score",
+        "two-1",
+        "2026-02-10T12:00:00Z",
+        json!({"scorerId":"judge","scoreSource":"online","executionSource":"offline","score":5.0,"spanId":"a"}),
+    )
+    .await?;
+    f.event(
+        "score",
+        "two-2",
+        "2026-02-10T12:00:01Z",
+        json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":3.0,"spanId":"b"}),
+    )
+    .await?;
+    let result = breakdown(
+        &router,
+        json!({"scorerId":"judge","groupBy":["scoreSource","spanId"],"aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(
+        group(&result, 0)["dimensions"],
+        json!({"scoreSource":"online","spanId":"a"})
+    );
+    assert_eq!(group(&result, 0)["value"], json!(5));
+    assert_eq!(
+        group(&result, 1)["dimensions"],
+        json!({"scoreSource":"offline","spanId":"b"})
+    );
+    assert_eq!(group(&result, 1)["value"], json!(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn exceeding_max_groups_reports_documented_overflow() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    for index in 0..1025 {
+        f.event(
+            "score",
+            &format!("ov-{index}"),
+            "2026-02-10T12:00:00Z",
+            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("span-{index}")}),
+        )
+        .await?;
+    }
+    let (status, value) = send(
+        &router,
+        Body::from(json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}).to_string()),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(value["error"], json!(OVERFLOW_MESSAGE));
+    Ok(())
+}
+
+#[tokio::test]
+async fn exceeding_byte_budget_reports_documented_overflow() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let long = "x".repeat(2100);
+    for index in 0..1024 {
+        f.event(
+            "score",
+            &format!("by-{index}"),
+            "2026-02-10T12:00:00Z",
+            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("{long}-{index}")}),
+        )
+        .await?;
+    }
+    let (status, value) = send(
+        &router,
+        Body::from(json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}).to_string()),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(value["error"], json!(OVERFLOW_MESSAGE));
+    Ok(())
+}
+
+#[tokio::test]
+async fn exactly_max_groups_returns_all_groups_without_overflow() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    for index in 0..1024 {
+        f.event(
+            "score",
+            &format!("ex-{index}"),
+            "2026-02-10T12:00:00Z",
+            json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":1.0,"spanId":format!("span-{index}")}),
+        )
+        .await?;
+    }
+    let result = breakdown(
+        &router,
+        json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(result["groups"].as_array().map(|groups| groups.len()), Some(1024));
+    Ok(())
+}
+
+#[tokio::test]
+async fn count_distinct_resolves_to_sum_like_the_pinned_handler() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.event(
+        "score",
+        "cd-1",
+        "2026-02-10T12:00:00Z",
+        json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":3.0,"spanId":"same"}),
+    )
+    .await?;
+    f.event(
+        "score",
+        "cd-2",
+        "2026-02-10T12:00:01Z",
+        json!({"scorerId":"judge","scoreSource":"offline","executionSource":"offline","score":4.0,"spanId":"same"}),
+    )
+    .await?;
+    let result = breakdown(
+        &router,
+        json!({"scorerId":"judge","groupBy":["spanId"],"aggregation":"count_distinct"}),
+    )
+    .await?;
+    // Pinned aggregationSql resolves count_distinct to SUM, so 3+4=7 even
+    // though only one distinct spanId exists.
+    assert_eq!(group(&result, 0)["value"], json!(7));
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_blocked_breakdown_leaves_shared_pool_usable_for_writes_and_reads()
+-> TestResult<()> {
+    let f = Fixture::start().await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&f.db.url())
+        .await?;
+    let router = f.router_with_pool(true, pool.clone());
+    let mut blocker = f.pool.begin().await?;
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await?;
+    sqlx::query("LOCK TABLE scarlett_observability_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await?;
+    let request = json!({"scorerId":"judge","groupBy":["scoreSource"],"aggregation":"sum"});
+    {
+        // The pending breakdown blocks on the exclusive lock; dropping it mid
+        // transaction mirrors the query deadline cancel. The close-on-drop mark
+        // must close the socket instead of rejoining the pool with an open txn.
+        let mut pending = std::pin::pin!(breakdown(&router, request.clone()));
+        tokio::select! {
+            result = &mut pending => return Err(format!("breakdown finished before lock: {result:?}").into()),
+            blocked = wait_for_breakdown_block(&f.pool, blocker_pid) => blocked?,
+        }
+    }
+    blocker.rollback().await?;
+    timeout(
+        LIMIT,
+        sqlx::query("CREATE TABLE score_breakdown_cancellation_probe (value integer)").execute(&pool),
+    )
+    .await??;
+    let visible: bool =
+        sqlx::query_scalar("SELECT to_regclass('score_breakdown_cancellation_probe') IS NOT NULL")
+            .fetch_one(&f.pool)
+            .await?;
+    assert!(visible, "shared pool left a write in an open transaction");
+    f.event("score", "after-cancel", "2026-02-10T10:00:00Z", score(2.0))
+        .await?;
+    let result = breakdown(&router, request).await?;
+    assert_eq!(group(&result, 0)["value"], json!(2));
+    Ok(())
+}
+
+async fn wait_for_breakdown_block(pool: &PgPool, blocker_pid: i32) -> TestResult<()> {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%scarlett_observability_events%')",
+            )
+            .bind(blocker_pid)
+            .fetch_one(pool)
+            .await?;
+            if blocked {
+                break Ok::<(), sqlx::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
     Ok(())
 }

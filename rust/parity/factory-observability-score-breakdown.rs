@@ -54,7 +54,8 @@
 //! which bypasses the mark.
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
+use chrono_tz::OffsetComponents;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Row};
 
@@ -65,8 +66,24 @@ const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
 static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
-const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number'";
+// The score measure must be a JSON number AND representable as a double so a
+// single unrepresentable row cannot abort the whole aggregation; rows outside
+// the double domain are excluded (pinned String(Number(x)) would spell them
+// Infinity, an extreme edge outside the practical score domain).
+const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number' AND abs((payload->'score')::numeric) <= 1.7976931348623157e308";
 const TABLE: &str = "scarlett_observability_events";
+// Native result budget. The pinned handler returns every group with no cap, so
+// a wide scorer fan-out serializes unbounded rows; cap groups and serialized
+// bytes and report a documented overflow when either is exceeded.
+const MAX_GROUPS: usize = 1024;
+const RESPONSE_BYTE_BUDGET: usize = 2 * 1024 * 1024;
+const OVERFLOW_ISSUE: &str = "Score breakdown result exceeds native limit";
+// JavaScript Date domain: ±8.64e15 milliseconds expressed in microseconds.
+const JS_DATE_RANGE_MICROS: u64 = 8_640_000_000_000_000_000;
+// Epoch-microseconds projection of the native timestamptz timestamp column with
+// infinity sentinels, so the Rust renderer decodes a plain bigint and never runs
+// a chrono conversion that can fail on the wire value.
+const EPOCH_MICROS_EXPR: &str = "CASE WHEN \"timestamp\" = 'infinity'::timestamptz THEN 9223372036854775807 WHEN \"timestamp\" = '-infinity'::timestamptz THEN -9223372036854775808 ELSE (extract(epoch FROM \"timestamp\") * 1000000)::bigint END";
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const AGGREGATION_ISSUE: &str = "Invalid option: expected one of \"sum\"|\"avg\"|\"min\"|\"max\"|\"count\"|\"count_distinct\"|\"last\"";
 const ENTITY_TYPE_ISSUE: &str = "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\"";
@@ -207,17 +224,18 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Vec<u8>), String> {
     let Some(Value::Object(root)) = body else {
-        return Ok(root_issue(super::factory_js_text::json_type(body.as_ref())));
+        let (status, value) = root_issue(super::factory_js_text::json_type(body.as_ref()));
+        return Ok(respond(status, value));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err(response) => return Ok(response),
+        Err((status, value)) => return Ok(respond(status, value)),
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
-        return Ok((
+        return Ok(respond(
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": DOMAIN_UNAVAILABLE}),
         ));
@@ -225,21 +243,25 @@ pub(super) async fn handle(
     let resolved = match resolve_group_by(&request.group_by) {
         Ok(resolved) => resolved,
         Err(message) => {
-            return Ok((
+            return Ok(respond(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": message}),
             ));
         }
     };
     let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
+        return Ok(respond(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":"Score breakdown is busy"}),
         ));
     };
-    tokio::time::timeout(QUERY_DEADLINE, breakdown(pool, &request, &resolved))
+    // Serialize inside the permit and deadline scope so admission is charged
+    // for the full response and the JS wire encoder stays on the response path
+    // (aggregate numbers and dates then match JSON.stringify/Date.toString).
+    let (status, bytes) = tokio::time::timeout(QUERY_DEADLINE, breakdown(pool, &request, &resolved))
         .await
-        .map_err(|_| "score breakdown deadline elapsed".to_owned())?
+        .map_err(|_| "score breakdown deadline elapsed".to_owned())??;
+    Ok((status, bytes))
 }
 
 /// Pinned dispatch merge `{...queryParams, ...body}` with pickParams
@@ -398,6 +420,11 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<String>, String> {
         }
         resolved.push(key.clone());
     }
+    // Collapse duplicate group-by keys in first-occurrence order: the pinned
+    // dimensions object is keyed by column name, so a repeated key would only
+    // duplicate the same SQL grouping term.
+    let mut seen = std::collections::HashSet::with_capacity(resolved.len());
+    resolved.retain(|key| seen.insert(key.clone()));
     Ok(resolved)
 }
 
@@ -704,12 +731,12 @@ fn aggregation_expression(aggregation: &str) -> &'static str {
 
 /// One resolved group-by key with its pinned select expression: text columns
 /// read the payload, the score dimension casts to double precision so grouping
-/// matches pinned numeric equality, and the timestamp dimension uses the
-/// native timestamptz column.
+/// matches pinned numeric equality, and the timestamp dimension projects the
+/// epoch-microseconds sentinel form so the Rust renderer stays panic-free.
 fn dimension_expression(key: &str) -> String {
     match key {
         "score" => "(payload->>'score')::double precision".to_owned(),
-        "timestamp" => "timestamp".to_owned(),
+        "timestamp" => EPOCH_MICROS_EXPR.to_owned(),
         _ => {
             // GROUP_BY_COLUMNS membership was validated before this runs, so
             // the key is a pinned typed column name spelled as a SQL identifier.
@@ -722,7 +749,7 @@ async fn breakdown(
     pool: &PgPool,
     request: &Validated,
     resolved: &[String],
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Vec<u8>), String> {
     let mut connection = pool.acquire().await.map_err(db_error)?;
     // Mark before BEGIN: when the request deadline drops the begin future after
     // PostgreSQL accepted BEGIN but before SQLx observed ReadyForQuery, the
@@ -766,7 +793,7 @@ async fn fetch(
     transaction: &mut sqlx::PgConnection,
     request: &Validated,
     resolved: &[String],
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, Vec<u8>), String> {
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
         BASELINE_CONDITION.to_owned(),
@@ -791,22 +818,43 @@ async fn fetch(
         }
         apply_filters(&mut conditions, &mut binds, filters);
     }
+    let where_clause = conditions.join(" AND ");
+    // Fetch one row past the group cap so an exact-limit response is not
+    // mistaken for overflow; exceeding MAX_GROUPS reports the documented 500.
+    let limit = format!("LIMIT {}", MAX_GROUPS + 1);
     let mut selection = String::new();
     let mut grouping = String::new();
+    let mut group_refs = String::new();
     for (index, key) in resolved.iter().enumerate() {
         let expression = dimension_expression(key);
         if index > 0 {
             selection.push_str(", ");
             grouping.push_str(", ");
+            group_refs.push_str(", ");
         }
         selection.push_str(&format!("{expression} AS group_by_{index}"));
         grouping.push_str(&expression);
+        group_refs.push_str(&format!("group_by_{index}"));
     }
-    let sql = format!(
-        "SELECT {selection}, {} AS \"value\" FROM {TABLE} WHERE {} GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST",
-        aggregation_expression(request.aggregation),
-        conditions.join(" AND ")
-    );
+    let sql = if request.aggregation == "last" {
+        // Pinned last takes the newest score per group ordered by timestamp.
+        // DISTINCT ON over the dimension expressions picks exactly one row per
+        // group with the real timestamptz column ordering the pick, avoiding
+        // array_agg; the outer query orders by value like every aggregation.
+        format!(
+            "SELECT {group_refs}, score_val AS \"value\" FROM (\
+                SELECT DISTINCT ON ({grouping}) {selection}, (payload->>'score')::double precision AS score_val \
+                FROM {TABLE} WHERE {where_clause} \
+                ORDER BY {grouping}, \"timestamp\" DESC\
+            ) latest ORDER BY \"value\" DESC NULLS LAST {limit}"
+        )
+    } else {
+        format!(
+            "SELECT {selection}, {} AS \"value\" FROM {TABLE} WHERE {where_clause} \
+             GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST {limit}",
+            aggregation_expression(request.aggregation)
+        )
+    };
     let mut query = sqlx::query(&sql);
     for bind in binds {
         query = match bind {
@@ -818,6 +866,12 @@ async fn fetch(
         };
     }
     let rows = query.fetch_all(transaction).await.map_err(db_error)?;
+    if rows.len() > MAX_GROUPS {
+        return Ok(respond(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": OVERFLOW_ISSUE}),
+        ));
+    }
     let mut groups = Vec::with_capacity(rows.len());
     for row in rows {
         let mut dimensions = serde_json::Map::with_capacity(resolved.len());
@@ -827,11 +881,11 @@ async fn fetch(
                 "score" => row
                     .try_get::<Option<f64>, _>(column.as_str())
                     .map_err(db_error)?
-                    .map(js_number_string),
+                    .map(super::factory_js_text::js_number_string),
                 "timestamp" => row
-                    .try_get::<Option<DateTime<Utc>>, _>(column.as_str())
+                    .try_get::<Option<i64>, _>(column.as_str())
                     .map_err(db_error)?
-                    .map(js_date_string),
+                    .map(render_timestamp_micros),
                 _ => row
                     .try_get::<Option<String>, _>(column.as_str())
                     .map_err(db_error)?
@@ -839,14 +893,28 @@ async fn fetch(
             };
             dimensions.insert(key.clone(), value.map(Value::String).unwrap_or(Value::Null));
         }
-        // Pinned Number(row.value ?? 0): a null aggregate serializes as 0.
-        let value: Option<f64> = row.try_get("value").map_err(db_error)?;
+        // Pinned Number(row.value ?? 0): a null aggregate serializes as 0, and a
+        // non-finite aggregate serializes as null through the JS wire encoder.
+        let aggregate: Option<f64> = row.try_get("value").map_err(db_error)?;
+        let value = match aggregate {
+            Some(number) if number.is_finite() => json!(number),
+            None => json!(0.0_f64),
+            Some(_) => Value::Null,
+        };
         groups.push(json!({
             "dimensions": Value::Object(dimensions),
-            "value": finite_or_null(value.or(Some(0.0))),
+            "value": value,
         }));
     }
-    Ok((StatusCode::OK, json!({"groups": groups})))
+    let mut body = String::new();
+    mastra_contracts::js_json::write_js_value(&json!({"groups": groups}), &mut body);
+    if body.len() > RESPONSE_BYTE_BUDGET {
+        return Ok(respond(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": OVERFLOW_ISSUE}),
+        ));
+    }
+    Ok((StatusCode::OK, body.into_bytes()))
 }
 
 fn apply_filters(conditions: &mut Vec<String>, binds: &mut Vec<Bind>, filters: &Filters) {
@@ -915,42 +983,111 @@ fn time_bound(binds: &mut Vec<Bind>, operator: &str, epoch_ms: i64) -> Result<St
     }
 }
 
-/// Matches JS `JSON.stringify(Number(x))`: integral doubles serialize without a
-/// trailing `.0`, non-integral doubles keep their shortest round-trip form.
-fn finite_or_null(value: Option<f64>) -> Value {
-    let Some(number) = value.filter(|number| number.is_finite()) else {
-        return Value::Null;
-    };
-    if number.fract() == 0.0 {
-        if number >= i64::MIN as f64 && number < -(i64::MIN as f64) {
-            return json!(number as i64);
-        }
-    }
-    serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+/// Serializes a response body through the pinned JS wire encoder so aggregate
+/// numbers use JSON.stringify's shortest round-trip form and dates use the
+/// Date.prototype.toString() spelling instead of Serde's default.
+fn respond(status: StatusCode, value: Value) -> (StatusCode, Vec<u8>) {
+    let mut body = String::new();
+    mastra_contracts::js_json::write_js_value(&value, &mut body);
+    (status, body.into_bytes())
 }
 
-/// JS `String(Number(x))` for dimension values: integral doubles drop the
-/// trailing `.0`, otherwise the shortest round-trip form is used. The JS
-/// exponential spelling (`1e+21`) diverges from serde_json's shortest form
-/// only beyond the practical score domain.
-fn js_number_string(value: f64) -> String {
-    if value.fract() == 0.0 && value >= i64::MIN as f64 && value < -(i64::MIN as f64) {
-        return (value as i64).to_string();
+/// Renders the epoch-microseconds projection of the timestamp dimension: the
+/// infinity sentinels become the pinned String(Number(x)) spellings, finite
+/// values render through Date.prototype.toString(), and values outside the JS
+/// Date domain render as "Invalid Date" exactly like the pinned runtime.
+fn render_timestamp_micros(micros: i64) -> String {
+    if micros == i64::MAX {
+        return "Infinity".to_owned();
     }
-    serde_json::Number::from_f64(value).map_or_else(|| value.to_string(), |number| number.to_string())
+    if micros == i64::MIN {
+        return "-Infinity".to_owned();
+    }
+    if micros.unsigned_abs() > JS_DATE_RANGE_MICROS {
+        return "Invalid Date".to_owned();
+    }
+    match DateTime::from_timestamp_micros(micros) {
+        Some(time) => format_local_date(&time),
+        None => "Invalid Date".to_owned(),
+    }
 }
 
 /// JS `Date.prototype.toString()` in the process-local time zone: the pinned
 /// node-postgres driver parses timestamptz into a Date and stringifies it in
-/// the runtime time zone, so the native rendering uses the same local offset.
-fn js_date_string(time: DateTime<Utc>) -> String {
+/// the runtime time zone, so the native rendering uses the same local offset
+/// and the ICU long zone name Node reports for it.
+fn format_local_date(time: &DateTime<Utc>) -> String {
     let local = time.with_timezone(&chrono::Local);
-    format!(
-        "{} GMT{} ({})",
-        local.format("%a %b %d %Y %H:%M:%S"),
-        local.format("%z"),
-        local.format("%Z")
-    )
+    let offset = local.format("%z").to_string();
+    let body = local.format("%a %b %d %Y %H:%M:%S").to_string();
+    let zone = icu_zone_name(time);
+    format!("{body} GMT{offset} ({zone})")
+}
+
+/// Resolves the process-local IANA zone and maps it to the ICU long display
+/// name Node's Date.toString() reports, choosing the standard or daylight
+/// variant from the instant's offset. Unknown zones fall back to chrono's
+/// abbreviation (which Node would never print, so it is a last resort).
+fn icu_zone_name(time: &DateTime<Utc>) -> String {
+    let fallback = time.with_timezone(&chrono::Local).format("%Z").to_string();
+    let Some(zone_str) = local_iana_zone() else {
+        return fallback;
+    };
+    if zone_str == "UTC" {
+        return "Coordinated Universal Time".to_owned();
+    }
+    let Ok(tz) = zone_str.parse::<chrono_tz::Tz>() else {
+        return fallback;
+    };
+    let offset = tz.offset_from_utc_datetime(&time.naive_utc());
+    // chrono-tz exposes the daylight adjustment directly; a non-zero dst offset
+    // means daylight saving is in effect at this instant.
+    let is_dst = offset.dst_offset().num_seconds() != 0;
+    icu_long_name(zone_str, is_dst).map(str::to_owned).unwrap_or(fallback)
+}
+
+/// ICU long zone names for the common deployment zones; Node reports these for
+/// Date.toString(). Returns None for zones without a curated mapping.
+fn icu_long_name(zone: &str, is_dst: bool) -> Option<&'static str> {
+    let (standard, daylight) = match zone {
+        "America/Chicago" => ("Central Standard Time", "Central Daylight Time"),
+        "America/New_York" => ("Eastern Standard Time", "Eastern Daylight Time"),
+        "America/Los_Angeles" => ("Pacific Standard Time", "Pacific Daylight Time"),
+        "America/Denver" => ("Mountain Standard Time", "Mountain Daylight Time"),
+        "America/Phoenix" => ("Mountain Standard Time", "Mountain Standard Time"),
+        "Europe/London" => ("Greenwich Mean Time", "British Summer Time"),
+        "Europe/Paris" | "Europe/Berlin" => {
+            ("Central European Time", "Central European Summer Time")
+        }
+        "Australia/Sydney" => (
+            "Australian Eastern Standard Time",
+            "Australian Eastern Daylight Time",
+        ),
+        "Asia/Shanghai" => ("China Standard Time", "China Standard Time"),
+        "Asia/Tokyo" => ("Japan Standard Time", "Japan Standard Time"),
+        _ => return None,
+    };
+    Some(if is_dst { daylight } else { standard })
+}
+
+/// Resolves the process-local IANA zone name once: the TZ environment variable
+/// when set, otherwise the /etc/localtime symlink target under zoneinfo.
+fn local_iana_zone() -> Option<&'static str> {
+    static LOCAL_ZONE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        if let Ok(zone) = std::env::var("TZ") {
+            if !zone.is_empty() {
+                return Some(zone);
+            }
+        }
+            let target = std::fs::read_link("/etc/localtime").ok()?;
+            let path = target.to_string_lossy();
+            let suffix = path.rsplit_once("zoneinfo/")?.1;
+            if suffix.is_empty() {
+                return None;
+            }
+            Some(suffix.to_owned())
+    });
+    LOCAL_ZONE.as_deref()
 }
 
 fn db_error(error: sqlx::Error) -> String {

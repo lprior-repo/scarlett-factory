@@ -108,7 +108,7 @@ pub(super) async fn handle(
             )
             .await
             {
-                Ok((status, payload)) => native_json(status, payload, &headers),
+                Ok((status, payload)) => super::native_raw_json(status, payload, &headers),
                 Err(error) => {
                     // Pinned handleError preserves the resolveGroupBy message
                     // verbatim in the 500 body, unlike the aggregate's fixed text.
