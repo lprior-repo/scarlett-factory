@@ -53,9 +53,19 @@ pub(super) async fn handle(
             };
         }
         if path == "/api/observability/traces/query" {
+            let parsed = match serde_json::from_slice::<Value>(body.as_ref()) {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Invalid request body","issues":[{"field":"body","message":"Invalid JSON in request body"}]}),
+                        &headers,
+                    );
+                }
+            };
             return match super::observability_trace_query::handle(
                 &storage.pool,
-                body.as_ref(),
+                parsed,
                 local,
             )
             .await

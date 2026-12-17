@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+const ROOT_UNDEFINED: &str = "Invalid input: expected object, received undefined";
+static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const GENERIC: &str = "The value does not match the trace-query request contract";
 const PAGINATION_CONFLICT: &str = "Trace queries cannot combine keyset and page pagination";
 const GROUP_PAGINATION: &str = "Grouped trace queries do not support page pagination";
@@ -30,11 +32,13 @@ const LITERAL_TYPE: &str = "The literal does not match the selected field type";
 const MEMBERSHIP_PATH: &str = "Membership predicates require an allowlisted field path";
 const MEMBERSHIP_SET: &str = "Membership values must be homogeneous and match the selected field type";
 const TOKEN_HOST: &str = "Token search requires a supporting host";
+const NON_ENV_WHERE: &str = "Only exact environment equality is supported by this server";
 const TIME_RANGE_ORDER: &str = "`from` must be earlier than `to`";
 const GROUP_ORDER: &str = "Grouped trace queries use fixed threadId ordering";
 const ENV_OPS: [&str; 6] = ["eq", "ne", "in", "notIn", "exists", "notExists"];
 const NUMERIC_SORT: [&str; 2] = ["timeToFirstChunkMs", "timeToFirstTokenMs"];
-const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
+const TO_CHAR_ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'";
+const QUERY_TIMEOUT_MESSAGE: &str = "The trace query exceeded its execution deadline";
 
 #[derive(Debug)]
 struct Issue {
@@ -45,7 +49,6 @@ struct Issue {
 #[derive(Debug)]
 enum Rejection {
     Validation(Vec<Issue>),
-    MalformedBody(String),
     CursorMalformed,
     CursorConflict,
     Unsupported(String),
@@ -99,14 +102,10 @@ impl Planned {
 }
 pub(super) async fn handle(
     pool: &sqlx::PgPool,
-    body: &[u8],
+    parsed: Option<Value>,
     local: bool,
 ) -> Result<(StatusCode, Value), String> {
-    match parse_query(body) {
-        Err(Rejection::MalformedBody(message)) => Ok((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]}),
-        )),
+    match parse_query(parsed) {
         Err(Rejection::Validation(issues)) => Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({
@@ -133,30 +132,52 @@ pub(super) async fn handle(
             if !local {
                 return Ok((StatusCode::NOT_IMPLEMENTED, json!({"error": DOMAIN_UNAVAILABLE})));
             }
-            let permit = tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan))
-                .await
-                .map_err(|_| "trace query deadline elapsed".to_owned())?;
-            permit
+            let Ok(_permit) = ADMISSION.try_acquire() else {
+                return Ok((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"error":"Trace query is busy"}),
+                ));
+            };
+            match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan)).await {
+                Ok(result) => result,
+                Err(_) => Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload())),
+            }
         }
     }
 }
 
-fn parse_query(body: &[u8]) -> Result<Plan, Rejection> {
-    let parsed: Value = serde_json::from_slice(body).map_err(|_| {
-        let message = mastra_contracts::v8_json_diagnostic::json_parse_error(&String::from_utf8_lossy(body))
-            .unwrap_or_else(|| "Invalid JSON in request body".to_owned());
-        Rejection::MalformedBody(message)
-    })?;
-    let Value::Object(root) = parsed else {
-        return Err(Rejection::Validation(vec![Issue {
-            path: vec![],
-            message: GENERIC.to_owned(),
-        }]));
+fn parse_query(parsed: Option<Value>) -> Result<Plan, Rejection> {
+    let root_value = match parsed {
+        Some(value) => value,
+        None => {
+            return Err(Rejection::Validation(vec![Issue {
+                path: vec![],
+                message: ROOT_UNDEFINED.to_owned(),
+            }]));
+        }
+    };
+    let root = match root_value {
+        Value::Object(root) => root,
+        other => {
+            return Err(Rejection::Validation(vec![Issue {
+                path: vec![],
+                message: format!("Invalid input: expected object, received {}", json_type_name(&other)),
+            }]));
+        }
     };
     let mut issues: Vec<Issue> = Vec::new();
 
-    // rootSource enum
-    let root_source = root.get("rootSource").and_then(Value::as_str);
+    // rootSource: typed enum; present-but-wrong-type and wrong-value both issue.
+    let root_source = match root.get("rootSource") {
+        None => None,
+        Some(value) => match value.as_str() {
+            Some(source) => Some(source),
+            None => {
+                issues.push(Issue { path: vec!["rootSource".into()], message: GENERIC.to_owned() });
+                None
+            }
+        },
+    };
     if let Some(source) = root_source {
         if source != "legacy" && source != "aggregated" {
             issues.push(Issue { path: vec!["rootSource".into()], message: GENERIC.to_owned() });
@@ -416,7 +437,7 @@ fn parse_query(body: &[u8]) -> Result<Plan, Rejection> {
         {
             value.as_str().map(str::to_owned)
         }
-        Some(_) => return Err(Rejection::Unsupported("Only exact environment equality is supported by this server".to_owned())),
+        Some(_) => return Err(Rejection::Unsupported(NON_ENV_WHERE.to_owned())),
         None => None,
     };
 
@@ -476,6 +497,17 @@ fn parse_offset(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s).ok().map(|dt| dt.with_timezone(&Utc))
 }
 
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
 fn coerce_int(value: &Value) -> Option<i64> {
     match value {
         Value::Number(n) => n.as_i64(),
@@ -498,8 +530,23 @@ fn normalize_path(raw: &str) -> String {
     }
 }
 
+const FIELD_REGISTRY: [&str; 12] = [
+    "traceId",
+    "entityType",
+    "entityId",
+    "entityName",
+    "name",
+    "serviceName",
+    "environment",
+    "threadId",
+    "runId",
+    "resourceId",
+    "sessionId",
+    "spanType",
+];
+
 fn field_rule_allowed(field: &str) -> bool {
-    field == "environment" || field.starts_with("metadata.")
+    FIELD_REGISTRY.contains(&field) || field.starts_with("metadata.")
 }
 
 fn plan_predicate(where_obj: &Value, issues: &mut Vec<Issue>) -> Option<Planned> {
@@ -762,7 +809,6 @@ fn build_sql(plan: &Plan) -> String {
         idx += 2;
         keyset = format!(
             r#"      WHERE ((c."startedAt" AT TIME ZONE 'UTC') < ${s}::timestamptz
-             OR (c."startedAt" AT TIME ZONE 'UTC') IS NULL
              OR ((c."startedAt" AT TIME ZONE 'UTC') = ${s}::timestamptz AND c."traceId" > ${t}))"#
         );
     }
@@ -777,19 +823,18 @@ fn build_sql(plan: &Plan) -> String {
         WHERE event.trace_id = s."traceId" AND event.span_id = s."spanId"
         ORDER BY event.cursor_id DESC LIMIT 1
     ) marker ON true
-    WHERE s."parentSpanId" IS NULL
+    WHERE s."parentSpanId" IS NULL AND {SCOPE}
     ORDER BY s."traceId", marker.cursor_id DESC NULLS LAST, s."spanId"
 ), filtered AS (
     SELECT c.* FROM canon c
-    WHERE {SCOPE}
-      AND c."endedAt" IS NOT NULL
+    WHERE c."endedAt" IS NOT NULL
       AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz
       AND (c."startedAt" AT TIME ZONE 'UTC') < $2::timestamptz
 {env_conj}
 ), page AS (
     SELECT c.* FROM filtered c
 {keyset}
-    ORDER BY (c."startedAt" AT TIME ZONE 'UTC') DESC NULLS LAST, c."traceId" ASC
+    ORDER BY (c."startedAt" AT TIME ZONE 'UTC') DESC, c."traceId" ASC
     LIMIT ${limit_idx}::bigint
 )
 SELECT jsonb_build_object(
@@ -798,15 +843,15 @@ SELECT jsonb_build_object(
     'name', p."name",
     'entityId', p."entityId",
     'parentSpanId', p."parentSpanId",
-    'createdAt', to_char((p."startedAt" AT TIME ZONE 'UTC'), {TO_CHAR_ISO}),
+    'createdAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}),
     'metadata', p."metadata",
     'inputPreview', p."inputPreview",
     'outputPreview', p."outputPreview",
     'errorPreview', p."errorPreview",
     'threadId', p."threadId",
     'resourceId', p."resourceId",
-    'startedAt', to_char((p."startedAt" AT TIME ZONE 'UTC'), {TO_CHAR_ISO}),
-    'endedAt', CASE WHEN p."endedAt" IS NULL THEN NULL ELSE to_char((p."endedAt" AT TIME ZONE 'UTC'), {TO_CHAR_ISO}) END,
+    'startedAt', to_char((p."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}),
+    'endedAt', CASE WHEN p."endedAt" IS NULL THEN NULL ELSE to_char((p."endedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', {TO_CHAR_ISO}) END,
     'entityName', p."entityName",
     'entityType', p."entityType",
     'environment', p."environment",
@@ -817,13 +862,51 @@ SELECT jsonb_build_object(
     'stopReason', p."stopReason",
     'stopReasonContext', p."stopReasonContext"
 ) AS trace
-FROM page p"#
+FROM page p
+ORDER BY p."startedAt" DESC, p."traceId" ASC"#
     )
 }
 
+fn timeout_payload() -> Value {
+    json!({"code": "TRACE_QUERY_EXECUTION_TIMEOUT", "message": QUERY_TIMEOUT_MESSAGE})
+}
+
+fn is_statement_timeout(error: &sqlx::Error) -> bool {
+    let text = error.to_string();
+    text.contains("57014") || text.contains("canceling statement due to statement timeout")
+}
+
 async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Value), String> {
-    let mut tx = pool.begin().await.map_err(db)?;
-    sqlx::query(SIGNAL_STATEMENT_TIMEOUT).execute(&mut *tx).await.map_err(db)?;
+    let mut transaction = pool.begin().await.map_err(db)?;
+    let outcome = async {
+        sqlx::query(SIGNAL_STATEMENT_TIMEOUT)
+            .execute(&mut *transaction)
+            .await?;
+        fetch_query(&mut *transaction, plan).await
+    }
+    .await;
+    let finalized = transaction.rollback().await;
+    match outcome {
+        Ok(response) => {
+            finalized.map_err(db)?;
+            Ok(response)
+        }
+        Err(error) => {
+            if let Err(finalize_error) = finalized {
+                tracing::warn!(%finalize_error, "Trace query transaction did not close cleanly");
+            }
+            if is_statement_timeout(&error) {
+                return Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload()));
+            }
+            Err(error.to_string())
+        }
+    }
+}
+
+async fn fetch_query(
+    connection: &mut sqlx::postgres::PgConnection,
+    plan: &Plan,
+) -> Result<(StatusCode, Value), sqlx::Error> {
     let sql = build_sql(plan);
     let mut query = sqlx::query_scalar::<_, Value>(&sql);
     query = query.bind(&plan.from_iso).bind(&plan.to_iso);
@@ -835,21 +918,23 @@ async fn run_query(pool: &sqlx::PgPool, plan: &Plan) -> Result<(StatusCode, Valu
     }
     query = query.bind(plan.limit + 1);
     // Each row is the single jsonb "trace" projection column.
-    let rows: Vec<Value> = query.fetch_all(&mut *tx).await.map_err(db)?;
-    tx.rollback().await.ok();
+    let rows: Vec<Value> = query.fetch_all(connection).await?;
 
-    let limit = plan.limit.max(0) as usize;
+    let limit = plan.limit.max(1) as usize;
     let mut next = None;
     if rows.len() > limit {
-        if let Some(trace) = rows.get(limit) {
-            let sort_value = trace.get("startedAt").cloned().unwrap_or(Value::Null);
-            let trace_id = trace.get("traceId").and_then(Value::as_str).unwrap_or("").to_owned();
-            if !trace_id.is_empty() {
-                next = Some(encode_cursor(&plan.binding, sort_value, &trace_id));
-            }
+        let last = &rows[limit - 1];
+        let sort_value = last.get("startedAt").cloned().unwrap_or(Value::Null);
+        let trace_id = last.get("traceId").and_then(Value::as_str).unwrap_or("").to_owned();
+        if !trace_id.is_empty() {
+            next = Some(encode_cursor(&plan.binding, sort_value, &trace_id));
         }
     }
-    let traces: Vec<Value> = rows.into_iter().filter(|trace| trace.is_object()).collect();
+    let traces: Vec<Value> = rows
+        .into_iter()
+        .take(limit)
+        .filter(|trace| trace.is_object())
+        .collect();
     Ok((StatusCode::OK, json!({"traces": traces, "page": {"next": next}})))
 }
 
@@ -868,7 +953,7 @@ mod tests {
     }
 
     fn parse(body: &Value) -> Result<Plan, Rejection> {
-        parse_query(&serde_json::to_vec(body).unwrap_or_default())
+        parse_query(Some(body.clone()))
     }
 
     #[test]
@@ -885,11 +970,37 @@ mod tests {
     }
 
     #[test]
+    fn missing_root_reports_undefined_at_root_path() {
+        let err = parse_query(None).expect_err("absent root");
+        match err {
+            Rejection::Validation(issues) => {
+                assert_eq!(issues[0].path, Vec::<String>::new());
+                assert_eq!(issues[0].message, ROOT_UNDEFINED);
+            }
+            other => panic!("expected validation, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn missing_time_range_reports_field_issue_first() {
-        let err = parse_query(b"{}").expect_err("empty body invalid");
+        let err = parse_query(Some(json!({}))).expect_err("empty body invalid");
         match err {
             Rejection::Validation(issues) => {
                 assert_eq!(issues[0].path, vec!["timeRange".to_owned()]);
+                assert_eq!(issues[0].message, GENERIC);
+            }
+            other => panic!("expected validation, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn root_source_wrong_type_is_root_source_issue() {
+        let mut body = valid_body();
+        body["rootSource"] = json!(42);
+        let err = parse(&body).expect_err("typed rootSource");
+        match err {
+            Rejection::Validation(issues) => {
+                assert_eq!(issues[0].path, vec!["rootSource".to_owned()]);
                 assert_eq!(issues[0].message, GENERIC);
             }
             other => panic!("expected validation, got {other:?}"),
@@ -970,10 +1081,21 @@ mod tests {
     }
 
     #[test]
-    fn non_environment_where_is_unsupported() {
+    fn valid_pinned_field_entity_name_is_unsupported_not_rejected() {
         let mut body = valid_body();
         body["where"] = json!({"op": "eq", "left": {"path": "entityName"}, "right": {"literal": "agent"}});
-        let err = parse(&body).expect_err("non-env field");
+        let err = parse(&body).expect_err("entityName eq unsupported");
+        match err {
+            Rejection::Unsupported(message) => assert_eq!(message, NON_ENV_WHERE),
+            other => panic!("expected unsupported, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unrecognized_where_field_is_rejected_at_path() {
+        let mut body = valid_body();
+        body["where"] = json!({"op": "eq", "left": {"path": "bogusField"}, "right": {"literal": "x"}});
+        let err = parse(&body).expect_err("unknown field");
         match err {
             Rejection::Validation(issues) => {
                 assert_eq!(issues[0].path, vec!["where".to_owned(), "left".to_owned(), "path".to_owned()]);
@@ -981,6 +1103,27 @@ mod tests {
             }
             other => panic!("expected validation, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn sql_fences_scope_in_canon_orders_outer_and_uses_utc_micro_precision() {
+        let mut body = valid_body();
+        body["where"] = json!({"op": "eq", "left": {"path": "environment"}, "right": {"literal": "prod"}});
+        let plan = parse(&body).expect("env plan");
+        body["page"] = json!({"after": encode_cursor(&plan.binding, json!("2024-01-01T12:00:00.123456Z"), "trace-a")});
+        let plan = parse(&body).expect("cursor plan");
+        let sql = build_sql(&plan);
+
+        assert!(sql.contains(r#"WHERE s."parentSpanId" IS NULL AND ("organizationId" IS NULL OR "organizationId"='local') AND ("userId" IS NULL OR "userId"='local')"#));
+        assert!(sql.contains("FROM page p\nORDER BY p.\"startedAt\" DESC, p.\"traceId\" ASC"));
+        assert!(sql.contains("AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"));
+        assert!(sql.contains("'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'"));
+        assert!(sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') < $4::timestamptz"#));
+        assert!(sql.contains(r#"c."startedAt" AT TIME ZONE 'UTC') = $4::timestamptz AND c."traceId" > $5"#));
+        assert!(sql.contains(r#"WHERE c."endedAt" IS NOT NULL
+      AND (c."startedAt" AT TIME ZONE 'UTC') >= $1::timestamptz"#));
+        assert!(!sql.contains(r#"WHERE c."endedAt" IS NOT NULL
+      AND ("organizationId""#));
     }
 
     #[test]
