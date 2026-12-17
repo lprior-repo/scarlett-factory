@@ -439,6 +439,135 @@ async fn dataset_experiment_explicit_id_retry_echoes_settled_results() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn purged_result_retries_and_reviews_stay_redacted() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_item(
+        &pool,
+        "ds",
+        "it-purge",
+        0,
+        r#"{"old":"input"}"#,
+        Some(r#"{"old":"truth"}"#),
+    )
+    .await?;
+    seed_experiment(
+        &pool,
+        "e-purge",
+        "ds",
+        "purge run",
+        "running",
+        1,
+        0,
+        0,
+        "2026-01-04 00:00:00",
+        None,
+    )
+    .await?;
+    let results_path = "/api/datasets/ds/experiments/e-purge/results";
+    let body = json!({"itemId":"it-purge","input":{"new":"input"},"output":{"new":"output"},"groundTruth":{"new":"truth"},"error":{"message":"new error"}});
+    let (status, prior) = path_request(&router, Method::POST, results_path, body.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{prior}");
+    assert_eq!(prior["output"], body["output"]);
+    let row_path = format!(
+        "{results_path}/{}",
+        prior["id"].as_str().ok_or("result id missing")?
+    );
+    let review = json!({"status":"reviewed","tags":["private"],"comment":"private"});
+    let (status, reviewed) =
+        path_request(&router, Method::PATCH, &row_path, review.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["comment"], "private");
+    assert_eq!(
+        empty_body_request(
+            &router,
+            Method::DELETE,
+            "/api/datasets/ds/items/it-purge/purge"
+        )
+        .await?,
+        (StatusCode::OK, json!({"success":true}))
+    );
+    let (status, replacement) = path_request(&router, Method::POST, results_path, body).await?;
+    assert_eq!(status, StatusCode::OK, "{replacement}");
+    assert_eq!(replacement["id"], prior["id"]);
+    assert_eq!(replacement["createdAt"], prior["createdAt"]);
+    let (status, reviewed) = path_request(&router, Method::PATCH, &row_path, review).await?;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["status"], "reviewed");
+    let (status, persisted) = empty_body_request(&router, Method::GET, results_path).await?;
+    assert_eq!(status, StatusCode::OK, "{persisted}");
+    assert_eq!(persisted["pagination"]["total"], 1);
+    for result in [&replacement, &reviewed, &persisted["results"][0]] {
+        for field in [
+            "input",
+            "output",
+            "groundTruth",
+            "error",
+            "tags",
+            "comment",
+            "toolMockReport",
+        ] {
+            assert_eq!(result[field], Value::Null, "{field}: {result}");
+        }
+        assert_eq!(result["metadata"]["__purged"], true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn purging_waits_for_dataset_parent_before_scrubbing_results() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_item(&pool, "ds", "it-purge", 0, r#"{"before":true}"#, None).await?;
+    seed_experiment(
+        &pool,
+        "e-purge",
+        "ds",
+        "purge run",
+        "running",
+        1,
+        0,
+        0,
+        "2026-01-04 00:00:00",
+        None,
+    )
+    .await?;
+    let mut guard = pool.begin().await?;
+    let blocker: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM mastra_datasets WHERE id='ds' FOR UPDATE")
+            .fetch_one(&mut *guard)
+            .await?;
+    let purge_router = router.clone();
+    let purge = tokio::spawn(async move {
+        empty_body_request(
+            &purge_router,
+            Method::DELETE,
+            "/api/datasets/ds/items/it-purge/purge",
+        )
+        .await
+        .map_err(|error| error.to_string())
+    });
+    assert!(experiment_row_lock_wait(&pool, blocker).await?);
+    sqlx::query(r#"INSERT INTO mastra_experiment_results (id, "experimentId", "itemId", input, output, attempt, "retryCount", "startedAt", "completedAt", "createdAt") VALUES ('r-purge', 'e-purge', 'it-purge', '{"private":true}', '{"alsoPrivate":true}', 0, 0, now(), now(), now())"#)
+        .execute(&mut *guard).await?;
+    guard.commit().await?;
+    assert_eq!(purge.await??, (StatusCode::OK, json!({"success":true})));
+    let (status, readback) = empty_body_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-purge/results",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    let row = &readback["results"][0];
+    assert_eq!(row["id"], "r-purge");
+    assert_eq!(row["input"], Value::Null);
+    assert_eq!(row["output"], Value::Null);
+    assert_eq!(row["metadata"]["__purged"], true);
+    Ok(())
+}
+
 async fn experiment_row_lock_wait(pool: &PgPool, blocker: i32) -> sqlx::Result<bool> {
     for _ in 0..200 {
         let waiting: bool = sqlx::query_scalar(

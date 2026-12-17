@@ -678,6 +678,13 @@ pub(super) async fn submit_result(
     };
     let outcome = async {
         let mut transaction = pool.begin().await?;
+        if !lock_dataset(&mut transaction, dataset_id).await? {
+            return Ok::<Response, sqlx::Error>(native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Dataset not found"}),
+                &headers,
+            ));
+        }
         let experiment = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<i32>, i32, Option<String>, Option<String>)>(
             "SELECT \"targetType\",\"targetId\",status,\"datasetVersion\",\"totalItems\",\"organizationId\",\"projectId\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2 FOR UPDATE",
         )
@@ -721,6 +728,13 @@ pub(super) async fn submit_result(
                 &headers,
             ));
         };
+        let purge_metadata = sqlx::query_scalar::<_, Value>(
+            "SELECT metadata FROM mastra_dataset_items WHERE id=$1 AND \"datasetId\"=$2 AND metadata->>'__purged'='true' ORDER BY \"datasetVersion\" DESC LIMIT 1",
+        )
+        .bind(item_id)
+        .bind(dataset_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
         let result = upsert_result(
             &mut transaction,
             &body,
@@ -733,6 +747,7 @@ pub(super) async fn submit_result(
                 item_input,
                 item_ground_truth,
                 item_metadata,
+                purge_metadata,
             },
         )
         .await?;
@@ -760,6 +775,7 @@ pub(super) struct ExperimentResultDefaults {
     item_input: Value,
     item_ground_truth: Option<Value>,
     item_metadata: Option<Value>,
+    purge_metadata: Option<Value>,
 }
 
 async fn upsert_result(
@@ -776,7 +792,9 @@ async fn upsert_result(
         item_input,
         item_ground_truth,
         item_metadata,
+        purge_metadata,
     } = defaults;
+    let purged = purge_metadata.is_some();
     let attempt = body
         .get("attempt")
         .and_then(Value::as_i64)
@@ -802,7 +820,10 @@ async fn upsert_result(
                 "startedAtZ"=COALESCE($13::text::timestamptz,now()),
                 "completedAt"=COALESCE($14::text::timestamptz,now()) AT TIME ZONE 'UTC',
                 "completedAtZ"=COALESCE($14::text::timestamptz,now()),
-                "retryCount"=0, attempt=$3::bigint::integer, "traceId"=$10
+                "retryCount"=0, attempt=$3::bigint::integer, "traceId"=$10,
+                tags=CASE WHEN $15 THEN NULL ELSE tags END,
+                comment=CASE WHEN $15 THEN NULL ELSE comment END,
+                "toolMockReport"=CASE WHEN $15 THEN NULL ELSE "toolMockReport" END
             WHERE id=(SELECT id FROM existing) RETURNING *
         ), inserted AS (
             INSERT INTO mastra_experiment_results(
@@ -824,18 +845,25 @@ async fn upsert_result(
         .bind(item_id)
         .bind(attempt)
         .bind(item_version)
-        .bind(Json(input))
-        .bind(body.get("output").filter(|value| !value.is_null()).map(Json))
-        .bind((!ground_truth.is_null()).then_some(Json(ground_truth)))
-        .bind(item_metadata.map(Json))
-        .bind(body.get("error").filter(|value| !value.is_null()).map(Json))
+        .bind(Json(if purged { Value::Null } else { input }))
+        .bind(result_json(body, "output", purged))
+        .bind((!purged && !ground_truth.is_null()).then_some(Json(ground_truth)))
+        .bind(purge_metadata.or(item_metadata).map(Json))
+        .bind(result_json(body, "error", purged))
         .bind(body.get("traceId").and_then(Value::as_str))
         .bind(organization_id)
         .bind(project_id)
         .bind(started_at)
         .bind(completed_at)
+        .bind(purged)
         .fetch_one(&mut **transaction)
         .await
+}
+
+fn result_json<'a>(body: &'a Value, field: &str, purged: bool) -> Option<Json<&'a Value>> {
+    body.get(field)
+        .filter(|value| !purged && !value.is_null())
+        .map(Json)
 }
 
 pub(super) async fn finalize_experiment(
@@ -872,6 +900,9 @@ pub(super) async fn finalize_experiment(
     }
     get_dataset_experiment(pool, headers, dataset_id, experiment_id).await
 }
+
+#[path = "factory-mastra-api-datasets-result-review.rs"]
+mod result_review;
 
 pub(super) async fn update_experiment_result(
     pool: &PgPool,
@@ -927,19 +958,15 @@ pub(super) async fn update_experiment_result(
             &headers,
         );
     }
-    let result = sqlx::query_scalar::<_, Value>("UPDATE mastra_experiment_results r SET status=CASE WHEN $4 THEN $5 ELSE r.status END,tags=CASE WHEN $6 THEN $7 ELSE r.tags END,comment=CASE WHEN $8 THEN $9 ELSE r.comment END WHERE r.id=$1 AND r.\"experimentId\"=$2 AND EXISTS(SELECT 1 FROM mastra_experiments e WHERE e.id=$2 AND e.\"datasetId\"=$3) RETURNING (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$10::text)")
-        .bind(result_id)
-        .bind(experiment_id)
-        .bind(dataset_id)
-        .bind(patch.get("status").is_some())
-        .bind(patch.get("status").and_then(Value::as_str))
-        .bind(patch.get("tags").is_some())
-        .bind(patch.get("tags").map(Json))
-        .bind(patch.get("comment").is_some())
-        .bind(patch.get("comment").and_then(Value::as_str))
-        .bind(target_type)
-        .fetch_optional(pool)
-        .await;
+    let result = result_review::persist_result_review(
+        pool,
+        dataset_id,
+        experiment_id,
+        result_id,
+        &patch,
+        target_type,
+    )
+    .await;
     match result {
         Ok(Some(result)) => native_json(StatusCode::OK, result, &headers),
         Ok(None) => native_json(
@@ -947,10 +974,13 @@ pub(super) async fn update_experiment_result(
             json!({"error":"Error updating experiment result"}),
             &headers,
         ),
-        Err(_) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error updating experiment result"}),
-            &headers,
-        ),
+        Err(error) => {
+            tracing::error!(%error, "Could not update dataset experiment result review");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error updating experiment result"}),
+                &headers,
+            )
+        }
     }
 }

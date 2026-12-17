@@ -633,19 +633,23 @@ async fn purge_item(
             );
         }
     };
-    let history_exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_dataset_items WHERE id=$1 AND \"datasetId\"=$2)",
-    )
-    .bind(item_id)
-    .bind(dataset_id)
-    .fetch_one(&mut *transaction)
-    .await;
-    if !matches!(history_exists, Ok(true)) {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Item not found: {item_id}")}),
-            headers,
-        );
+    match purge_target_exists(&mut transaction, dataset_id, item_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Item not found: {item_id}")}),
+                headers,
+            );
+        }
+        Err(error) => {
+            tracing::error!(%error, "Could not lock dataset purge target");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error purging dataset item data"}),
+                headers,
+            );
+        }
     }
     if sqlx::query("UPDATE mastra_dataset_items SET input='null'::jsonb,\"groundTruth\"=NULL,\"expectedTrajectory\"=NULL,\"toolMocks\"=NULL,\"unmockedToolPolicy\"=NULL,\"scorerIds\"=NULL,\"requestContext\"=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')),source=NULL WHERE id=$1 AND \"datasetId\"=$2")
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
@@ -656,6 +660,35 @@ async fn purge_item(
     }
     native_json(StatusCode::OK, json!({"success":true}), headers)
 }
+
+async fn lock_dataset(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+) -> sqlx::Result<bool> {
+    Ok(sqlx::query_scalar::<_, i32>("SELECT 1 FROM mastra_datasets WHERE id=$1 FOR UPDATE")
+        .bind(dataset_id)
+        .fetch_optional(&mut **transaction)
+        .await?
+        .is_some())
+}
+
+async fn purge_target_exists(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+    item_id: &str,
+) -> sqlx::Result<bool> {
+    if !lock_dataset(transaction, dataset_id).await? {
+        return Ok(false);
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_dataset_items WHERE id=$1 AND \"datasetId\"=$2)",
+    )
+    .bind(item_id)
+    .bind(dataset_id)
+    .fetch_one(&mut **transaction)
+    .await
+}
+
 async fn list_versions(
     pool: &PgPool,
     headers: &HeaderMap,
