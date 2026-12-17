@@ -5,15 +5,13 @@ const PROJECT: &str = "f3300000-0000-4000-8000-000000000001";
 const WORK: &str = "f3300000-0000-4000-8000-000000000002";
 const CARD: &str = "f3300000-0000-4000-8000-000000000003";
 const BINDING: &str = "f3300000-0000-4000-8000-000000000004";
-const RUN: &str = "fixture-audited-kickoff";
+const PENDING: &str = "f3300000-0000-4000-8000-000000000005";
+const OWNER: &str = "fixture-lease-owner";
 
-#[tokio::test]
-async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_move()
--> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-    let storage = storage_at(&db.url());
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+
+async fn seed(storage: &ProjectReads) -> Result<(RunBinding, OutcomeClaim), TestError> {
     let pool = &storage.pool;
-    let feed = Feed::default();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
                  VALUES ($1::uuid, 'local', 'local', 'Fixture', now(), now())")
@@ -37,17 +35,128 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         id: BINDING.to_owned(), thread_id: "thread".into(),
         resource_id: "resource".into(), session_id: "session".into(),
     };
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key,
+                 message, status, attempts, available_at, lease_owner, lease_expires_at, created_at, updated_at)
+                 VALUES ($1::uuid, 'local', $2, $3, 'fixture', 'Build fixture', 'leased', 1,
+                         now(), $4, 'infinity', now(), now())",
+    )
+    .bind(PENDING)
+    .bind(PROJECT)
+    .bind(BINDING)
+    .bind(OWNER)
+    .execute(pool)
+    .await?;
+    let record = PendingStart {
+        id: PENDING.into(),
+        org_id: LOCAL.into(),
+        factory_project_id: PROJECT.into(),
+        binding_id: BINDING.into(),
+        message: Some("Build fixture".into()),
+        kickoff_key: "fixture".into(),
+        attempts: 1,
+    };
+    Ok((binding, OutcomeClaim::new(&record, OWNER)))
+}
+
+#[tokio::test]
+async fn late_report_rejects_expired_and_replaced_claims_but_commits_a_live_claim() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let pool = &storage.pool;
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    bump_board_version(pool, LOCAL, PROJECT).await?;
+    let run_id = claim.run_id();
+    let mut tool = prepare(&storage, &binding, &run_id)
+        .await?
+        .ok_or("outcome missing")?;
     let args = json!({"outcome":"done","reason":"Completed fixture"});
-    prepare(&storage, &binding, RUN).await?.ok_or("outcome missing")?
-        .execute(&storage, &feed, &args).await?;
+    let snapshot = || sqlx::query_as::<_, (Value, String)>(
+        "SELECT to_jsonb(b), v.version FROM factory_board_items b
+         JOIN factory_board_versions v ON v.org_id=b.org_id AND v.factory_project_id=b.factory_project_id
+         WHERE b.id=$1::uuid",
+    ).bind(CARD).fetch_one(pool);
+    let before = snapshot().await?;
+
+    let mut reclaim = pool.begin().await?;
+    sqlx::query("UPDATE factory_pending_starts SET lease_owner='replacement' WHERE id=$1::uuid")
+        .bind(PENDING)
+        .execute(&mut *reclaim)
+        .await?;
+    let error = tool.execute(&storage, &feed, &claim, &args).await.unwrap_err();
+    assert!(error.contains("lock timeout"), "{error}");
+    reclaim.commit().await?;
+    assert_eq!(snapshot().await?, before);
+    assert_eq!(
+        tool.execute(&storage, &feed, &claim, &args).await.unwrap_err(),
+        "Factory pending-start claim lost",
+    );
+    assert_eq!(snapshot().await?, before);
+
+    for (attempt, expiry) in [(1, "-infinity"), (2, "infinity")] {
+        sqlx::query("UPDATE factory_pending_starts SET lease_owner=$2, attempts=$3,
+                     lease_expires_at=$4::text::timestamptz WHERE id=$1::uuid")
+            .bind(PENDING)
+            .bind(OWNER)
+            .bind(attempt)
+            .bind(expiry)
+            .execute(pool)
+            .await?;
+        assert_eq!(
+            tool.execute(&storage, &feed, &claim, &args).await.unwrap_err(),
+            "Factory pending-start claim lost",
+        );
+        assert_eq!(snapshot().await?, before);
+    }
+
+    sqlx::query("UPDATE factory_pending_starts SET attempts=1 WHERE id=$1::uuid")
+        .bind(PENDING).execute(pool).await?;
+    sqlx::raw_sql("CREATE FUNCTION expire_claim_at_version_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN UPDATE factory_pending_starts SET lease_expires_at='-infinity'
+                        WHERE factory_project_id=NEW.factory_project_id; RETURN NEW; END $$;
+                   CREATE TRIGGER expire_claim BEFORE UPDATE ON factory_board_versions
+                    FOR EACH ROW EXECUTE FUNCTION expire_claim_at_version_bump()")
+        .execute(pool).await?;
+    assert_eq!(
+        tool.execute(&storage, &feed, &claim, &args).await.unwrap_err(),
+        "Factory pending-start claim lost",
+    );
+    assert_eq!(snapshot().await?, before);
+    sqlx::query("DROP TRIGGER expire_claim ON factory_board_versions").execute(pool).await?;
+
+    assert_eq!(tool.execute(&storage, &feed, &claim, &args).await?["status"], "reported");
+    let (card, version) = snapshot().await?;
+    assert_eq!(card["stages"], json!(["execute"]));
+    assert_eq!(card["revision"], 2);
+    let report = &card["metadata"]["phaseOutcome"];
+    assert_eq!(report["runId"], format!("factory-kickoff:{PENDING}:1"));
+    assert_eq!(report["bindingId"], BINDING);
+    assert_eq!(report["outcome"], "done");
+    assert_eq!(report["reason"], "Completed fixture");
+    assert_ne!(version, before.1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_move() -> Result<(), TestError> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let pool = &storage.pool;
+    let feed = Feed::default();
+    let (binding, claim) = seed(&storage).await?;
+    let run_id = claim.run_id();
+    let args = json!({"outcome":"done","reason":"Completed fixture"});
+    prepare(&storage, &binding, &run_id).await?.ok_or("outcome missing")?
+        .execute(&storage, &feed, &claim, &args).await?;
     sqlx::query("UPDATE factory_boards SET revision = revision + 1 WHERE org_id='local' AND factory_project_id=$1 AND board_key='work'")
         .bind(PROJECT).execute(pool).await?;
-    assert!(matches!(finish(&storage, &feed, &binding, RUN).await, Ok(Finished::Superseded)));
-    let ingress = format!("phase-outcome:{BINDING}:{RUN}");
+    assert!(matches!(finish(&storage, &feed, &binding, &run_id).await, Ok(Finished::Superseded)));
+    let ingress = format!("phase-outcome:{BINDING}:{run_id}");
     assert!(matches!(phase_outcome_recorded(&storage, PROJECT, &ingress).await, Ok(None)));
 
-    prepare(&storage, &binding, RUN).await?.ok_or("outcome missing after reset")?
-        .execute(&storage, &feed, &args).await?;
+    prepare(&storage, &binding, &run_id).await?.ok_or("outcome missing after reset")?
+        .execute(&storage, &feed, &claim, &args).await?;
     let snapshot = || sqlx::query_as::<_, (Value, String, String)>(
         "SELECT b.stages, r.status, v.version FROM factory_board_items b
          JOIN factory_run_bindings r ON r.work_item_id=b.id::text
@@ -60,11 +169,11 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
                    CREATE TRIGGER reject_phase_version BEFORE UPDATE ON factory_board_versions
                     FOR EACH ROW EXECUTE FUNCTION reject_phase_version()")
         .execute(pool).await?;
-    assert!(matches!(finish(&storage, &feed, &binding, RUN).await, Err(FinishError::Store(_))));
+    assert!(matches!(finish(&storage, &feed, &binding, &run_id).await, Err(FinishError::Store(_))));
     assert_eq!(snapshot().await?, before);
     assert!(matches!(phase_outcome_recorded(&storage, PROJECT, &ingress).await, Ok(None)));
     sqlx::query("DROP TRIGGER reject_phase_version ON factory_board_versions").execute(pool).await?;
-    assert!(matches!(finish(&storage, &feed, &binding, RUN).await, Ok(Finished::Accepted)));
+    assert!(matches!(finish(&storage, &feed, &binding, &run_id).await, Ok(Finished::Accepted)));
     let (stages, status, version) = snapshot().await?;
     assert_eq!(stages, json!(["done"]));
     assert_eq!(status, "revoked");

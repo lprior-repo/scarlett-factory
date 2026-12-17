@@ -391,7 +391,7 @@ impl Effects {
             &self.storage,
             (&self.feed, &run.factory_project_id),
             binding,
-            &run.kickoff_id,
+            super::factory_run_outcome::OutcomeClaim::new(attempt.record, attempt.owner),
             message,
         );
         tokio::pin!(turn);
