@@ -80,7 +80,7 @@ pub(super) async fn read_delta(
         .collect();
 
     let mut issues: Vec<(String, String)> = Vec::new();
-    let mut parsed = parse_query(&pairs, &mut issues);
+    let mut parsed = parse_query(&pairs, &mut issues, kind);
     // The router already confirmed `mode=delta`; drop the page-only
     // after/limit issues parse_query raised and add delta rejections.
     issues.retain(|(field, message)| {

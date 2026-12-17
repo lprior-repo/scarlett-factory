@@ -12,6 +12,12 @@ pub(super) const AFTER_DELTA_ONLY: &str = "`after` is only allowed when `mode=de
 pub(super) const LIMIT_DELTA_ONLY: &str = "`limit` is only allowed when `mode=delta`";
 const STRING_ARRAY: &str = "Invalid input: expected string, received array";
 const ARRAY_NONEMPTY: &str = "Too small: expected array to be >=1";
+/// Pinned `logLevelSchema` enum values for the logs-route `level` filter
+/// (`logsFilterSchema.level = z.union([logLevelSchema, z.array(logLevelSchema)])`).
+const LEVEL_VALUES: [&str; 5] = ["debug", "info", "warn", "error", "fatal"];
+/// Pinned zod `invalid_union` projection (zod v4 en locale): a level value
+/// failing both union branches surfaces as one issue at field `level`.
+const LEVEL_UNION_INVALID: &str = "Invalid input";
 
 /// Keys transported as jsonb containment equality filters (upstream
 /// `commonFilterFields` plus the metrics/log extras this table stores).
@@ -80,6 +86,7 @@ pub(super) struct ParsedQuery {
     tags: Option<Vec<String>>,
     labels: Option<Value>,
     names: Option<Vec<String>>,
+    levels: Option<Vec<String>>,
 }
 
 /// Read locally stored observability events. Supported routes are GET collection
@@ -88,7 +95,10 @@ pub(super) struct ParsedQuery {
 /// and explicit tenant-scope filters. The trusted local baseline keeps null or
 /// `local` user/organization telemetry visible; requested scopes intersect it
 /// fail-closed. `name`/`tags` accept native scalar values alongside JSON
-/// arrays. The four signal list routes dispatch `mode=delta` to
+/// arrays. Logs-route `level` accepts repeated values as a pinned enum-array
+/// filter (pg `IN` semantics); values outside the pinned enum, JSON array
+/// strings and bracket forms project the pinned union issue. The four signal
+/// list routes dispatch `mode=delta` to
 /// `observability_signal_delta::read_delta`; `after`/`limit` without delta and
 /// unknown modes/directions are rejected here with pinned issues.
 pub(super) async fn read(
@@ -112,7 +122,7 @@ pub(super) async fn read(
         .into_owned()
         .collect();
     let mut issues: Vec<(String, String)> = Vec::new();
-    let mut parsed = parse_query(&pairs, &mut issues);
+    let mut parsed = parse_query(&pairs, &mut issues, kind);
     if !issues.is_empty() {
         return Ok((StatusCode::BAD_REQUEST, validation_body(&issues)));
     }
@@ -192,14 +202,20 @@ async fn fetch(
 pub(super) fn parse_query(
     pairs: &[(String, String)],
     issues: &mut Vec<(String, String)>,
+    kind: &str,
 ) -> ParsedQuery {
     let mut filters = serde_json::Map::new();
     let mut scope: Vec<(&'static str, String)> = Vec::new();
     let mut tags: Option<Vec<String>> = None;
     let mut labels: Option<Value> = None;
     let mut names: Option<Vec<String>> = None;
+    let mut levels: Option<Vec<String>> = None;
 
     for key in EQ_KEYS {
+        if key == "level" && kind == "log" {
+            parse_log_level(pairs, &mut filters, &mut levels, issues);
+            continue;
+        }
         match collect(pairs, key).as_slice() {
             [] => {}
             [single] => {
@@ -286,7 +302,49 @@ pub(super) fn parse_query(
         tags,
         labels,
         names,
+        levels,
     }
+}
+
+/// Pinned logs-route level projection. `normalizeQueryParams` keeps repeated
+/// plain keys as a string array, which the pinned union schema accepts via its
+/// array branch (pg `applySingleOrArrayFilter` -> `pushIn` `"level" IN (...)`).
+/// A single value must hit the enum branch verbatim. Bracket children
+/// (`level[0]=..`) and JSON array strings (`level=["warn","error"]`) arrive as
+/// strings the union rejects — `level` is a ZodUnion, so `wrapSchemaForQueryParams`
+/// never applies `jsonQueryParam` — projecting one `invalid_union` issue at
+/// field `level` with message "Invalid input".
+fn parse_log_level(
+    pairs: &[(String, String)],
+    filters: &mut serde_json::Map<String, Value>,
+    levels: &mut Option<Vec<String>>,
+    issues: &mut Vec<(String, String)>,
+) {
+    let plain = collect(pairs, "level");
+    if plain.is_empty() {
+        // Bracket children without a plain key: pinned JSON.stringify(children)
+        // string fails both union branches.
+        if pairs.iter().any(|(name, _)| is_level_bracket(name)) {
+            issues.push(("level".to_owned(), LEVEL_UNION_INVALID.to_owned()));
+        }
+        return;
+    }
+    let all_valid = plain.iter().all(|value| LEVEL_VALUES.contains(value));
+    match plain.as_slice() {
+        [single] if all_valid => {
+            filters.insert("level".to_owned(), json!(single));
+        }
+        many if all_valid => {
+            *levels = Some(many.iter().map(|value| value.to_string()).collect());
+        }
+        _ => issues.push(("level".to_owned(), LEVEL_UNION_INVALID.to_owned())),
+    }
+}
+
+/// Mirrors the pinned bracket regex `^([^[]+)\[([^\]]+)\]$` for the `level`
+/// parent: empty children fall through as literal keys and are ignored.
+fn is_level_bracket(name: &str) -> bool {
+    name.starts_with("level[") && name.ends_with(']') && name.len() > "level[]".len()
 }
 
 fn parse_direction(pairs: &[(String, String)], issues: &mut Vec<(String, String)>) -> &'static str {
@@ -321,9 +379,10 @@ pub(super) fn parse_timestamps(
 
 /// Shared signal-list WHERE fragment: owner baseline, timestamp bounds and
 /// range containment, then the page-mode filters (jsonb containment equality,
-/// tenant scope equality, tags/labels containment, name ANY). `start` numbers
-/// the fixed timestamp binds (from, to, range occupy start..start+2); variable
-/// filters continue from start+3. `col` prefixes the events columns.
+/// tenant scope equality, tags/labels containment, name ANY, level ANY mirroring
+/// pinned `pushIn`). `start` numbers the fixed timestamp binds (from, to, range
+/// occupy start..start+2); variable filters continue from start+3. `col` prefixes
+/// the events columns.
 pub(super) fn signal_conditions(
     parsed: &ParsedQuery,
     start: i32,
@@ -372,6 +431,11 @@ pub(super) fn signal_conditions(
     if let Some(names) = &parsed.names {
         conditions.push(format!("{col}payload->>'name' = ANY(${next}::text[])"));
         binds.push(Bind::TextArray(names.clone()));
+        next += 1;
+    }
+    if let Some(levels) = &parsed.levels {
+        conditions.push(format!("{col}payload->>'level' = ANY(${next}::text[])"));
+        binds.push(Bind::TextArray(levels.clone()));
         next += 1;
     }
     (conditions, binds, next)
