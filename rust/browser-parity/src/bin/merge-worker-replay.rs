@@ -10,6 +10,35 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+struct ProcessOutput {
+    code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl ProcessOutput {
+    fn forward(&self) -> Result<()> {
+        std::io::stdout().write_all(&self.stdout)?;
+        std::io::stderr().write_all(&self.stderr)?;
+        Ok(())
+    }
+}
+
+fn assert_approved_cards_503(output: &ProcessOutput) -> Result<i32> {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let evidence = format!("{stdout}\n{stderr}");
+    let expected = format!("work items of {WORK_PROJECT} -> 503");
+    if output.code != 1 || !evidence.contains("pass failed:") || !evidence.contains(&expected) {
+        return Err(format!(
+            "approved-cards-503 parity assertion failed: expected exit 1 and pass-failed evidence for {expected}; got exit {}",
+            output.code
+        )
+        .into());
+    }
+    Ok(output.code)
+}
+
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 const WORK_PROJECT: &str = "25f2524e-439f-4a78-b524-c13801228534";
@@ -142,7 +171,7 @@ impl Lab {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
-    fn worker(&self, args: &[&str]) -> Result<i32> {
+    fn worker(&self, args: &[&str]) -> Result<ProcessOutput> {
         let mut command = match &self.oracle {
             Some(node) => {
                 let mut command = Command::new(node);
@@ -151,15 +180,23 @@ impl Lab {
             }
             None => Command::new(&self.entry),
         };
-        let status = command
+        let output = command
             .args(args)
             .current_dir(&self.checkout)
             .env_clear()
             .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .status()?;
-        status
-            .code()
-            .ok_or_else(|| "merge worker terminated by signal".into())
+            .stdin(Stdio::null())
+            .output()?;
+        let result = ProcessOutput {
+            code: output
+                .status
+                .code()
+                .ok_or("merge worker terminated by signal")?,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        };
+        result.forward()?;
+        Ok(result)
     }
 }
 
@@ -280,11 +317,23 @@ fn start_factory(lab: &mut Lab, scenario: &str, one: &str, two: &str) -> Result<
         ],
         _ => [vec![], vec![card(1, one, &["review"], 1)]],
     };
-    let routes: Arc<Vec<(String, String)>> = Arc::new(
+    let routes: Arc<Vec<(String, String, u16)>> = Arc::new(
         paths
             .into_iter()
             .zip(boards)
-            .map(|(path, cards)| (path, format!(r#"{{"workItems":[{}]}}"#, cards.join(","))))
+            .enumerate()
+            .map(|(index, (path, cards))| {
+                let status = if scenario == "approved-cards-503" && index == 0 {
+                    503
+                } else {
+                    200
+                };
+                (
+                    path,
+                    format!(r#"{{"workItems":[{}]}}"#, cards.join(",")),
+                    status,
+                )
+            })
             .collect(),
     );
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -299,7 +348,7 @@ fn start_factory(lab: &mut Lab, scenario: &str, one: &str, two: &str) -> Result<
     Ok(())
 }
 
-fn serve(mut stream: TcpStream, routes: &[(String, String)]) {
+fn serve(mut stream: TcpStream, routes: &[(String, String, u16)]) {
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];
     while !request.windows(4).any(|window| window == b"\r\n\r\n") && request.len() < 65536 {
@@ -311,12 +360,19 @@ fn serve(mut stream: TcpStream, routes: &[(String, String)]) {
     let head = String::from_utf8_lossy(&request);
     let mut parts = head.lines().next().unwrap_or_default().split_whitespace();
     let (method, target) = (parts.next(), parts.next());
-    let board = target.and_then(|target| routes.iter().find(|(path, _)| path == target));
+    let board = target.and_then(|target| routes.iter().find(|(path, _, _)| path == target));
     let response = match (method, board) {
-        (Some("GET"), Some((_, body))) => format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        ),
+        (Some("GET"), Some((_, body, status))) => {
+            let reason = if *status == 503 {
+                "Service Unavailable"
+            } else {
+                "OK"
+            };
+            format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        }
         _ => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
     };
     let _ = stream.write_all(response.as_bytes());
@@ -349,7 +405,7 @@ fn effects(lab: &Lab) -> Result<()> {
 fn run(lab: &mut Lab, scenario: &str, worker_args: &[&str]) -> Result<i32> {
     if scenario == "usage" {
         fs::create_dir_all(&lab.checkout)?;
-        return lab.worker(worker_args);
+        return Ok(lab.worker(worker_args)?.code);
     }
     let [one, two] = seed(lab, scenario)?;
     write_script(&lab.bin.join("gh"), GH)?;
@@ -374,8 +430,11 @@ fn run(lab: &mut Lab, scenario: &str, worker_args: &[&str]) -> Result<i32> {
     start_factory(lab, scenario, &one, &two)?;
 
     let first = lab.worker(&["merge", "--once"])?;
-    if first != 0 {
-        return Ok(first);
+    if scenario == "approved-cards-503" {
+        return assert_approved_cards_503(&first);
+    }
+    if first.code != 0 {
+        return Ok(first.code);
     }
     if matches!(
         scenario,
@@ -389,8 +448,8 @@ fn run(lab: &mut Lab, scenario: &str, worker_args: &[&str]) -> Result<i32> {
             lab.set("FIXTURE_SCENARIO", "approved");
         }
         let second = lab.worker(&["merge", "--once"])?;
-        if second != 0 {
-            return Ok(second);
+        if second.code != 0 {
+            return Ok(second.code);
         }
     }
     effects(lab)?;
