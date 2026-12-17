@@ -9,7 +9,7 @@ use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
 use axum::{
     Router,
-    routing::{any, get},
+    routing::{any, get, put},
 };
 use factory_dispatcher::slots::RunSlots;
 use serde_json::json;
@@ -1353,7 +1353,11 @@ pub fn router(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
-        .route("/web/config/om", get(factory_models_route::models))
+        .route("/web/config/om", get(factory_om_observe_attachments::get))
+        .route(
+            "/web/config/om/observe-attachments",
+            put(factory_om_observe_attachments::put),
+        )
         .route("/web/config/models", any(factory_models_route::models))
         .route(
             "/web/config/model-packs",

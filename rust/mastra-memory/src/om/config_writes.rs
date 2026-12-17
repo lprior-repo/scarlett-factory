@@ -114,15 +114,37 @@ pub fn put_thresholds(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
     persist_and_answer(ports, &OmAddress::from_object(fields), patch)
 }
 
+pub struct ObserveAttachments {
+    address: OmAddress,
+    value: Value,
+}
+
+impl ObserveAttachments {
+    pub fn parse(body: &JsonBody) -> Result<Self, Outcome> {
+        let fields = body_fields(body)?;
+        let value = match field(fields, "value") {
+            Some(value) if value.is_boolean() || value.as_str() == Some("auto") => value.clone(),
+            _ => return Err(json_error(400, "value must be 'auto', true, or false")),
+        };
+        Ok(Self {
+            address: OmAddress::from_object(fields),
+            value,
+        })
+    }
+
+    pub fn address(&self) -> &OmAddress {
+        &self.address
+    }
+
+    pub fn persist(self, ports: &OmConfigPorts<'_>) -> Outcome {
+        let patch = Map::from_iter([("observeAttachments".to_owned(), self.value)]);
+        persist_and_answer(ports, &self.address, patch)
+    }
+}
+
 pub fn put_observe_attachments(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
-    let fields = match body_fields(body) {
-        Ok(fields) => fields,
-        Err(outcome) => return outcome,
-    };
-    let value = match field(fields, "value") {
-        Some(value) if value.is_boolean() || value.as_str() == Some("auto") => value.clone(),
-        _ => return json_error(400, "value must be 'auto', true, or false"),
-    };
-    let patch = Map::from_iter([("observeAttachments".to_owned(), value)]);
-    persist_and_answer(ports, &OmAddress::from_object(fields), patch)
+    match ObserveAttachments::parse(body) {
+        Ok(write) => write.persist(ports),
+        Err(outcome) => outcome,
+    }
 }

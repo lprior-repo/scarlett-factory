@@ -46,7 +46,7 @@ pub(super) const REMOVED_SCOPE: &str = "sessionScope was removed; address the se
 pub(in crate::units) struct Registry {
     shards: [Mutex<HashMap<String, Session>>; LOCK_STRIPES],
     hash: RandomState,
-    pub(super) build_model: String,
+    pub(in crate::units) build_model: String,
     shutdown: watch::Receiver<bool>,
 }
 
@@ -271,6 +271,35 @@ impl Registry {
             .persist_model(pool, model, thinking, Some(stored))
             .await?;
         Ok(ModelSwitch::Applied)
+    }
+
+    pub(in crate::units) async fn live_model_id(
+        &self,
+        pool: &PgPool,
+        session_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let binding = self
+            .shard(session_id)
+            .lock()
+            .await
+            .get(session_id)
+            .filter(|session| !session.thread.is_empty())
+            .map(|session| (session.thread.clone(), session.resource.clone()));
+        let Some((thread, resource)) = binding else {
+            return Ok(None);
+        };
+        let model = sqlx::query_scalar::<_, Option<Value>>(
+            r#"SELECT metadata->'currentModelId' FROM mastra_threads
+               WHERE id = $1 AND "resourceId" = $2"#,
+        )
+        .bind(thread)
+        .bind(resource)
+        .fetch_optional(pool)
+        .await?;
+        Ok(model.flatten().and_then(|value| match value {
+            Value::String(id) if !id.is_empty() => Some(id),
+            _ => None,
+        }))
     }
 
     pub(in crate::units) async fn model_metadata(
