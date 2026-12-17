@@ -87,19 +87,30 @@ pub(super) async fn describe(
     vector_missing(&vector_name, request.headers())
 }
 
-pub(super) async fn reject_delete(
+pub(super) async fn delete_index(
     Extension(projects): Extension<ProjectReads>,
-    Path((vector_name, _index_name)): Path<(String, String)>,
+    Path((vector_name, index_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if projects.vector_store.as_ref().is_some_and(|store| store.config().store_name == vector_name) {
+    let headers = request.headers();
+    if index_name.is_empty() {
         return cors_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Deleting a shared vector index is not supported"}),
-            request.headers(),
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Index name is required"}),
+            headers,
         );
     }
-    vector_missing(&vector_name, request.headers())
+    let Some(store) = projects
+        .vector_store
+        .as_ref()
+        .filter(|store| store.config().store_name == vector_name)
+    else {
+        return vector_missing(&vector_name, headers);
+    };
+    match store.delete_index(&index_name).await {
+        Ok(value) => cors_json(StatusCode::OK, value, headers),
+        Err(error) => native_error(error.status, error.message, headers),
+    }
 }
 
 pub(super) async fn vectors(

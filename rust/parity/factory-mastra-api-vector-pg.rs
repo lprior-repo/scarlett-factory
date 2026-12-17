@@ -448,6 +448,31 @@ impl VectorPgStore {
         }).await
     }
 
+    pub async fn delete_index(&self, index_name: &str) -> Result<Value, VectorPgError> {
+        let name = IndexName::new(&self.config.schema, index_name)?;
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            self.require_schema(&mut tx).await?;
+            self.ddl_lock(&mut tx, &name.table).await?;
+            if let Some(oid) = self.table_oid(&mut tx, &name).await? {
+                self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
+                let foreign: i64 = sqlx::query_scalar(&format!(
+                    "SELECT count(*) FROM ONLY {} WHERE namespace <> $1", name.table))
+                    .bind(&self.config.namespace).fetch_one(&mut *tx).await?;
+                if foreign > 0 {
+                    return Err(VectorPgError::new(409, format!(
+                        "Vector index {:?} is shared with other namespaces; deleting it would remove their rows",
+                        name.logical)));
+                }
+                sqlx::query(&format!("DROP TABLE ONLY {}", name.table)).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(json!({"success": true}))
+        }).await
+    }
+
     async fn create_table(&self, conn: &mut PgConnection, name: &IndexName<'_>, dimension: i64, metric: Metric) -> Result<(), VectorPgError> {
         let ty = qualified(&self.extension, "vector");
         let primary = quote_ident(&name.primary);
