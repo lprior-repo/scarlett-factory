@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 
 use super::{native_json, provider_http, provider_status_error, provider_transport_error, request};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in super::super) enum TextFormat {
     JsonObject,
+    JsonSchema { schema: Value, strict: bool },
 }
 
 const JSON_OBJECT_INJECTION: &str = concat!(
@@ -103,8 +104,16 @@ pub(in super::super) async fn execute(
         None,
     )
     .map_err(|error| provider_transport_error(&error, headers))?;
-    if format == Some(&TextFormat::JsonObject) {
-        inject_json_object_instruction(&mut wire.body);
+    match format {
+        Some(TextFormat::JsonObject) => {
+            inject_json_object_instruction(&mut wire.body);
+        }
+        Some(TextFormat::JsonSchema { schema, strict }) => {
+            let mut wire_format = json!({"type":"json_schema","strict":*strict,"name":"response"});
+            wire_format["schema"] = schema.clone();
+            wire.body["text"] = json!({"format":wire_format});
+        }
+        None => {}
     }
     apply_openai_instruction_roles(model, &mut wire.body);
     wire.body["store"] = json!(false);
