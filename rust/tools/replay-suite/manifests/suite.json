@@ -2045,13 +2045,13 @@
       "id": "factory-legacy-reroute",
       "retired_script": "rust/parity/replay-factory-legacy-reroute.sh",
       "kind": "cargo_test",
-      "summary": "legacy reroute writes: every recorded case replayed through apply_move",
+      "summary": "mounted native reroute moves a legacy card after startup split and remains idempotent",
       "cli_args": [
         "LAB",
         "OUT"
       ],
-      "requires_disposable_db": true,
-      "requires_loopback_only": true,
+      "requires_disposable_db": false,
+      "requires_loopback_only": false,
       "db_name": "scarlett_rust_parity",
       "pg_port": 54339,
       "ports": [],
@@ -2070,8 +2070,8 @@
         "manifest_path": "rust/app/Cargo.toml",
         "package": null,
         "bin": "dev",
-        "test_filter": "replays_recorded_legacy_reroutes",
-        "ignored": true,
+        "test_filter": "mounted_native_reroute_moves_legacy_seed_card_after_startup_split",
+        "ignored": false,
         "expected_pass_count": 1
       },
       "delegate_target": null,

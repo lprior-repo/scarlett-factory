@@ -15,7 +15,7 @@ use super::factory_intake_dry_sample::decision_facts;
 use super::factory_intake_order_compare::{
     PhaseKind, landing_phase, match_order, match_route_list, no_match_reason, order_for,
 };
-use super::factory_intake_order_routes::{OrderError, routes, split_pending};
+use super::factory_intake_order_routes::{OrderError, routes};
 use super::factory_intake_order_store::read_order;
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
 use super::factory_intake_route_again_arrival::normalize;
@@ -188,9 +188,6 @@ pub(super) async fn resolve_for(
     arrival: &Value,
     intake_order: bool,
 ) -> Result<Option<Resolution>, OrderError> {
-    if split_pending(pool, org, project).await? {
-        return Ok(None);
-    }
     let snapshot = registry_snapshot(pool, org, project).await?;
     let keeps_review = snapshot.keeps_review_placements();
     let (names, boards): (Vec<_>, Vec<_>) = snapshot
