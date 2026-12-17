@@ -11,6 +11,7 @@ use crate::{
         AppendWrite, HeaderlessAppend, WorkflowAppendError, WorkflowAppendResult,
         append_without_header_in_transaction, checkpoint_after_append,
     },
+    workflow_run_guard::lock_workflow_run,
     workflow_snapshot_compat::{WorkflowSnapshotCompatError, load_v2_snapshot_in_transaction},
     workflow_state_reads::js_truthy,
     workflow_step_reads::{WorkflowStepReadError, load_steps_in_transaction},
@@ -131,6 +132,7 @@ async fn append_guarded_in_transaction(
     if let Some(fence) = request.fence {
         assert_write_fence(tx, fence, "appendWorkflowRunEntries").await?;
     }
+    lock_workflow_run(tx, request.workflow_name, request.run_id).await?;
     let select = format!(
         "SELECT header FROM {RUNS_TABLE} WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE"
     );

@@ -3,11 +3,12 @@ use mastra_contracts::{
     workflow_write_inputs::{JournalWriteEntry, WorkflowWriteState, journal_entries},
 };
 use serde_json::{Map, Value};
-use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 
 use crate::{
     workflow_json::{WorkflowJsonError, encode_pg_json},
+    workflow_run_guard::lock_workflow_run,
     workflow_state_writes::checkpoint_state_if_due,
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
@@ -72,14 +73,6 @@ pub async fn append_workflow_run_entries(
     pool: &PgPool,
     request: WorkflowAppendRequest<'_>,
 ) -> Result<Option<WorkflowAppendResult>, WorkflowAppendError> {
-    let mut tx = match request.fence {
-        Some(fence) => {
-            let mut tx = pool.begin().await?;
-            assert_write_fence(&mut tx, fence, "appendWorkflowRunEntries").await?;
-            Some(tx)
-        }
-        None => None,
-    };
     let entries = journal_entries(
         request.steps,
         WorkflowWriteState {
@@ -99,13 +92,13 @@ pub async fn append_workflow_run_entries(
         start_state_seq: request.start_state_seq,
         expected_status: request.expected_status,
     };
-    let write = match &mut tx {
-        Some(tx) => execute_append(&mut **tx, append, request.header).await?,
-        None => execute_append(pool, append, request.header).await?,
-    };
-    if let Some(tx) = tx {
-        tx.commit().await?;
+    let mut tx = pool.begin().await?;
+    if let Some(fence) = request.fence {
+        assert_write_fence(&mut tx, fence, "appendWorkflowRunEntries").await?;
     }
+    lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
+    let write = execute_append(&mut tx, append, request.header).await?;
+    tx.commit().await?;
     let Some(write) = write else { return Ok(None) };
     if request.header.is_none() {
         checkpoint_after_append(
@@ -126,7 +119,7 @@ pub(crate) async fn append_without_header_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     append: HeaderlessAppend<'_>,
 ) -> Result<Option<AppendWrite>, WorkflowAppendError> {
-    execute_append(&mut **tx, append, None).await
+    execute_append(tx, append, None).await
 }
 
 pub(crate) async fn checkpoint_after_append(
@@ -140,8 +133,8 @@ pub(crate) async fn checkpoint_after_append(
     }
 }
 
-async fn execute_append<'e>(
-    executor: impl PgExecutor<'e>,
+async fn execute_append(
+    tx: &mut Transaction<'_, Postgres>,
     append: HeaderlessAppend<'_>,
     header: Option<AppendHeader<'_>>,
 ) -> Result<Option<AppendWrite>, WorkflowAppendError> {
@@ -178,7 +171,7 @@ async fn execute_append<'e>(
         Some(header) => query.bind(header.resource_id).bind(header.thread_id),
         None => query,
     };
-    let row = query.fetch_optional(executor).await?;
+    let row = query.fetch_optional(&mut **tx).await?;
     row.map(|row| {
         Ok(AppendWrite {
             last_seq: row.try_get("lastSeq")?,

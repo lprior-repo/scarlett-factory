@@ -12,7 +12,8 @@ use crate::{
 #[path = "workflow_snapshot_compat_detail.rs"]
 mod detail;
 pub use detail::{
-    WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime, read_workflow_run_detail,
+    MAX_WORKFLOW_RUN_DETAIL_BYTES, WorkflowRunDetailError, WorkflowRunDetailRow, WorkflowRunDetailTime,
+    read_workflow_run_detail,
 };
 
 const SNAPSHOTS: &str = "mastra_workflow_snapshot";

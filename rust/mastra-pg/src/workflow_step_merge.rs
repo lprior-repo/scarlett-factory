@@ -13,6 +13,7 @@ use crate::{
         AppendWrite, HeaderlessAppend, WorkflowAppendError, append_without_header_in_transaction,
         checkpoint_after_append,
     },
+    workflow_run_guard::lock_workflow_run,
     workflow_step_reads::{WorkflowStepReadError, load_steps_in_transaction},
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
@@ -54,6 +55,7 @@ pub async fn merge_workflow_run_step_result(
     if let Some(fence) = request.fence {
         assert_write_fence(&mut tx, fence, "mergeWorkflowRunStepResult").await?;
     }
+    lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
     if !lock_run(&mut tx, request.workflow_name, request.run_id).await? {
         tx.commit().await?;
         return Ok(None);

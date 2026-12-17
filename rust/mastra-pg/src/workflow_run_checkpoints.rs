@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 
-use crate::workflow_write_fence::assert_write_fence;
+use crate::{workflow_run_guard::lock_workflow_run, workflow_write_fence::assert_write_fence};
 pub use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError};
 
 #[derive(Clone, Copy, Debug)]
@@ -244,6 +244,7 @@ pub async fn write_workflow_run_checkpoint(
     if let Some(fence) = request.fence {
         assert_write_fence(&mut tx, fence, "writeWorkflowRunCheckpoint").await?;
     }
+    lock_workflow_run(&mut tx, request.workflow_name, request.run_id).await?;
     let base_last_seq = match base {
         Some(base) => lock_base(&mut tx, base).await?,
         None => None,

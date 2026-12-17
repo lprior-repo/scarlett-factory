@@ -9,6 +9,7 @@ use sqlx::{PgPool, Row, types::Json};
 use thiserror::Error;
 
 use crate::{
+    workflow_run_guard::lock_workflow_run,
     workflow_state_reads::{WorkflowStateReadError, load_workflow_run_state},
     workflow_write_fence::{WorkflowWriteFenceError, assert_write_fence},
 };
@@ -71,6 +72,8 @@ pub async fn write_state_checkpoint(
         }
         None => return Err(WorkflowStateWriteError::StateSizeOutOfRange(u64::MAX)),
     };
+    let mut tx = pool.begin().await?;
+    lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     sqlx::query(
         r#"WITH h AS (
             UPDATE public.mastra_workflow_runs AS r
@@ -91,8 +94,9 @@ pub async fn write_state_checkpoint(
     .bind(state_seq)
     .bind(state_bytes)
     .bind(Json(state))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -107,6 +111,7 @@ pub async fn append_workflow_run_state_draft(
     if let Some(fence) = fence {
         assert_write_fence(&mut tx, fence, "appendWorkflowRunStateDraft").await?;
     }
+    lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     let row = sqlx::query(
         r#"WITH h AS (
             UPDATE public.mastra_workflow_runs

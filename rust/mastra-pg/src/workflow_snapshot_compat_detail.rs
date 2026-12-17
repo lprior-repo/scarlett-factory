@@ -11,7 +11,7 @@ use crate::{
     workflow_state_reads::{JournalReadBudget, WorkflowStateReadError, begin_read_snapshot},
 };
 
-const MAX_BYTES: i64 = 8 * 1024 * 1024;
+pub const MAX_WORKFLOW_RUN_DETAIL_BYTES: i64 = 8 * 1024 * 1024;
 const MAX_READ_TIME: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
@@ -105,14 +105,14 @@ async fn select_run(
     let Some(row) = sqlx::query(&sql)
         .bind(workflow)
         .bind(run)
-        .bind(MAX_BYTES)
+        .bind(MAX_WORKFLOW_RUN_DETAIL_BYTES)
         .fetch_optional(&mut **tx)
         .await?
     else {
         return Ok(None);
     };
     let resource_bytes: i64 = row.try_get("resource_bytes")?;
-    let remaining = (MAX_BYTES - resource_bytes).max(0);
+    let remaining = (MAX_WORKFLOW_RUN_DETAIL_BYTES - resource_bytes).max(0);
     if remaining == 0 {
         return Err(WorkflowRunDetailError::Budget);
     }
