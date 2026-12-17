@@ -72,7 +72,7 @@ impl Fixture {
         let binding = WorkspaceBinding {
             row_id: Uuid::parse_str(ROW)?, link_id: Uuid::parse_str(LINK)?, project_id: Uuid::parse_str(PROJECT)?,
             repository_id: Uuid::parse_str(REPOSITORY)?, repository_slug: "example/replay repo".to_owned(),
-            org_id: "local".to_owned(), owner_id: owner.to_owned(),
+            org_id: "local".to_owned(), owner_id: owner.to_owned(), pinned_revision: None,
         };
         let mut storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         storage.sessions = sessions.clone();

@@ -128,6 +128,7 @@ impl Mapping {
             repository_slug: self.repository_slug.clone(),
             org_id: self.org_id.clone(),
             owner_id: self.owner_id.clone(),
+            pinned_revision: Some(self.revision.clone()),
         };
         let mirror = self.mirror_path.clone();
         let revision = self.revision.clone();

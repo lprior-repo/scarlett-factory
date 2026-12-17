@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode};
-use dev::session_runtime::{workspace_fs::Checkout, workspace_registration::{ReadError, WorkspaceRegistration}};
+use dev::session_runtime::{workspace_fs::Checkout, workspace_registration::{ReadError, WorkspaceReadIdentity, WorkspaceRegistration}};
 use serde_json::{Value, json};
 
 use super::{ProjectReads, native_json};
@@ -17,6 +17,22 @@ pub(super) async fn read<T: Send + 'static>(
     read_entry(storage, auth, entry, operation).await
 }
 
+pub(super) async fn publication_lease(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    id: &str,
+    expected: &WorkspaceReadIdentity,
+) -> Result<Option<dev::session_runtime::workspace_registration::WorkspaceReadLease>, ReadError> {
+    let Some(entry) = storage.sessions.registered_workspace(id) else { return Ok(None) };
+    if entry.binding().pinned_revision.as_deref() != Some(expected.pinned_revision()) {
+        return Ok(None);
+    }
+    let Some(escrow) = entry.try_read(&storage.pool, storage.integrations, &auth.org_id, &auth.user_id)? else {
+        return Ok(None);
+    };
+    escrow.verify_identity(expected).await
+}
+
 async fn read_entry<T: Send + 'static>(
     storage: &ProjectReads,
     auth: &RequestAuth,
@@ -28,6 +44,20 @@ async fn read_entry<T: Send + 'static>(
     };
     escrow.run(operation).await
 }
+
+pub(super) async fn read_with_identity<T: Send + 'static>(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    id: &str,
+    operation: impl FnOnce(&Checkout, &str) -> T + Send + 'static,
+) -> Result<Option<(T, WorkspaceReadIdentity)>, ReadError> {
+    let Some(entry) = storage.sessions.registered_workspace(id) else { return Ok(None) };
+    let Some(escrow) = entry.try_read(&storage.pool, storage.integrations, &auth.org_id, &auth.user_id)? else {
+        return Ok(None);
+    };
+    escrow.run_with_identity(operation).await
+}
+
 
 pub(super) fn unavailable(headers: &HeaderMap, cause: ReadError) -> axum::response::Response {
     let (status, message) = match cause {

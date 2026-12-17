@@ -2,7 +2,8 @@ use std::path::Path;
 use std::process::Command;
 
 use super::*;
-use crate::units::{ProjectReads, factory_session_workspace::Mappings};
+use super::super::registrations;
+use crate::units::{ProjectReads, factory_request_auth::RequestAuth, factory_session_workspace::Mappings};
 
 struct Native {
     storage: ProjectReads,
@@ -134,6 +135,60 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
     absent(&router).await?;
     assert!(native.storage.sessions.registered_workspace(KEY).is_none());
     assert!(!native.checkout().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_revision_identity_fences_recycled_registration() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let first = native.router();
+    assert_eq!(start(&first).await?, (StatusCode::OK, json!({"started": true})));
+    let auth = RequestAuth { user_id: "local".to_owned(), org_id: "local".to_owned() };
+    let (captured_revision, captured) = registrations::read_with_identity(
+        &native.storage, &auth, KEY, |_, revision| revision.to_owned(),
+    ).await?.ok_or("pinned workspace read was not authorized")?;
+    assert_eq!(captured_revision, pin);
+    assert_eq!(captured.pinned_revision(), pin);
+    let initial_lease = registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+        .await?.ok_or("current registration did not admit publication")?;
+    assert_eq!(initial_lease.pinned_revision(), pin);
+    initial_lease.release().await?;
+
+    let old_session = native.storage.sessions.get_session(PUBLIC).ok_or("session missing")?;
+    native.storage.sessions.retire_materialized_checkout(&old_session).await?;
+    native.restart_registry()?;
+    let recycled_revision = git(&mirror, &["rev-parse", "HEAD"])?;
+    assert_ne!(recycled_revision, pin);
+    native.mapping(&mirror, &recycled_revision, ROW)?;
+    let recycled = native.router();
+    assert_eq!(start(&recycled).await?, (StatusCode::OK, json!({"started": true})));
+    let (recycled_revision, current) = registrations::read_with_identity(
+        &native.storage, &auth, KEY, |_, revision| revision.to_owned(),
+    ).await?.ok_or("recycled pinned workspace read was not authorized")?;
+    assert_eq!(current.pinned_revision(), recycled_revision);
+    assert_ne!(current.pinned_revision(), captured.pinned_revision());
+    assert!(!current.same_registration(&captured));
+    assert!(registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+        .await?.is_none(), "recycled registration must not publish for the staged old identity");
+    let current_lease = registrations::publication_lease(&native.storage, &auth, KEY, &current)
+        .await?.ok_or("current registration did not admit publication")?;
+    assert_eq!(current_lease.pinned_revision(), recycled_revision);
+    current_lease.release().await?;
+
+    let recycled_session = native.storage.sessions.get_session(PUBLIC).ok_or("recycled session missing")?;
+    native.storage.sessions.retire_materialized_checkout(&recycled_session).await?;
+    native.restart_registry()?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let same_revision = native.router();
+    assert_eq!(start(&same_revision).await?, (StatusCode::OK, json!({"started": true})));
+    let (_, same_revision_identity) = registrations::read_with_identity(
+        &native.storage, &auth, KEY, |_, revision| revision.to_owned(),
+    ).await?.ok_or("same-revision registration read was not authorized")?;
+    assert_eq!(same_revision_identity.pinned_revision(), pin);
+    assert!(registrations::publication_lease(&native.storage, &auth, KEY, &captured)
+        .await?.is_none(), "a recycled registration must reject the original registration identity");
     Ok(())
 }
 
