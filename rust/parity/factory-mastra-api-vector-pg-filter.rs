@@ -800,10 +800,7 @@ fn build_condition(
         return Ok(parts.join(" AND "));
     }
     let Some((operator, operator_value)) = entries.first() else {
-        let param_index = values.len() + 1;
-        let result = dispatch_operator("undefined", key, param_index, &Value::Null)?;
-        values.extend(result.binds);
-        return Ok(result.sql);
+        return Ok("true".to_owned());
     };
     if operator == "$not" {
         return build_not_condition(&operator_value, key, values);
@@ -868,7 +865,6 @@ fn handle_logical_operator(
     for item in items {
         let entries = js_entries(item);
         if entries.is_empty() {
-            branches.push(String::new());
             continue;
         }
         let mut branch_conditions: Vec<String> = Vec::with_capacity(entries.len());
@@ -881,11 +877,10 @@ fn handle_logical_operator(
             branches.push(format!("({})", branch_conditions.join(" AND ")));
         }
     }
-    let joined = branches
-        .into_iter()
-        .filter(|branch| !branch.is_empty())
-        .collect::<Vec<_>>()
-        .join(&format!(" {join_operator} "));
+    let joined = branches.join(&format!(" {join_operator} "));
+    if joined.is_empty() {
+        return Ok((if key == "$or" { "false" } else { "true" }).to_owned());
+    }
     if key == "$nor" {
         return Ok(format!("NOT ({joined})"));
     }

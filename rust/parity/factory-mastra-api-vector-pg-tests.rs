@@ -170,7 +170,7 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
             "indexName":"embeddings",
             "ids":["v1","v2","v3"],
             "vectors":[[1,0,0,0],[0.9,0.1,0,0],[0,1,0,0]],
-            "metadata":[{"tag":"a"},{"tag":"b"},{"tag":"c"}]
+            "metadata":[{"tag":"a"},{"tag":"b","labels":["gold","silver"]},{"tag":"c","labels":["gold"]}]
         })),
     )
     .await?;
@@ -219,6 +219,21 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     let filtered = filtered.as_array().ok_or("filtered results not an array")?;
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0]["id"], json!("v2"));
+
+    for (filter, expected) in [
+        (json!({"$or":[{}]}), json!([])),
+        (json!({"$nor":[{}]}), json!(["v1", "v2", "v3"])),
+        (json!({"$and":[{}]}), json!(["v1", "v2", "v3"])),
+        (json!({"$or":[{}, {"tag":"b"}]}), json!(["v2"])),
+        (json!({"labels":{"$all":["gold","silver"]}}), json!(["v2"])),
+        (json!({"labels":{"$contains":["gold"]}}), json!(["v2", "v3"])),
+    ] {
+        let results = post(&router, "query", json!({
+            "indexName":"embeddings", "queryVector":[1,0,0,0], "topK":3, "filter":filter
+        }), StatusCode::OK).await?;
+        let results = results.as_array().ok_or("filtered results not an array")?;
+        assert_eq!(json!(results.iter().map(|row| &row["id"]).collect::<Vec<_>>()), expected);
+    }
 
     let response = request(
         &router,
