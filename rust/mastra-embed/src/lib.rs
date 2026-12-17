@@ -6,3 +6,4 @@ pub mod observation_index;
 pub mod observation_sql;
 pub mod pgvector;
 pub mod remote;
+pub mod workspace_vector_generation;
