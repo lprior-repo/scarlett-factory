@@ -650,7 +650,7 @@ fn validate_feedback(
     }
 }
 
-fn validate_metric_filters(
+pub(super) fn validate_metric_filters(
     filters_root: &serde_json::Map<String, Value>,
     issues: &mut Vec<(String, String)>,
 ) -> MetricFilters {

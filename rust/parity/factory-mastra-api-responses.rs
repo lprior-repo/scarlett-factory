@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::factory_mastra_api_agent_generate::execute_response_text;
+pub(super) use super::factory_mastra_api_agent_generate::TextFormat;
 use super::factory_mastra_api_auth::{
     BODY_LIMIT, parse_json_body, payload_too_large, received_type, root_object_error,
 };
@@ -108,7 +109,7 @@ async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
     let execution = input.execution();
-    let result = execute_response_text(&agent.model, &execution, &agent.config, headers).await?;
+    let result = execute_response_text(&agent.model, &execution, &agent.config, input.text_format.as_ref(), headers).await?;
     let record = Record::new(&input, &agent.model, created_at, &result)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, headers, "Invalid or unsupported text response from model provider"))?;
     if input.store {

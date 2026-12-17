@@ -251,6 +251,11 @@ mod observability_discovery;
 mod observability_events;
 #[path = "factory-observability-feedback-review.rs"]
 mod observability_feedback_review;
+#[path = "factory-observability-metric-percentiles.rs"]
+mod observability_metric_percentiles;
+#[cfg(test)]
+#[path = "factory-observability-metric-percentiles-tests.rs"]
+mod observability_metric_percentiles_tests;
 #[path = "factory-observability-numeric-aggregate.rs"]
 mod observability_numeric_aggregate;
 #[path = "factory-observability-numeric-aggregate-query.rs"]

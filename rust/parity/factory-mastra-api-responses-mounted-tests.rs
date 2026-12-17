@@ -24,6 +24,7 @@ const OWNER: &str = "mounted-owner";
 const MODEL: &str = "gpt-4o-mini";
 const CONFIGURED_INSTRUCTIONS: &str = "Use the configured tone.";
 const TEST_REPLY: &str = "Result from the owned loopback provider.";
+const JSON_OBJECT_INJECTION: &str = "JSON schema:\n{\"type\":\"object\",\"additionalProperties\":true}\nYou MUST answer with a JSON object that matches the JSON schema above.";
 const UPSTREAM_ID: &str = "resp_fixture_upstream";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -112,7 +113,10 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"stream":true})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"tools":[{"type":"function","name":"unsafe-to-ignore"}]})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"providerOptions":{"openai":{"previousResponseId":"resp_remote"}}})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"json_object"}}})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":"nope"})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{}})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}})),
+        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"json_schema","name":"s","schema":{"type":"object"}}}})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"temperature":0})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
@@ -240,6 +244,50 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
+async fn check_json_object(fixture: &Fixture) -> TestResult {
+    fixture.seed(config("json-object-agent")).await?;
+    let agent = "json-object-agent";
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"JSON object prompt.","text":{"format":{"type":"json_object"}},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":{"type":"json_object"}}));
+    assert_eq!(response["status"], "completed");
+    assert_eq!(response["output"][0]["content"][0]["text"], json!("{\"verdict\":\"ready\",\"count\":7}"));
+    let anchor_id = response["id"].as_str().ok_or("json_object anchor missing")?;
+    let content: Value = sqlx::query_scalar(
+        "SELECT content::jsonb FROM public.mastra_messages WHERE id=$1",
+    ).bind(anchor_id).fetch_one(&fixture.pool).await?;
+    assert_eq!(content["parts"], json!([{"type":"text","text":"{\"verdict\":\"ready\",\"count\":7}"}]));
+    let metadata = &content["metadata"]["mastra"]["response"];
+    assert_eq!(metadata["text"], json!({"format":{"type":"json_object"}}));
+    assert_eq!(metadata["agentId"], agent);
+    assert_eq!(metadata["store"], true);
+
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Broken JSON.","text":{"format":{"type":"json_object"}},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":{"type":"json_object"}}));
+    assert_eq!(response["output"][0]["content"][0]["text"], json!("this is not json at all"));
+
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Stripped JSON.","text":{"format":{"type":"json_object"},"junk":"ignored"},"store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["text"], json!({"format":{"type":"json_object"},"junk":"ignored"}));
+    assert_eq!(response["output"][0]["content"][0]["text"], json!("{\"stripped\":true}"));
+
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Inline JSON.","text":{"format":{"type":"json_object"}}
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert!(response["conversation_id"].is_null());
+    assert_eq!(response["text"], json!({"format":{"type":"json_object"}}));
+    assert_eq!(response["output"][0]["content"][0]["text"], json!("{\"inline\":1}"));
+    Ok(())
+}
+
 async fn check_access_race(fixture: &Fixture) -> TestResult {
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
@@ -255,7 +303,8 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
-    check_access_race(&fixture).await
+    check_access_race(&fixture).await?;
+    check_json_object(&fixture).await
 }
 
 fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
@@ -273,6 +322,13 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
             let fail = prompt == Some("Provider failure.");
             let tool = prompt == Some("Unexpected tool.");
             let revoke_access = prompt == Some("Publication race.");
+            let content = match prompt {
+                Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
+                Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
+                Some("Stripped JSON.") => json!([{"type":"output_text","text":"{\"stripped\":true}"}]),
+                Some("Inline JSON.") => json!([{"type":"output_text","text":"{\"inline\":1}"}]),
+                _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
+            };
             captured.lock().expect("capture lock").push((headers, body));
             if fail {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -290,31 +346,39 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
             }
             Json(json!({"id":UPSTREAM_ID,"status":status,"incomplete_details":incomplete_details,"usage":{
                 "input_tokens":41,"output_tokens":8,"total_tokens":49},"output":[{
-                "id":"msg_upstream_other_id","type":"message","role":"assistant","content":[
-                    {"type":"output_text","text":"Result from "},
-                    {"type":"output_text","text":"the owned loopback provider."}]}]})).into_response()
+                "id":"msg_upstream_other_id","type":"message","role":"assistant","content":content}]})).into_response()
         }
     }))
 }
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 6, "invalid or unsupported requests must not call the provider");
-    for ((headers, body), (model, instructions, prompt)) in requests.iter().zip([
-        (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt."),
-        ("gpt-4.1-mini", "Override tone.", "Second prompt."),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt."),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure."),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool."),
-        (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race."),
+    assert_eq!(requests.len(), 10, "invalid or unsupported requests must not call the provider");
+    for ((headers, body), (model, instructions, prompt, json_object)) in requests.iter().zip([
+        (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false),
+        ("gpt-4.1-mini", "Override tone.", "Second prompt.", false),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Publication race.", false),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "JSON object prompt.", true),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Broken JSON.", true),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Stripped JSON.", true),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Inline JSON.", true),
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);
         assert!(body.get("tools").is_none());
         assert_eq!(body["store"], false);
         assert_ne!(body["stream"], true);
+        assert!(body.get("text").is_none(), "injection mode must not put text.format on the wire");
         let turns = body["input"].as_array().expect("provider input messages");
-        assert_eq!(turns[0], json!({"role":"system","content":instructions}));
+        let expected_system = if json_object {
+            format!("{instructions}\n\n{JSON_OBJECT_INJECTION}")
+        } else {
+            instructions.to_string()
+        };
+        assert_eq!(turns[0], json!({"role":"system","content":expected_system}));
         assert_eq!(turns.last(), Some(&json!({"role":"user","content":[{"type":"input_text","text":prompt}]})));
         if prompt == "First prompt." {
             assert_eq!(turns[1], json!({"role":"system","content":"Context."}));
