@@ -883,7 +883,7 @@ async fn save_messages(
             created_at: message.created_at,
         })
         .collect();
-    match mastra_memory::save_messages(pool, &rows).await {
+    match mastra_memory::raw::save_messages(pool, &rows).await {
         Ok(()) => {
             let saved: Vec<_> = messages
                 .iter()
@@ -935,17 +935,16 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
         },
     );
     let count = ids.len();
-    match sqlx::query("DELETE FROM mastra_messages WHERE id = ANY($1)")
-        .bind(&ids)
-        .execute(pool)
-        .await
-    {
-        Ok(_) => native_json(
+    match mastra_memory::raw::delete_messages(pool, &ids).await {
+        Ok(()) => native_json(
             StatusCode::OK,
             json!({"success":true,"message":format!("{count} message{} deleted successfully", if count == 1 { "" } else { "s" })}),
             headers,
         ),
-        Err(_) => storage_failure(headers),
+        Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::ThreadNotFound(_)) => thread_not_found(headers),
+        Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
+        Err(MemoryError::Database(_)) => storage_failure(headers),
     }
 }
 
@@ -993,3 +992,7 @@ async fn update_working_memory(
         Err(_) => storage_failure(headers),
     }
 }
+
+#[cfg(test)]
+#[path = "factory-mastra-api-memory-mounted-message-tests.rs"]
+mod mounted_message_tests;

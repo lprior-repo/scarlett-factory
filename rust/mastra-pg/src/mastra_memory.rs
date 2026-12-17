@@ -4,6 +4,8 @@ use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashSet;
 
+pub mod raw;
+
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
     #[error("Thread {0} not found")]
