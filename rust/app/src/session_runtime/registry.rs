@@ -32,7 +32,9 @@ pub enum SessionError {
 #[derive(Debug)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, Arc<LiveSession>>>,
-    sandboxes: LocalFactorySandbox,
+    pub(super) sandboxes: LocalFactorySandbox,
+    #[cfg(target_os = "linux")]
+    pub(super) workspace_registrations: super::workspace_registration::Registrations,
 }
 
 impl SessionRegistry {
@@ -40,6 +42,8 @@ impl SessionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             sandboxes,
+            #[cfg(target_os = "linux")]
+            workspace_registrations: super::workspace_registration::Registrations::default(),
         }
     }
 
