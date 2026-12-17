@@ -77,6 +77,7 @@ pub async fn ensure_public_schema(
             altered: 0,
         }
     };
+    mastra_pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     ensure_native_agent_index(&mut transaction).await?;
     let has_decoder: bool = sqlx::query_scalar(
         "SELECT to_regprocedure('public.scarlett_message_metadata(text)') IS NOT NULL",
