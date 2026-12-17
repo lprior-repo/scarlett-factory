@@ -656,6 +656,7 @@ dependencies = [
  "mastra-settings-core",
  "mastra-workspace",
  "multer",
+ "regex",
  "replay-db-rs",
  "rig-core",
  "rig-reqwest",
