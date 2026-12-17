@@ -211,6 +211,84 @@ async fn stalled_page_cannot_report_success() {
     assert!(matches!(error, BootImportError::Deadline { retired: 0 }));
 }
 
+#[tokio::test(start_paused = true)]
+async fn completed_import_at_the_deadline_still_opens_the_gate() {
+    // The last page commits exactly on the deadline instant. The drain arm is
+    // biased first, so a fully committed import must open the gate rather than
+    // being overridden by the deadline arm or a redundant post-completion check.
+    let retired = drain(
+        async |_| {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok(WorkflowHistoryImportPage::Complete)
+        },
+        Duration::from_millis(20),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn boundary_completion_preserves_confirmed_progress() {
+    // Page one confirms retirement at 10ms; page two completes exactly on the
+    // 20ms deadline. Confirmed progress must survive the boundary completion.
+    let mut calls = 0;
+    let retired = drain(
+        async |_| {
+            calls += 1;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            Ok(if calls == 1 {
+                progress(2)
+            } else {
+                WorkflowHistoryImportPage::Complete
+            })
+        },
+        Duration::from_millis(20),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired, 2);
+    assert_eq!(calls, 2);
+}
+
+#[tokio::test]
+async fn lock_timeout_contention_retries_the_page_without_double_counting() {
+    // 55P03 (lock_not_available) from the SHARE ROW EXCLUSIVE import lock is
+    // transient contention: retry the page and count retirement exactly once.
+    let mut pages = [
+        Err(pg_failure("55P03")),
+        Ok(progress(4)),
+        Ok(WorkflowHistoryImportPage::Complete),
+    ]
+    .into_iter();
+    let retired = drain(
+        async |_| pages.next().expect("unexpected page call"),
+        WALL_BUDGET,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired, 4);
+    assert!(pages.next().is_none());
+}
+
+#[tokio::test]
+async fn repeated_lock_timeouts_fail_closed_after_three_attempts() {
+    let mut pages = [
+        Err(pg_failure("55P03")),
+        Err(pg_failure("55P03")),
+        Err(pg_failure("55P03")),
+    ]
+    .into_iter();
+    let error = drain(
+        async |_| pages.next().expect("exceeded the retry budget"),
+        WALL_BUDGET,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, BootImportError::Page { retired: 0, source } if retryable(&source)));
+    assert!(pages.next().is_none());
+}
+
 #[tokio::test]
 #[ignore = "requires local initdb and pg_ctl for a private replay database"]
 async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::error::Error>> {

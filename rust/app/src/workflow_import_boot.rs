@@ -50,17 +50,16 @@ async fn drain(
 ) -> Result<u64, BootImportError> {
     let deadline = Instant::now() + wall_budget;
     let mut retired = 0;
-    tokio::select! {
+    // Bias toward the page drain so a fully committed import is never overridden by
+    // the deadline arm when both become ready at the same instant; the redundant
+    // post-completion deadline check is dropped so `Complete` always opens the gate.
+    let outcome = tokio::select! {
         biased;
+        result = drain_pages(&mut import_page, &mut retired, deadline) => result,
         () = tokio::time::sleep_until(deadline) => Err(BootImportError::Deadline { retired }),
-        result = drain_pages(&mut import_page, &mut retired, deadline) => {
-            result?;
-            if Instant::now() >= deadline {
-                return Err(BootImportError::Deadline { retired });
-            }
-            Ok(retired)
-        },
-    }
+    };
+    outcome?;
+    Ok(retired)
 }
 
 async fn drain_pages(
@@ -122,7 +121,7 @@ fn retryable(error: &WorkflowHistoryImportError) -> bool {
     matches!(
         error,
         WorkflowHistoryImportError::Database(sqlx::Error::Database(error))
-            if matches!(error.code().as_deref(), Some("40001" | "40P01"))
+            if matches!(error.code().as_deref(), Some("40001" | "40P01" | "55P03"))
     )
 }
 
