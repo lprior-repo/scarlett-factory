@@ -6,7 +6,11 @@ use serde_json::{Value, json};
 
 pub(super) const CODE_AGENT_STREAM_CAUSE: &str = "ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
 
-pub(super) fn code_agent_stream_error(turns: &[Turn<'_>], run_id: &str, headers: &HeaderMap) -> Response {
+pub(super) fn code_agent_stream_error(
+    turns: &[Turn<'_>],
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Response {
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let messages: Vec<Value> = turns.iter().filter(|turn| turn.role != "system").map(|turn| json!({"role":turn.role,"content":[{"type":"text","text":turn.text(),"providerOptions":{"mastra":{"createdAt":timestamp}}}]})).collect();
     let events = [

@@ -9,9 +9,7 @@ use axum::{
 };
 use mastra_memory::om::{
     config::auth_provider_id,
-    config_routes::{
-        AuthState, CatalogModel, OmAddress, OmConfigPorts, Outcome, get_om_config,
-    },
+    config_routes::{AuthState, CatalogModel, OmAddress, OmConfigPorts, Outcome, get_om_config},
     config_writes::{JsonBody, ObserveAttachments},
     local_credentials::LocalCredentials,
 };
@@ -89,7 +87,10 @@ fn respond(outcome: Outcome, headers: &HeaderMap) -> Response {
             headers,
         ),
         Outcome::Threw(message) | Outcome::TenantPathRequired(message) => {
-            tracing::debug!(reason = message, "OM config request did not produce a JSON outcome");
+            tracing::debug!(
+                reason = message,
+                "OM config request did not produce a JSON outcome"
+            );
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error"}),
@@ -133,7 +134,14 @@ pub(super) async fn get(
         resource_id: param("resourceId"),
         factory_id: param("factoryId"),
     };
-    run(Operation::Read(address), &domain, &projects, &registry, headers).await
+    run(
+        Operation::Read(address),
+        &domain,
+        &projects,
+        &registry,
+        headers,
+    )
+    .await
 }
 
 #[tracing::instrument(skip_all)]
@@ -263,7 +271,15 @@ async fn factory_default(pool: &PgPool, id: &str) -> Option<String> {
     if !factory_projects::is_uuid(id) {
         return None;
     }
-    let row = sqlx::query_as::<_, (Option<Value>, Option<String>, Option<String>, Option<String>)>(
+    let row = sqlx::query_as::<
+        _,
+        (
+            Option<Value>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
         "SELECT model_packs, default_model_pack_id, default_model_id, default_thinking_level
          FROM public.factory_projects WHERE id = $1::uuid",
     )

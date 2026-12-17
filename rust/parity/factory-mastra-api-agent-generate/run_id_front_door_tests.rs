@@ -95,7 +95,10 @@ async fn child() -> TestResult {
     });
     let text = stream(&client, &url, &opaque).await?;
     let events = parse_events(&text)?;
-    assert!(!events.is_empty(), "synthetic provider produced events: {text}");
+    assert!(
+        !events.is_empty(),
+        "synthetic provider produced events: {text}"
+    );
     assert!(
         events.iter().all(|event| event["runId"] == OPAQUE_RUN_ID),
         "every relayed event carries the supplied opaque runId: {text}"
@@ -109,8 +112,9 @@ async fn child() -> TestResult {
         && event["payload"]["toolName"] == "list-available-agents"
         && event["payload"]["toolCallId"] == "toolu_1"));
     assert!(events.iter().any(|event| event["type"] == "tool-result"));
-    assert!(events.iter().any(|event| event["type"] == "text-delta"
-        && event["payload"]["text"] == "Synthetic reply."));
+    assert!(events.iter().any(
+        |event| event["type"] == "text-delta" && event["payload"]["text"] == "Synthetic reply."
+    ));
     assert!(events.iter().any(|event| event["type"] == "finish"));
     assert!(text.ends_with("data: [DONE]\n\n"));
 
@@ -123,7 +127,10 @@ async fn child() -> TestResult {
     });
     let text = stream(&client, &url, &empty).await?;
     let events = parse_events(&text)?;
-    assert!(!events.is_empty(), "empty runId stream produced events: {text}");
+    assert!(
+        !events.is_empty(),
+        "empty runId stream produced events: {text}"
+    );
     assert!(
         events.iter().all(|event| event["runId"] == ""),
         "empty runId preserved verbatim: {text}"
@@ -139,7 +146,10 @@ async fn child() -> TestResult {
     });
     let text = stream(&client, &url, &omitted).await?;
     let events = parse_events(&text)?;
-    assert!(!events.is_empty(), "omitted runId stream produced events: {text}");
+    assert!(
+        !events.is_empty(),
+        "omitted runId stream produced events: {text}"
+    );
     let generated = events[0]["runId"]
         .as_str()
         .expect("omitted runId generates a value on every event");
@@ -281,12 +291,12 @@ async fn generate_run_id_front_door_preserves_opaque_ids_over_sse() -> TestResul
     assert!(
         requests[0]["messages"]
             .as_array()
-            .is_some_and(|messages| messages.iter().any(|message| message["role"] == "user"
-                && message["content"]
-                    .as_array()
-                    .is_some_and(|parts| parts
+            .is_some_and(
+                |messages| messages.iter().any(|message| message["role"] == "user"
+                    && message["content"].as_array().is_some_and(|parts| parts
                         .iter()
-                        .any(|part| part["text"] == "List available agents.")))),
+                        .any(|part| part["text"] == "List available agents.")))
+            ),
         "supplied prompt reached the loopback provider"
     );
     assert_eq!(requests[0]["tools"][0]["name"], "list-available-agents");
@@ -295,15 +305,17 @@ async fn generate_run_id_front_door_preserves_opaque_ids_over_sse() -> TestResul
         .expect("continuation request carries messages");
     assert!(
         continuation.iter().any(|message| message["role"] == "user"
-            && message["content"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "tool_result"
-                    && part["tool_use_id"] == "toolu_1"))),
+            && message["content"].as_array().is_some_and(|parts| parts
+                .iter()
+                .any(|part| part["type"] == "tool_result" && part["tool_use_id"] == "toolu_1"))),
         "tool result round-tripped through the provider"
     );
     drop(requests);
     for key in keys.lock().unwrap().iter() {
-        assert_eq!(key, SYNTHETIC_KEY, "synthetic credential reached the loopback provider");
+        assert_eq!(
+            key, SYNTHETIC_KEY,
+            "synthetic credential reached the loopback provider"
+        );
     }
     Ok(())
 }

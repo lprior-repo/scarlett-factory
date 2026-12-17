@@ -202,7 +202,11 @@ pub(super) fn root_object_error(headers: &axum::http::HeaderMap, received: &str)
     )
 }
 
-pub(super) fn expected_string_error(headers: &axum::http::HeaderMap, field: &str, received: &str) -> Response {
+pub(super) fn expected_string_error(
+    headers: &axum::http::HeaderMap,
+    field: &str,
+    received: &str,
+) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({

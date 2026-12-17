@@ -310,10 +310,14 @@ async fn related_span_selectors_filter_roots_without_child_fanout() -> Result<()
 async fn related_span_where_respects_resource_budget() -> Result<()> {
     let fx = fixture().await?;
     let app = router_for(&fx).await?;
-    seed(&fx.pool, json!([
-        {"id":"ta","minute":0,"elapsed":10,"env":"x","failed":true},
-        {"id":"tb","minute":1,"elapsed":10,"env":"y","failed":true}
-    ])).await?;
+    seed(
+        &fx.pool,
+        json!([
+            {"id":"ta","minute":0,"elapsed":10,"env":"x","failed":true},
+            {"id":"tb","minute":1,"elapsed":10,"env":"y","failed":true}
+        ]),
+    )
+    .await?;
     let plan = json!({"timeRange":window(),"groupBy":["environment"],"measures":["count"],
         "where":{"spans":{"some":{"op":"eq","left":{"path":"status"},"right":{"literal":"error"}}}}});
     async fn relabel(pool: &PgPool, trace: &str, letter: &str, size: i32) -> Result<()> {
