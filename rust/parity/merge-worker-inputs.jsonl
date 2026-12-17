@@ -9,3 +9,4 @@
 {"name":"deferred-head-retried-on-new-main","args":["red-retry"]}
 {"name":"bad-command-exits-two","args":["usage","not-a-command"]}
 {"name":"approved-cards-503-fails-once","args":["approved-cards-503"]}
+{"name":"approved-cards-503-fails-once","args":["approved-cards-503"]}
