@@ -72,7 +72,7 @@ mod turn;
 
 use super::factory_mastra_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
-pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime};
+pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, submit_message};
 
 use std::sync::Arc;
 
@@ -86,6 +86,21 @@ use serde_json::{Value, json};
 
 use super::{Original, ProjectReads, local_mutation_request, native_json, plain_loopback_request};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
+
+impl Registry {
+    pub(super) async fn active_thread(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let mut sessions = self.shard(session_id).lock().await;
+        match lifecycle::resume_session(&mut sessions, storage, session_id).await {
+            Ok(session) => Ok(session.filter(|s| !s.thread.is_empty()).map(|s| s.thread.clone())),
+            Err(lifecycle::CreateError::Database(error)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+}
 
 const BODY_LIMIT: usize = 4_718_592;
 fn json_request(headers: &HeaderMap) -> bool {

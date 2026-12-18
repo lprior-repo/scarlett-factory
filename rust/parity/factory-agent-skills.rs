@@ -1,53 +1,68 @@
 use axum::Extension;
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 use axum::extract::{Path, Request, State as AxumState, rejection::PathRejection};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use std::sync::Arc;
 
 use crate::original::Original;
 
-use super::{ProjectReads, factory_webhooks::proxy_or_unavailable, native_json};
+use super::factory_mastra_api_agent_controller::{Registry, TurnRuntime, submit_message};
+use super::factory_request_auth::{LOCAL_USER_ID, RequestAuth, resolve_request_auth};
+use super::{ProjectReads, native_json};
 
 const CONTROLLER_ID: &str = "code";
-const LOCAL_USER_ID: &str = "local";
 const MAX_SESSION_ID_LENGTH: usize = 512;
 const MAX_ARGUMENTS_LENGTH: usize = 16_384;
 const MAX_BODY_LENGTH: usize = 64 * 1024 * 1024;
-const SESSION_ACCESS: &str = "SELECT EXISTS (\
-    SELECT 1 FROM source_control_sessions s \
-    WHERE s.session_id = $1 AND s.org_id = $2 AND s.project_repository_id IS NOT NULL \
-        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $3)\
-)";
+const SESSION_SCOPE: &str = "SELECT s.factory_project_id, NULLIF(s.origin_session_id,'') IS NOT NULL
+    FROM source_control_sessions s
+    JOIN factory_project_repositories r ON r.id::text = s.project_repository_id
+    JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id AND c.factory_project_id = s.factory_project_id
+    JOIN factory_projects p ON p.id::text = s.factory_project_id AND p.org_id = s.org_id
+    WHERE s.session_id = $1 AND s.org_id = $2 AND c.integration_id = ANY($4)
+        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $3)";
+
+pub(super) enum Activation {
+    Absent,
+    Hidden,
+    Ready(String),
+}
 
 pub(super) async fn prepare(
     AxumState(original): AxumState<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    handle(original, storage.pool, path, request).await
+    handle(original, &storage, &registry, None, path, request).await
 }
 
 pub(super) async fn invoke(
     AxumState(original): AxumState<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<Registry>>,
+    Extension(runtime): Extension<Arc<TurnRuntime>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    handle(original, storage.pool, path, request).await
+    handle(original, &storage, &registry, Some(&runtime), path, request).await
 }
 
 async fn handle(
     original: Original,
-    pool: PgPool,
+    storage: &ProjectReads,
+    registry: &Registry,
+    runtime: Option<&TurnRuntime>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     if request.method() != Method::POST {
         return super::factory_route_registry::fallback(AxumState(original), request).await;
     }
+    let auth = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     let denied = |status, code: &str, message: &str| {
         native_json(
@@ -63,13 +78,13 @@ async fn handle(
             "Agent controller not found.",
         );
     };
-    if !local_request(&parts.headers) {
+    let Ok(auth) = auth else {
         return denied(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
             "Authentication required.",
         );
-    }
+    };
     if controller_id != CONTROLLER_ID {
         return denied(
             StatusCode::NOT_FOUND,
@@ -98,38 +113,190 @@ async fn handle(
             "Invalid skill invocation request.",
         );
     };
-    if session_id == LOCAL_USER_ID {
-        return denied(
-            StatusCode::NOT_FOUND,
-            "session_not_found",
-            "Agent controller session not found.",
-        );
-    }
-    if !is_auth_uuid(session_id) {
+    if session_id != LOCAL_USER_ID && !is_auth_uuid(session_id) {
         return denied(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "Invalid skill invocation request.",
         );
     }
-    match session_access(&pool, session_id).await {
-        Ok(true) => {
-            proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes))).await
+    let internal = || {
+        denied(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "Internal server error.",
+        )
+    };
+    let scope = if session_id == LOCAL_USER_ID {
+        None
+    } else {
+        match sqlx::query_as::<_, (String, bool)>(SESSION_SCOPE)
+            .bind(session_id)
+            .bind(&auth.org_id)
+            .bind(&auth.user_id)
+            .bind(storage.integrations)
+            .fetch_optional(&storage.pool)
+            .await
+        {
+            Ok(Some(scope)) => Some(scope),
+            Ok(None) => {
+                return denied(
+                    StatusCode::FORBIDDEN,
+                    "session_forbidden",
+                    "Session access denied.",
+                );
+            }
+            Err(error) => {
+                tracing::error!(%error, "skill session lookup failed");
+                return internal();
+            }
         }
-        Ok(false) => denied(
-            StatusCode::FORBIDDEN,
-            "session_forbidden",
-            "Session access denied.",
-        ),
+    };
+    let thread = match registry.active_thread(storage, session_id).await {
+        Ok(Some(thread)) => thread,
+        Ok(None) => {
+            return denied(
+                StatusCode::NOT_FOUND,
+                "session_not_found",
+                "Agent controller session not found.",
+            );
+        }
         Err(error) => {
-            eprintln!("Native skill session authorization failed: {error}");
-            denied(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                "Internal server error.",
-            )
+            tracing::error!(%error, "skill thread lookup failed");
+            return internal();
+        }
+    };
+    let name = input["name"].as_str().unwrap_or_default();
+    let missing = || {
+        denied(
+            StatusCode::NOT_FOUND,
+            "skill_not_found",
+            &format!("Skill not found: {name}."),
+        )
+    };
+    if super::factory_boards::REVIEW_ONLY_SKILLS.contains(&name) {
+        let Some((project, side)) = &scope else {
+            return missing();
+        };
+        let allowed = sqlx::query_scalar::<_, bool>(
+            "SELECT (count(*)=0 AND $5) OR
+                (count(*) FILTER (WHERE status='active')=1 AND
+                 count(*) FILTER (WHERE status='active' AND role='review' AND thread_id=$4)=1)
+             FROM factory_run_bindings WHERE org_id=$1 AND factory_project_id=$2 AND session_id=$3",
+        )
+        .bind(&auth.org_id)
+        .bind(project)
+        .bind(session_id)
+        .bind(&thread)
+        .bind(side)
+        .fetch_one(&storage.pool)
+        .await;
+        if !matches!(allowed, Ok(true)) {
+            return missing();
         }
     }
+    let mut contents = match activation(
+        storage,
+        &auth,
+        session_id,
+        scope.as_ref().map(|s| s.0.as_str()),
+        name,
+        &parts.headers,
+    )
+    .await
+    {
+        Ok(Activation::Ready(text)) => text,
+        Ok(_) => return missing(),
+        Err(response) => return response,
+    };
+    if let Some(args) = input["arguments"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        contents.push_str("\n\nARGUMENTS: ");
+        contents.push_str(args);
+    }
+    let message = format!(
+        "<skill name=\"{name}\">\n{}\n</skill>",
+        contents.trim().replace("</skill>", "&lt;/skill&gt;")
+    );
+    if let Some(runtime) = runtime {
+        let result = submit_message(
+            runtime,
+            registry,
+            storage,
+            session_id.to_owned(),
+            Some(&thread),
+            &message,
+            &parts.headers,
+        )
+        .await;
+        if !result.status().is_success() {
+            return result;
+        }
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"ok":true,"skill":name,"message":message}),
+        &parts.headers,
+    )
+}
+
+async fn activation(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    session: &str,
+    project: Option<&str>,
+    name: &str,
+    headers: &HeaderMap,
+) -> Result<Activation, Response> {
+    #[cfg(target_os = "linux")]
+    if let Some(entry) = storage.sessions.session_workspace(session) {
+        use super::factory_mastra_api_workspaces::{registrations, workspace_skills};
+        let identifier = name.to_owned();
+        let result = registrations::read_entry(storage, auth, entry, move |checkout| {
+            workspace_skills::activation(checkout, &identifier)
+        })
+        .await
+        .map_err(|error| registrations::unavailable(headers, error))?;
+        match result {
+            Some(Ok(Activation::Absent)) => {}
+            Some(Ok(skill)) => return Ok(skill),
+            None => return Ok(Activation::Hidden),
+            Some(Err(_)) => {
+                return Err(native_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"error":"Workspace skills unavailable"}),
+                    headers,
+                ));
+            }
+        }
+    }
+    let Some(project) = project else {
+        return Ok(Activation::Absent);
+    };
+    let Some(mut skill) =
+        super::factory_decision_kickoff::project_skill(&storage.pool, project, name)
+            .await
+            .map_err(|error| {
+                tracing::error!(?error, "project skill lookup failed");
+                native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"internal_error","message":"Internal server error."}),
+                    headers,
+                )
+            })?
+    else {
+        return Ok(Activation::Absent);
+    };
+    if skill.pointer("/frontmatter/user-invocable") == Some(&Value::Bool(false)) {
+        return Ok(Activation::Hidden);
+    }
+    Ok(match skill["content"].take() {
+        Value::String(content) if !content.trim().is_empty() => Activation::Ready(content),
+        _ => Activation::Hidden,
+    })
 }
 
 fn parse_body(input: &Value) -> Option<&str> {
@@ -176,41 +343,6 @@ fn is_auth_uuid(value: &str) -> bool {
             19 => matches!(byte.to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b'),
             _ => byte.is_ascii_hexdigit(),
         })
-}
-
-fn local_request(headers: &HeaderMap) -> bool {
-    let mut hosts = headers.get_all(header::HOST).iter();
-    let Some(host) = hosts
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
-    else {
-        return false;
-    };
-    if hosts.next().is_some()
-        || !(host.host() == "127.0.0.1" || host.host().eq_ignore_ascii_case("localhost"))
-    {
-        return false;
-    }
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    let Some(origin) = origins.next() else {
-        return true;
-    };
-    origins.next().is_none()
-        && origin
-            .to_str()
-            .ok()
-            .and_then(|value| url::Url::parse(value).ok())
-            .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
-}
-
-async fn session_access(pool: &PgPool, session_id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(SESSION_ACCESS)
-        .bind(session_id)
-        .bind(LOCAL_USER_ID)
-        .bind(LOCAL_USER_ID)
-        .fetch_one(pool)
-        .await
 }
 
 #[cfg(test)]

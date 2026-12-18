@@ -547,6 +547,35 @@ fn skill_detail_value(skill: &Skill) -> Value {
     value
 }
 
+pub(in crate::units) fn activation(
+    checkout: &Checkout,
+    name: &str,
+) -> Result<crate::units::factory_agent_skills::Activation, FsError> {
+    use crate::units::factory_agent_skills::Activation;
+    use std::fmt::Write;
+
+    let Some(skill) = find_skill(catalog(checkout)?, name) else {
+        return Ok(Activation::Absent);
+    };
+    if skill.user_invocable == Some(Value::Bool(false)) {
+        return Ok(Activation::Hidden);
+    }
+    let mut contents = skill.instructions;
+    for (heading, directory, files) in [
+        ("References", "references", skill.references),
+        ("Scripts", "scripts", skill.scripts),
+        ("Assets", "assets", skill.assets),
+    ] {
+        if !files.is_empty() {
+            let _ = write!(contents, "\n\n## {heading}");
+            for file in files {
+                let _ = write!(contents, "\n- {directory}/{file}");
+            }
+        }
+    }
+    Ok(Activation::Ready(contents))
+}
+
 fn find_skill(catalog: Catalog, identifier: &str) -> Option<Skill> {
     let path = identifier.strip_suffix("/SKILL.md").unwrap_or(identifier);
     catalog

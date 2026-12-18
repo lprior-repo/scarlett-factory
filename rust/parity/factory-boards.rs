@@ -19,7 +19,7 @@ pub(super) const FACTORY_SKILL_NAMES: &[&str] = &[
     "factory-triage",
 ];
 
-const REVIEW_ONLY_SKILLS: &[&str] = &[
+pub(super) const REVIEW_ONLY_SKILLS: &[&str] = &[
     "factory-gitlab-rereview",
     "factory-gitlab-review",
     "factory-rereview",

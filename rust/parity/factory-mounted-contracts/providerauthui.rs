@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "oauthgrants.rs"]
+mod oauthgrants;
+
 #[tokio::test]
 async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -> TestResult {
     let fx = fixture().await?;

@@ -39,7 +39,7 @@ fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Ro
     storage.pool = fx.pool.clone();
     storage.integrations = integrations;
     storage.native_features = true;
-    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+    let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
     crate::units::router(
         storage,
         std::sync::Arc::default(),
@@ -47,6 +47,7 @@ fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Ro
         crate::units::Original::Disabled,
         crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown_rx),
     )
+    .layer(axum::Extension(shutdown))
 }
 
 async fn raw(

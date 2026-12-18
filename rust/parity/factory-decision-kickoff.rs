@@ -14,7 +14,8 @@ use super::ProjectReads;
 use super::factory_feed_events::Feed;
 use super::factory_intake_registry::RegistryError;
 use super::factory_manual_run_start::{
-    self, Accepted, ControllerError, LiveController, SourceSession, StartError, StartRequest, Started,
+    self, Accepted, ControllerError, LiveController, SourceSession, StartError, StartRequest,
+    Started,
 };
 use super::factory_run_review_scope::is_pull_request_review;
 use super::factory_session_repository::{CardSeed, RunTarget, local_run_target, run_target};
@@ -81,7 +82,10 @@ tokio::task_local! {
 pub(super) async fn commit_registration(tx: Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
     tx.commit().await?;
     #[cfg(test)]
-    if matches!(LOSE_REGISTRATION_REPLY.try_with(|lost| lost.replace(false)), Ok(true)) {
+    if matches!(
+        LOSE_REGISTRATION_REPLY.try_with(|lost| lost.replace(false)),
+        Ok(true)
+    ) {
         return Err(sqlx::Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
     }
     Ok(())
@@ -125,7 +129,10 @@ async fn send_message(
         Some(Value::String(role)) if !role.trim().is_empty() => Some(role.as_str()),
         _ => return Err(AttemptError::plain("invalid sendMessage role")),
     };
-    let mut tx = registration.begin(&storage.pool).await.map_err(start_error)?;
+    let mut tx = registration
+        .begin(&storage.pool)
+        .await
+        .map_err(start_error)?;
     let bindings: Vec<(String, bool)> = sqlx::query_as(
         "SELECT id::text, stop_requested_at IS NOT NULL FROM factory_run_bindings \
          WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
@@ -187,7 +194,11 @@ async fn send_message(
     Ok(true)
 }
 
-async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<String, AttemptError> {
+pub(super) async fn project_skill(
+    pool: &PgPool,
+    project: &str,
+    name: &str,
+) -> Result<Option<Value>, AttemptError> {
     let skill_name = name.to_owned();
     let original = tokio::task::spawn_blocking(move || {
         let cwd = std::env::current_dir()?;
@@ -206,9 +217,12 @@ async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<Strin
         .map_err(storage_error)?;
     let skills = skill_overrides::catalog(&originals, &overrides, &factory_skill_yaml::decode)
         .map_err(failed)?;
-    let skill = skills
-        .iter()
-        .find(|skill| skill.get("name").and_then(Value::as_str) == Some(name))
+    Ok(skills.into_iter().find(|skill| skill["name"] == name))
+}
+
+async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<String, AttemptError> {
+    let skill = project_skill(pool, project, name)
+        .await?
         .ok_or_else(|| AttemptError::plain(format!("Skill not found: {name}")))?;
     if skill.pointer("/frontmatter/user-invocable") == Some(&Value::Bool(false)) {
         return Err(AttemptError::plain(format!(
@@ -270,13 +284,9 @@ async fn invoke_skill(
         None => project_repositories(&mut connection, row, storage.integrations).await?,
     };
     let (link, card) = if repos.is_empty() {
-        let target = local_run_target(
-            &mut connection,
-            &row.factory_project_id,
-            item,
-        )
-        .await
-        .map_err(storage_error)?;
+        let target = local_run_target(&mut connection, &row.factory_project_id, item)
+            .await
+            .map_err(storage_error)?;
         (String::new(), ready_card(target)?)
     } else {
         let mut selected = Err(AttemptError::plain("Factory session repository not found"));
@@ -408,16 +418,9 @@ async fn invoke_skill(
         externally_authored,
     };
     let controller = LiveController::new(pool, Arc::clone(&storage.sessions));
-    match factory_manual_run_start::start(
-        storage,
-        feed,
-        &controller,
-        &request,
-        &session,
-        &accepted,
-    )
-    .await
-    .map_err(start_error)?
+    match factory_manual_run_start::start(storage, feed, &controller, &request, &session, &accepted)
+        .await
+        .map_err(start_error)?
     {
         Started::Prepared(_) => Ok(()),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
@@ -614,15 +617,16 @@ fn commit_error(error: sqlx::Error) -> AttemptError {
 
 fn storage_error(error: sqlx::Error) -> AttemptError {
     let code = error.as_database_error().and_then(|error| error.code());
-    if matches!(error, sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::Protocol(_))
-        || code.as_deref().is_some_and(|code| {
-            code.starts_with("08")
-                || matches!(
-                    code,
-                    "40001" | "40003" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03"
-                )
-        })
-    {
+    if matches!(
+        error,
+        sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::Protocol(_)
+    ) || code.as_deref().is_some_and(|code| {
+        code.starts_with("08")
+            || matches!(
+                code,
+                "40001" | "40003" | "40P01" | "55P03" | "57014" | "57P01" | "57P02" | "57P03"
+            )
+    }) {
         return defer_storage_error(error);
     }
     failed(error)
@@ -630,10 +634,15 @@ fn storage_error(error: sqlx::Error) -> AttemptError {
 
 fn defer_storage_error(error: sqlx::Error) -> AttemptError {
     let sqlstate = error.as_database_error().and_then(|error| error.code());
-    tracing::warn!(?sqlstate, "Factory kickoff registration deferred after a storage error");
+    tracing::warn!(
+        ?sqlstate,
+        "Factory kickoff registration deferred after a storage error"
+    );
     postpone()
 }
 
 fn postpone() -> AttemptError {
-    AttemptError::Postponed { available_at_ms: None }
+    AttemptError::Postponed {
+        available_at_ms: None,
+    }
 }

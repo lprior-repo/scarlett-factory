@@ -513,7 +513,8 @@ impl TurnRuntime {
         dispatch: Option<Dispatch<'_>>,
         run_id: &str,
         text: &str,
-    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError> {
+    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError>
+    {
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
@@ -604,7 +605,10 @@ impl TurnRuntime {
                         feed: Arc::clone(job.feed),
                         claim: job.claim,
                     });
-                (outcome, Some((Arc::clone(job.feed), job.project.to_owned())))
+                (
+                    outcome,
+                    Some((Arc::clone(job.feed), job.project.to_owned())),
+                )
             }
             None => (None, None),
         };
@@ -774,11 +778,9 @@ impl TurnRuntime {
                         emit(json!({"type": "agent_end", "reason": "error"}));
                         TurnDisposition::Unknown(error.to_string())
                     }
-                    Ok(()) if durable && (aborted || !finished) => {
-                        TurnDisposition::Unknown(
-                            "controller turn did not confirm completion".to_owned(),
-                        )
-                    }
+                    Ok(()) if durable && (aborted || !finished) => TurnDisposition::Unknown(
+                        "controller turn did not confirm completion".to_owned(),
+                    ),
                     Ok(()) => failure.map_or(TurnDisposition::Complete, TurnDisposition::Failed),
                 }
             });
@@ -882,6 +884,27 @@ pub(super) async fn handle_message(
             );
         }
     };
+    submit_message(
+        runtime,
+        registry,
+        storage,
+        session_id,
+        expected_thread,
+        text,
+        headers,
+    )
+    .await
+}
+
+pub(in crate::units) async fn submit_message(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: String,
+    expected_thread: Option<&str>,
+    text: &str,
+    headers: &HeaderMap,
+) -> Response {
     let run_id = uuid::Uuid::new_v4().to_string();
     match runtime
         .start(
@@ -1125,7 +1148,9 @@ impl ToolRunner for TurnTools {
         {
             return Handle::current()
                 .block_on(
-                    report.tool.execute(&report.storage, &report.feed, &report.claim, args),
+                    report
+                        .tool
+                        .execute(&report.storage, &report.feed, &report.claim, args),
                 )
                 .map_err(FactoryError::new);
         }

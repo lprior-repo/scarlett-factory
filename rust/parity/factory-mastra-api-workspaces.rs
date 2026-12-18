@@ -24,7 +24,7 @@ mod filesystem;
 pub(super) mod registrations;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-skills.rs"]
-mod workspace_skills;
+pub(super) mod workspace_skills;
 #[cfg(all(target_os = "linux", test))]
 #[path = "factory-mastra-api-workspace-tests.rs"]
 mod mounted_tests;
