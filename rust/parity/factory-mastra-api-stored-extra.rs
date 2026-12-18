@@ -242,7 +242,16 @@ mod skill_store;
 #[path = "factory-stored-workspaces.rs"]
 mod spaces;
 
-async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
+#[path = "factory-stored-workflow-write.rs"]
+mod workflow_write;
+pub(super) use workflow_write::save_workflow_definition;
+
+async fn workflows(
+    pool: &PgPool,
+    readiness: &Readiness,
+    request: Request,
+    headers: &HeaderMap,
+) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
     let tail = path.strip_prefix("/api/stored/workflows").unwrap_or("");
@@ -288,71 +297,7 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                     Ok(_) => return invalid_body(headers),
                     Err(response) => return response,
                 };
-                let Some(id) = config.get("id").and_then(Value::as_str) else {
-                    return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-                };
-                for field in ["inputSchema", "outputSchema"] {
-                    if !config.get(field).is_some_and(Value::is_object) {
-                        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-                    }
-                }
-                if !config.get("graph").is_some_and(Value::is_array) {
-                    return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-                }
-                let dependencies = config.get("dependencies").and_then(Value::as_array);
-                let mut definitions = dependencies.cloned().unwrap_or_default();
-                definitions.push(config.clone());
-                let invalid_graph_id = definitions.iter().find_map(|definition| {
-                    definition
-                        .get("graph")
-                        .and_then(Value::as_array)
-                        .filter(|graph| graph.is_empty())
-                        .and_then(|_| definition.get("id").and_then(Value::as_str))
-                });
-                if let Some(invalid_graph_id) = invalid_graph_id {
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!(
-                            "Dynamic workflow \"{invalid_graph_id}\" failed validation with 1 issue(s):\n- [empty-graph] graph: Workflow graph must contain at least one step."
-                        ),
-                        headers,
-                    );
-                }
-                for definition in &definitions {
-                    let Some(definition_id) = definition.get("id").and_then(Value::as_str) else {
-                        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
-                    };
-                    let sql = "INSERT INTO mastra_workflow_definitions (id,description,metadata,\"inputSchema\",\"outputSchema\",\"stateSchema\",\"requestContextSchema\",graph,status,source,\"createdAt\",\"updatedAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active','storage',now(),now()) ON CONFLICT (id) DO UPDATE SET description=EXCLUDED.description,metadata=EXCLUDED.metadata,\"inputSchema\"=EXCLUDED.\"inputSchema\",\"outputSchema\"=EXCLUDED.\"outputSchema\",\"stateSchema\"=EXCLUDED.\"stateSchema\",\"requestContextSchema\"=EXCLUDED.\"requestContextSchema\",graph=EXCLUDED.graph,\"updatedAt\"=now()";
-                    if sqlx::query(sql)
-                        .bind(definition_id)
-                        .bind(definition.get("description").and_then(Value::as_str))
-                        .bind(definition.get("metadata"))
-                        .bind(definition.get("inputSchema"))
-                        .bind(definition.get("outputSchema"))
-                        .bind(definition.get("stateSchema"))
-                        .bind(definition.get("requestContextSchema"))
-                        .bind(definition.get("graph"))
-                        .execute(pool)
-                        .await
-                        .is_err()
-                    {
-                        return err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Internal Server Error",
-                            headers,
-                        );
-                    }
-                }
-                let mut response = json!({"ok":true,"id":id});
-                if let Some(dependencies) = dependencies.filter(|values| !values.is_empty()) {
-                    response["dependencyIds"] = json!(
-                        dependencies
-                            .iter()
-                            .filter_map(|definition| definition.get("id").and_then(Value::as_str))
-                            .collect::<Vec<_>>()
-                    );
-                }
-                native_json(StatusCode::OK, response, headers)
+                save_workflow_definition(pool, readiness, &config, headers).await
             }
             _ => err(
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -466,7 +411,7 @@ pub(super) async fn handle(
     } else if path.starts_with("/api/stored/skills") {
         skill_store::skills(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/workflows") {
-        workflows(&storage.pool, request, &headers).await
+        workflows(&storage.pool, &readiness, request, &headers).await
     } else {
         spaces::workspaces(&storage.pool, request, &headers).await
     }

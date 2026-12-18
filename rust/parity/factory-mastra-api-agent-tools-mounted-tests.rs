@@ -238,21 +238,6 @@ async fn assigned_task_tool_dispatches_without_memory() {
 }
 
 #[tokio::test]
-async fn unsupported_assigned_tool_never_succeeds() {
-    let response = send(
-        Method::POST,
-        "/api/agents/workflow-builder/tools/save-workflow/execute",
-        Some(json!({"data": {"name": "x"}})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(
-        body_json(response).await,
-        json!({"error": "native_route_unavailable"})
-    );
-}
-
-#[tokio::test]
 async fn remote_host_is_unauthorized() {
     let request = Request::builder()
         .method(Method::POST)

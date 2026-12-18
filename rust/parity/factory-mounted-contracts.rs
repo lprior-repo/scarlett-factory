@@ -125,5 +125,9 @@ mod storedscorer;
 mod storedscorerversions;
 #[path = "factory-mounted-contracts/storedskills.rs"]
 mod storedskills;
+#[path = "factory-mounted-contracts/storedworkflows.rs"]
+mod storedworkflows;
+#[path = "factory-mounted-contracts/workflowdynamicrun.rs"]
+mod workflowdynamicrun;
 #[path = "factory-mounted-contracts/storedworkspaces.rs"]
 mod storedworkspaces;

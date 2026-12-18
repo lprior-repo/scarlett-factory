@@ -7,6 +7,9 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
+use super::factory_mastra_api_stored_extra;
+#[path = "factory-agent-save-workflow.rs"]
+mod save_workflow;
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
 use super::{Original, ProjectReads, native_json};
@@ -973,7 +976,8 @@ pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
 }
 
 pub(super) async fn execute_tool(
-    State(_original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<std::sync::Arc<factory_mastra_api_stored_extra::Readiness>>,
     Path(tool_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -987,14 +991,14 @@ pub(super) async fn execute_tool(
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
-    let (data, request) = match read_tool_call(request).await {
+    let (data, headers) = match read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
-    dispatch_tool(&tool_id, &data, &request)
+    dispatch_tool(&tool_id, &data, &headers, &storage.pool, &readiness).await
 }
 
-async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
+async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -1007,10 +1011,7 @@ async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> 
         }
     };
     let data = tool_data(&bytes, &parts.headers)?;
-    Ok((
-        data,
-        Request::from_parts(parts, axum::body::Body::from(bytes)),
-    ))
+    Ok((data, parts.headers))
 }
 
 fn parse_tool_body(
@@ -1051,31 +1052,40 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
     Ok(data)
 }
 
-fn dispatch_tool(tool_id: &str, data: &Value, request: &Request) -> Response {
+async fn dispatch_tool(
+    tool_id: &str,
+    data: &Value,
+    headers: &HeaderMap,
+    pool: &sqlx::PgPool,
+    readiness: &factory_mastra_api_stored_extra::Readiness,
+) -> Response {
+    if tool_id == "save-workflow" {
+        return save_workflow::execute(data, pool, readiness, headers).await;
+    }
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(tool_id) {
-        return super::native_raw_json(
-            StatusCode::OK,
-            task_tool.http_answer(data),
-            request.headers(),
-        );
+        return super::native_raw_json(StatusCode::OK, task_tool.http_answer(data), headers);
     }
     if listing_name(tool_id).is_some() {
         return match listing(tool_id) {
-            Some(value) => native_json(StatusCode::OK, value, request.headers()),
+            Some(value) => native_json(StatusCode::OK, value, headers),
             None => native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "Listing snapshot is missing this tool"}),
-                request.headers(),
+                headers,
             ),
         };
     }
     if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
-        return not_found("Tool not found".to_owned(), request);
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Tool not found"}),
+            headers,
+        );
     }
     native_json(
         StatusCode::NOT_IMPLEMENTED,
         json!({"error": "native_route_unavailable"}),
-        request.headers(),
+        headers,
     )
 }
 
@@ -1236,6 +1246,8 @@ fn assigned_tool<'a>(agent: &'a Value, tool_id: &str) -> Option<&'a Value> {
 }
 
 pub(super) async fn execute_agent_tool(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<std::sync::Arc<factory_mastra_api_stored_extra::Readiness>>,
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
@@ -1300,7 +1312,14 @@ pub(super) async fn execute_agent_tool(
     if assigned_tool(agent, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
     }
-    dispatch_tool(&tool_id, &data, &request)
+    dispatch_tool(
+        &tool_id,
+        &data,
+        request.headers(),
+        &storage.pool,
+        &readiness,
+    )
+    .await
 }
 
 pub(super) async fn get_agent_skill(
