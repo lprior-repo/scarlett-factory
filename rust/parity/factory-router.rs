@@ -1187,6 +1187,10 @@ pub(super) fn router_with_provider_registry(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/stream-until-idle",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/generate/vnext",
             any(factory_mastra_api_agent_generate::handle),
         )

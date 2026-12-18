@@ -24,6 +24,8 @@ mod completion;
 mod data_stream;
 #[path = "factory-mastra-api-agent-generate/deprecated.rs"]
 mod deprecated;
+#[path = "factory-mastra-api-agent-generate/idle.rs"]
+mod idle;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
 #[path = "factory-mastra-api-agent-generate/observer_commit.rs"]
@@ -214,6 +216,8 @@ pub(super) async fn handle(
     {
         return error;
     }
+    let until_idle = path.ends_with("/stream-until-idle")
+        || (path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false));
     let (input, pending) = match queue::decode(action, input, &headers) {
         Ok(result) => result,
         Err(response) => return response,
@@ -279,6 +283,9 @@ pub(super) async fn handle(
         is_stream: action == "stream",
         framing,
     };
+    if until_idle {
+        return idle::handle(job).await;
+    }
     let response = match pending {
         Some(pending) => queue::submit(job, pending).await,
         None => execute(job, None).await,
@@ -914,7 +921,7 @@ fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
     match action {
         "threads/signals/cancel" => Some((agent_id, action, stream::Framing::Sse)),
         "generate/vnext" | "generate-legacy" => Some((agent_id, "generate", stream::Framing::Sse)),
-        "stream-legacy" => Some((agent_id, "stream", stream::Framing::Sse)),
+        "stream-legacy" | "stream-until-idle" => Some((agent_id, "stream", stream::Framing::Sse)),
         "stream/vnext" => Some((agent_id, "stream", stream::Framing::RecordSeparator)),
         _ => (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse)),
     }

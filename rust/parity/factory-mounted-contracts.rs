@@ -65,6 +65,8 @@ mod agentbrowser;
 mod agentcards;
 #[path = "factory-mounted-contracts/agentclone.rs"]
 mod agentclone;
+#[path = "factory-mounted-contracts/agentidle.rs"]
+mod agentidle;
 #[path = "factory-mounted-contracts/agentlifecycle.rs"]
 mod agentlifecycle;
 #[path = "factory-mounted-contracts/agentmodels.rs"]
