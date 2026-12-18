@@ -33,7 +33,7 @@ fn rule_valid(value: &Value) -> bool {
             .is_some_and(|operator| RULE_OPERATORS.contains(&operator))
 }
 
-fn rule_group_valid(value: &Value, level: u8) -> bool {
+pub(super) fn rule_group_valid(value: &Value, level: u8) -> bool {
     let Some(map) = value.as_object() else {
         return false;
     };

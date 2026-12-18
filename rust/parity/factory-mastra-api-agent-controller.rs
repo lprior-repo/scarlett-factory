@@ -50,6 +50,7 @@ mod thread_delete;
 
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
+pub(super) use goal_view::{delete_goal, set_goal, update_goal, validate_goal_body};
 #[path = "factory-controller-notifications.rs"]
 mod notifications;
 
@@ -827,7 +828,15 @@ pub(super) async fn handle(
         }
     }
     if parts.method == Method::POST
-        && let ["", "api", "agent-controller", controller, "sessions", session, "notifications"] = segments.as_slice()
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "notifications",
+        ] = segments.as_slice()
     {
         return notifications::handle(
             &storage,
@@ -836,10 +845,19 @@ pub(super) async fn handle(
             session,
             parsed_body.as_ref(),
             &parts.headers,
-        ).await;
+        )
+        .await;
     }
     if matches!(parts.method, Method::POST | Method::PUT | Method::DELETE)
-        && let ["", "api", "agent-controller", controller, "sessions", session, "goal"] = segments.as_slice()
+        && let [
+            "",
+            "api",
+            "agent-controller",
+            controller,
+            "sessions",
+            session,
+            "goal",
+        ] = segments.as_slice()
     {
         return goal_view::handle_mutation(
             &storage,

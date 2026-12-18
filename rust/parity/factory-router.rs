@@ -17,6 +17,8 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
+#[path = "factory-agent-objective.rs"]
+mod agent_objective;
 #[path = "factory-agent-reads.rs"]
 mod agent_reads;
 #[cfg(test)]
@@ -1008,7 +1010,11 @@ pub fn router(
     runtime: super::DispatchRuntime,
 ) -> Router {
     router_with_provider_registry(
-        projects, feed, stage_wake, original, runtime,
+        projects,
+        feed,
+        stage_wake,
+        original,
+        runtime,
         factory_mastra_api_providers::ProviderRegistryConfig::from_launch_environment(),
     )
 }
@@ -1032,8 +1038,16 @@ pub(super) fn router_with_provider_registry(
         )
         .route("/api/agents", any(factory_mastra_api_agents::list_agents))
         .route(
+            "/api/agents/{agent_id}/clone",
+            post(factory_mastra_api_stored_agents::clone_agent),
+        )
+        .route(
             "/api/agents/{agent_id}/threads/{thread_id}/objective",
-            any(factory_route_registry::fallback).get(agent_reads::objective),
+            any(factory_route_registry::fallback)
+                .get(agent_reads::objective)
+                .put(agent_objective::handle)
+                .patch(agent_objective::handle)
+                .delete(agent_objective::handle),
         )
         .route(
             "/api/agents/{agent_id}/suspended-runs",
@@ -1939,7 +1953,8 @@ pub(super) fn router_with_provider_registry(
         )
         .route(
             "/api/vector/{vector_name}/indexes/{index_name}",
-            get(factory_mastra_api_vector::describe).delete(factory_mastra_api_vector::delete_index),
+            get(factory_mastra_api_vector::describe)
+                .delete(factory_mastra_api_vector::delete_index),
         )
         .route(
             "/api/agent-builder",

@@ -59,6 +59,10 @@ async fn send(
 
 #[path = "factory-mounted-contracts/agentbrowser.rs"]
 mod agentbrowser;
+#[path = "factory-mounted-contracts/agentclone.rs"]
+mod agentclone;
+#[path = "factory-mounted-contracts/agentobjective.rs"]
+mod agentobjective;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -103,6 +107,14 @@ mod modeldiscovery;
 mod observabilitydisabled;
 #[path = "factory-mounted-contracts/processors.rs"]
 mod processors;
+#[path = "factory-mounted-contracts/storedagentextras.rs"]
+mod storedagentextras;
+#[path = "factory-mounted-contracts/storedagentversions.rs"]
+mod storedagentversions;
+#[path = "factory-mounted-contracts/storedmcp.rs"]
+mod storedmcp;
+#[path = "factory-mounted-contracts/storedmcpversions.rs"]
+mod storedmcpversions;
 #[path = "factory-mounted-contracts/storedprompt.rs"]
 mod storedprompt;
 #[path = "factory-mounted-contracts/storedpromptversions.rs"]
@@ -111,3 +123,7 @@ mod storedpromptversions;
 mod storedscorer;
 #[path = "factory-mounted-contracts/storedscorerversions.rs"]
 mod storedscorerversions;
+#[path = "factory-mounted-contracts/storedskills.rs"]
+mod storedskills;
+#[path = "factory-mounted-contracts/storedworkspaces.rs"]
+mod storedworkspaces;

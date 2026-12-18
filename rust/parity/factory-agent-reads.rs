@@ -57,7 +57,7 @@ pub(super) async fn objective(
     }
 }
 
-fn goal_response(goal: Option<Value>) -> Value {
+pub(super) fn goal_response(goal: Option<Value>) -> Value {
     let Some(Value::Object(mut fields)) = goal else {
         return json!({});
     };
@@ -389,7 +389,7 @@ fn query_error(field: &str, message: &str, request: &Request) -> Response {
     )
 }
 
-fn query_value(request: &Request, key: &str) -> Option<String> {
+pub(super) fn query_value(request: &Request, key: &str) -> Option<String> {
     request.uri().query().and_then(|query| {
         url::form_urlencoded::parse(query.as_bytes())
             .find(|(name, _)| name == key)
@@ -818,7 +818,13 @@ VALUES ($1, 'goal', $2, now(), now())"#,
             VALUES ('agentic-loop', 'legacy-only', 'local', $1, now(), now())"#,
         )
         .bind(suspended_snapshot(
-            "code-agent", "thread-1", "local", "legacy-call", "ask_user", "legacy?", false,
+            "code-agent",
+            "thread-1",
+            "local",
+            "legacy-call",
+            "ask_user",
+            "legacy?",
+            false,
         ))
         .execute(&pool)
         .await?;

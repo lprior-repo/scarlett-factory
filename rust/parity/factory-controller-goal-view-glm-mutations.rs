@@ -114,7 +114,11 @@ pub(in crate::units::factory_mastra_api_agent_controller) async fn handle(
     }
 }
 
-fn validation_error(method: Method, body: Option<&Value>, headers: &HeaderMap) -> Option<Response> {
+pub(in crate::units) fn validation_error(
+    method: Method,
+    body: Option<&Value>,
+    headers: &HeaderMap,
+) -> Option<Response> {
     if method == Method::DELETE || body.is_none() {
         return None;
     }
@@ -195,7 +199,7 @@ fn json_kind(value: &Value) -> &'static str {
     }
 }
 
-async fn set_goal(
+pub(in crate::units) async fn set_goal(
     pool: &PgPool,
     thread: &str,
     resource: &str,
@@ -237,7 +241,7 @@ async fn set_goal(
         .await
 }
 
-async fn update_goal(
+pub(in crate::units) async fn update_goal(
     pool: &PgPool,
     thread: &str,
     resource: &str,
@@ -296,7 +300,11 @@ fn valid_goal(value: &Value) -> bool {
         && value.get("updatedAt").is_some_and(Value::is_number)
 }
 
-async fn delete_goal(pool: &PgPool, thread: &str, resource: &str) -> Result<bool, sqlx::Error> {
+pub(in crate::units) async fn delete_goal(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(DELETE_GOAL_SQL)
         .bind(thread)
         .bind(resource)

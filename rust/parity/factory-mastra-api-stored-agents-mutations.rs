@@ -284,6 +284,10 @@ pub(super) async fn create(pool: &PgPool, request: Request, headers: &HeaderMap)
         Ok(body) => body,
         Err(response) => return response,
     };
+    create_from_body(pool, &body, headers).await
+}
+
+pub(super) async fn create_from_body(pool: &PgPool, body: &Value, headers: &HeaderMap) -> Response {
     let Some(name) = body.get("name").and_then(Value::as_str) else {
         return super::invalid_body(headers);
     };
@@ -303,7 +307,7 @@ pub(super) async fn create(pool: &PgPool, request: Request, headers: &HeaderMap)
             headers,
         );
     }
-    Target::Agent.reply(create_agent(pool, &id, &body).await, &id, headers)
+    Target::Agent.reply(create_agent(pool, &id, body).await, &id, headers)
 }
 
 async fn create_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, WriteError> {
@@ -328,10 +332,28 @@ pub(super) async fn update(
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
-    let body = match read_body(request, headers).await {
+    let mut body = match read_body(request, headers).await {
         Ok(body) => body,
         Err(response) => return response,
     };
+    let Some(object) = body.as_object() else {
+        return super::invalid_issues(
+            vec![serde_json::json!({
+                "field":"root",
+                "message":format!("Invalid input: expected object, received {}", super::received(&body))
+            })],
+            headers,
+        );
+    };
+    let mut issues =
+        super::super::factory_mastra_api_stored_agent_schema::snapshot_config_issues(object);
+    if let Some(issue) = super::patch_change_message_issue(&body) {
+        issues.push(issue);
+    }
+    if !issues.is_empty() {
+        return super::invalid_issues(issues, headers);
+    }
+    super::normalize_patch_change_message(&mut body);
     Target::Agent.reply(update_agent(pool, id, &body).await, id, headers)
 }
 
@@ -363,7 +385,10 @@ async fn update_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, Wr
     }
     let fields: Vec<_> = CONFIG
         .iter()
-        .filter(|field| config.get(**field) != body.get(**field))
+        .filter(|field| {
+            body.get(**field)
+                .is_some_and(|value| config.get(**field) != Some(value))
+        })
         .map(|field| json!(field))
         .collect();
     if !fields.is_empty() {
@@ -407,6 +432,10 @@ async fn delete_agent(pool: &PgPool, id: &str) -> Result<Value, WriteError> {
     if deleted.rows_affected() != 1 {
         return Err(WriteError::MissingAgent);
     }
+    sqlx::query(r#"DELETE FROM mastra_favorites WHERE "entityType"='agent' AND "entityId"=$1"#)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(r#"DELETE FROM mastra_agent_versions WHERE "agentId"=$1"#)
         .bind(id)
         .execute(&mut *tx)
@@ -421,14 +450,25 @@ async fn create_version(
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
-    let body = read_body(request, headers).await;
+    let body = match read_body(request, headers).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if !body.is_object() {
+        return super::invalid_issues(
+            vec![serde_json::json!({
+                "field":"root",
+                "message":format!("Invalid input: expected object, received {}", super::received(&body))
+            })],
+            headers,
+        );
+    }
+    if let Some(issue) = super::version_change_message_issue(&body) {
+        return super::invalid_issues(vec![issue], headers);
+    }
     let writer = match AgentWrite::lock(pool, id).await {
         Ok(writer) => writer,
         Err(error) => return Target::Versions.reply(Err(error), id, headers),
-    };
-    let body = match body {
-        Ok(body) => body,
-        Err(response) => return response,
     };
     Target::Versions.reply(append_draft(writer, &body).await, id, headers)
 }

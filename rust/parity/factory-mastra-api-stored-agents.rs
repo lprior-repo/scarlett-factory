@@ -11,11 +11,14 @@ use super::factory_mastra_api_stored_agent_schema::snapshot_config_issues;
 use super::factory_request_auth::LOCAL_USER_ID;
 use super::{ProjectReads, local_mutation_request, native_json};
 
+#[path = "factory-agent-clone.rs"]
+mod agent_clone;
 #[cfg(test)]
 #[path = "factory-mastra-api-stored-agents-mutation-tests.rs"]
 mod mutation_tests;
 #[path = "factory-mastra-api-stored-agents-mutations.rs"]
 mod mutations;
+pub(super) use agent_clone::handle as clone_agent;
 #[path = "factory-mastra-api-stored-tool-policy.rs"]
 pub(super) mod tool_policy;
 
@@ -77,6 +80,9 @@ async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx:
         .0
         .get_or_try_init(|| async {
             sqlx::query(CREATE_AGENTS).execute(pool).await?;
+            sqlx::query(super::factory_mastra_api_stored_extra::CREATE_FAVORITES)
+                .execute(pool)
+                .await?;
             sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
             Ok(())
         })
@@ -229,6 +235,11 @@ fn parsed_version(mut version: Value) -> Value {
             .filter(|field| **field != "description" && **field != "skillsFormat")
             .filter(|field| record.get(**field).is_some_and(Value::is_null))
             .copied()
+            .chain(
+                ["changedFields", "changeMessage"]
+                    .into_iter()
+                    .filter(|field| record.get(*field).is_some_and(Value::is_null)),
+            )
             .collect::<Vec<_>>();
         for field in optional_nulls {
             record.remove(field);
@@ -336,13 +347,21 @@ async fn versions(
     }
     if tail.len() == 2 && tail[1] == "compare" && method == Method::GET {
         let query = request.uri().query().map_or("", |value| value);
-        let from = query
-            .split('&')
-            .find_map(|entry| entry.strip_prefix("from="));
-        let to = query.split('&').find_map(|entry| entry.strip_prefix("to="));
-        let (Some(from), Some(to)) = (from, to) else {
+        let mut from = None;
+        let mut to = None;
+        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+            if key == "from" && from.is_none() {
+                from = Some(value.into_owned());
+            } else if key == "to" && to.is_none() {
+                to = Some(value.into_owned());
+            }
+        }
+        let (Some(from), Some(to)) = (from.as_deref(), to.as_deref()) else {
             return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
         };
+        if from.is_empty() || to.is_empty() {
+            return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+        }
         let versions = match get_versions(pool, id).await {
             Ok(values) => values,
             Err(_) => {
@@ -365,12 +384,21 @@ async fn versions(
         let Some(to_version) = to_version else {
             return version_missing_response(pool, id, to, headers).await;
         };
-        let diffs = CONFIG
+        let diffs = VERSION_COMPARE_CONFIG
             .iter()
             .filter_map(|field| {
-                let left = from_version.get(*field);
-                let right = to_version.get(*field);
-                (left != right).then(|| json!({"field":field,"from":left,"to":right}))
+                let previous = from_version.get(*field);
+                let current = to_version.get(*field);
+                (previous != current).then(|| {
+                    let mut diff = serde_json::Map::from_iter([("field".to_owned(), json!(field))]);
+                    if let Some(value) = previous {
+                        diff.insert("previousValue".to_owned(), value.clone());
+                    }
+                    if let Some(value) = current {
+                        diff.insert("currentValue".to_owned(), value.clone());
+                    }
+                    Value::Object(diff)
+                })
             })
             .collect::<Vec<_>>();
         return native_json(
@@ -487,12 +515,31 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     )
 }
 
-const CODE_AGENT_EXPORT_FIELDS: [&str; 5] = [
+const CODE_AGENT_EXPORT_FIELDS: [&str; 6] = [
     "instructions",
+    "modelList",
     "tools",
     "integrationTools",
     "mcpClients",
     "requestContextSchema",
+];
+
+const VERSION_COMPARE_CONFIG: [&str; 15] = [
+    "name",
+    "description",
+    "instructions",
+    "model",
+    "tools",
+    "defaultOptions",
+    "workflows",
+    "agents",
+    "integrationTools",
+    "inputProcessors",
+    "outputProcessors",
+    "memory",
+    "scorers",
+    "requestContextSchema",
+    "mcpClients",
 ];
 
 const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
@@ -659,33 +706,92 @@ fn js_trim(value: &str) -> &str {
 }
 
 fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> Option<Value> {
-    let len = js_trim(value.as_str()?).chars().count();
+    let len = js_trim(value.as_str()?).encode_utf16().count();
     match min {
         Some(min) if len < min => Some(json!({"field":field,"message":format!("Too small: expected string to have >={min} characters")})),
         _ => (len > max).then(|| json!({"field":field,"message":format!("Too big: expected string to have <={max} characters")})),
     }
 }
 
+fn change_message_issues(value: Option<&Value>, trim: bool) -> Vec<Value> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let Some(text) = value.as_str() else {
+        return vec![json!({
+            "field":"changeMessage",
+            "message":format!("Invalid input: expected string, received {}", received(value))
+        })];
+    };
+    let text = if trim { js_trim(text) } else { text };
+    let length = text.encode_utf16().count();
+    if length <= 500 {
+        Vec::new()
+    } else {
+        vec![json!({
+            "field":"changeMessage",
+            "message":"Too big: expected string to have <=500 characters"
+        })]
+    }
+}
+
+pub(super) fn version_change_message_issue(body: &Value) -> Option<Value> {
+    if !body.is_object() {
+        return Some(json!({
+            "field":"root",
+            "message":format!("Invalid input: expected object, received {}", received(body))
+        }));
+    }
+    change_message_issues(body.get("changeMessage"), false)
+        .into_iter()
+        .next()
+}
+
+pub(super) fn patch_change_message_issue(body: &Value) -> Option<Value> {
+    if !body.is_object() {
+        return Some(json!({
+            "field":"root",
+            "message":format!("Invalid input: expected object, received {}", received(body))
+        }));
+    }
+    change_message_issues(body.get("changeMessage"), true)
+        .into_iter()
+        .next()
+}
+
+fn normalize_patch_change_message(body: &mut Value) {
+    if let Some(Value::String(message)) = body.get_mut("changeMessage") {
+        let trimmed = js_trim(message);
+        if trimmed.len() != message.len() {
+            *message = trimmed.to_owned();
+        }
+    }
+}
+
+pub(super) fn invalid_issues(issues: Vec<Value>, headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":issues}),
+        headers,
+    )
+}
+
 fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
-    let fields: [(&str, &str); 3] = [
-        ("changeMessage", "string"),
-        ("userName", "string"),
-        ("inspectOnly", "boolean"),
-    ];
-    fields
+    let fields: [(&str, &str); 2] = [("userName", "string"), ("inspectOnly", "boolean")];
+    let mut issues = fields
         .iter()
         .filter_map(|(field, kind)| {
             let value = body.get(*field)?;
             if let Some(issue) = type_issue(field, kind, value) {
                 return Some(issue);
             }
-            match *field {
-                "changeMessage" => length_issue(field, value, None, 500),
-                "userName" => length_issue(field, value, Some(1), 120),
-                _ => None,
-            }
+            (*field == "userName")
+                .then(|| length_issue(field, value, Some(1), 120))
+                .flatten()
         })
-        .collect()
+        .collect::<Vec<_>>();
+    issues.extend(change_message_issues(body.get("changeMessage"), true));
+    issues
 }
 
 async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) -> Response {
@@ -696,11 +802,7 @@ async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) 
     let mut issues = snapshot_config_issues(&body);
     issues.extend(change_request_extra_issues(&body));
     if !issues.is_empty() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":issues}),
-            headers,
-        );
+        return invalid_issues(issues, headers);
     }
     native_json(
         StatusCode::BAD_REQUEST,
@@ -745,12 +847,84 @@ fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
         return;
     };
     match map.get("type").and_then(Value::as_str) {
-        Some("text" | "prompt_block") => expect_string_field(map, "content", path, issues),
-        Some("prompt_block_ref") => expect_string_field(map, "id", path, issues),
+        Some("text") => expect_string_field(map, "content", path, issues),
+        Some("prompt_block" | "prompt_block_ref") => {
+            let field = if map.get("type").and_then(Value::as_str) == Some("prompt_block") {
+                "content"
+            } else {
+                "id"
+            };
+            expect_string_field(map, field, path, issues);
+            if let Some(rules) = map.get("rules")
+                && !super::factory_mastra_api_stored_agent_schema::rule_group_valid(rules, 0)
+            {
+                push_issue(issues, &format!("{path}.rules"), "Invalid input");
+            }
+        }
         _ => push_issue(
             issues,
             &format!("{path}.type"),
             PREVIEW_DISCRIMINATOR_MESSAGE,
+        ),
+    }
+}
+
+async fn favorite_agent(
+    pool: &PgPool,
+    id: &str,
+    favorited: bool,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let agent = match sqlx::query("SELECT to_jsonb(a) AS agent FROM mastra_agents a WHERE a.id=$1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => Some(row.get::<Value, _>("agent")),
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Stored agent with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if agent
+        .as_ref()
+        .is_some_and(|agent| !readable(agent, "published"))
+    {
+        return response(
+            StatusCode::NOT_FOUND,
+            format!("Stored agent with id {id} not found"),
+            headers,
+        );
+    }
+    match super::factory_mastra_api_stored_extra::toggle_favorite(
+        pool,
+        LOCAL_USER_ID,
+        "agent",
+        id,
+        favorited,
+    )
+    .await
+    {
+        Ok(value) => native_json(StatusCode::OK, value, headers),
+        Err(sqlx::Error::RowNotFound) => response(
+            StatusCode::NOT_FOUND,
+            format!("Stored agent with id {id} not found"),
+            headers,
+        ),
+        Err(_) => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
         ),
     }
 }
@@ -970,12 +1144,15 @@ pub(super) async fn handle(
     if segments.len() == 2
         && segments[1] == "favorite"
         && (method == Method::PUT || method == Method::DELETE)
+        && !segments[0].is_empty()
     {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Not Found"}),
+        return favorite_agent(
+            &storage.pool,
+            &hono_param(segments[0]),
+            method == Method::PUT,
             &headers,
-        );
+        )
+        .await;
     }
     if segments.len() == 2
         && segments[1] == "change-request"
