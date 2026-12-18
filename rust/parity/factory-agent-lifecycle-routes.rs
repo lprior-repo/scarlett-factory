@@ -1,0 +1,100 @@
+use axum::body::to_bytes;
+use axum::extract::{Extension, Path, Request};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use super::{
+    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_mastra_api_agents as agents,
+    factory_request_auth::resolve_request_auth, native_json,
+};
+
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
+    let Ok(auth) = resolve_request_auth(&request) else {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
+    };
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let body = match to_bytes(body, 4 * 1024 * 1024).await {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        Ok(_) => return agents::root_not_expected("undefined", headers),
+        Err(_) => {
+            return native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"}),
+                headers,
+            );
+        }
+    };
+    let mut input = match serde_json::from_slice::<Value>(&body) {
+        Ok(Value::Object(input)) => input,
+        Ok(value) => return agents::root_not_object(&value, headers),
+        Err(error) => return agents::malformed_json(&body, &error, headers),
+    };
+    let Some(Value::String(run_id)) = input.remove("runId") else {
+        return invalid("runId", "Expected string", headers);
+    };
+    let offset = match input.get("offset") {
+        None => 0,
+        Some(Value::Number(n)) => n.as_f64().unwrap_or_default().ceil().max(0.0) as i32,
+        Some(_) => return invalid("offset", "Expected number", headers),
+    };
+    let recover = parts.uri.path().ends_with("/recover");
+    if recover && run_id.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Run id is required"}),
+            headers,
+        );
+    }
+    let registered = agents::agent_is_registered(&agent_id);
+    if recover && registered {
+        return not_durable(headers);
+    }
+    match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
+        Ok(Some(_)) if recover => not_durable(headers),
+        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, offset, headers),
+        Ok(None) if !registered => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Agent with id {agent_id} not found")}),
+            headers,
+        ),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Run not found"}),
+            headers,
+        ),
+        Err(error) => {
+            tracing::warn!(%error,"Could not load stream ownership");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error reading agent run"}),
+                headers,
+            )
+        }
+    }
+}
+
+fn invalid(field: &str, message: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
+        headers,
+    )
+}
+
+fn not_durable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Agent does not support recover. Only agents on a durable or evented execution engine can recover runs."}),
+        headers,
+    )
+}

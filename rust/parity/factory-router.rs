@@ -1166,6 +1166,14 @@ pub(super) fn router_with_provider_registry(
             post(factory_agent_abort::handle),
         )
         .route(
+            "/api/agents/{agent_id}/observe",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/recover",
+            post(factory_agent_lifecycle_routes::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/runs/{run_id}/abort",
             post(factory_agent_abort::handle),
         )

@@ -72,7 +72,7 @@ async fn get_json(router: &Router, path: &str) -> Result<(StatusCode, Value), Bo
 
 pub(in crate::units) struct Fixture {
     pub(in crate::units) pool: PgPool,
-    url: String,
+    pub(in crate::units) url: String,
     _db: ReplayDb,
 }
 

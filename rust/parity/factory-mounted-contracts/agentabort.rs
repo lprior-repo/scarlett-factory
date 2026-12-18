@@ -100,6 +100,26 @@ async fn abort_ends_a_stream_while_the_next_provider_frame_is_pending() -> TestR
     let text = std::str::from_utf8(&tail)?;
     assert!(text.contains("\"type\":\"abort\""), "{text}");
     assert!(text.ends_with("data: [DONE]\n\n"));
+    let (status, _, replayed) = raw(
+        &router,
+        Method::POST,
+        "/api/agents/workflow-builder/observe",
+        Some(json!({"runId":"live"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let replayed = std::str::from_utf8(&replayed)?;
+    assert!(replayed.contains("before abort"), "{replayed}");
+    assert!(replayed.contains("\"type\":\"abort\""), "{replayed}");
+    let (status, again) = send(
+        &router,
+        Method::POST,
+        "/api/agents/workflow-builder/runs/live/abort",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, json!({"aborted":false}));
     assert!(
         timeout(Duration::from_secs(1), chunks.next())
             .await?

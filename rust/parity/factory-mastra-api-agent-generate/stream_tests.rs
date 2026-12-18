@@ -132,6 +132,7 @@ async fn test_relay(
             retry: None,
             memory: None,
             subscription: None,
+            journal: None,
             builder: None,
             framing: Framing::Sse,
             run_id: STABLE_UUID,
@@ -383,6 +384,8 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
         "{}::reserved_queue_threads_refuse_on_all_generate_mounts",
         module_path!().split_once("::").unwrap().1
     );
+    let fx = crate::units::observability_traces::delta_tests::fixture().await?;
+    let db_url = fx.url.clone();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = Command::new(executable)
             .arg("--exact")
@@ -390,6 +393,7 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
             .arg("--nocapture")
             .env_clear()
             .env(RESERVED_CHILD, "yes")
+            .env("SCARLETT_STREAM_DB", db_url)
             .env("ANTHROPIC_BASE_URL", format!("http://{addr}/v1"))
             .env("ANTHROPIC_API_KEY", "parity-synthetic")
             .stdout(Stdio::piped())
@@ -429,7 +433,7 @@ async fn reserved_queue_threads_refuse_on_all_generate_mounts() -> TestResult {
 
 async fn reserved_child() -> TestResult {
     let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
-        "postgres://unreachable@127.0.0.1:1/unreachable",
+        &std::env::var("SCARLETT_STREAM_DB")?,
     );
     let (_stop, shutdown_rx) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown_rx);

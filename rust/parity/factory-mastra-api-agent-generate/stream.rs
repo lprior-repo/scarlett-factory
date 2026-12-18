@@ -17,6 +17,7 @@ use rig_core::providers::openai::responses_api::streaming::{
 use rig_core::wire::WireEvent;
 use serde_json::{Value, json};
 
+use super::super::factory_agent_lifecycle_runtime::Journal;
 use super::super::factory_mastra_api_agent_subscribe::ThreadRunGuard;
 use super::AgentProvider;
 use super::completion::provider_headers;
@@ -560,51 +561,76 @@ struct Relay {
     retry: Option<Retry>,
     memory: Option<StreamTurn>,
     subscription: Option<ThreadRunGuard>,
+    journal: Option<Journal>,
     builder: Option<super::BuilderStore>,
 }
 
+#[derive(Clone, Copy)]
+enum Delivery {
+    More,
+    Complete,
+    Failed,
+    Aborted,
+}
+
 impl Relay {
-    fn publish_chunk(&self, result: &Result<String, StreamFailure>) {
-        if let (Some(subscription), Ok(chunk)) = (&self.subscription, result)
-            && !chunk.is_empty()
-        {
-            subscription.publish_sse_chunk(chunk);
-        }
-    }
-
-    fn finish_subscription(&mut self, status: &'static str) {
-        if let Some(subscription) = self.subscription.take() {
-            subscription.finish(status);
-        }
-    }
-
     async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
-        let (result, more) = if let Some(guard) = self.subscription.as_ref() {
+        let (mut result, delivery) = if let Some(guard) = self.subscription.as_ref() {
             let cancelled = guard.cancelled();
             tokio::select! {
                 biased;
                 _=cancelled=>{
                     let mut out=String::new();
                     event(&mut out,json!({"type":"abort","runId":self.projection.run_id,"from":"AGENT","payload":{}}));
-                    out.push_str("data: [DONE]\n\n");
-                    let result=Ok(out);self.publish_chunk(&result);self.finish_subscription("aborted");
-                    (result,false)
+                    out.push_str(DONE);
+                    (Ok(out),Delivery::Aborted)
                 }
                 result=self.advance()=>result,
             }
         } else {
             self.advance().await
         };
-        (result, more.then_some(self))
+        let status = match delivery {
+            Delivery::More => "running",
+            Delivery::Complete => "success",
+            Delivery::Failed => "failed",
+            Delivery::Aborted => "aborted",
+        };
+        if let Some(journal) = &mut self.journal {
+            let mut empty = String::new();
+            if let Err(error) = journal
+                .append(result.as_mut().unwrap_or(&mut empty), status)
+                .await
+            {
+                tracing::error!(%error,"Agent journal append failed");
+                if let Some(guard) = self.subscription.take() {
+                    guard.finish("failed");
+                }
+                return (Err(StreamFailure::Storage), None);
+            }
+        }
+        if let (Some(subscription), Ok(chunk)) = (&self.subscription, &result)
+            && !chunk.is_empty()
+        {
+            subscription.publish_sse_chunk(chunk);
+        }
+        if matches!(delivery, Delivery::More) {
+            return (result, Some(self));
+        }
+        if let Some(guard) = self.subscription.take() {
+            guard.finish(if matches!(delivery, Delivery::Complete) {
+                "completed"
+            } else {
+                status
+            });
+        }
+        (result, None)
     }
 
-    async fn advance(&mut self) -> (Result<String, StreamFailure>, bool) {
+    async fn advance(&mut self) -> (Result<String, StreamFailure>, Delivery) {
         let mut out = String::new();
         if let Err(error) = self.restart_pending().await {
-            let result = self.projection.failure(out, error);
-            self.publish_chunk(&result);
-            self.finish_subscription("failed");
-            return (result, false);
+            return (self.projection.failure(out, error), Delivery::Failed);
         }
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
@@ -621,11 +647,7 @@ impl Relay {
             }
         };
         match progress {
-            ControlFlow::Continue(()) => {
-                let result = Ok(out);
-                self.publish_chunk(&result);
-                (result, true)
-            }
+            ControlFlow::Continue(()) => (Ok(out), Delivery::More),
             ControlFlow::Break(End::Complete(completion))
                 if self
                     .projection
@@ -634,60 +656,39 @@ impl Relay {
                     .is_some_and(|tasks| !tasks.calls.is_empty()) =>
             {
                 match self.run_tasks(completion, &mut out).await {
-                    Ok(more) => {
-                        let result = Ok(out);
-                        self.publish_chunk(&result);
-                        if !more {
-                            self.finish_subscription("completed");
-                        }
-                        (result, more)
-                    }
-                    Err(error) => {
-                        let result = self.projection.failure(out, error);
-                        self.publish_chunk(&result);
-                        self.finish_subscription("failed");
-                        (result, false)
-                    }
+                    Ok(more) => (
+                        Ok(out),
+                        if more {
+                            Delivery::More
+                        } else {
+                            Delivery::Complete
+                        },
+                    ),
+                    Err(error) => (self.projection.failure(out, error), Delivery::Failed),
                 }
             }
             ControlFlow::Break(End::Complete(completion)) => {
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,
-                    Err(error) => {
-                        let result = self.projection.failure(out, error);
-                        self.publish_chunk(&result);
-                        self.finish_subscription("failed");
-                        return (result, false);
-                    }
+                    Err(error) => return (self.projection.failure(out, error), Delivery::Failed),
                 };
                 completion.project(&mut self.projection, &mut out, memory);
-                let result = Ok(out);
-                self.publish_chunk(&result);
-                self.finish_subscription("completed");
-                (result, false)
+                (Ok(out), Delivery::Complete)
             }
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
                 if self.schedule_retry(failure.as_ref()) {
-                    let result = Ok(out);
-                    self.publish_chunk(&result);
-                    return (result, true);
+                    return (Ok(out), Delivery::More);
                 }
                 if self.finish_openai_failure(&mut out, failure).await.is_err() {
-                    let result = self.projection.failure(out, StreamFailure::Storage);
-                    self.publish_chunk(&result);
-                    self.finish_subscription("failed");
-                    return (result, false);
+                    return (
+                        self.projection.failure(out, StreamFailure::Storage),
+                        Delivery::Failed,
+                    );
                 }
-                let result = Ok(out);
-                self.publish_chunk(&result);
-                self.finish_subscription("failed");
-                (result, false)
+                (Ok(out), Delivery::Failed)
             }
             ControlFlow::Break(End::Failure(error)) => {
-                let result = self.projection.failure(out, error);
-                self.publish_chunk(&result);
-                self.finish_subscription("failed");
-                (result, false)
+                (self.projection.failure(out, error), Delivery::Failed)
             }
         }
     }
@@ -825,6 +826,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) retry: Option<(RigHttp, WireRequest)>,
     pub(super) memory: Option<StreamTurn>,
     pub(super) subscription: Option<ThreadRunGuard>,
+    pub(super) journal: Option<Journal>,
     pub(super) builder: Option<super::BuilderStore>,
     pub(super) framing: Framing,
     pub(super) run_id: &'a str,
@@ -897,6 +899,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             pending: false,
         }),
         subscription,
+        journal: input.journal,
         builder: input.builder,
         memory,
     }
@@ -936,7 +939,17 @@ pub(super) async fn relay(input: RelayInput<'_>) -> Response {
             return native_json(status, json!({"error":error.message()}), headers);
         }
     };
-    let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(chunks).map(
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(async move {
+        let idle = std::time::Duration::from_secs(300);
+        while let Ok(Some(chunk)) = tokio::time::timeout(idle, chunks.next()).await {
+            if !tx.is_closed() && tokio::time::timeout(idle, tx.send(chunk)).await.is_err() {
+                break;
+            }
+        }
+    });
+    let remaining = stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
+    let body = Body::from_stream(stream::once(future::ready(Ok(first))).chain(remaining).map(
         |chunk| {
             chunk
                 .map(Bytes::from)

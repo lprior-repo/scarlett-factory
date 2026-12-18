@@ -368,8 +368,8 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
         "{}::anthropic_listing_front_door_stream_and_failure",
         module_path!().split_once("::").unwrap().1
     );
-    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-    let database_url = db.url().to_string();
+    let fx = crate::units::observability_traces::delta_tests::fixture().await?;
+    let database_url = fx.url.clone();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = Command::new(executable)
             .arg("--exact")

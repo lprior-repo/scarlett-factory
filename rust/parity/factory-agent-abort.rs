@@ -16,13 +16,13 @@ pub(super) async fn handle(
     Path(params): Path<std::collections::HashMap<String, String>>,
     request: Request,
 ) -> Response {
-    if resolve_request_auth(&request).is_err() {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
             request.headers(),
         );
-    }
+    };
     let (parts, body) = request.into_parts();
     let headers = parts.headers;
     let Some(agent_id) = params.get("agent_id").map(String::as_str) else {
@@ -38,11 +38,33 @@ pub(super) async fn handle(
     if let Some(run_id) = params.get("run_id") {
         return match runs::abort_run(runs::storage_instance_id(&storage), agent_id, run_id).await {
             Ok(aborted) => native_json(StatusCode::OK, json!({"aborted":aborted}), &headers),
-            Err(ThreadRunError::NoActiveRun) => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Run not found"}),
-                &headers,
-            ),
+            Err(ThreadRunError::NoActiveRun) => {
+                match super::factory_agent_lifecycle_runtime::status(
+                    &storage.pool,
+                    agent_id,
+                    run_id,
+                    &auth.user_id,
+                )
+                .await
+                {
+                    Ok(Some(status)) if status != "running" => {
+                        native_json(StatusCode::OK, json!({"aborted":false}), &headers)
+                    }
+                    Ok(_) => native_json(
+                        StatusCode::NOT_FOUND,
+                        json!({"error":"Run not found"}),
+                        &headers,
+                    ),
+                    Err(error) => {
+                        tracing::warn!(%error, "Agent abort journal lookup failed");
+                        native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":"Internal server error"}),
+                            &headers,
+                        )
+                    }
+                }
+            }
             Err(error) => error_response(error, &headers),
         };
     }

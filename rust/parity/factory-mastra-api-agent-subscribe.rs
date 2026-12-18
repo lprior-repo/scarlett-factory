@@ -158,6 +158,13 @@ pub(super) struct ThreadRunGuard {
 }
 
 impl ThreadRunGuard {
+    pub(super) fn scope(&self) -> Option<(&str, &str)> {
+        if self.key.standalone {
+            return None;
+        }
+        Some((self.key.resource_id.as_deref()?, &self.key.thread_id))
+    }
+
     pub(super) fn publish_sse_chunk(&self, raw_sse: &str) {
         let sender = {
             let channels = hub()

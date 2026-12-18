@@ -629,6 +629,19 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 Ok(response) => return provider_status_error(response.status, &headers),
                 Err(error) => return provider_transport_error(&error, &headers),
             };
+            let journal = match super::factory_agent_lifecycle_runtime::Journal::start(
+                &storage.pool,
+                agent_id,
+                &run_id,
+                &auth.user_id,
+                thread_guard.scope(),
+                &headers,
+            )
+            .await
+            {
+                Ok(journal) => journal,
+                Err(response) => return response,
+            };
             return stream::relay(stream::RelayInput {
                 provider,
                 upstream: response,
@@ -642,6 +655,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 .then_some((http, wire)),
                 memory,
                 subscription: Some(thread_guard),
+                journal: Some(journal),
                 builder: (builder_stream && !tools.is_empty()).then(|| BuilderStore {
                     pool: storage.pool.clone(),
                     readiness,
