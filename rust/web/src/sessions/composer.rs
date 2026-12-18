@@ -13,6 +13,7 @@ struct Accepted {
 pub(super) fn Composer(
     session_id: String,
     thread_id: String,
+    active: bool,
     on_sent: EventHandler<()>,
 ) -> Element {
     let mut draft = use_signal(String::new);
@@ -25,7 +26,7 @@ pub(super) fn Composer(
             onsubmit: move |event| {
                 event.prevent_default();
                 let message = draft.peek().trim().to_owned();
-                if message.is_empty() || *sending.peek() {
+                if !active || message.is_empty() || *sending.peek() {
                     return;
                 }
                 sending.set(true);
@@ -48,7 +49,7 @@ pub(super) fn Composer(
             textarea { id: "session-message", rows: 3, value: "{draft}", disabled: sending(),
                 oninput: move |event| draft.set(event.value()),
             }
-            button { r#type: "submit", disabled: sending() || draft.read().trim().is_empty(),
+            button { r#type: "submit", disabled: !active || sending() || draft.read().trim().is_empty(),
                 if sending() { "Sending…" } else { "Send message" }
             }
             if let Some(message) = error() {

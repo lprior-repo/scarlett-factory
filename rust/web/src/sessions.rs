@@ -858,6 +858,7 @@ pub(super) fn SessionPage(
 
     let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
     let controller = session_id.clone();
+    let mut models = model_picker::use_session_models(&controller, &thread_id);
     let older_thread = thread_id.clone();
     let on_older = EventHandler::new(move |()| {
         refresh_transcript(
@@ -896,8 +897,7 @@ pub(super) fn SessionPage(
             title::SessionTitle { key: "{controller}", id: controller.clone() }
             model_picker::SessionModelPicker {
                 key: "{controller}-{thread_id}",
-                controller_id: controller.clone(),
-                thread_id: thread_id.clone(),
+                data: models,
             }
             approvals::ToolApprovals {
                 key: "{share_url}",
@@ -905,6 +905,7 @@ pub(super) fn SessionPage(
                 thread_id: thread_id.clone(),
                 on_end: move |()| revision += 1,
                 on_failure: move |failure| turn_failure.set(failure),
+                on_binding: move |()| models.restart(),
             }
             if show_failure {
                 p { class: "error", role: "alert", "The assistant could not complete the turn." }
@@ -915,6 +916,7 @@ pub(super) fn SessionPage(
                     key: "{share_url}",
                     session_id: controller,
                     thread_id,
+                    active: model_picker::can_send(models),
                     on_sent: move |()| revision += 1,
                 }
             }

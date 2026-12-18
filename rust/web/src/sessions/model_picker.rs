@@ -80,7 +80,7 @@ struct Choice {
     disabled: bool,
 }
 
-struct SessionModels {
+pub(super) struct SessionModels {
     address: SessionAddress,
     catalog: ModelCatalog,
 }
@@ -286,7 +286,19 @@ fn ack_confirmed(response: &SavedSelection, submitted: Submitted) -> bool {
     }
 }
 
-async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, String> {
+pub(super) enum LoadError {
+    Address(String),
+    Catalog(String),
+}
+
+pub(super) type SessionData = Resource<Result<SessionModels, LoadError>>;
+
+pub(super) fn can_send(data: SessionData) -> bool {
+    data.state()() == UseResourceState::Ready
+        && matches!(&*data.read(), Some(Ok(_) | Err(LoadError::Catalog(_))))
+}
+
+async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, LoadError> {
     // Unqualified overview returns the live binding; the threadId-qualified variant
     // echoes the requested thread while serving the active thread's model/settings.
     let overview_path = format!(
@@ -295,15 +307,17 @@ async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, Str
     );
     let address = api::get::<SessionAddress>(&overview_path)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| LoadError::Address(error.to_string()))?;
     if address.session_id != controller_id || address.resource_id.is_empty() {
-        return Err("The current session address could not be verified.".to_owned());
+        return Err(LoadError::Address(
+            "The current session address could not be verified.".to_owned(),
+        ));
     }
     if address.thread_id != thread_id {
-        return Err(format!(
-            "This historical view ({thread_id}) is not the live thread ({}); model editing is unavailable here.",
+        return Err(LoadError::Address(format!(
+            "This historical view ({thread_id}) is not the live thread ({}); sending messages and editing the model are unavailable here.",
             address.thread_id
-        ));
+        )));
     }
     let catalog_path = format!(
         "/web/config/models?resourceId={}&threadId={}&sessionId={}",
@@ -313,21 +327,22 @@ async fn load(controller_id: &str, thread_id: &str) -> Result<SessionModels, Str
     );
     let catalog = api::get::<ModelCatalog>(&catalog_path)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| LoadError::Catalog(error.to_string()))?;
     Ok(SessionModels { address, catalog })
 }
 
-#[component]
-pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> Element {
-    let mut data = use_resource({
+pub(super) fn use_session_models(controller_id: &str, thread_id: &str) -> SessionData {
+    let controller_id = controller_id.to_owned();
+    let thread_id = thread_id.to_owned();
+    use_resource(move || {
         let controller_id = controller_id.clone();
         let thread_id = thread_id.clone();
-        move || {
-            let controller_id = controller_id.clone();
-            let thread_id = thread_id.clone();
-            async move { load(&controller_id, &thread_id).await }
-        }
-    });
+        async move { load(&controller_id, &thread_id).await }
+    })
+}
+
+#[component]
+pub(super) fn SessionModelPicker(mut data: SessionData) -> Element {
     let mut draft = use_signal(|| None::<String>);
     let mut saving = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
@@ -338,7 +353,7 @@ pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> El
                 p { role: "status", "Loading session models…" }
             }
         },
-        Some(Err(error)) => rsx! {
+        Some(Err(LoadError::Address(error) | LoadError::Catalog(error))) => rsx! {
             section { class: "session-model-picker", "data-testid": "session-model-picker",
                 p { role: "alert", "data-testid": "session-model-unavailable", "Session model selection is unavailable. {error}" }
                 button {
@@ -350,6 +365,7 @@ pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> El
             }
         },
         Some(Ok(session)) => {
+            let refreshing = data.state()() == UseResourceState::Pending;
             let choices = choices(session);
             let saved_key = selected_key(session);
             // A draft key that no longer exists in the fresh catalog is stale; fall
@@ -370,7 +386,7 @@ pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> El
                         id: "session-model-choice",
                         "data-testid": "session-model-choice",
                         value: "{choice}",
-                        disabled: saving() || data.pending(),
+                        disabled: saving() || refreshing,
                         onchange: move |event| {
                             draft.set(Some(event.value()));
                             failure.set(None);
@@ -383,7 +399,7 @@ pub(super) fn SessionModelPicker(controller_id: String, thread_id: String) -> El
                     button {
                         r#type: "button",
                         "data-testid": "session-model-save",
-                        disabled: saving() || data.pending() || !changed || selected_choice.as_ref().is_none_or(|item| item.disabled),
+                        disabled: saving() || refreshing || !changed || selected_choice.as_ref().is_none_or(|item| item.disabled),
                         onclick: move |_| {
                             let Some(selected) = selected_choice.clone() else { return };
                             if *saving.peek() || data.pending() || selected.disabled || selected.selection.is_null() {

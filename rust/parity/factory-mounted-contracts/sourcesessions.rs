@@ -1,6 +1,9 @@
 use super::*;
 
 const REPOSITORY_ID: &str = "5c000000-0000-4000-8000-0000000000e1";
+const FACTORY_PROJECT_ID: &str = "5c000000-0000-4000-8000-0000000000c1";
+const CONNECTION_ID: &str = "5c000000-0000-4000-8000-0000000000d1";
+const SOURCE_REPOSITORY_ID: &str = "5c000000-0000-4000-8000-0000000000b1";
 async fn source_control_router(fx: &Fixture) -> TestResult<Router> {
     sqlx::raw_sql(include_str!(
         "../sql/web-project-source-control-fixtures.sql"
@@ -77,6 +80,69 @@ async fn source_control_project_sessions_read_create_and_persist_in_local_databa
                 })
             })
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn source_control_session_read_after_unlink_and_relink_does_not_restore_retired_session()
+-> TestResult {
+    let fx = fixture().await?;
+    let router = source_control_router(&fx).await?;
+    let old_sessions_path = format!("/web/source-control/projects/{REPOSITORY_ID}/sessions");
+
+    let (status, before_unlink) = send(&router, Method::GET, &old_sessions_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{before_unlink}");
+    assert_eq!(before_unlink["sessions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        before_unlink["sessions"][0]["sessionId"],
+        "sc-fixture-session-local"
+    );
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/web/factory/projects/{FACTORY_PROJECT_ID}/repositories/{REPOSITORY_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted}");
+
+    let (status, retired_link_read) = send(&router, Method::GET, &old_sessions_path, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{retired_link_read}");
+    assert_eq!(retired_link_read["error"], "Project repository not found");
+    let sessions_after_unlink: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM source_control_sessions WHERE session_id = $1")
+            .bind("sc-fixture-session-local")
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(sessions_after_unlink, 0);
+    let session_repositories_after_unlink: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM source_control_session_repositories WHERE session_id = $1",
+    )
+    .bind("sc-fixture-session-local")
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(session_repositories_after_unlink, 0);
+
+    let (status, relinked) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{FACTORY_PROJECT_ID}/source-control-connections/{CONNECTION_ID}/repositories"),
+        Some(json!({
+            "repositoryId": SOURCE_REPOSITORY_ID,
+            "branch": "main",
+            "selectIntake": false
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{relinked}");
+    let new_repository_id = relinked["projectRepository"]["id"]
+        .as_str()
+        .ok_or("relinked repository omitted id")?;
+    let new_sessions_path = format!("/web/source-control/projects/{new_repository_id}/sessions");
+    let (status, after_relink) = send(&router, Method::GET, &new_sessions_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{after_relink}");
+    assert_eq!(after_relink["sessions"].as_array().map(Vec::len), Some(0));
     Ok(())
 }
 

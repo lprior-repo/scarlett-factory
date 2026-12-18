@@ -1,6 +1,119 @@
 use super::*;
 
 #[tokio::test]
+async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
+    let fx = fixture().await?;
+    let project = "00000000-0000-4000-8000-000000000092";
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Workspace draft', 'factory', now(), now())")
+        .bind(project).execute(&fx.pool).await?;
+    let thread = "new-workspace-thread";
+    let (status, started) = send(
+        &catalog_router(&fx),
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":project,"threadId":thread})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (status, resumed) = send(
+        &catalog_router(&fx),
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{project}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["threadId"], thread);
+    assert_eq!(resumed["resourceId"], project);
+    let request = Request::builder()
+        .uri(format!(
+            "/api/agent-controller/code/sessions/{project}/stream"
+        ))
+        .header(header::HOST, "localhost")
+        .body(Body::empty())?;
+    let stream = timeout(Duration::from_secs(5), catalog_router(&fx).oneshot(request)).await??;
+    assert_eq!(stream.status(), StatusCode::OK);
+    assert_eq!(stream.headers()[header::CONTENT_TYPE], "text/event-stream");
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_model_choices_are_independent_across_cloned_threads() -> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000091";
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Thread selection', 'factory', now(), now())")
+        .bind(PROJECT).execute(&fx.pool).await?;
+    let path = format!("/api/agent-controller/code/sessions/{PROJECT}");
+    let source = "mounted-controllerthreads-model-source";
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":source})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let selection = |thread: &str, model: &str| {
+        json!({
+            "resourceId":PROJECT, "sessionId":PROJECT, "threadId":thread,
+            "selection":{"kind":"model", "modelId":model, "thinkingLevel":"low"}
+        })
+    };
+    let first = "local-5090/qwen4-35b-a3b";
+    let second = "local-3090/qwen4-35b-a3b";
+    let (status, saved) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(selection(source, first)),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, cloned) = send(
+        &router,
+        Method::POST,
+        &format!("{path}/threads/clone"),
+        Some(json!({"sourceThreadId":source})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cloned}");
+    let copy = cloned["id"].as_str().ok_or("clone response omitted id")?;
+    let (status, saved) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(selection(copy, second)),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, rejected) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(selection(source, second)),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["error"], "session_thread_mismatch");
+    for (thread, model) in [(source, first), (copy, second)] {
+        let (status, switched) = send(
+            &router,
+            Method::POST,
+            &format!("{path}/thread"),
+            Some(json!({"threadId":thread})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{switched}");
+        let (status, state) = send(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{state}");
+        assert_eq!(state["threadId"], thread);
+        assert_eq!(state["modelId"], model);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

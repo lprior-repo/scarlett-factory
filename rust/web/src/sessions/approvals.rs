@@ -17,6 +17,9 @@ struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Frame {
     ToolApprovalRequired(Request),
+    ThreadChanged,
+    ThreadCreated,
+    ThreadDeleted,
     ToolEnd {
         #[serde(rename = "toolCallId")]
         id: String,
@@ -63,6 +66,7 @@ pub(super) fn ToolApprovals(
     session_id: String,
     thread_id: String,
     on_end: EventHandler<()>,
+    on_binding: EventHandler<()>,
     on_failure: EventHandler<Option<TurnFailure>>,
 ) -> Element {
     let url = super::session_url(&session_id);
@@ -72,11 +76,19 @@ pub(super) fn ToolApprovals(
     let mut failure = use_signal(|| None::<String>);
 
     feed::use_events(&format!("{url}/stream"), |events| {
+        let mut opened = false;
         events.listen("open", move |_| {
             pending.set(None);
+            if opened {
+                on_binding.call(());
+            }
+            opened = true;
             on_end.call(());
         })?;
         events.listen("message", move |event| match feed::decode(event) {
+            Some(Frame::ThreadChanged | Frame::ThreadCreated | Frame::ThreadDeleted) => {
+                on_binding.call(());
+            }
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
                 submitted.set(None);
                 pending.set(Some(request));

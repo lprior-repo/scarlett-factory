@@ -74,6 +74,124 @@ async fn mounted_model_preferences_round_trip_defaults_and_packs() -> TestResult
 }
 
 #[tokio::test]
+async fn mounted_project_model_pack_head_update_is_persisted_and_project_scoped() -> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000091";
+    const OTHER_PROJECT: &str = "00000000-0000-4000-8000-000000000092";
+
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+    for (id, provider_id, name) in [
+        (
+            "00000000-0000-4000-8000-000000000093",
+            "shared-alpha",
+            "Shared Alpha",
+        ),
+        (
+            "00000000-0000-4000-8000-000000000094",
+            "shared-beta",
+            "Shared Beta",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, $3, 'http://127.0.0.1:9/not-called', NULL, NULL, $4::jsonb, now(), now())",
+        )
+        .bind(id)
+        .bind(provider_id)
+        .bind(name)
+        .bind(json!(["shared-model"]))
+        .execute(&fx.pool)
+        .await?;
+    }
+
+    let (status, catalog) =
+        send(&router, Method::GET, "/web/config/models?scope=org", None).await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let models = catalog["models"]
+        .as_array()
+        .ok_or("model catalog omitted models")?;
+    for (provider_id, model_id) in [
+        ("shared-alpha", "shared-alpha/shared-model"),
+        ("shared-beta", "shared-beta/shared-model"),
+    ] {
+        let model = models
+            .iter()
+            .find(|model| model["id"] == model_id)
+            .ok_or("model catalog collapsed providers exposing the same model name")?;
+        assert_eq!(model["provider"], provider_id);
+        assert_eq!(model["modelName"], "shared-model");
+    }
+
+    let packs = json!([{
+        "id":"shared-model",
+        "name":"Shared model providers",
+        "models":[
+            {"modelId":"shared-alpha/shared-model","thinkingLevel":"low"},
+            {"modelId":"shared-beta/shared-model","thinkingLevel":"high"}
+        ]
+    }]);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, default_thinking_level, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Shared model target', 'factory', 'shared-alpha/shared-model', 'low', $2::jsonb, 'shared-model', now(), now()), ($3::uuid, 'local', 'local', 'Shared model peer', 'factory', 'shared-alpha/shared-model', 'low', $2::jsonb, 'shared-model', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(&packs)
+    .bind(OTHER_PROJECT)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, updated) = send(
+        &router,
+        Method::PATCH,
+        &format!("/web/factory/projects/{PROJECT}"),
+        Some(json!({"defaultModelId":"shared-beta/shared-model"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(
+        updated["project"]["defaultModelId"],
+        "shared-beta/shared-model"
+    );
+    assert_eq!(
+        updated["project"]["modelPacks"][0]["models"][0]["modelId"],
+        "shared-beta/shared-model"
+    );
+
+    let (status, readback) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{PROJECT}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    assert_eq!(
+        readback["project"]["defaultModelId"],
+        "shared-beta/shared-model"
+    );
+    assert_eq!(readback["project"]["defaultModelPackId"], "shared-model");
+    assert_eq!(
+        readback["project"]["modelPacks"][0]["models"],
+        json!([
+            {"modelId":"shared-beta/shared-model","thinkingLevel":"low"}
+        ])
+    );
+
+    let (status, other) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{OTHER_PROJECT}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert_eq!(
+        other["project"]["defaultModelId"],
+        "shared-alpha/shared-model"
+    );
+    assert_eq!(other["project"]["modelPacks"], packs);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
