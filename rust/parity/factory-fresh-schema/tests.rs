@@ -88,6 +88,15 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     assert_eq!(actual, expected);
 }
 
+fn installed_tables(mut base: Vec<String>) -> Vec<String> {
+    base.extend([
+        "mastra_responses".to_owned(),
+        "mastra_response_members".to_owned(),
+    ]);
+    base.sort_unstable();
+    base
+}
+
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(), Box<dyn Error>> {
@@ -136,12 +145,59 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         .filter(|table| !table.is_empty())
         .map(str::to_owned)
         .collect();
-    assert_eq!(actual, expected);
+    assert_eq!(actual, installed_tables(expected));
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)
         .await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
+-> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::empty("response_lineage_upgrade").await? else {
+        return Ok(());
+    };
+    let result = async {
+        let mut connection = lab.pool.acquire().await?;
+        for statement in sources::statements() {
+            sqlx::query(statement).execute(&mut *connection).await?;
+        }
+        assert!(mastra_pg::mastra_memory::ensure_thread(&lab.pool, "legacy", "owner").await?);
+        let legacy = mastra_pg::mastra_memory::NewMessage {
+            id: "legacy-assistant",
+            thread_id: "legacy",
+            resource_id: "owner",
+            role: "assistant",
+            content: r#"{"metadata":{"mastra":{"response":{"agentId":"legacy"}}}}"#,
+            created_at: None,
+        };
+        mastra_pg::mastra_memory::append_turn(&lab.pool, &[legacy], None).await?;
+        assert_eq!(
+            ensure_public_schema(&mut connection).await?,
+            StartupSchemaOutcome::AlreadyPresent { altered: 0 },
+        );
+        let mut tx = lab.pool.begin().await?;
+        let original: String = sqlx::query_scalar(
+            "SELECT content FROM public.mastra_messages WHERE id = $1",
+        )
+        .bind(legacy.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(original, legacy.content);
+        assert!(
+            mastra_pg::responses_lineage::get_in(&mut tx, legacy.id)
+                .await?
+                .is_none()
+        );
+        tx.commit().await?;
+        Ok(())
+    }
+    .await;
+    let cleanup = lab.finish().await;
+    result.and(cleanup)
 }
 
 #[tokio::test]
@@ -221,7 +277,7 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         .filter(|table| !table.is_empty())
         .map(str::to_owned)
         .collect();
-    assert_eq!(actual, expected);
+    assert_eq!(actual, installed_tables(expected));
 
     let outcome2 = ensure_public_schema(&mut connection).await?;
     assert_eq!(

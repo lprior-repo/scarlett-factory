@@ -167,7 +167,7 @@ async fn write_messages(
     threads.dedup();
     for (thread_id, resource_id) in threads {
         let updated = sqlx::query(
-            r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND "resourceId"=$2"#,
+            r#"UPDATE public.mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND "resourceId"=$2"#,
         )
         .bind(thread_id)
         .bind(resource_id)
@@ -187,7 +187,7 @@ async fn write_messages(
                 return Err(MemoryError::MessageScope);
             }
             let saved = sqlx::query(
-                r#"UPDATE mastra_messages SET content=$4
+                r#"UPDATE public.mastra_messages SET content=$4
                    WHERE id=$1 AND thread_id=$2 AND "resourceId"=$3
                      AND role='assistant' AND content::jsonb=$5"#,
             )
@@ -204,7 +204,7 @@ async fn write_messages(
             continue;
         }
         let saved = sqlx::query(
-            r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+            r#"INSERT INTO public.mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
                VALUES ($1,$2,$3,$4,
                    CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2')
                         WHEN $4 = 'assistant' AND $3::text::json #>> '{parts,0,type}' = 'data-om-observation-start' THEN 'text'

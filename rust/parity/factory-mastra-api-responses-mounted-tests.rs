@@ -16,6 +16,10 @@ use tower::ServiceExt as _;
 
 use super::factory_mastra_api_conversations::ConversationScope;
 
+#[path = "factory-mastra-api-responses-lineage-tests.rs"]
+mod lineage;
+use lineage::{assert_wire_history, assert_wire_message, response_count};
+
 const CHILD: &str = "SCARLETT_RESPONSES_NATIVE_CHILD";
 const RESPONSES: &str = "/api/v1/responses";
 const AGENTS: &str = "/api/stored/agents";
@@ -122,8 +126,8 @@ async fn check_rejections(fixture: &Fixture) -> TestResult {
         (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"text":{"format":{"type":"text"}}})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"temperature":0})),
         (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"model":"unsupported/model"})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
-        (StatusCode::NOT_IMPLEMENTED, json!({"input":"hi","previous_response_id":"msg_old"})),
+        (StatusCode::BAD_REQUEST, json!({"input":"hi","agent_id":AGENT,"conversation_id":"alien-thread"})),
+        (StatusCode::NOT_FOUND, json!({"input":"hi","previous_response_id":"msg_old"})),
     ] {
         let (actual, result) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body.clone())).await?;
         assert_eq!(actual, status, "request {body}: {result}");
@@ -185,15 +189,19 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, stored) = fixture.send(Method::GET, &path, Some(OWNER), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stored, response);
+    let original: String = sqlx::query_scalar("SELECT content FROM public.mastra_messages WHERE id=$1")
+        .bind(id).fetch_one(&fixture.pool).await?;
+    let edited = json!({"format":2,"parts":[{"type":"text","text":"Edited stored answer"}]}).to_string();
+    sqlx::query("UPDATE public.mastra_messages SET content=$2 WHERE id=$1")
+        .bind(id).bind(edited).execute(&fixture.pool).await?;
+    let frozen_result = fixture.send(Method::GET, &path, Some(OWNER), None).await;
+    sqlx::query("UPDATE public.mastra_messages SET content=$2 WHERE id=$1")
+        .bind(id).bind(original).execute(&fixture.pool).await?;
+    let (status, frozen) = frozen_result?;
+    assert_eq!(status, StatusCode::OK, "{frozen}");
+    assert_eq!(frozen, response);
     for method in [Method::GET, Method::DELETE] {
         assert_eq!(fixture.send(method, &path, Some("other-resource"), None).await?.0, StatusCode::FORBIDDEN);
-    }
-    for body in [
-        json!({"input":"Continue.","agent_id":AGENT,"conversation_id":thread,"store":true}),
-        json!({"input":"Continue.","previous_response_id":id,"store":true}),
-    ] {
-        assert_eq!(fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(body)).await?.0,
-            StatusCode::NOT_IMPLEMENTED);
     }
     assert_eq!(fixture.counts().await?, (1, 2));
     assert_eq!(fixture.send(Method::DELETE, &path, Some(OWNER), None).await?,
@@ -213,8 +221,10 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
 }
 
 async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
+    let before = fixture.counts().await?;
+    let persisted_before = response_count(fixture).await?;
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
-        "agent_id":"memoryless-agent","model":"openai/gpt-4.1-mini","instructions":"Override tone.","input":"Second prompt."
+        "agent_id":AGENT,"model":"openai/gpt-4.1-mini","instructions":"Override tone.","input":"Second prompt."
     }))).await?;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["model"], "openai/gpt-4.1-mini");
@@ -226,6 +236,20 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     assert!(response["conversation_id"].is_null());
     let path = format!("{RESPONSES}/{}", response["id"].as_str().ok_or("no response id")?);
     assert_eq!(fixture.send(Method::GET, &path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    let before = fixture.counts().await?;
+    let persisted_before = response_count(fixture).await?;
+    let (status, unstored) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":AGENT,"input":"Explicit no-store prompt.","store":false
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{unstored}");
+    assert_eq!(unstored["store"], false);
+    assert!(unstored["conversation_id"].is_null());
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, persisted_before);
+    let unstored_path = format!("{RESPONSES}/{}", unstored["id"].as_str().ok_or("no unstored response id")?);
+    assert_eq!(fixture.send(Method::GET, &unstored_path, Some(OWNER), None).await?.0, StatusCode::NOT_FOUND);
     sqlx::query("ALTER TABLE public.mastra_messages ADD CONSTRAINT reject_assistant CHECK (role <> 'assistant')")
         .execute(&fixture.pool).await?;
     let (status, _) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
@@ -244,6 +268,8 @@ async fn check_no_store_and_failure(fixture: &Fixture) -> TestResult {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(error, json!({"error":"Invalid or unsupported text response from model provider"}));
     assert_eq!(fixture.counts().await?, (1, 1));
+    sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT reject_assistant")
+        .execute(&fixture.pool).await?;
     Ok(())
 }
 
@@ -579,11 +605,14 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
 }
 
 async fn check_access_race(fixture: &Fixture) -> TestResult {
+    let before = fixture.counts().await?;
+    let responses_before = response_count(fixture).await?;
     let (status, body) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":"Publication race.","store":true
     }))).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(fixture.counts().await?, (1, 1));
+    assert_eq!(fixture.counts().await?, before);
+    assert_eq!(response_count(fixture).await?, responses_before);
     Ok(())
 }
 
@@ -593,6 +622,8 @@ async fn child(url: &str) -> TestResult {
     check_rejections(&fixture).await?;
     check_lifecycle(&fixture).await?;
     check_no_store_and_failure(&fixture).await?;
+    lineage::check_response_lineage(&fixture).await?;
+    lineage::check_inflight_deletion(&fixture).await?;
     check_prompt_composition(&fixture).await?;
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await?;
@@ -728,6 +759,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 _ => None,
             };
             let revoke_access = prompt == Some("Publication race.");
+            let delete_inflight_parent = prompt == Some("Delete during provider call.");
             let content = match prompt {
                 Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
@@ -741,6 +773,21 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
             captured.lock().expect("capture lock").push((headers, body));
+            if delete_inflight_parent {
+                let parent: String = sqlx::query_scalar(
+                    r#"SELECT response.response_id FROM public.mastra_responses response
+                       JOIN public.mastra_messages prompt ON prompt.thread_id=response.conversation_id
+                         AND prompt.role='user'
+                       WHERE response.agent_id=$1
+                         AND prompt.content::jsonb #>> '{parts,0,text}'=$2
+                       LIMIT 1"#,
+                ).bind(AGENT).bind("In-flight root.").fetch_one(&pool).await
+                    .expect("in-flight parent is present before provider response");
+                let deleted = sqlx::query("DELETE FROM public.mastra_messages WHERE id=$1")
+                    .bind(parent).execute(&pool).await
+                    .expect("provider removes parent response during request");
+                assert_eq!(deleted.rows_affected(), 1);
+            }
             if fail {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
@@ -750,7 +797,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 }]})).into_response();
             }
             if revoke_access {
-                sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT reject_assistant")
+                sqlx::query("ALTER TABLE public.mastra_messages DROP CONSTRAINT IF EXISTS reject_assistant")
                     .execute(&pool).await.expect("remove test-only constraint");
                 sqlx::query("UPDATE public.mastra_agents SET visibility='private' WHERE id=$1")
                     .bind(AGENT).execute(&pool).await.expect("make agent private mid-run");
@@ -764,13 +811,20 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
 
 fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
-    assert_eq!(requests.len(), 21, "no tool continuations or injected calls");
+    assert_eq!(requests.len(), 28, "all requests that reach a provider use the real loopback fixture");
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
         (MODEL, CONFIGURED_INSTRUCTIONS, "First prompt.", false, None),
         ("gpt-4.1-mini", "Override tone.", "Second prompt.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Explicit no-store prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Rollback prompt.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Provider failure.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected tool.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage child.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Lineage branch.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Private lineage root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "In-flight root.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Delete during provider call.", false, None),
         (MODEL, "Owned by scope-b", "Scoped prompt.", false, None),
         (MODEL, "Owned by scope-b", "Compose via generate.", false, None),
         (MODEL, COMPOSED_INSTRUCTIONS, "Compose via Responses.", false, None),
@@ -814,6 +868,27 @@ fn assert_provider_calls(captured: &Captured) {
         assert_eq!(turns.last(), Some(&json!({"role":"user","content":[{"type":"input_text","text":prompt}]})));
         if prompt == "First prompt." {
             assert_eq!(turns[1], json!({"role":"system","content":"Context."}));
+        }
+        if prompt == "Explicit no-store prompt." {
+            assert_eq!(body["store"], false);
+        }
+        if prompt == "First prompt." {
+            assert_wire_message(&turns[2], "user", prompt);
+        }
+        match prompt {
+            "Lineage root." => assert_wire_history(body, &[("user", "Lineage root.")]),
+            "Private lineage root." => assert_wire_history(body, &[("user", "Private lineage root.")]),
+            "In-flight root." => assert_wire_history(body, &[("user", "In-flight root.")]),
+            "Lineage child." => assert_wire_history(body, &[
+                ("user", "Lineage root."), ("assistant", TEST_REPLY), ("user", "Lineage child.")
+            ]),
+            "Lineage branch." => assert_wire_history(body, &[
+                ("user", "Lineage root."), ("assistant", TEST_REPLY), ("user", "Lineage branch.")
+            ]),
+            "Delete during provider call." => assert_wire_history(body, &[
+                ("user", "In-flight root."), ("assistant", TEST_REPLY), ("user", "Delete during provider call.")
+            ]),
+            _ => {}
         }
     }
 }

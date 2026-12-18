@@ -31,22 +31,6 @@ use request::Create;
 const PREFIX: &str = "/api/v1/responses";
 const ITEM_PREFIX: &str = "/api/v1/responses/";
 
-struct Caller {
-    resource: Option<String>,
-}
-
-impl Caller {
-    fn from_request(request: &Request) -> Self {
-        Self {
-            resource: compose::resource(request.extensions()).map(str::to_owned),
-        }
-    }
-
-    fn author(&self) -> &str {
-        self.resource.as_deref().unwrap_or(compose::LOCAL_SCOPE)
-    }
-}
-
 pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     if path == PREFIX && request.method() == Method::POST {
         return create(request).await;
@@ -62,11 +46,11 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
     let Some(storage) = request.extensions().get::<ProjectReads>() else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, headers, "Internal Server Error");
     };
-    let caller = Caller::from_request(&request);
+    let caller = compose::scope(request.extensions());
     let result = if request.method() == Method::GET {
-        storage::get(&storage.pool, &id, caller.author(), caller.resource.as_deref()).await
+        storage::get(&storage.pool, &id, caller).await
     } else {
-        storage::delete(&storage.pool, &id, caller.author(), caller.resource.as_deref()).await
+        storage::delete(&storage.pool, &id, caller).await
     };
     match result {
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
@@ -76,8 +60,6 @@ pub(super) async fn dispatch(request: Request, path: &str) -> Response {
 }
 
 async fn create(request: Request) -> Response {
-    let caller = Caller::from_request(&request);
-    let pool = request.extensions().get::<ProjectReads>().map(|storage| storage.pool.clone());
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
@@ -95,27 +77,38 @@ async fn create(request: Request) -> Response {
         Ok(input) => input,
         Err(response) => return response,
     };
-    let Some(pool) = pool else {
+    let Some(storage) = parts.extensions.get::<ProjectReads>() else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, headers, "Internal Server Error");
     };
-    let result = execute(&pool, input, caller, headers, parts.uri.query()).await;
+    let caller = compose::scope(&parts.extensions);
+    let result = execute(&storage.pool, input, caller, headers, parts.uri.query()).await;
     match result {
         Ok(record) => native_json(StatusCode::OK, record.public(), headers),
         Err(response) => response,
     }
 }
 
-async fn execute(pool: &sqlx::PgPool, input: Create<'_>, caller: Caller, headers: &HeaderMap, query: Option<&str>) -> Result<Record, Response> {
-    let agent = agent::resolve(pool, &input, caller.author(), headers, query).await?;
-    storage::check_agent(pool, input.agent_id, &agent.version, caller.author())
+async fn execute(pool: &sqlx::PgPool, mut input: Create<'_>, caller: &str, headers: &HeaderMap, query: Option<&str>) -> Result<Record, Response> {
+    let (ancestors, history) = if let Some(id) = input.previous_response_id {
+        storage::history(pool, id, caller, &input).await
+            .map_err(|source| storage_error(headers, &source))?
+            .ok_or_else(|| not_found(headers, id))?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let parent = ancestors.first();
+    let agent_id = parent.map(|row| row.agent_id.as_str()).or(input.agent_id)
+        .ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
+    let agent = agent::resolve(pool, agent_id, &input, caller, headers, query).await?;
+    storage::check_agent(pool, agent_id, &agent.version, caller)
         .await.map_err(|source| storage_error(headers, &source))?;
     let created_at = chrono::Utc::now().timestamp();
-    let execution = input.execution();
+    let execution = input.execution(history);
     let result = execute_response_text(&agent.model, &execution, &agent.config, agent.tool_policy, input.text_format.as_ref(), headers).await?;
-    let record = Record::new(&input, &agent.model, created_at, &result)
+    let record = Record::new(&input, agent_id, &agent.model, created_at, &result, parent)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, headers, "Invalid or unsupported text response from model provider"))?;
     if input.store {
-        storage::save(pool, &input, &agent.version, caller.author(), caller.resource.as_deref(), &record)
+        storage::save(pool, &input, agent_id, &agent.version, caller, &ancestors, &record)
             .await.map_err(|source| storage_error(headers, &source))?;
     }
     Ok(record)
@@ -132,7 +125,14 @@ fn text_content(text: &str) -> Value {
 fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
     match source {
         storage::Error::Denied => error(StatusCode::FORBIDDEN, headers, source.to_string()),
-        storage::Error::AgentChanged => error(StatusCode::CONFLICT, headers, source.to_string()),
+        storage::Error::Mismatch(field) => body_issue(headers, field, "Does not match the previous response"),
+        storage::Error::AgentChanged | storage::Error::Lineage(mastra_pg::responses_lineage::LineageError::Changed) =>
+            error(StatusCode::CONFLICT, headers, source.to_string()),
+        storage::Error::Lineage(mastra_pg::responses_lineage::LineageError::HistoryLimit) =>
+            error(StatusCode::PAYLOAD_TOO_LARGE, headers, source.to_string()),
+        storage::Error::Sql(sql) | storage::Error::Lineage(mastra_pg::responses_lineage::LineageError::Database(sql))
+            if sql.as_database_error().and_then(|error| error.code()).as_deref() == Some("55P03") =>
+            error(StatusCode::CONFLICT, headers, "The stored Responses lineage is busy"),
         _ => internal(headers, source),
     }
 }

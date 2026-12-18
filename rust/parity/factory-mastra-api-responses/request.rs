@@ -4,10 +4,12 @@ use serde_json::{Map, Value, json};
 
 use super::{body_issue, unsupported, TextFormat};
 
-const MAX_INPUT_MESSAGES: usize = 128;
+pub(super) const MAX_INPUT_MESSAGES: usize = 128;
 
 pub(super) struct Create<'a> {
-    pub agent_id: &'a str,
+    pub agent_id: Option<&'a str>,
+    pub previous_response_id: Option<&'a str>,
+    pub conversation_id: Option<&'a str>,
     pub model: Option<&'a str>,
     pub instructions: Option<&'a str>,
     pub request_context: Option<&'a Value>,
@@ -85,29 +87,31 @@ impl<'a> Create<'a> {
         if stream {
             return Err(unsupported(headers, "stream"));
         }
-        if previous.is_some() {
-            return Err(unsupported(headers, "previous_response_id"));
-        }
-        if conversation.is_some() {
-            return Err(unsupported(headers, "conversation_id"));
+        if conversation.is_some() && previous.is_none() {
+            return Err(body_issue(headers, "conversation_id", "Select a previous_response_id in this conversation"));
         }
         let request_context = body.get("requestContext");
         if request_context.is_some_and(|context| !context.is_object()) {
             return Err(body_issue(headers, "requestContext", "Expected an object"));
         }
-        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "input" | "model" | "instructions" | "stream" | "store" | "text" | "requestContext")) {
+        if let Some(field) = body.keys().find(|field| !matches!(field.as_str(), "agent_id" | "previous_response_id" | "conversation_id" | "input" | "model" | "instructions" | "stream" | "store" | "text" | "requestContext")) {
             return Err(unsupported(headers, field));
         }
-        let agent_id = agent_id.ok_or_else(|| body_issue(headers, "root", "agent_id is required"))?;
-        Ok(Self { agent_id, model, instructions, request_context, messages, store, text, text_format })
+        Ok(Self { agent_id, previous_response_id: previous, conversation_id: conversation, model, instructions, request_context, messages, store, text, text_format })
     }
 
-    pub(super) fn execution(&self) -> Value {
-        let mut input = json!({"messages": self.messages});
-        if let Some(instructions) = self.instructions {
-            input["instructions"] = json!(instructions);
+    pub(super) fn execution(&mut self, mut history: Vec<Value>) -> Value {
+        if self.store {
+            history.extend(self.messages.iter().cloned());
+        } else {
+            history.append(&mut self.messages);
         }
-        input
+        let mut input = Map::new();
+        input.insert("messages".to_owned(), Value::Array(history));
+        if let Some(instructions) = self.instructions {
+            input.insert("instructions".to_owned(), json!(instructions));
+        }
+        Value::Object(input)
     }
 }
 

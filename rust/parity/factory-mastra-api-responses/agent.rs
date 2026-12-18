@@ -23,12 +23,12 @@ pub(super) fn visible(author: Option<&str>, visibility: Option<&str>, caller: &s
 
 pub(super) async fn resolve(
     pool: &PgPool,
+    id: &str,
     input: &Create<'_>,
     caller: &str,
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Agent, Response> {
-    let id = input.agent_id;
     if agent_is_registered(id) {
         return Err(unsupported(headers, "configured agent tools or processors"));
     }
