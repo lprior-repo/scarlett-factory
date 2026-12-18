@@ -667,3 +667,42 @@ async fn conversation_delete_waits_for_parent_locked_append() -> Result<(), Box<
     assert_eq!(fixture.thread_resource(id).await?, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn conversation_items_serialize_tool_numbers_like_the_original_client()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::start().await?;
+    let created = fixture
+        .create_conversation(json!({"agent_id":AGENT,"conversation_id":""}), None)
+        .await?;
+    let id = created["id"]
+        .as_str()
+        .ok_or("missing generated conversation id")?;
+    uuid::Uuid::parse_str(id)?;
+    assert_eq!(created["thread"]["resourceId"], id);
+    let content = r#"{"format":2,"parts":[{"type":"tool-invocation","toolInvocation":{"toolCallId":"saved-call","toolName":"lookup","args":{"n":9007199254740993,"large":1e21,"small":1e-7},"result":{"two":2.0}}}]}"#;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_messages
+        (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+        VALUES ('call',$1,$2,'assistant','text',now(),now(),$1)"#,
+    )
+    .bind(id)
+    .bind(content)
+    .execute(&fixture.pool)
+    .await?;
+    let (status, items) = fixture
+        .send(
+            Method::GET,
+            &format!("/api/v1/conversations/{id}/items"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    assert_eq!(
+        items["data"][0]["arguments"],
+        r#"{"n":9007199254740992,"large":1e+21,"small":1e-7}"#
+    );
+    assert_eq!(items["data"][1]["output"], r#"{"two":2}"#);
+    Ok(())
+}
