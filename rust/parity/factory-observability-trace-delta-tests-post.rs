@@ -235,6 +235,8 @@ async fn post_trace_delta_checks_readiness_and_rejects_body_scope() -> TestResul
     );
     let (_, caps) = get_json(&disabled, "/api/observability/capabilities").await?;
     assert_eq!(caps["capabilities"]["deltaPolling"], false);
+    assert_eq!(caps["capabilities"]["traceAggregate"], false);
+    assert_eq!(caps["capabilities"]["aggregateTimeToFirstMeasures"], false);
     let mut body = delta_selection();
     assert_eq!(
         post(&disabled, &body, StatusCode::NOT_IMPLEMENTED).await?,

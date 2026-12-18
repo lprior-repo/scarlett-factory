@@ -628,6 +628,11 @@ async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised() -> Resu
         json!(true),
         "the local PostgreSQL store supports trace query delta"
     );
+    assert_eq!(caps["capabilities"]["traceAggregate"], json!(true));
+    assert_eq!(
+        caps["capabilities"]["aggregateTimeToFirstMeasures"],
+        json!(true)
+    );
     assert_eq!(
         caps["observabilityStorageType"],
         json!("pg"),

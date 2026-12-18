@@ -514,6 +514,8 @@ pub(super) async fn handle(
             // not merely the presence of stored records and list endpoints.
             flags["logs"] = json!(true);
             flags["deltaPolling"] = json!(true);
+            flags["traceAggregate"] = json!(true);
+            flags["aggregateTimeToFirstMeasures"] = json!(true);
             flags["traceQueryDiscovery"] = json!(true);
             if let Some(discovery) = flags["discovery"].as_object_mut() {
                 for value in discovery.values_mut() {

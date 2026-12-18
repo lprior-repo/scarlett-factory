@@ -321,11 +321,11 @@ async fn cost_unit_encoding_shares_the_response_budget_without_charging_lookahea
 async fn count_and_time_to_first_need_no_metric_storage() -> Result<()> {
     let fx = fixture().await?;
     let app = router_for(&fx).await?;
-    seed(&fx.pool, json!([{"id":"a","env":"a","minute":0,"elapsed":7,"token":3}])).await?;
+    seed(&fx.pool, json!([{"id":"a","env":"a","minute":0,"elapsed":7,"token":3,"chunk":5}])).await?;
     sqlx::query("ALTER TABLE public.scarlett_observability_events RENAME TO not_available_to_aggregate")
         .execute(&fx.pool).await?;
-    let request = selected("a", &["count","duration.avg","timeToFirstToken.avg"]);
+    let request = selected("a", &["count","duration.avg","timeToFirstToken.avg","timeToFirstChunk.avg"]);
     assert_eq!(submit(&app, request, StatusCode::OK).await?, json!({"rows":[{"measures":{
-        "count":1,"duration.avg":7,"timeToFirstToken.avg":3}}],"truncated":false}));
+        "count":1,"duration.avg":7,"timeToFirstToken.avg":3,"timeToFirstChunk.avg":5}}],"truncated":false}));
     Ok(())
 }
