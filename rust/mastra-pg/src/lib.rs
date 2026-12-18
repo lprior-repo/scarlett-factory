@@ -11,6 +11,7 @@ pub mod factory_dispatch_settle;
 pub mod factory_open_runs;
 pub mod factory_run_bindings;
 pub mod factory_run_start;
+pub mod factory_review_verdict;
 pub mod factory_tool_result_cursors;
 pub mod tool_provider_connections;
 pub mod js_json;
