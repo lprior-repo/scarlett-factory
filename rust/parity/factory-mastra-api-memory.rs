@@ -11,10 +11,14 @@ use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
-
+#[path = "factory-memory-threads.rs"]
+mod mutations;
 #[path = "factory-memory-observations.rs"]
 mod observations;
-
+#[path = "factory-memory-working.rs"]
+mod working;
+use mutations::{clone_thread, create_thread, delete_thread, transfer_thread, update_thread};
+use working::{update_working_memory, working_memory};
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
@@ -95,10 +99,10 @@ async fn handle_get(
         return threads(pool, agent_id, query, headers).await;
     }
     if path == "/api/memory/working-memory" {
-        return working_memory(agent_id, headers);
+        return working_memory(pool, None, agent_id, query, headers).await;
     }
     if path == "/api/memory/config" {
-        return memory_config(agent_id, headers);
+        return memory_config(pool, agent_id, headers).await;
     }
     if path == "/api/memory/observational-memory" {
         return observations::get(pool, query, headers).await;
@@ -116,11 +120,18 @@ async fn handle_get(
     native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers)
 }
 
-fn memory_config(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
-    match agent_id {
-        Some(_) => native_json(StatusCode::OK, json!({"config":null}), headers),
-        None => invalid_agent_id(headers),
+async fn memory_config(
+    pool: &PgPool,
+    agent_id: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let Some(agent_id) = agent_id else {
+        return invalid_agent_id(headers);
+    };
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
     }
+    native_json(StatusCode::OK, json!({"config":null}), headers)
 }
 
 fn invalid_query_field(headers: &axum::http::HeaderMap, field: &str) -> Response {
@@ -152,10 +163,19 @@ async fn threads(
         Ok(number) => number,
         Err(message) => return invalid_pagination(query, headers, message),
     };
-    let resource_id = value(query, "resourceId").map_or("local", |resource_id| resource_id);
-    if agent_id.is_some() || resource_id != "local" {
-        return session_not_found(headers);
+    if let Some(agent_id) = agent_id
+        && let Some(response) = agent_gate(pool, agent_id, headers).await
+    {
+        return response;
     }
+    let resource_id = value(query, "resourceId");
+    let metadata_filter = match value(query, "metadata") {
+        Some(metadata) => match serde_json::from_str::<Value>(metadata) {
+            Ok(Value::Object(metadata)) => Some(Value::Object(metadata)),
+            _ => return invalid_query_field(headers, "metadata"),
+        },
+        None => None,
+    };
     let field = value(query, "orderBy[field]").map_or("updatedAt", |field| field);
     let field = match field {
         "createdAt" => "createdAt",
@@ -168,7 +188,17 @@ async fn threads(
         "DESC" => "DESC",
         _ => return invalid_order_by(headers, "direction"),
     };
-    match read_threads(pool, resource_id, page, per_page, field, direction).await {
+    match read_threads(
+        pool,
+        resource_id,
+        metadata_filter.as_ref(),
+        page,
+        per_page,
+        field,
+        direction,
+    )
+    .await
+    {
         Ok(body) => native_json(StatusCode::OK, body, headers),
         Err(()) => storage_failure(headers),
     }
@@ -176,16 +206,20 @@ async fn threads(
 
 async fn read_threads(
     pool: &PgPool,
-    resource_id: &str,
+    resource_id: Option<&str>,
+    metadata_filter: Option<&Value>,
     page: i64,
     per_page: i64,
     field: &str,
     direction: &str,
 ) -> Result<Value, ()> {
     let total = match sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM mastra_threads WHERE \"resourceId\" = $1",
+        r#"SELECT COUNT(*) FROM mastra_threads
+           WHERE ($1::text IS NULL OR "resourceId" = $1)
+             AND ($2::jsonb IS NULL OR COALESCE(metadata, '{}'::jsonb) @> $2)"#,
     )
     .bind(resource_id)
+    .bind(metadata_filter)
     .fetch_one(pool)
     .await
     {
@@ -203,12 +237,18 @@ async fn read_threads(
     };
     let offset = page.saturating_mul(per_page);
     let query = format!(
-        r#"SELECT jsonb_build_object('id', id, 'resourceId', "resourceId", 'title', title, 'metadata', metadata, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM mastra_threads WHERE "resourceId" = $3 ORDER BY COALESCE("{field}Z", "{field}") {direction}, id {direction} LIMIT $1 OFFSET $2"#
+        r#"SELECT jsonb_build_object('id', id, 'resourceId', "resourceId", 'title', title, 'metadata', metadata,
+           'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+           'updatedAt', to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+           FROM mastra_threads WHERE ($3::text IS NULL OR "resourceId" = $3)
+           AND ($4::jsonb IS NULL OR COALESCE(metadata, '{{}}'::jsonb) @> $4)
+           ORDER BY COALESCE("{field}Z", "{field}") {direction}, id {direction} LIMIT $1 OFFSET $2"#
     );
     let threads = sqlx::query_scalar::<_, Value>(&query)
         .bind(per_page)
         .bind(offset)
         .bind(resource_id)
+        .bind(metadata_filter)
         .fetch_all(pool)
         .await
         .map_err(|_| ())?;
@@ -231,28 +271,32 @@ async fn thread_read(
     let Some(thread_path) = path.strip_prefix("/api/memory/threads/") else {
         return thread_not_found(headers);
     };
-    if thread_path.ends_with("/working-memory") {
-        return working_memory(agent_id, headers);
-    }
-    let resource_id = value(query, "resourceId").map_or("local", |resource_id| resource_id);
-    if resource_id != "local" {
-        return session_not_found(headers);
+    if let Some(thread_id) = thread_path.strip_suffix("/working-memory") {
+        return working_memory(pool, Some(thread_id), agent_id, query, headers).await;
     }
     if let Some(thread_id) = thread_path.strip_suffix("/messages") {
-        return read_messages(pool, thread_id, agent_id, resource_id, query, headers).await;
+        return read_messages(pool, thread_id, query, headers).await;
     }
-    read_thread(pool, thread_path, agent_id, resource_id, headers).await
+    if let Some(agent_id) = agent_id
+        && let Some(response) = agent_gate(pool, agent_id, headers).await
+    {
+        return response;
+    }
+    read_thread(pool, thread_path, value(query, "resourceId"), headers).await
 }
 
 async fn read_thread(
     pool: &PgPool,
     thread_id: &str,
-    agent_id: Option<&str>,
-    resource_id: &str,
+    resource_id: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    match mastra_memory::get_thread(pool, thread_id, resource_id).await {
-        Ok(Some(_thread)) if agent_id.is_some() => session_not_found(headers),
+    match read_thread_by_id(pool, thread_id).await {
+        Ok(Some(thread))
+            if resource_id.is_some_and(|resource| thread["resourceId"] != resource) =>
+        {
+            resource_forbidden(headers)
+        }
         Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
         Ok(None) => thread_not_found(headers),
         Err(_) => match threads_table_exists(pool).await {
@@ -261,6 +305,18 @@ async fn read_thread(
         },
     }
 }
+
+async fn read_thread_by_id(pool: &PgPool, thread_id: &str) -> Result<Option<Value>, ()> {
+    sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+           FROM mastra_threads WHERE id=$1"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ())
+}
+
 async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
     sqlx::query_scalar::<_, bool>("SELECT to_regclass('mastra_threads') IS NOT NULL")
         .fetch_one(pool)
@@ -270,14 +326,18 @@ async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
 async fn read_messages(
     pool: &PgPool,
     thread_id: &str,
-    agent_id: Option<&str>,
-    resource_id: &str,
     query: &[(Cow<'_, str>, Cow<'_, str>)],
     headers: &axum::http::HeaderMap,
 ) -> Response {
     if thread_id.is_empty() {
         return thread_not_found(headers);
     }
+    if let Some(agent_id) = value(query, "agentId")
+        && let Some(response) = agent_gate(pool, agent_id, headers).await
+    {
+        return response;
+    }
+    let resource_id = value(query, "resourceId");
     let page = match parse_number(value(query, "page"), 0) {
         Ok(number) => number,
         Err(message) => return invalid_pagination(query, headers, message),
@@ -296,37 +356,55 @@ async fn read_messages(
         _ => return invalid_order_by(headers, "direction"),
     };
     match load_messages(pool, thread_id, resource_id, page, per_page, order).await {
-        Ok(Some(_body)) if agent_id.is_some() => session_not_found(headers),
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
         Ok(None) => thread_not_found(headers),
-        Err(()) => storage_failure(headers),
+        Err(MessageLoadError::ResourceMismatch) => resource_forbidden(headers),
+        Err(MessageLoadError::Storage) => storage_failure(headers),
     }
+}
+
+#[derive(Clone, Copy)]
+enum MessageLoadError {
+    ResourceMismatch,
+    Storage,
 }
 
 async fn load_messages(
     pool: &PgPool,
     thread_id: &str,
-    resource_id: &str,
+    resource_id: Option<&str>,
     page: i64,
     per_page: i64,
     order: Order,
-) -> Result<Option<Value>, ()> {
-    let exists = match mastra_memory::thread_exists(pool, thread_id, resource_id).await {
-        Ok(exists) => exists,
-        Err(_) if !threads_table_exists(pool).await? => return Ok(None),
-        Err(_) => return Err(()),
+) -> Result<Option<Value>, MessageLoadError> {
+    let owner = match sqlx::query_scalar::<_, String>(
+        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(owner) => owner,
+        Err(_) => {
+            return match threads_table_exists(pool).await {
+                Ok(false) => Ok(None),
+                Ok(true) | Err(()) => Err(MessageLoadError::Storage),
+            };
+        }
     };
-    if !exists {
+    let Some(owner) = owner else {
         return Ok(None);
+    };
+    if resource_id.is_some_and(|resource_id| resource_id != owner) {
+        return Err(MessageLoadError::ResourceMismatch);
     }
-    let total = mastra_memory::count_messages(pool, thread_id, resource_id)
+    let total = mastra_memory::count_messages(pool, thread_id, &owner)
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| MessageLoadError::Storage)?;
     let offset = page.saturating_mul(per_page);
-    let messages =
-        mastra_memory::list_messages(pool, thread_id, resource_id, offset, per_page, order)
-            .await
-            .map_err(|_| ())?;
+    let messages = mastra_memory::list_messages(pool, thread_id, &owner, offset, per_page, order)
+        .await
+        .map_err(|_| MessageLoadError::Storage)?;
     Ok(Some(json!({
         "messages":messages,
         "uiMessages":null,
@@ -337,12 +415,14 @@ async fn load_messages(
     })))
 }
 
-fn working_memory(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
-    match agent_id {
-        Some(_) => session_not_found(headers),
-        None => invalid_agent_id(headers),
-    }
+fn resource_forbidden(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::FORBIDDEN,
+        json!({"error":"Access denied: thread belongs to a different resource"}),
+        headers,
+    )
 }
+
 fn thread_not_found(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
@@ -455,7 +535,7 @@ async fn handle_mutation(
     if local_path.starts_with("/api/memory/threads/") {
         let suffix = local_path.trim_start_matches("/api/memory/threads/");
         if let Some(thread_id) = suffix.strip_suffix("/working-memory") {
-            return update_working_memory(pool, thread_id, &body, headers).await;
+            return update_working_memory(pool, thread_id, agent_id, query, &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/clone") {
             return clone_thread(pool, thread_id, &body, headers).await;
@@ -464,10 +544,10 @@ async fn handle_mutation(
             return transfer_thread(pool, thread_id, &body, headers).await;
         }
         if *method == axum::http::Method::PATCH {
-            return update_thread(pool, agent_id, suffix, &body, headers).await;
+            return update_thread(pool, agent_id, suffix, query, &body, headers).await;
         }
         if *method == axum::http::Method::DELETE {
-            return delete_thread(pool, suffix, headers).await;
+            return delete_thread(pool, suffix, value(query, "resourceId"), headers).await;
         }
     }
     native_json(StatusCode::NOT_FOUND, json!({"error":"Not found"}), headers)
@@ -576,218 +656,6 @@ fn create_thread_body_issues(body: &Value) -> Vec<Value> {
         .chain(optional_record_issue(body, "metadata"))
         .chain(optional_string_issue(body, "threadId"))
         .collect()
-}
-
-async fn create_thread(
-    pool: &PgPool,
-    agent_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let issues = create_thread_body_issues(body);
-    if !issues.is_empty() {
-        return invalid_request_body(headers, issues);
-    }
-    let resource_id = json_string(body, "resourceId").unwrap_or_default();
-    if let Some(response) = agent_gate(pool, agent_id, headers).await {
-        return response;
-    }
-    let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
-    let title = json_string(body, "title").map_or("", |title| title);
-    let metadata = body.get("metadata").map_or(Value::Null, Value::clone);
-    let result = mastra_memory::create_thread(
-        pool,
-        NewThread {
-            id: &thread_id,
-            resource_id,
-            title,
-            metadata: &metadata,
-        },
-    )
-    .await;
-    match result {
-        Ok(Some(mut thread)) => {
-            if body.get("metadata").is_none()
-                && let Some(object) = thread.as_object_mut()
-            {
-                object.remove("metadata");
-            }
-            native_json(StatusCode::OK, thread, headers)
-        }
-        Ok(None) => session_not_found(headers),
-        Err(_) => storage_failure(headers),
-    }
-}
-fn generated_thread_id() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    format!("memory-{nanos}")
-}
-
-async fn update_thread(
-    pool: &PgPool,
-    agent_id: &str,
-    thread_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let issues = update_thread_body_issues(body);
-    if !issues.is_empty() {
-        return invalid_request_body(headers, issues);
-    }
-    if let Some(response) = agent_gate(pool, agent_id, headers).await {
-        return response;
-    }
-    let title = json_string(body, "title");
-    let metadata = body.get("metadata");
-    let result = sqlx::query_scalar::<_, Value>(
-        r#"UPDATE mastra_threads SET title=COALESCE($2,title), metadata=COALESCE($3,metadata), "updatedAt"=NOW(), "updatedAtZ"=NOW()
-           WHERE id=$1 RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
-    )
-    .bind(thread_id)
-    .bind(title)
-    .bind(metadata)
-    .fetch_optional(pool)
-    .await;
-    match result {
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
-        Ok(None) => thread_not_found(headers),
-        Err(_) => storage_failure(headers),
-    }
-}
-
-async fn delete_thread(
-    pool: &PgPool,
-    thread_id: &str,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let result = async {
-        let mut transaction = pool
-            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await?;
-        let deleted = sqlx::query("DELETE FROM mastra_threads WHERE id=$1")
-            .bind(thread_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-        sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
-            .bind(thread_id)
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
-        Ok::<bool, sqlx::Error>(deleted > 0)
-    }
-    .await;
-    match result {
-        Ok(true) => native_json(StatusCode::OK, json!({"result":"Thread deleted"}), headers),
-        Ok(false) => thread_not_found(headers),
-        Err(_) => storage_failure(headers),
-    }
-}
-
-async fn transfer_thread(
-    pool: &PgPool,
-    thread_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let Some(resource_id) = json_string(body, "resourceId") else {
-        return invalid_query_field(headers, "resourceId");
-    };
-    let result = async {
-        let mut transaction = pool.begin().await.map_err(|_| ())?;
-        let thread = sqlx::query_scalar::<_, Value>(
-            r#"UPDATE mastra_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1
-               RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
-        )
-        .bind(thread_id)
-        .bind(resource_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|_| ())?;
-        if thread.is_some() {
-            sqlx::query(r#"UPDATE mastra_messages SET "resourceId"=$1 WHERE thread_id=$2"#)
-                .bind(resource_id)
-                .bind(thread_id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|_| ())?;
-        }
-        transaction.commit().await.map_err(|_| ())?;
-        Ok::<Option<Value>, ()>(thread)
-    }
-    .await;
-    match result {
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
-        Ok(None) => thread_not_found(headers),
-        Err(()) => storage_failure(headers),
-    }
-}
-
-async fn clone_thread(
-    pool: &PgPool,
-    thread_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
-    let result = async {
-        let mut transaction = pool.begin().await.map_err(|_| ())?;
-        let thread = sqlx::query_scalar::<_, Value>(
-            r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
-               SELECT $2,"resourceId",COALESCE(NULLIF($3,''),'Clone of ' || title),
-                 COALESCE($4,'{}'::jsonb) || jsonb_build_object('clone',jsonb_build_object(
-                   'sourceThreadId',$1,'clonedAt',NOW(),
-                   'lastMessageId',(SELECT id FROM mastra_messages WHERE thread_id=$1 ORDER BY "createdAt" DESC,id DESC LIMIT 1)
-                 )),NOW(),NOW(),NOW(),NOW()
-               FROM mastra_threads WHERE id=$1
-               RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
-        )
-        .bind(thread_id)
-        .bind(&new_id)
-        .bind(json_string(body, "title"))
-        .bind(body.get("metadata"))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|_| ())?;
-        let message_map = if thread.is_some() {
-            sqlx::query_scalar::<_, Value>(
-                r#"WITH copied AS MATERIALIZED (
-                     SELECT id AS old_id,gen_random_uuid()::text AS new_id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId"
-                     FROM mastra_messages WHERE thread_id=$1
-                   ), inserted AS (
-                     INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
-                     SELECT new_id,$2,content,role,type,"createdAt","createdAtZ","resourceId" FROM copied RETURNING id
-                   )
-                   SELECT COALESCE(jsonb_object_agg(copied.old_id,copied.new_id),'{}'::jsonb)
-                   FROM copied JOIN inserted ON inserted.id=copied.new_id"#,
-            )
-            .bind(thread_id)
-            .bind(&new_id)
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(|_| ())?
-        } else {
-            json!({})
-        };
-        transaction.commit().await.map_err(|_| ())?;
-        Ok::<Option<(Value, Value)>, ()>(thread.map(|thread| (thread, message_map)))
-    }
-    .await;
-    match result {
-        Ok(Some((thread, message_id_map))) => native_json(
-            StatusCode::OK,
-            json!({"thread":thread,"messageIdMap":message_id_map}),
-            headers,
-        ),
-        Ok(None) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Source thread not found"}),
-            headers,
-        ),
-        Err(()) => storage_failure(headers),
-    }
 }
 
 struct PreparedMessage<'a> {
@@ -911,51 +779,6 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
-        Err(_) => storage_failure(headers),
-    }
-}
-
-async fn update_working_memory(
-    pool: &PgPool,
-    thread_id: &str,
-    body: &Value,
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let Some(working_memory) = json_string(body, "workingMemory") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"workingMemory is required"}),
-            headers,
-        );
-    };
-    let resource_id = match sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
-    )
-    .bind(thread_id)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(Some(Some(resource_id))) => resource_id,
-        Ok(_) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Thread not found"}),
-                headers,
-            );
-        }
-        Err(_) => return storage_failure(headers),
-    };
-    let result = sqlx::query(
-        r#"INSERT INTO mastra_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-           VALUES ($1,$2,'{}'::jsonb,NOW(),NOW(),NOW(),NOW())
-           ON CONFLICT (id) DO UPDATE SET "workingMemory"=EXCLUDED."workingMemory","updatedAt"=NOW(),"updatedAtZ"=NOW()"#,
-    )
-    .bind(resource_id)
-    .bind(working_memory)
-    .execute(pool)
-    .await;
-    match result {
-        Ok(_) => native_json(StatusCode::OK, json!({"success":true}), headers),
         Err(_) => storage_failure(headers),
     }
 }

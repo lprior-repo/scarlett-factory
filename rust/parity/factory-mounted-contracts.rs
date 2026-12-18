@@ -101,8 +101,18 @@ mod mcpevents;
 mod mcptasks;
 #[path = "factory-mounted-contracts/mcptools.rs"]
 mod mcptools;
+#[path = "factory-mounted-contracts/memoryclone.rs"]
+mod memoryclone;
+#[path = "factory-mounted-contracts/memorymessages.rs"]
+mod memorymessages;
+#[path = "factory-mounted-contracts/memorynetwork.rs"]
+mod memorynetwork;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
+#[path = "factory-mounted-contracts/memorythreads.rs"]
+mod memorythreads;
+#[path = "factory-mounted-contracts/memoryworking.rs"]
+mod memoryworking;
 #[path = "factory-mounted-contracts/modeldiscovery.rs"]
 mod modeldiscovery;
 #[path = "factory-mounted-contracts/observabilitydisabled.rs"]
