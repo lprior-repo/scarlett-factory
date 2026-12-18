@@ -1,0 +1,152 @@
+use super::*;
+
+const SCORER_ID: &str = "mounted-stored-scorer";
+
+#[tokio::test]
+async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list() -> TestResult<()>
+{
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let created_body = json!({
+        "id":SCORER_ID,
+        "name":"Mounted scorer",
+        "description":"Original description",
+        "type":"llm-judge",
+        "model":{"provider":"mastra","name":"openai/fixture-judge"},
+        "instructions":"Use the original rubric.",
+        "scoreRange":{"min":0,"max":1},
+        "metadata":{"origin":"mounted-contract"}
+    });
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/scorers",
+        Some(created_body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["id"], SCORER_ID);
+    assert_eq!(created["status"], "draft");
+    assert_eq!(created["name"], "Mounted scorer");
+    assert_eq!(created["instructions"], "Use the original rubric.");
+
+    let (status, published_list) = send(&router, Method::GET, "/api/stored/scorers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{published_list}");
+    let published = published_list["scorerDefinitions"]
+        .as_array()
+        .ok_or("missing scorerDefinitions")?;
+    assert!(published.iter().all(|item| item["id"] != SCORER_ID));
+    let (status, unpublished) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers/mounted-stored-scorer",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{unpublished}");
+    assert_eq!(unpublished["status"], "draft");
+    assert!(unpublished["activeVersionId"].is_null());
+    assert_eq!(
+        unpublished["resolvedVersionId"],
+        created["resolvedVersionId"]
+    );
+    assert_eq!(unpublished["instructions"], "Use the original rubric.");
+
+    let (status, draft_list) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{draft_list}");
+    assert!(
+        draft_list["scorerDefinitions"]
+            .as_array()
+            .ok_or("missing scorerDefinitions")?
+            .iter()
+            .any(|item| item["id"] == SCORER_ID
+                && item["instructions"] == "Use the original rubric.")
+    );
+    let (status, draft) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers/mounted-stored-scorer?status=draft",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(draft["scoreRange"], json!({"min":0,"max":1}));
+
+    let patch = json!({
+        "description":"Updated description",
+        "instructions":"Use the revised rubric.",
+        "metadata":{"reviewed":true}
+    });
+    let (status, updated) = send(
+        &router,
+        Method::PATCH,
+        "/api/stored/scorers/mounted-stored-scorer",
+        Some(patch),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["description"], "Updated description");
+    assert_eq!(updated["instructions"], "Use the revised rubric.");
+    assert_eq!(
+        updated["model"],
+        json!({"provider":"mastra","name":"openai/fixture-judge"})
+    );
+    assert_eq!(updated["scoreRange"], json!({"min":0,"max":1}));
+    assert_eq!(updated["metadata"]["origin"], "mounted-contract");
+    assert_eq!(updated["metadata"]["reviewed"], true);
+
+    let (status, reloaded) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers/mounted-stored-scorer?status=draft",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{reloaded}");
+    assert_eq!(reloaded["description"], "Updated description");
+    assert_eq!(reloaded["instructions"], "Use the revised rubric.");
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        "/api/stored/scorers/mounted-stored-scorer",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["success"], true);
+    assert_eq!(
+        deleted["message"],
+        "Scorer definition mounted-stored-scorer deleted successfully"
+    );
+    let (status, missing) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers/mounted-stored-scorer?status=draft",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, after_delete) = send(
+        &router,
+        Method::GET,
+        "/api/stored/scorers?status=draft",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{after_delete}");
+    assert!(
+        after_delete["scorerDefinitions"]
+            .as_array()
+            .ok_or("missing scorerDefinitions")?
+            .iter()
+            .all(|item| item["id"] != SCORER_ID)
+    );
+    Ok(())
+}

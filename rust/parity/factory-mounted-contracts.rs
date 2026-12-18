@@ -103,3 +103,11 @@ mod modeldiscovery;
 mod observabilitydisabled;
 #[path = "factory-mounted-contracts/processors.rs"]
 mod processors;
+#[path = "factory-mounted-contracts/storedprompt.rs"]
+mod storedprompt;
+#[path = "factory-mounted-contracts/storedpromptversions.rs"]
+mod storedpromptversions;
+#[path = "factory-mounted-contracts/storedscorer.rs"]
+mod storedscorer;
+#[path = "factory-mounted-contracts/storedscorerversions.rs"]
+mod storedscorerversions;

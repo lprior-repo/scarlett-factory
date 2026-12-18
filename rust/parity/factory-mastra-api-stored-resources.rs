@@ -195,7 +195,6 @@ fn prompt_scope_for(kind: Kind, extensions: &axum::http::Extensions) -> Option<S
 }
 
 async fn latest_version(
-
     pool: &PgPool,
     kind: Kind,
     id: &str,
@@ -241,6 +240,49 @@ async fn get_version(
         .map(|row| row.map(|row| response_config(kind, &row.get("version"))))
 }
 
+fn resolved_select(kind: Kind, draft: bool) -> String {
+    let versions = kind.versions();
+    let parent = kind.parent_column();
+    let table = kind.table();
+    let (selection, active) = if draft {
+        ("to_jsonb(latest)", String::new())
+    } else {
+        (
+            "COALESCE(to_jsonb(active),to_jsonb(latest))",
+            format!(
+                r#"LEFT JOIN {versions} active ON active.id=p."activeVersionId" AND active."{parent}"=p.id"#
+            ),
+        )
+    };
+    format!(
+        r#"SELECT to_jsonb(p) AS parent,{selection} AS version,latest.id AS latest_id
+           FROM {table} p {active}
+           LEFT JOIN LATERAL (SELECT * FROM {versions} v WHERE v."{parent}"=p.id
+                              ORDER BY v."versionNumber" DESC LIMIT 1) latest ON TRUE"#
+    )
+}
+
+fn resolved_row(kind: Kind, row: sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
+    let mut parent: Value = row.try_get("parent")?;
+    let version: Option<Value> = row.try_get("version")?;
+    let latest_id: Option<&str> = row.try_get("latest_id")?;
+    let active_id = parent.get("activeVersionId").and_then(Value::as_str);
+    let has_draft = latest_id.is_some_and(|id| Some(id) != active_id);
+    if let Some(version) = version {
+        merge_resolved(kind, &mut parent, &version, has_draft);
+    } else if let Some(record) = parent.as_object_mut() {
+        record.remove("createdAtZ");
+        record.remove("updatedAtZ");
+        if record.get("metadata").is_some_and(Value::is_null) {
+            record.remove("metadata");
+        }
+        if kind.with_has_draft() {
+            record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
+        }
+    }
+    Ok(parent)
+}
+
 async fn get_resolved(
     pool: &PgPool,
     kind: Kind,
@@ -249,45 +291,17 @@ async fn get_resolved(
     prompt_scope: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
     let sql = format!(
-        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version FROM {} p LEFT JOIN {} v ON v.\"{}\"=p.id AND v.id=CASE WHEN $2='draft' THEN (SELECT id FROM {} WHERE \"{}\"=p.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE p.\"activeVersionId\" END WHERE p.id=$1 AND ($3::text IS NULL OR p.metadata -> $4::text = to_jsonb($3::text))",
-        kind.table(),
-        kind.versions(),
-        kind.parent_column(),
-        kind.versions(),
-        kind.parent_column()
+        "{} WHERE p.id=$1 AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text))",
+        resolved_select(kind, status == "draft")
     );
-    let row = sqlx::query(&sql)
+    sqlx::query(&sql)
         .bind(id)
-        .bind(status)
         .bind(prompt_scope)
         .bind(SCOPE_KEY)
         .fetch_optional(pool)
-        .await?;
-    let Some(row) = row else { return Ok(None) };
-    let mut parent: Value = row.try_get("parent")?;
-    let version: Option<Value> = row.try_get("version")?;
-    let latest = latest_version(pool, kind, id, prompt_scope).await?;
-    let active_id = parent.get("activeVersionId").and_then(Value::as_str);
-    let has_draft = latest
-        .as_ref()
-        .and_then(|value| value.get("id"))
-        .and_then(Value::as_str)
-        .is_some_and(|latest_id| Some(latest_id) != active_id);
-    if let Some(version) = version {
-        merge_resolved(kind, &mut parent, &version, has_draft);
-    } else {
-        if let Some(record) = parent.as_object_mut() {
-            record.remove("createdAtZ");
-            record.remove("updatedAtZ");
-            if record.get("metadata").is_some_and(Value::is_null) {
-                record.remove("metadata");
-            }
-            if kind.with_has_draft() {
-                record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
-            }
-        }
-    }
-    Ok(Some(parent))
+        .await?
+        .map(|row| resolved_row(kind, row))
+        .transpose()
 }
 
 async fn create_version(
@@ -446,26 +460,9 @@ async fn collection(
         } else {
             "DESC"
         };
-    let version_join = if status == Some("draft") {
-        format!(
-            "LEFT JOIN {} v ON v.id=(SELECT id FROM {} latest WHERE latest.\"{}\"=p.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1)",
-            kind.versions(),
-            kind.versions(),
-            kind.parent_column()
-        )
-    } else {
-        format!(
-            "LEFT JOIN {} v ON v.id=p.\"activeVersionId\" AND v.\"{}\"=p.id",
-            kind.versions(),
-            kind.parent_column()
-        )
-    };
     let sql = format!(
-        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version,(SELECT id FROM {} latest WHERE latest.\"{}\"=p.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) AS latest_id FROM {} p {} WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text)) ORDER BY p.\"{}\" {} LIMIT {} OFFSET {}",
-        kind.versions(),
-        kind.parent_column(),
-        kind.table(),
-        version_join,
+        "{} WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text)) ORDER BY p.\"{}\" {} LIMIT {} OFFSET {}",
+        resolved_select(kind, status == Some("draft")),
         order,
         direction,
         per_page,
@@ -490,31 +487,17 @@ async fn collection(
     };
     let items = rows
         .into_iter()
-        .map(|row| {
-            let mut parent: Value = row.try_get("parent")?;
-            let version: Option<Value> = row.try_get("version")?;
-            let latest_id: Option<String> = row.try_get("latest_id")?;
-            let active_id = parent.get("activeVersionId").and_then(Value::as_str);
-            let has_draft = latest_id
-                .as_deref()
-                .is_some_and(|latest| Some(latest) != active_id);
-            if let Some(version) = version {
-                merge_resolved(kind, &mut parent, &version, has_draft);
-            } else if let Some(record) = parent.as_object_mut() {
-                record.remove("createdAtZ");
-                record.remove("updatedAtZ");
-                if kind.with_has_draft() {
-                    record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
-                }
-            }
-            Ok(parent)
-        })
+        .map(|row| resolved_row(kind, row))
         .collect::<Result<Vec<_>, sqlx::Error>>();
     let items = match items {
         Ok(items) => items,
         Err(cause) => {
             tracing::error!(%cause, "Could not decode stored resource list");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
         }
     };
     let has_more = offset.saturating_add(items.len()) < total;
@@ -582,7 +565,9 @@ async fn create(
             None,
         ),
     };
-    let scoped = prompt_scope.as_deref().map(|scope| scoped_metadata(body.get("metadata"), scope));
+    let scoped = prompt_scope
+        .as_deref()
+        .map(|scope| scoped_metadata(body.get("metadata"), scope));
     let insert = sqlx::query(sql)
         .bind(&id)
         .bind(body.get("authorId").and_then(Value::as_str))
@@ -609,9 +594,17 @@ async fn create(
         }
     }
     let changed = Value::Array(kind.fields().iter().map(|field| json!(field)).collect());
-    if create_version(pool, kind, &id, &body, Some("Initial version"), changed, prompt_scope.as_deref())
-        .await
-        .is_err()
+    if create_version(
+        pool,
+        kind,
+        &id,
+        &body,
+        Some("Initial version"),
+        changed,
+        prompt_scope.as_deref(),
+    )
+    .await
+    .is_err()
     {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -630,7 +623,10 @@ async fn create(
 }
 
 fn scoped_metadata(metadata: Option<&Value>, scope: &str) -> Value {
-    let mut metadata = metadata.and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut metadata = metadata
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     metadata.insert(SCOPE_KEY.to_owned(), json!(scope));
     Value::Object(metadata)
 }
@@ -735,9 +731,17 @@ async fn update(
         .execute(pool)
         .await
     {
-        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => return prompt_not_found(headers),
+        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => {
+            return prompt_not_found(headers);
+        }
         Ok(_) => (),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     if !changed.is_empty() {
         match create_version(
@@ -752,8 +756,16 @@ async fn update(
         .await
         {
             Ok(_) => (),
-            Err(sqlx::Error::RowNotFound) if prompt_scope.is_some() => return prompt_not_found(headers),
-            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+            Err(sqlx::Error::RowNotFound) if prompt_scope.is_some() => {
+                return prompt_not_found(headers);
+            }
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         }
     }
     match get_resolved(pool, kind, id, "draft", prompt_scope.as_deref()).await {
@@ -814,22 +826,39 @@ async fn delete_resource(
             );
         }
     };
-    let parent_sql = format!("DELETE FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text))", kind.table());
+    let parent_sql = format!(
+        "DELETE FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text))",
+        kind.table()
+    );
     let versions_sql = format!(
         "DELETE FROM {} WHERE \"{}\"=$1",
         kind.versions(),
         kind.parent_column()
     );
-    match sqlx::query(&parent_sql).bind(id).bind(prompt_scope).bind(SCOPE_KEY).execute(&mut *tx).await {
-        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => return prompt_not_found(headers),
+    match sqlx::query(&parent_sql)
+        .bind(id)
+        .bind(prompt_scope)
+        .bind(SCOPE_KEY)
+        .execute(&mut *tx)
+        .await
+    {
+        Ok(result) if prompt_scope.is_some() && result.rows_affected() == 0 => {
+            return prompt_not_found(headers);
+        }
         Ok(_) => (),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     if sqlx::query(&versions_sql)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .is_err()
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .is_err()
         || tx.commit().await.is_err()
     {
         return error(
@@ -886,7 +915,14 @@ pub(super) async fn handle(
     if path_tail.is_empty() {
         return match method {
             Method::GET => {
-                collection(&storage.pool, kind, query, prompt_scope.as_deref(), &headers).await
+                collection(
+                    &storage.pool,
+                    kind,
+                    query,
+                    prompt_scope.as_deref(),
+                    &headers,
+                )
+                .await
             }
             Method::POST => create(&storage.pool, kind, request, &headers).await,
             _ => error(
@@ -933,7 +969,8 @@ pub(super) async fn handle(
             }
             Method::PATCH => update(&storage.pool, kind, id, request, &headers).await,
             Method::DELETE => {
-                let prompt_scope = matches!(kind, Kind::Prompt).then(|| scope(request.extensions()));
+                let prompt_scope =
+                    matches!(kind, Kind::Prompt).then(|| scope(request.extensions()));
                 delete_resource(&storage.pool, kind, id, prompt_scope, &headers).await
             }
             _ => error(
@@ -954,21 +991,50 @@ pub(super) async fn handle(
             return native_json(StatusCode::BAD_REQUEST, body, &headers);
         }
     }
-    let sql = format!("SELECT $2::text IS NULL OR COALESCE(metadata -> $3::text = to_jsonb($2::text), false) FROM {} WHERE id=$1", kind.table());
-    match sqlx::query_scalar::<_, bool>(&sql).bind(id).bind(prompt_scope.as_deref()).bind(SCOPE_KEY)
-        .fetch_optional(&storage.pool).await
+    let sql = format!(
+        "SELECT $2::text IS NULL OR COALESCE(metadata -> $3::text = to_jsonb($2::text), false) FROM {} WHERE id=$1",
+        kind.table()
+    );
+    match sqlx::query_scalar::<_, bool>(&sql)
+        .bind(id)
+        .bind(prompt_scope.as_deref())
+        .bind(SCOPE_KEY)
+        .fetch_optional(&storage.pool)
+        .await
     {
         Ok(Some(true)) => (),
         Ok(Some(false)) => return prompt_not_found(&headers),
-        Ok(None) => return error(StatusCode::NOT_FOUND, format!("{} with id {id} not found", kind.noun()), &headers),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", &headers),
+        Ok(None) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                format!("{} with id {id} not found", kind.noun()),
+                &headers,
+            );
+        }
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                &headers,
+            );
+        }
     }
     let tail = if segments.len() == 2 {
         &segments[2..]
     } else {
         &segments[1..]
     };
-    version_routes::versions(&storage.pool, kind, id, tail, method, request, &headers, prompt_scope.as_deref()).await
+    version_routes::versions(
+        &storage.pool,
+        kind,
+        id,
+        tail,
+        method,
+        request,
+        &headers,
+        prompt_scope.as_deref(),
+    )
+    .await
 }
 
 pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
