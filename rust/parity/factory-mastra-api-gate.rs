@@ -9,7 +9,7 @@ use axum::{
 };
 use serde_json::json;
 
-const DEFAULT_BODY_LIMIT: usize = 4_718_592;
+pub(super) const DEFAULT_BODY_LIMIT: usize = 4_718_592;
 const OBSERVABILITY_BODY_LIMIT: usize = 262_144;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 const EXPOSE_HEADERS: HeaderValue =

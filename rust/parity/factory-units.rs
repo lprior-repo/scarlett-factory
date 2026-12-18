@@ -310,6 +310,8 @@ mod observability_score_timeseries;
 #[cfg(test)]
 #[path = "factory-observability-score-timeseries-tests.rs"]
 mod observability_score_timeseries_tests;
+#[path = "factory-observability-signal-delete.rs"]
+mod observability_signal_delete;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]

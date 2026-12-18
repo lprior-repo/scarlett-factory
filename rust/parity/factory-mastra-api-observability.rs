@@ -20,6 +20,15 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
+    if request.method() == Method::DELETE {
+        use super::observability_signal_delete::Kind;
+        let kind = match path.as_str() {
+            "/api/observability/scores" => Kind::Score,
+            "/api/observability/feedback" => Kind::Feedback,
+            _ => return not_found(),
+        };
+        return delete_signals(&storage.pool, request, kind).await;
+    }
     if request.method() == Method::POST && path == "/api/observability/traces/delete" {
         return delete_traces(&storage.pool, request).await;
     }
@@ -641,6 +650,38 @@ async fn completed_trace_query(
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error querying traces"}),
+                headers,
+            )
+        }
+    }
+}
+
+async fn delete_signals(
+    pool: &sqlx::PgPool,
+    request: Request,
+    kind: super::observability_signal_delete::Kind,
+) -> Response {
+    let local = local_enabled(&request);
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(bytes) = to_bytes(body, super::factory_mastra_api_gate::DEFAULT_BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            headers,
+        );
+    };
+    let parsed = match media::parse(headers, bytes).await {
+        Ok(parsed) => parsed,
+        Err(error) => return media::bad_request(headers, error),
+    };
+    match super::observability_signal_delete::handle(pool, parsed, local, kind).await {
+        Ok((status, payload)) => native_json(status, payload, headers),
+        Err(error) => {
+            tracing::warn!(%error, "Signal deletion failed");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error deleting signals"}),
                 headers,
             )
         }
