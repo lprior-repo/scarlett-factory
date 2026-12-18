@@ -18,6 +18,13 @@ const MEMORY_REQUIRED: &str = "Memory is required for the agent network to funct
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 const MAX_ITERATIONS: usize = 10;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(in crate::units) struct PendingTool {
+    decision: Value,
+    results: Vec<Value>,
+    tool: String,
+}
+
 struct Network {
     storage: ProjectReads,
     readiness: Arc<store::Readiness>,
@@ -59,11 +66,48 @@ pub(in crate::units) async fn handle(
             request.headers(),
         );
     };
-    let (request, mut input) = match agents::validate_agent_execution_body(request).await {
+    let (request, input) = match agents::validate_agent_execution_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
     let (parts, _) = request.into_parts();
+    run(storage, readiness, auth, parts, agent_id, input, None).await
+}
+
+pub(in crate::units) async fn resume(
+    storage: ProjectReads,
+    auth: RequestAuth,
+    parts: Parts,
+    mut state: super::approval::Cursor,
+) -> Response {
+    let readiness = parts
+        .extensions
+        .get::<Arc<store::Readiness>>()
+        .cloned()
+        .unwrap_or_default();
+    let agent_id = std::mem::take(&mut state.agent_id);
+    let input = state.input.take();
+    run(
+        storage,
+        readiness,
+        auth,
+        parts,
+        agent_id,
+        input,
+        Some(state),
+    )
+    .await
+}
+
+async fn run(
+    storage: ProjectReads,
+    readiness: Arc<store::Readiness>,
+    auth: RequestAuth,
+    parts: Parts,
+    agent_id: String,
+    mut input: Value,
+    resume: Option<super::approval::Cursor>,
+) -> Response {
     let headers = &parts.headers;
     if input.get("memory").is_some()
         && input["memory"]["resource"]
@@ -224,7 +268,43 @@ pub(in crate::units) async fn handle(
         finished: false,
     };
     network.input["history"] = Value::Array(context);
-    if let Err((status, body)) = network.route().await {
+    let start = if let Some(state) = resume {
+        let Some(saved) = state.network else {
+            return memory_error(&network.parts.headers);
+        };
+        let id = saved.decision["primitiveId"].as_str().unwrap_or_default();
+        if network
+            .primitives
+            .get(id)
+            .is_none_or(|p| p["type"] != "tool" || p["id"] != saved.tool)
+        {
+            return native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"Network tool is no longer attached"}),
+                &network.parts.headers,
+            );
+        }
+        network.results = saved.results;
+        let call = &state.calls[0];
+        if call["approved"] == true {
+            network.event(
+                "tool-execution-start",
+                json!({"primitiveId":id,"iteration":network.results.len()}),
+            );
+            network.pending = Some(saved.decision);
+            network.advance().await
+        } else {
+            let reason = call["reason"]
+                .as_str()
+                .unwrap_or("Tool call was not approved by the user");
+            network
+                .record(&saved.decision, json!({"error":reason,"approved":false}))
+                .await
+        }
+    } else {
+        network.route().await
+    };
+    if let Err((status, body)) = start {
         return native_json(status, body, &network.parts.headers);
     }
     let headers = network.parts.headers.clone();
@@ -340,6 +420,16 @@ impl Network {
                 .finish(decision["selectionReason"].as_str().unwrap_or_default())
                 .await;
         }
+        if kind == "tool" {
+            let tool = self.primitives[id]["id"]
+                .as_str()
+                .ok_or_else(|| failure("Invalid network tool"))?;
+            if self.input["requireToolApproval"] == true
+                || super::approval::needs_approval(&self.root, tool)
+            {
+                return self.suspend(tool.to_owned(), decision).await;
+            }
+        }
         self.event(
             &format!("{kind}-execution-start"),
             json!({"primitiveId":id,"iteration":iteration}),
@@ -347,15 +437,63 @@ impl Network {
         self.pending = Some(decision);
         Ok(())
     }
+    async fn suspend(&mut self, tool: String, decision: Value) -> Result<(), Failure> {
+        let args: Value = serde_json::from_str(decision["prompt"].as_str().unwrap_or_default())
+            .map_err(failure)?;
+        let call = json!({"toolCallId":uuid::Uuid::new_v4().to_string(),"toolName":tool,"args":args,"requiresApproval":true});
+        let mut input = json!({"runId":self.run_id,"model":self.model,"memory":{"thread":self.thread,"resource":self.resource,"readOnly":self.read_only}});
+        for key in ["messages", "maxSteps", "versions", "requireToolApproval"] {
+            if let Some(value) = self.input.get(key) {
+                input[key] = value.clone();
+            }
+        }
+        let state = super::approval::Cursor {
+            owner: self.auth.user_id.clone(),
+            agent_id: self.agent_id.clone(),
+            run_id: self.run_id.clone(),
+            input,
+            stream: true,
+            round: self.results.len() + 1,
+            wire: Value::Null,
+            response: Value::Null,
+            calls: vec![call.clone()],
+            text: String::new(),
+            positions: Vec::new(),
+            protected: Vec::new(),
+            status: "suspended".into(),
+            claim: None,
+            network: Some(PendingTool {
+                decision,
+                results: std::mem::take(&mut self.results),
+                tool,
+            }),
+        };
+        state
+            .persist(&self.storage.pool, None)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error,"Network approval persistence failed");
+                failure("Could not suspend tool")
+            })?;
+        self.event("tool-call-approval", call);
+        self.event("finish", json!({"finishReason":"suspended"}));
+        self.finished = true;
+        Ok(())
+    }
     async fn advance(&mut self) -> Result<(), Failure> {
         let Some(decision) = self.pending.take() else {
             return self.route().await;
         };
         let id = decision["primitiveId"].as_str().unwrap_or_default();
-        let kind = decision["primitiveType"].as_str().unwrap_or_default();
         let primitive = &self.primitives[id];
         let prompt = decision["prompt"].as_str().unwrap_or_default();
         let result = self.dispatch(primitive, prompt).await?;
+        self.record(&decision, result).await
+    }
+    async fn record(&mut self, decision: &Value, result: Value) -> Result<(), Failure> {
+        let id = decision["primitiveId"].as_str().unwrap_or_default();
+        let kind = decision["primitiveType"].as_str().unwrap_or_default();
+        let prompt = decision["prompt"].as_str().unwrap_or_default();
         let text = result
             .get("text")
             .and_then(Value::as_str)

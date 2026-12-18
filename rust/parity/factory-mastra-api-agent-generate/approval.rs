@@ -50,6 +50,8 @@ pub(in crate::units) struct Cursor {
     pub protected: Vec<String>,
     pub status: String,
     pub claim: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<super::network::PendingTool>,
 }
 impl Cursor {
     pub fn pending(&self) -> impl Iterator<Item = &Value> {
@@ -206,9 +208,20 @@ impl Gate {
             protected: self.protected.clone(),
             status: "suspended".into(),
             claim: None,
+            network: None,
         };
-        let snapshot =
-            serde_json::to_value(&state).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        state.persist(&self.pool, self.previous.as_deref()).await?;
+        Ok(state)
+    }
+}
+
+impl Cursor {
+    pub(super) async fn persist(
+        &self,
+        pool: &PgPool,
+        previous: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        let snapshot = serde_json::to_value(self).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
         if snapshot.to_string().len() > MAX_SNAPSHOT_BYTES {
             return Err(sqlx::Error::Protocol(
                 "Approval cursor exceeds size limit".into(),
@@ -216,13 +229,13 @@ impl Gate {
         }
         let changed=sqlx::query(r#"INSERT INTO public.mastra_workflow_snapshot AS existing (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt") VALUES ($1,$2,$3,$4,now(),now())
  ON CONFLICT(workflow_name,run_id) DO UPDATE SET snapshot=excluded.snapshot,"updatedAt"=now(),"updatedAtZ"=now() WHERE existing.snapshot->>'claim'=$5 AND existing.snapshot->>'status'='resuming'"#)
- .bind(WORKFLOW).bind(run_id).bind(self.input.pointer("/memory/resource").and_then(Value::as_str)).bind(snapshot).bind(&self.previous).execute(&self.pool).await?;
+ .bind(WORKFLOW).bind(&self.run_id).bind(self.input.pointer("/memory/resource").and_then(Value::as_str)).bind(snapshot).bind(previous).execute(pool).await?;
         if changed.rows_affected() != 1 {
             return Err(sqlx::Error::Protocol(
                 "Run already has a pending approval".into(),
             ));
         }
-        Ok(state)
+        Ok(())
     }
 }
 
@@ -252,6 +265,7 @@ pub(in crate::units) async fn claim(
     body: &Value,
     approved: bool,
     stream: bool,
+    network: bool,
 ) -> Result<Cursor, ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -270,7 +284,7 @@ pub(in crate::units) async fn claim(
  AND ($4 IS NOT NULL OR snapshot->'calls' @> jsonb_build_array(jsonb_build_object('toolCallId',$7::text)))
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
-    if !rows.is_empty() || state.stream != stream {
+    if !rows.is_empty() || state.stream != stream || state.network.is_some() != network {
         return Err(ClaimError::Conflict);
     }
     let index = if let Some(id) = call_id {

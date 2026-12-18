@@ -101,7 +101,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if !matches!(action, Action::Network) {
+    {
         let approved = if path.contains("/resume-stream") {
             body["resumeData"].as_bool().or_else(|| {
                 body.pointer("/resumeData/approved")
@@ -110,7 +110,11 @@ pub(super) async fn handle(
         } else if matches!(action, Action::Send) {
             body["approved"].as_bool()
         } else {
-            Some(path.contains("/approve-tool-call"))
+            Some(
+                path.ends_with("/approve-tool-call")
+                    || path.ends_with("/approve-tool-call-generate")
+                    || path.ends_with("/approve-network-tool-call"),
+            )
         };
         let Some(approved) = approved else {
             return native_json(
@@ -138,6 +142,7 @@ pub(super) async fn handle(
             &body,
             approved,
             stream,
+            matches!(action, Action::Network),
         )
         .await
         {
@@ -149,18 +154,22 @@ pub(super) async fn handle(
                     {
                         state.input["maxIdleMs"] = limit.clone();
                     }
-                    let judge = parts.extensions.get().cloned().map(Extension);
-                    #[cfg(test)]
-                    let endpoint = parts.extensions.get().cloned().map(Extension);
-                    let response = generate::dispatch(
-                        storage.clone(),
-                        judge,
+                    let response = if state.network.is_some() {
+                        generate::network::resume(storage.clone(), auth, parts, state).await
+                    } else {
+                        let judge = parts.extensions.get().cloned().map(Extension);
                         #[cfg(test)]
-                        endpoint,
-                        Request::from_parts(parts, Body::empty()),
-                        Some(state),
-                    )
-                    .await;
+                        let endpoint = parts.extensions.get().cloned().map(Extension);
+                        generate::dispatch(
+                            storage.clone(),
+                            judge,
+                            #[cfg(test)]
+                            endpoint,
+                            Request::from_parts(parts, Body::empty()),
+                            Some(state),
+                        )
+                        .await
+                    };
                     if let Err(error) = approval::release(&storage.pool, &run_id, &token).await {
                         return approval::storage_error(error, &headers);
                     }

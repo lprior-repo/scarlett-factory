@@ -240,6 +240,87 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
 }
 
 #[tokio::test]
+async fn network_approval_resumes_saved_selection_without_rerouting_or_replaying() -> TestResult {
+    let fx = fixture().await?;
+    seed_network_root(&fx.pool, json!({})).await?;
+    sqlx::query(
+        r#"UPDATE mastra_agent_versions SET tools=$1,"defaultOptions"=$2 WHERE "agentId"=$3"#,
+    )
+    .bind(json!({"catalog":{"id":"list-available-workflows"}}))
+    .bind(json!({"requireToolApproval":true}))
+    .bind(STORED_ROOT)
+    .execute(&fx.pool)
+    .await?;
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let provider = Router::new()
+        .route("/v1/responses", axum::routing::post(route_network_provider))
+        .with_state(NetworkProviderState {
+            captured: captured.clone(),
+            output_text: r#"{"primitiveId":"catalog","primitiveType":"tool","prompt":"{}","selectionReason":"list workflows"}"#,
+        });
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let router = router_for(&fx).await?.layer(axum::Extension(
+        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+            base,
+            key: "fixture".into(),
+        },
+    ));
+    for decision in ["approve", "decline"] {
+        let run_id = format!("network-{decision}");
+        let (status,_,bytes)=raw(&router,Method::POST,&path(STORED_ROOT),Some(json!({"messages":"List workflows","runId":run_id,"maxSteps":1,"memory":{"thread":run_id,"resource":"local"}}))).await?;
+        let body = std::str::from_utf8(&bytes)?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains("tool-call-approval") && !body.contains("tool-execution-start"),
+            "{body}"
+        );
+        let (status, listing) = send(
+            &router,
+            Method::GET,
+            &format!("/api/agents/{STORED_ROOT}/suspended-runs?threadId={run_id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{listing}");
+        assert_eq!(
+            listing["runs"][0]["toolCalls"][0]["toolName"], "list-available-workflows",
+            "{listing}"
+        );
+        let route = format!("/api/agents/{STORED_ROOT}/{decision}-network-tool-call");
+        let input = json!({"runId":run_id,"reason":"no listing permitted"});
+        let (status, _, bytes) = raw(&router, Method::POST, &route, Some(input.clone())).await?;
+        let result = std::str::from_utf8(&bytes)?;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let finish = result
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+            .find(|event| event["type"] == "finish")
+            .ok_or_else(|| format!("missing result: {result}"))?;
+        let outcome = &finish["payload"]["steps"][0]["result"];
+        if decision == "approve" {
+            assert!(outcome["workflows"].is_array(), "{finish}");
+        } else {
+            assert_eq!(outcome["error"], "no listing permitted");
+            assert!(!result.contains("tool-execution-start"));
+        }
+        assert!(
+            !raw(&router, Method::POST, &route, Some(input))
+                .await?
+                .0
+                .is_success()
+        );
+    }
+    server.abort();
+    assert_eq!(captured.lock().unwrap().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn network_rejects_unattached_primitive_before_dispatch() -> TestResult {
     let fx = fixture().await?;
     seed_network_root(&fx.pool, json!({})).await?;

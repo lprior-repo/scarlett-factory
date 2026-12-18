@@ -81,12 +81,37 @@ pub(super) async fn suspended_runs(
     if let Some(response) = factory_mastra_api_agents::route_gate_failure(&request) {
         return response;
     }
-    if !factory_mastra_api_agents::agent_is_registered(&agent_id) {
+    let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
         return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Agent not found"}),
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
             request.headers(),
         );
+    };
+    if !factory_mastra_api_agents::agent_is_registered(&agent_id) {
+        match super::factory_mastra_api_stored_agents::get_resolved(
+            &storage.pool,
+            &agent_id,
+            "published",
+        )
+        .await
+        {
+            Ok(Some(config))
+                if config["status"] == "published"
+                    && super::factory_mastra_api_agent_generate::visible(
+                        config["authorId"].as_str(),
+                        config["visibility"].as_str(),
+                        &auth.user_id,
+                    ) => {}
+            Err(error) => return storage_error(error, request.headers()),
+            _ => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Agent not found"}),
+                    request.headers(),
+                );
+            }
+        }
     }
     let query: std::collections::HashMap<String, String> = request
         .uri()
@@ -176,13 +201,6 @@ pub(super) async fn suspended_runs(
             Ok(Some(_)) => (),
         }
     }
-    let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    };
     let result = read_suspended(
         &storage.pool,
         &auth.user_id,
