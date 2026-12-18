@@ -11,6 +11,10 @@ use super::{
 };
 
 impl WorkspaceWriter<'_> {
+    pub fn checkout(&self) -> &super::Checkout {
+        self.0
+    }
+
     pub fn write_file(&self, raw: &str, content: &[u8], recursive: bool) -> Result<(), FsError> {
         if content.len() > MAX_FILE_BYTES {
             return Err(FsError::Limit);

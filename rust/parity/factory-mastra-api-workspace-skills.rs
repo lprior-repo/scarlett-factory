@@ -11,6 +11,9 @@ use super::{
     native_json, ok_parts,
 };
 
+#[path = "factory-workspace-skill-install.rs"]
+pub(super) mod install;
+
 const SKILLS_ROOT: &str = ".agents/skills";
 const MAX_SKILLS: usize = 128;
 const MAX_SKILL_FILES: usize = 256;

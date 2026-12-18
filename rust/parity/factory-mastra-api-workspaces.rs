@@ -19,6 +19,8 @@ const BODY_LIMIT: usize = 4_718_592;
 
 #[path = "factory-mastra-api-workspace-fs.rs"]
 mod filesystem;
+#[path = "factory-skill-bundle.rs"]
+pub(super) mod skill_bundle;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-registrations.rs"]
 pub(super) mod registrations;
@@ -181,6 +183,11 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
         _ => {}
     }
     let rest = rest.to_owned();
+    if request.method() == axum::http::Method::POST
+        && matches!(rest.as_str(), "skills-sh/install" | "skills-sh/remove" | "skills-sh/update") {
+        let id = workspace_id.to_owned();
+        return skills_sh_mutation(&storage, &auth, &id, request, &rest).await;
+    }
     route(request, &rest).await
 }
 
@@ -190,9 +197,6 @@ async fn route(request: Request, rest: &str) -> Response {
         ("GET", "skills") => ok(json!({"skills": [], "isSkillsConfigured": false}), &request),
         #[cfg(not(target_os = "linux"))]
         ("GET", "skills/search") => skills_search(request),
-        ("POST", "skills-sh/install" | "skills-sh/remove" | "skills-sh/update") => {
-            skills_sh_mutation(request, rest).await
-        }
         #[cfg(not(target_os = "linux"))]
         ("GET", path) if path.starts_with("skills/") => error(
             StatusCode::NOT_FOUND,
@@ -408,7 +412,7 @@ fn skills_search(request: Request) -> Response {
     ok(json!({"results": [], "query": search}), &request)
 }
 
-async fn skills_sh_mutation(request: Request, rest: &str) -> Response {
+async fn skills_sh_mutation(storage: &ProjectReads, auth: &RequestAuth, id: &str, request: Request, rest: &str) -> Response {
     let (parts, value) = match body_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, status)) => return body_error(&parts, status, "Invalid request body"),
@@ -428,6 +432,9 @@ async fn skills_sh_mutation(request: Request, rest: &str) -> Response {
     if !issues.is_empty() {
         return invalid_body(&parts, issues);
     }
+    #[cfg(target_os = "linux")]
+    return workspace_skills::install::handle(storage, auth, id, rest, value, &parts).await;
+    #[cfg(not(target_os = "linux"))]
     body_error(&parts, StatusCode::NOT_FOUND, "Workspace not found")
 }
 

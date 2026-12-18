@@ -1,68 +1,6 @@
 use super::*;
-use crate::units::factory_mastra_api_workspaces::{
-    UpstreamError, encode_uri_component, registry_bytes, skills_base,
-};
-use serde::Deserialize;
-use std::{collections::HashSet, sync::Arc, time::Duration};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Bundle {
-    skill_id: String,
-    files: Vec<File>,
-}
-
-#[derive(Deserialize)]
-struct File {
-    path: String,
-    encoding: String,
-    content: String,
-}
-
-fn file_tree(files: Vec<File>) -> Result<(Vec<Value>, String), &'static str> {
-    let mut nodes = Vec::new();
-    let mut markdown = String::new();
-    let mut paths = HashSet::new();
-    let mut folders = HashSet::new();
-    for file in files {
-        let path = file.path.replace('\\', "/");
-        if path.len() > 1024 || path.contains([':', '\0']) || folders.contains(&path) {
-            return Err("Invalid skill file path");
-        }
-        let mut segments = Vec::new();
-        for segment in path.split('/') {
-            if matches!(segment, "" | "." | "..") || segments.len() >= 32 {
-                return Err("Invalid skill file path");
-            }
-            segments.push(segment);
-        }
-        for (offset, _) in path.match_indices('/') {
-            let prefix = &path[..offset];
-            if paths.contains(prefix) {
-                return Err("Invalid skill file path");
-            }
-            folders.insert(prefix.to_owned());
-        }
-        let content = match file.encoding.as_str() {
-            "utf-8" => file.content,
-            "base64" => {
-                let bytes = BASE64
-                    .decode(file.content)
-                    .map_err(|_| "Invalid base64 skill file")?;
-                String::from_utf8_lossy(&bytes).into_owned()
-            }
-            _ => return Err("Invalid skill file encoding"),
-        };
-        add_skill_file_node(&mut nodes, &segments, &content);
-        if path == "SKILL.md" {
-            markdown = content;
-        }
-        if !paths.insert(path) {
-            return Err("Duplicate skill file path");
-        }
-    }
-    Ok((nodes, markdown))
-}
+use crate::units::factory_mastra_api_workspaces::{skill_bundle, skills_base};
+use std::sync::Arc;
 
 pub(in crate::units) async fn import_registry_skill(
     pool: &PgPool,
@@ -84,65 +22,27 @@ pub(in crate::units) async fn import_registry_skill(
     ) else {
         return invalid_body(headers);
     };
-    if [owner, repo, skill]
-        .iter()
-        .any(|v| matches!(*v, "" | "." | ".."))
-    {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "Invalid skill coordinates",
-            headers,
-        );
-    }
-    let url = format!(
-        "{}/api/skills/{}/{}/{}/files",
-        skills_base(&request),
-        encode_uri_component(owner),
-        encode_uri_component(repo),
-        encode_uri_component(skill)
-    );
-    let missing = || {
-        err(
-            StatusCode::NOT_FOUND,
-            format!("Could not find skill \"{skill}\" in {owner}/{repo}."),
-            headers,
-        )
-    };
-    let bundle = match registry_bytes(&url, Duration::from_secs(30)).await {
-        Ok(bytes) => serde_json::from_slice::<Bundle>(&bytes),
-        Err(UpstreamError::Status(StatusCode::NOT_FOUND)) => return missing(),
-        Err(_) => return err(StatusCode::BAD_GATEWAY, "Skills API unavailable", headers),
-    };
-    let Ok(bundle) = bundle else {
-        return err(StatusCode::BAD_GATEWAY, "Invalid skill bundle", headers);
+    let bundle = match skill_bundle::download(skills_base(&request), owner, repo, skill).await {
+        Ok(bundle) => bundle,
+        Err((status, message)) => return err(status, &message, headers),
     };
     let count = bundle.files.len();
-    if count == 0 {
-        return missing();
+    let mut files = Vec::new();
+    let mut markdown = String::new();
+    for (path, bytes) in bundle.files {
+        let content = String::from_utf8_lossy(&bytes);
+        let segments = path.split('/').collect::<Vec<_>>();
+        add_skill_file_node(&mut files, &segments, &content);
+        if path == "SKILL.md" {
+            markdown = content.into_owned();
+        }
     }
-    if count > 1024
-        || !bundle
-            .skill_id
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        || !bundle
-            .skill_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return err(StatusCode::BAD_REQUEST, "Invalid skill bundle", headers);
-    }
-    let (files, markdown) = match file_tree(bundle.files) {
-        Ok(value) => value,
-        Err(message) => return err(StatusCode::BAD_REQUEST, message, headers),
-    };
     let (frontmatter, instructions) = parse_skill_frontmatter(&markdown);
     let name = frontmatter
         .get("name")
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
-        .unwrap_or(&bundle.skill_id);
+        .unwrap_or(&bundle.id);
     let description = frontmatter
         .get("description")
         .and_then(Value::as_str)
@@ -150,7 +50,7 @@ pub(in crate::units) async fn import_registry_skill(
         .unwrap_or_else(|| format!("Imported from {owner}/{repo}"));
     let slug = slug(name);
     let id = if slug.is_empty() {
-        &bundle.skill_id
+        &bundle.id
     } else {
         &slug
     };

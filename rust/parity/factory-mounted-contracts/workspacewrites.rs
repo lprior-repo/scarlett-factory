@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "workspaceregistry.rs"]
+mod registry;
+
 async fn mapped(native_only: bool, flag: Option<&str>, writable: bool) -> TestResult<Native> {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
