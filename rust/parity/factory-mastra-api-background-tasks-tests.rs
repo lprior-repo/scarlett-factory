@@ -225,6 +225,10 @@ async fn background_task_reads_filters_order_dates_and_zero_based_pages_in_stora
 }
 
 const TERMINAL_WORKFLOW_ROWS: &str = r#"
+    INSERT INTO public.mastra_workflow_snapshot
+        (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
+    VALUES ('code-agent-input-processor', 'run-a', 'legacy-resource', '{"status":"running"}',
+            '2026-01-01', '2026-01-02');
     INSERT INTO public.mastra_workflow_runs
         (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
          "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
@@ -263,7 +267,8 @@ async fn background_task_reads_select_run_and_scope_from_task_rows_only() -> Tes
     assert_eq!(task["status"], "completed");
     assert_eq!(task["result"], json!({"revision":"abc"}));
 
-    db.apply("GRANT SELECT ON public.mastra_workflow_runs, public.mastra_workflow_run_entries TO task_http_reader;").await?;
+    db.apply("GRANT SELECT ON public.mastra_workflow_snapshot, public.mastra_workflow_runs,
+              public.mastra_workflow_run_entries TO task_http_reader;").await?;
     assert_eq!(get(&router, workflow_path, StatusCode::OK).await?, json!({
         "workflowName":"code-agent-input-processor", "runId":"run-a", "resourceId":"resource-b",
         "createdAt":"2026-01-01T00:00:00.000Z", "updatedAt":"2026-01-05T00:00:00.000Z",
@@ -278,6 +283,7 @@ async fn background_task_reads_select_run_and_scope_from_task_rows_only() -> Tes
     for (query, ids, total) in [
         ("?runId=run-a&perPage=1&page=1", &["cancelled"][..], 2),
         (task_scope, &["archived/task"], 1),
+        ("?runId=run-a&resourceId=legacy-resource", &[], 0),
         ("?runId=run-a&resourceId=resource-b&threadId=thread-b", &["cancelled"], 1),
         ("?runId=run-a&resourceId=resource-b&threadId=thread-a", &[], 0),
         ("?runId=run-a&resourceId=resource-a&threadId=thread-b", &[], 0),
