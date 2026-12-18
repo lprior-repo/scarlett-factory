@@ -1038,6 +1038,8 @@ async fn local_observability_lists_records_without_advertising_unsupported_analy
 mod aggregate;
 #[path = "factory-observability-signal-delta-tests-aggregate-validation.rs"]
 mod aggregate_validation;
+#[path = "factory-observability-signal-delta-tests-detail.rs"]
+mod detail;
 #[path = "factory-observability-signal-delta-tests-discovery.rs"]
 mod discovery;
 #[path = "factory-observability-signal-delta-tests-handoff.rs"]
