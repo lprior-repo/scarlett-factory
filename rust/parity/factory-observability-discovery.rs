@@ -538,3 +538,7 @@ mod tests {
         assert!(!METRIC_LABEL_KEYS_SQL.contains("LIMIT"));
     }
 }
+
+#[cfg(test)]
+#[path = "factory-observability-discovery-mounted-tests.rs"]
+mod mounted_tests;
