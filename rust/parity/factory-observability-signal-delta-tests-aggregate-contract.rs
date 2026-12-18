@@ -90,7 +90,8 @@ async fn metric_labels_match_storage_normalization_without_trimming_filters() ->
         (json!({"verdict":"approved"}), 1),
         (json!({"verdict":" approved "}), 0),
         (json!({"blank":" "}), 0),
-        (json!({"raw":"ok"}), 1),
+        (json!({"raw":"ok"}), 0),
+        (json!({"\u{85}raw":"ok"}), 1),
         (json!({"numeric":"3"}), 0),
     ] {
         let result = post(
