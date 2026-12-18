@@ -19,11 +19,11 @@ pub(super) async fn dispatch(
     let Some(items) = body.get("items").and_then(Value::as_array) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request body", headers);
     };
-    if provider
+    if !provider
         .get("capabilities")
         .and_then(|capabilities| capabilities.get("batchConnectionStatus"))
         .and_then(Value::as_bool)
-        != Some(true)
+        .unwrap_or(provider_id == "composio")
     {
         return error(
             StatusCode::BAD_REQUEST,
@@ -51,6 +51,15 @@ pub(super) async fn dispatch(
         .iter()
         .map(|(_, toolkit)| *toolkit)
         .collect::<Vec<_>>();
+    if provider_id == "composio" {
+        let Some(client) = &config.composio else {
+            return super::composio::unconfigured(headers);
+        };
+        let result = client
+            .statuses(pool, auth, &connection_ids, &toolkits)
+            .await;
+        return super::composio::respond(result, headers);
+    }
     let rows: Result<Vec<(String, bool)>, sqlx::Error> = sqlx::query_as(
         r#"WITH requested AS (
                SELECT connection_id, toolkit

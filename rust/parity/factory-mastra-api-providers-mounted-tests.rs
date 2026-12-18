@@ -733,5 +733,8 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
     }
 }
 
+#[path = "factory-mastra-api-providers-composio-tests.rs"]
+mod composio_tests;
+
 #[path = "factory-mounted-contracts/providercatalog.rs"]
 mod providercatalog;

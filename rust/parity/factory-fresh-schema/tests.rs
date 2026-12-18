@@ -92,6 +92,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
         "mastra_responses".to_owned(),
         "mastra_response_members".to_owned(),
+        "scarlett_provider_accounts".to_owned(),
     ]);
     base.sort_unstable();
     base
@@ -180,12 +181,11 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
             StartupSchemaOutcome::AlreadyPresent { altered: 0 },
         );
         let mut tx = lab.pool.begin().await?;
-        let original: String = sqlx::query_scalar(
-            "SELECT content FROM public.mastra_messages WHERE id = $1",
-        )
-        .bind(legacy.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let original: String =
+            sqlx::query_scalar("SELECT content FROM public.mastra_messages WHERE id = $1")
+                .bind(legacy.id)
+                .fetch_one(&mut *tx)
+                .await?;
         assert_eq!(original, legacy.content);
         assert!(
             mastra_pg::responses_lineage::get_in(&mut tx, legacy.id)
@@ -561,7 +561,8 @@ async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_c
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> Result<(), Box<dyn Error>> {
+async fn generated_composite_tables_accept_rows_sharing_one_key_component()
+-> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
         std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
@@ -573,7 +574,11 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
     let pool = PgPool::connect_with(options).await?;
 
     ensure_collection(&pool, &crate::mastra_schemas::MASTRA_FAVORITES).await?;
-    ensure_collection(&pool, &crate::mastra_schemas::MASTRA_TOOL_PROVIDER_CONNECTIONS).await?;
+    ensure_collection(
+        &pool,
+        &crate::mastra_schemas::MASTRA_TOOL_PROVIDER_CONNECTIONS,
+    )
+    .await?;
 
     for (table, expected) in [
         ("mastra_favorites", vec!["userId", "entityType", "entityId"]),
@@ -612,11 +617,10 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
     )
     .execute(&pool)
     .await?;
-    let shared: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM mastra_favorites WHERE \"userId\" = 'u1'",
-    )
-    .fetch_one(&pool)
-    .await?;
+    let shared: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM mastra_favorites WHERE \"userId\" = 'u1'")
+            .fetch_one(&pool)
+            .await?;
     assert_eq!(shared, 2, "rows sharing one key component must both land");
 
     let duplicate = sqlx::query(
@@ -631,7 +635,9 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
             Some("23505"),
             "full duplicate composite key must be rejected"
         ),
-        Err(other) => return Err(format!("unexpected favorites duplicate failure: {other:?}").into()),
+        Err(other) => {
+            return Err(format!("unexpected favorites duplicate failure: {other:?}").into());
+        }
         Ok(_) => return Err("full duplicate composite key insert must fail".into()),
     }
 
@@ -649,7 +655,10 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
     )
     .fetch_one(&pool)
     .await?;
-    assert_eq!(shared_connections, 2, "connections sharing one key component must both land");
+    assert_eq!(
+        shared_connections, 2,
+        "connections sharing one key component must both land"
+    );
 
     let duplicate_connection = sqlx::query(
         "INSERT INTO mastra_tool_provider_connections
@@ -665,7 +674,7 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component() -> R
             "full duplicate composite key must be rejected"
         ),
         Err(other) => {
-            return Err(format!("unexpected connections duplicate failure: {other:?}").into())
+            return Err(format!("unexpected connections duplicate failure: {other:?}").into());
         }
         Ok(_) => return Err("full duplicate composite key insert must fail".into()),
     }

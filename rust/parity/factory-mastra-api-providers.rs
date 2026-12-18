@@ -18,23 +18,30 @@ const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snaps
 #[derive(Clone, Default)]
 pub(super) struct ProviderRegistryConfig {
     path: Option<PathBuf>,
+    composio: Option<composio::Client>,
 }
 
 impl ProviderRegistryConfig {
     pub(super) fn from_launch_environment() -> Self {
         Self {
             path: crate::launch_environment::var("SCARLETT_PROVIDER_REGISTRY").map(PathBuf::from),
+            composio: composio::Client::from_environment(),
         }
     }
 
     #[cfg(test)]
     fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+        Self {
+            path,
+            composio: None,
+        }
     }
 }
 
 #[path = "factory-mastra-api-providers-authorize.rs"]
 mod authorize;
+#[path = "factory-mastra-api-providers-composio.rs"]
+mod composio;
 #[path = "factory-mastra-api-providers-connection-status.rs"]
 mod connection_status;
 #[path = "factory-mastra-api-providers-update-connection.rs"]
@@ -493,7 +500,12 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     }
     issues
 }
-async fn provider_read(path: &str, request: Request, config: &ProviderRegistryConfig) -> Response {
+async fn provider_read(
+    pool: &PgPool,
+    path: &str,
+    request: Request,
+    config: &ProviderRegistryConfig,
+) -> Response {
     let headers = request.headers();
     let key = editor_error_key(path).unwrap_or("toolProviders");
     match configured_registry(config).await {
@@ -564,6 +576,18 @@ async fn provider_read(path: &str, request: Request, config: &ProviderRegistryCo
                     return native_json(StatusCode::OK, Value::Object(detail), headers);
                 }
                 return error(StatusCode::NOT_FOUND, "Not found", headers);
+            }
+            if id == "composio" && composio::handles(route) {
+                let auth = match resolve_request_auth(&request) {
+                    Ok(auth) => auth,
+                    Err(reason) => return request_auth_error(reason, headers),
+                };
+                let Some(client) = &config.composio else {
+                    return composio::unconfigured(headers);
+                };
+                let query = composio::Query::parse(&request);
+                let result = client.read(pool, &auth, provider, route, query).await;
+                return composio::respond(result, headers);
             }
             let toolkit = query_value(&request, "toolkit");
             let (field, subroute) = if route == "connections" {
@@ -882,7 +906,7 @@ pub(super) async fn handle(
         if !processor_provider_route_matches(request.method(), &path) {
             return not_found(&request);
         }
-        return provider_read(&path, request, &config).await;
+        return provider_read(&storage.pool, &path, request, &config).await;
     }
     if request.method() != Method::GET {
         return error(StatusCode::NOT_FOUND, "Not found", request.headers());

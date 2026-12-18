@@ -49,7 +49,10 @@ pub(super) async fn handle_tool_provider(
         };
         let id = crate::units::hono_decode_component(provider_id);
         match route {
-            "authorize" => return authorize::dispatch(&id, &parsed, config, &parts.headers).await,
+            "authorize" => {
+                return authorize::dispatch(pool, &auth, &id, &parsed, config, &parts.headers)
+                    .await;
+            }
             "connection-status" => {
                 return connection_status::dispatch(
                     pool,
@@ -86,5 +89,5 @@ pub(super) async fn handle_tool_provider(
     if request.method() == Method::DELETE {
         return delete_connection(pool, request, &path).await;
     }
-    provider_read(&path, request, config).await
+    provider_read(pool, &path, request, config).await
 }

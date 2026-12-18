@@ -78,6 +78,19 @@ pub async fn ensure_public_schema(
         }
     };
     mastra_pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
+            "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
+            account_id text NOT NULL,
+            PRIMARY KEY ("authorId", "providerId", "connectionId"),
+            UNIQUE ("providerId", account_id),
+            FOREIGN KEY ("authorId", "providerId", "connectionId")
+                REFERENCES public.mastra_tool_provider_connections ("authorId", "providerId", "connectionId")
+                ON DELETE CASCADE
+        )"#,
+    )
+    .execute(&mut *transaction)
+    .await?;
     ensure_native_agent_index(&mut transaction).await?;
     let has_decoder: bool = sqlx::query_scalar(
         "SELECT to_regprocedure('public.scarlett_message_metadata(text)') IS NOT NULL",
@@ -85,7 +98,9 @@ pub async fn ensure_public_schema(
     .fetch_one(&mut *transaction)
     .await?;
     if !has_decoder {
-        sqlx::query(MESSAGE_METADATA_DECODER).execute(&mut *transaction).await?;
+        sqlx::query(MESSAGE_METADATA_DECODER)
+            .execute(&mut *transaction)
+            .await?;
     }
     transaction.commit().await?;
     Ok(outcome)

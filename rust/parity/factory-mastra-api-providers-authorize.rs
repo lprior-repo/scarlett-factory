@@ -1,9 +1,12 @@
 use axum::{http::HeaderMap, http::StatusCode, response::Response};
 use serde_json::Value;
 
-use super::{ProviderRegistryConfig, configured_tool_provider, error};
+use super::{ProviderRegistryConfig, RequestAuth, composio, configured_tool_provider, error};
+use sqlx::PgPool;
 
 pub(super) async fn dispatch(
+    pool: &PgPool,
+    auth: &RequestAuth,
     provider_id: &str,
     body: &Value,
     config: &ProviderRegistryConfig,
@@ -16,20 +19,7 @@ pub(super) async fn dispatch(
     let Some(toolkit) = body.get("toolkit").and_then(Value::as_str) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request body", headers);
     };
-    let toolkit_is_registered = provider
-        .get("toolkits")
-        .and_then(|toolkits| toolkits.get("data"))
-        .and_then(Value::as_array)
-        .is_some_and(|toolkits| {
-            toolkits.iter().any(|entry| {
-                entry
-                    .get("slug")
-                    .or_else(|| entry.get("id"))
-                    .and_then(Value::as_str)
-                    == Some(toolkit)
-            })
-        });
-    if !toolkit_is_registered {
+    if !registered(&provider, toolkit) {
         return error(
             StatusCode::BAD_REQUEST,
             &format!("Tool provider {provider_id} does not support toolkit {toolkit}"),
@@ -48,9 +38,51 @@ pub(super) async fn dispatch(
             headers,
         );
     }
+    if provider_id == "composio" {
+        let Some(client) = &config.composio else {
+            return composio::unconfigured(headers);
+        };
+        let link = composio::Authorization {
+            owner: if scope == "shared" {
+                "shared"
+            } else {
+                &auth.user_id
+            },
+            scope: if scope == "shared" {
+                "shared"
+            } else {
+                "per-author"
+            },
+            toolkit,
+            existing: body["connectionId"].as_str().filter(|id| !id.is_empty()),
+            label: body["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            fields: body["config"].as_object().filter(|map| !map.is_empty()),
+            shared: provider
+                .get("sharedConnections")
+                .filter(|v| scope == "shared" && v.is_object()),
+        };
+        return composio::respond(client.authorize(pool, link).await, headers);
+    }
     error(
         StatusCode::NOT_IMPLEMENTED,
         &format!("Tool provider {provider_id} has no native authorization adapter configured"),
         headers,
     )
+}
+
+pub(super) fn registered(provider: &Value, toolkit: &str) -> bool {
+    provider["toolkits"]["data"]
+        .as_array()
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .get("slug")
+                    .or_else(|| entry.get("id"))
+                    .and_then(Value::as_str)
+                    == Some(toolkit)
+            })
+        })
 }
