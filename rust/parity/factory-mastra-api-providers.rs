@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::path::PathBuf;
 
-use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
+use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
@@ -32,6 +32,13 @@ impl ProviderRegistryConfig {
         Self { path }
     }
 }
+
+#[path = "factory-mastra-api-providers-authorize.rs"]
+mod authorize;
+#[path = "factory-mastra-api-providers-connection-status.rs"]
+mod connection_status;
+#[path = "factory-mastra-api-providers-update-connection.rs"]
+mod update_connection;
 
 #[cfg(test)]
 #[path = "factory-mastra-api-providers-mounted-tests.rs"]
@@ -272,6 +279,13 @@ fn provider_body_issues(body: &Value, authorize: bool, connection_status: bool) 
                             issues.push(issue);
                         }
                     }
+                    issues.extend(
+                        item.keys()
+                            .filter(|key| !["connectionId", "toolkit"].contains(&key.as_str()))
+                            .map(|key| {
+                                field_issue(&format!("items.{index}.{key}"), "Unrecognized key")
+                            }),
+                    );
                 }
             }
             value => issues.push(field_issue(
@@ -290,6 +304,26 @@ fn provider_body_issues(body: &Value, authorize: bool, connection_status: bool) 
             _ => issues.push(field_issue("label", "Invalid input")),
         }
     }
+    let allowed = if authorize {
+        &[
+            "toolkit",
+            "connectionId",
+            "toolName",
+            "config",
+            "label",
+            "scope",
+        ][..]
+    } else if connection_status {
+        &["items"][..]
+    } else {
+        &["label"][..]
+    };
+    issues.extend(
+        object
+            .keys()
+            .filter(|key| !allowed.contains(&key.as_str()))
+            .map(|key| field_issue(key, "Unrecognized key")),
+    );
     issues
 }
 
@@ -593,15 +627,39 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
     }
 }
 
-fn provider_write_unavailable(headers: &HeaderMap, config: &ProviderRegistryConfig) -> Response {
-    if config.path.is_none() {
-        return missing_editor("toolProviders", headers);
+async fn configured_tool_provider(
+    config: &ProviderRegistryConfig,
+    provider_id: &str,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let mut registry = match configured_registry(config).await {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return Err(missing_editor("toolProviders", headers)),
+        Err(_) => {
+            return Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Invalid provider registry",
+                headers,
+            ));
+        }
+    };
+    let Some(providers) = registry
+        .get_mut("toolProviders")
+        .and_then(Value::as_object_mut)
+    else {
+        return Err(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid provider registry",
+            headers,
+        ));
+    };
+    let Some(provider) = providers.remove(provider_id) else {
+        return Err(error(StatusCode::NOT_FOUND, "Provider not found", headers));
+    };
+    if provider.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return Err(error(StatusCode::NOT_FOUND, "Provider not found", headers));
     }
-    error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Provider registry is read-only",
-        headers,
-    )
+    Ok(provider)
 }
 
 fn valid_processor_messages(value: &Value) -> bool {
@@ -711,51 +769,9 @@ fn not_found(request: &Request) -> Response {
     super::factory_route_registry::not_found(request.headers())
 }
 
-async fn handle_tool_provider(
-    pool: &PgPool,
-    request: Request,
-    path: String,
-    config: &ProviderRegistryConfig,
-) -> Response {
-    let is_authorize = request.method() == Method::POST && path.ends_with("/authorize");
-    let is_connection_status =
-        request.method() == Method::POST && path.ends_with("/connection-status");
-    let is_connection_update = request.method() == Method::PATCH && path.contains("/connections/");
-    if is_authorize || is_connection_status || is_connection_update {
-        let (parts, body) = request.into_parts();
-        let Ok(bytes) = to_bytes(body, 4_718_592).await else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Invalid request body",
-                &parts.headers,
-            );
-        };
-        let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Invalid request body",
-                &parts.headers,
-            );
-        };
-        let issues = provider_body_issues(&parsed, is_authorize, is_connection_status);
-        if !issues.is_empty() {
-            return validation_errors("request body", issues, &parts.headers);
-        }
-        return provider_write_unavailable(&parts.headers, config);
-    }
-    let issues = tool_provider_query_issues(&request, &path);
-    if !issues.is_empty() {
-        return validation_errors("query parameters", issues, request.headers());
-    }
-    if request.method() == Method::DELETE {
-        return delete_connection(pool, request, &path).await;
-    }
-    if request.method() != Method::GET {
-        return provider_write_unavailable(request.headers(), config);
-    }
-    provider_read(&path, request, config).await
-}
-
+#[path = "factory-mastra-api-providers-write.rs"]
+mod write;
+use write::handle_tool_provider;
 async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Response {
     let headers = request.headers().clone();
     let auth = match resolve_request_auth(&request) {

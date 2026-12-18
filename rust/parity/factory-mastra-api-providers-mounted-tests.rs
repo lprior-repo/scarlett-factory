@@ -51,6 +51,30 @@ async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
     )
 }
 
+async fn send_json(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&body).expect("serialize provider body"),
+                ))
+                .expect("valid provider request"),
+        )
+        .await
+        .expect("mounted provider route responds");
+    json_response(response).await
+}
+
 async fn delete(router: &Router, path: &str) -> axum::response::Response {
     router
         .clone()
@@ -153,6 +177,298 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     let (status, body) = get(&router, "/api/processor-providers/disabled-processor").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, json!({"error":"Provider not found"}));
+}
+
+#[tokio::test]
+async fn mounted_configured_provider_status_and_updates_require_native_authorization_adapter() {
+    let fixture_path = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tools/fixtures/provider-registry.json"
+    ));
+    let mut fixture: Value = serde_json::from_slice(
+        &tokio::fs::read(fixture_path)
+            .await
+            .expect("read provider fixture"),
+    )
+    .expect("parse provider fixture");
+    fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
+    fixture["toolProviders"]["sample-tools"]["toolkits"]["data"] = json!([
+        {"slug":"sample","name":"Sample"}
+    ]);
+    fixture["toolProviders"]["sample-tools"]["capabilities"] = json!({
+        "multipleConnectionsPerToolkit": true,
+        "batchConnectionStatus": true,
+        "reauthorizeReusesConnectionId": true,
+        "supportsRevoke": false
+    });
+    let directory = tempfile::tempdir().expect("create provider fixture directory");
+    let registry_path = directory.path().join("provider-registry.json");
+    tokio::fs::write(
+        &registry_path,
+        serde_json::to_vec(&fixture).expect("serialize provider fixture"),
+    )
+    .await
+    .expect("write configured provider fixture");
+
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let url = db.url();
+    let storage = storage_at(&url);
+    crate::fresh_schema::ensure_public_schema(
+        &mut *storage
+            .pool
+            .acquire()
+            .await
+            .expect("acquire schema connection"),
+    )
+    .await
+    .expect("create native public schema");
+    let router = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+    sqlx::query(
+        "INSERT INTO mastra_tool_provider_connections \
+         (\"authorId\", \"providerId\", \"connectionId\", toolkit, label, scope, \"createdAt\", \"updatedAt\") \
+         VALUES ('local', 'sample-tools', 'status-local', 'sample', 'Current', 'per-author', now(), now()), \
+                ('another-user', 'sample-tools', 'status-private', 'sample', 'Private', 'per-author', now(), now()), \
+                ('shared', 'sample-tools', 'status-shared', 'sample', 'Shared', 'shared', now(), now()), \
+                ('other-shared-owner', 'sample-tools', 'status-spoof-shared', 'sample', 'Invalid', 'shared', now(), now())",
+    )
+    .execute(&storage.pool)
+    .await
+    .expect("seed provider connections");
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[
+            {"connectionId":"status-local","toolkit":"sample"},
+            {"connectionId":"status-private","toolkit":"sample"},
+            {"connectionId":"status-shared","toolkit":"sample"},
+            {"connectionId":"status-spoof-shared","toolkit":"sample"},
+            {"connectionId":"status-wrong-toolkit","toolkit":"sample"},
+            {"connectionId":"status-local","toolkit":"sample"},
+            {"connectionId":"status-unknown","toolkit":"sample"}
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"items":{
+            "status-local":{"connected":true},
+            "status-private":{"connected":false},
+            "status-shared":{"connected":true},
+            "status-spoof-shared":{"connected":false},
+            "status-wrong-toolkit":{"connected":false},
+            "status-unknown":{"connected":false}
+        }})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/authorize",
+        json!({"toolkit":"sample","connectionId":"status-local","label":"Unapplied"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(
+        body,
+        json!({"error":"Tool provider sample-tools has no native authorization adapter configured"})
+    );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mastra_tool_provider_connections WHERE \"providerId\" = 'sample-tools'",
+    )
+    .fetch_one(&storage.pool)
+    .await
+    .expect("verify unsupported authorization had no storage side effect");
+    assert_eq!(count, 4);
+    let label: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM mastra_tool_provider_connections \
+         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \
+           AND \"connectionId\" = 'status-local'",
+    )
+    .fetch_one(&storage.pool)
+    .await
+    .expect("verify unsupported reauthorization did not relabel connection");
+    assert_eq!(label.as_deref(), Some("Current"));
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/authorize",
+        json!({"toolkit":"not-registered"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        json!({"error":"Tool provider sample-tools does not support toolkit not-registered"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/authorize",
+        json!({"toolkit":"sample","scope":"caller-supplied"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        json!({"error":"Cannot authorize caller-supplied connection: request context has no resourceId"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/missing-provider/authorize",
+        json!({"toolkit":"sample"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, json!({"error":"Provider not found"}));
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"items":{}}));
+
+    fixture["toolProviders"]["sample-tools"]["capabilities"]["batchConnectionStatus"] =
+        json!(false);
+    tokio::fs::write(
+        directory.path().join("provider-registry.json"),
+        serde_json::to_vec(&fixture).expect("serialize provider fixture"),
+    )
+    .await
+    .expect("disable registered batch status capability");
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        json!({"error":"Tool provider sample-tools does not support getConnectionStatus"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::POST,
+        "/api/tool-providers/sample-tools/connection-status",
+        json!({"items":[{"connectionId":"status-local","toolkit":"sample"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        json!({"error":"Tool provider sample-tools does not support getConnectionStatus"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-local",
+        json!({"label":"Renamed"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"ok":true,"label":"Renamed"}));
+    let stored_label: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM mastra_tool_provider_connections \
+         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \
+           AND \"connectionId\" = 'status-local'",
+    )
+    .fetch_one(&storage.pool)
+    .await
+    .expect("read renamed connection label");
+    assert_eq!(stored_label.as_deref(), Some("Renamed"));
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-local",
+        json!({"label":""}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"ok":true,"label":null}));
+    let cleared_label: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM mastra_tool_provider_connections \
+         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \
+           AND \"connectionId\" = 'status-local'",
+    )
+    .fetch_one(&storage.pool)
+    .await
+    .expect("read cleared connection label");
+    assert_eq!(cleared_label, None);
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-shared",
+        json!({"label":" Shared rename "}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"ok":true,"label":"Shared rename"}));
+    let shared_label: Option<String> = sqlx::query_scalar(
+        "SELECT label FROM mastra_tool_provider_connections \
+         WHERE \"authorId\" = 'shared' AND \"providerId\" = 'sample-tools' \
+           AND \"connectionId\" = 'status-shared'",
+    )
+    .fetch_one(&storage.pool)
+    .await
+    .expect("read renamed shared connection label");
+    assert_eq!(shared_label.as_deref(), Some("Shared rename"));
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-private",
+        json!({"label":"Other"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body,
+        json!({"error":"You do not have permission to update this connection"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-spoof-shared",
+        json!({"label":"Wrong owner"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body,
+        json!({"error":"You do not have permission to update this connection"})
+    );
+
+    let (status, body) = send_json(
+        &router,
+        Method::PATCH,
+        "/api/tool-providers/sample-tools/connections/status-missing",
+        json!({"label":null}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        body,
+        json!({"error":"Connection status-missing not found for provider sample-tools"})
+    );
 }
 
 #[tokio::test]
@@ -416,3 +732,6 @@ async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
         assert!(!connection_exists(&storage.pool, connection_id).await);
     }
 }
+
+#[path = "factory-mounted-contracts/providercatalog.rs"]
+mod providercatalog;

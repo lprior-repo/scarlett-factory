@@ -119,6 +119,8 @@ mod modeldiscovery;
 mod observabilitydisabled;
 #[path = "factory-mounted-contracts/processors.rs"]
 mod processors;
+#[path = "factory-mounted-contracts/providerwrites.rs"]
+mod providerwrites;
 #[path = "factory-mounted-contracts/storedagentextras.rs"]
 mod storedagentextras;
 #[path = "factory-mounted-contracts/storedagentversions.rs"]
