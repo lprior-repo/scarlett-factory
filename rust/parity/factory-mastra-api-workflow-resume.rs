@@ -84,7 +84,7 @@ enum RunState<'a> {
 impl<'a> RunState<'a> {
     fn read(snapshot: &'a Value) -> Result<Self, ReplayError> {
         match snapshot.get("status").and_then(Value::as_str) {
-            Some("running") => Ok(Self::Running),
+            Some("running" | "waiting") => Ok(Self::Running),
             Some("suspended") => Ok(Self::Suspended),
             Some("pending") => Ok(Self::Pending),
             Some("success") => Ok(Self::ProcessorComplete(ProcessorCompletion::Success)),
