@@ -222,7 +222,12 @@ struct OperatorResult {
     binds: Vec<FilterBind>,
 }
 
-fn basic_operator(symbol: &str, key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn basic_operator(
+    symbol: &str,
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let json_expr = json_extract_expr(key)?;
     let text_expr = text_extract_expr(key)?;
     let predicate = build_typed_expression(&json_expr, &text_expr, param_index, value);
@@ -241,12 +246,17 @@ fn basic_operator(symbol: &str, key: &str, param_index: usize, value: &Value) ->
     })
 }
 
-fn numeric_operator(symbol: &str, key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn numeric_operator(
+    symbol: &str,
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let text_expr = text_extract_expr(key)?;
     let json_expr = json_extract_expr(key)?;
-    let numeric_string = value.as_str().is_some_and(|text| {
-        !text.trim().is_empty() && text.trim().parse::<f64>().is_ok()
-    });
+    let numeric_string = value
+        .as_str()
+        .is_some_and(|text| !text.trim().is_empty() && text.trim().parse::<f64>().is_ok());
     if value.is_number() || numeric_string {
         let bound = if let Some(number) = value.as_f64() {
             FilterBind::Number(number)
@@ -366,7 +376,11 @@ fn membership_operator(
     })
 }
 
-fn all_operator(key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn all_operator(
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let json_expr = json_extract_expr(key)?;
     let operands: Vec<Value> = match value {
         Value::Array(items) => items.clone(),
@@ -446,7 +460,12 @@ fn build_field_condition(
         }
         let mut parts: Vec<String> = Vec::new();
         for (nested_op, nested_value) in nested {
-            let result = dispatch_operator(&nested_op, field, param_index + elem_values.len(), &nested_value)?;
+            let result = dispatch_operator(
+                &nested_op,
+                field,
+                param_index + elem_values.len(),
+                &nested_value,
+            )?;
             elem_values.extend(result.binds);
             parts.push(result.sql);
         }
@@ -481,7 +500,11 @@ fn exists_operator(key: &str, value: &Value) -> Result<OperatorResult, VectorPgE
     })
 }
 
-fn regex_operator(key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn regex_operator(
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let text_expr = text_extract_expr(key)?;
     Ok(OperatorResult {
         sql: format!("{text_expr} ~ ${param_index}"),
@@ -489,7 +512,11 @@ fn regex_operator(key: &str, param_index: usize, value: &Value) -> Result<Operat
     })
 }
 
-fn contains_operator(key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn contains_operator(
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let text_expr = text_extract_expr(key)?;
     let json_expr = json_extract_expr(key)?;
     if let Value::Array(items) = value {
@@ -515,7 +542,11 @@ fn contains_operator(key: &str, param_index: usize, value: &Value) -> Result<Ope
     })
 }
 
-fn size_operator(key: &str, param_index: usize, value: &Value) -> Result<OperatorResult, VectorPgError> {
+fn size_operator(
+    key: &str,
+    param_index: usize,
+    value: &Value,
+) -> Result<OperatorResult, VectorPgError> {
     let json_expr = json_extract_expr(key)?;
     let bound = match value {
         Value::Number(number) => FilterBind::Number(number.as_f64().unwrap_or(0.0)),
@@ -585,13 +616,12 @@ fn translate_node(node: &Value, current_path: &str) -> Result<Value, VectorPgErr
         }
     };
     if is_primitive(node) {
-        return Ok(with_path(json!({ "$eq": normalize_comparison_value(node) })));
+        return Ok(with_path(
+            json!({ "$eq": normalize_comparison_value(node) }),
+        ));
     }
     if let Value::Array(items) = node {
-        let normalized: Vec<Value> = items
-            .iter()
-            .map(normalize_comparison_value)
-            .collect();
+        let normalized: Vec<Value> = items.iter().map(normalize_comparison_value).collect();
         return Ok(with_path(json!({ "$in": normalized })));
     }
     let Some(object) = node.as_object() else {
@@ -604,7 +634,10 @@ fn translate_node(node: &Value, current_path: &str) -> Result<Value, VectorPgErr
         ));
     }
     if let Some(regex) = object.get("$regex") {
-        let options = object.get("$options").and_then(Value::as_str).unwrap_or_default();
+        let options = object
+            .get("$options")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         return Ok(with_path(translate_regex_pattern(regex, options)));
     }
     let mut result = Map::new();
@@ -675,7 +708,10 @@ fn validate_filter_support(node: &Value, path: &str) -> ValidationState {
             supported &= nested.supported;
             messages.extend(nested.messages);
         }
-        return ValidationState { supported, messages };
+        return ValidationState {
+            supported,
+            messages,
+        };
     }
     let Some(object) = node.as_object() else {
         return ValidationState {
@@ -743,7 +779,10 @@ fn validate_filter_support(node: &Value, path: &str) -> ValidationState {
                     let direct_operator = items.iter().any(|item| {
                         item.as_object().is_some_and(|map| {
                             map.len() == 1
-                                && map.keys().next().is_some_and(|first| is_field_operator(first))
+                                && map
+                                    .keys()
+                                    .next()
+                                    .is_some_and(|first| is_field_operator(first))
                         })
                     });
                     if direct_operator {
@@ -848,7 +887,10 @@ fn handle_logical_operator(
                 _ => "true".to_owned(),
             });
         }
-        return Err(VectorPgError::new(500, "value.map is not a function".to_owned()));
+        return Err(VectorPgError::new(
+            500,
+            "value.map is not a function".to_owned(),
+        ));
     };
     if items.is_empty() {
         return Ok(match key {
@@ -869,7 +911,12 @@ fn handle_logical_operator(
         }
         let mut branch_conditions: Vec<String> = Vec::with_capacity(entries.len());
         for (field_key, field_value) in entries {
-            branch_conditions.push(build_condition(&field_key, &field_value, parent_path, values)?);
+            branch_conditions.push(build_condition(
+                &field_key,
+                &field_value,
+                parent_path,
+                values,
+            )?);
         }
         if branch_conditions.len() == 1 {
             branches.push(branch_conditions[0].clone());
@@ -892,7 +939,10 @@ pub(super) fn build_filter_query(
     min_score: f64,
     top_k: i64,
 ) -> Result<FilterPlan, VectorPgError> {
-    let mut values: Vec<FilterBind> = vec![FilterBind::Number(min_score), FilterBind::Number(top_k as f64)];
+    let mut values: Vec<FilterBind> = vec![
+        FilterBind::Number(min_score),
+        FilterBind::Number(top_k as f64),
+    ];
     if filter.is_null() || is_empty_value(filter) {
         return Ok(FilterPlan {
             sql: String::new(),
