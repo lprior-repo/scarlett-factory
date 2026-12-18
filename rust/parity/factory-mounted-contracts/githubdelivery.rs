@@ -110,11 +110,12 @@ fn signature(body: &[u8]) -> String {
 }
 
 async fn deliver(router: &Router, delivery: &str, body: &[u8]) -> TestResult<(StatusCode, Value)> {
-    deliver_with_signature(router, delivery, body, signature(body)).await
+    deliver_event(router, "issues", delivery, body, signature(body)).await
 }
 
-async fn deliver_with_signature(
+async fn deliver_event(
     router: &Router,
+    event: &str,
     delivery: &str,
     body: &[u8],
     signed: String,
@@ -124,7 +125,7 @@ async fn deliver_with_signature(
         .uri("/web/github/webhook")
         .header(axum::http::header::HOST, "localhost")
         .header(axum::http::header::CONTENT_TYPE, "application/json")
-        .header("x-github-event", "issues")
+        .header("x-github-event", event)
         .header("x-github-delivery", delivery)
         .header("x-hub-signature-256", signed)
         .body(axum::body::Body::from(body.to_vec()))?;
@@ -132,6 +133,29 @@ async fn deliver_with_signature(
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await?;
     Ok((status, serde_json::from_slice(&bytes)?))
+}
+
+#[tokio::test]
+async fn signed_push_without_build_support_is_ignored_without_filing_work() -> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    let body = serde_json::to_vec(&json!({
+        "installation":{"id":7101},"sender":{"login":"reporter"},
+        "repository":{"id":9901,"full_name":"octo/repo","default_branch":"main"},
+        "ref":"refs/heads/main"
+    }))?;
+    let bad = deliver_event(&router, "push", "bad-push", &body, signature(b"other")).await?;
+    assert_eq!(bad.0, StatusCode::UNAUTHORIZED);
+    for _ in 0..2 {
+        let reply = deliver_event(&router, "push", "push-1", &body, signature(&body)).await?;
+        assert_eq!(reply, (StatusCode::ACCEPTED, json!({"ok":true,"ignored":true})));
+    }
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id=$1),
+                (SELECT count(*) FROM factory_work_items WHERE factory_project_id=$1)",
+    ).bind(PROJECT).fetch_one(&fx.pool).await?;
+    assert_eq!(counts, (0, 0));
+    Ok(())
 }
 
 fn issue_opened_body() -> TestResult<Vec<u8>> {
@@ -160,8 +184,9 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
     let fx = fixture().await?;
     let router = github_router(&fx).await?;
     let body = issue_opened_body()?;
-    let (status, invalid_signature) = deliver_with_signature(
+    let (status, invalid_signature) = deliver_event(
         &router,
+        "issues",
         "native-ghdelivery-invalid-signature",
         &body,
         "sha256=0000000000000000000000000000000000000000000000000000000000000000".to_owned(),

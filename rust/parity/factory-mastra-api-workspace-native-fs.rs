@@ -1,5 +1,5 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::{Engine, alphabet};
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD};
 use chrono::{DateTime, SecondsFormat, Utc};
 use dev::session_runtime::workspace_fs::{Checkout, FsError, WorkspacePath, WorkspaceWriter};
 use rustix::io::Errno;
@@ -40,12 +40,30 @@ pub(super) async fn execute(storage: &ProjectReads, auth: &RequestAuth, id: &str
     }
 }
 
+fn decode_content(content: String) -> Result<Vec<u8>, FsError> {
+    const DECODER: GeneralPurpose = GeneralPurpose::new(
+        &alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    let mut bytes = content.into_bytes();
+    bytes.retain_mut(|byte| {
+        match *byte {
+            b'-' => *byte = b'+',
+            b'_' => *byte = b'/',
+            _ if byte.is_ascii_whitespace() => return false,
+            _ => (),
+        }
+        true
+    });
+    DECODER.decode(bytes).map_err(|_| FsError::System(Errno::ILSEQ))
+}
+
 fn mutate(writer: WorkspaceWriter<'_>, path: &str, mutation: Mutation) -> Result<Value, FsError> {
     match mutation {
         Mutation::Write { content, encoding, recursive } => {
             let bytes = match encoding {
                 Encoding::Utf8 => content.into_bytes(),
-                Encoding::Base64 => STANDARD.decode(content).map_err(|_| FsError::System(Errno::ILSEQ))?,
+                Encoding::Base64 => decode_content(content)?,
             };
             writer.write_file(path, &bytes, recursive)?;
         }

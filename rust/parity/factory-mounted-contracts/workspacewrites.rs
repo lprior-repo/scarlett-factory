@@ -89,6 +89,12 @@ async fn workspace_edits_survive_restart_and_are_removed_on_session_deletion() -
         fs::read(native.checkout().join("new/sub/x.bin"))?,
         [0, 255, 65, 128]
     );
+    for content in ["+/8", "-_8", "- _8=\n"] {
+        let payload = json!({"path":"new/sub/alternate.bin","encoding":"base64","content":content});
+        let (status, result) = api(&router, Method::POST, "write", Some(payload)).await?;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(fs::read(native.checkout().join("new/sub/alternate.bin"))?, [251, 255]);
+    }
     assert_eq!(
         api(
             &router,

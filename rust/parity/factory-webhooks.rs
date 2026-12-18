@@ -216,7 +216,7 @@ async fn github_ingress(
     let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
     eprintln!("[GitHub Webhook] {}", github_log(&metadata));
     if parsed.event == "push" {
-        return Ok(GithubIngress::Proxy);
+        return Ok(GithubIngress::Acknowledged(true));
     }
     let (Some(installation_id), Some(repository_id)) =
         (metadata.installation_id, metadata.repository_id)

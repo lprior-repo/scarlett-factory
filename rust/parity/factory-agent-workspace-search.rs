@@ -152,7 +152,8 @@ fn is_text_file(path: &str) -> bool {
 struct Walk<'a> {
     checkout: &'a Checkout,
     query: &'a Query,
-    filters: Vec<(String, Gitignore)>,
+    filters: Vec<(usize, Gitignore)>,
+    ignore: bool,
     budget: usize,
     entries: usize,
     output: String,
@@ -164,7 +165,10 @@ struct Walk<'a> {
 
 pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> {
     let root = checkout.resolve_path(&query.root)?;
+    let path = root.absolute();
+    let base = path.trim_start_matches('/');
     let mut walk = Walk {
+        ignore: query.ignore && !base.split('/').any(|part| part == "node_modules"),
         checkout,
         query: &query,
         filters: Vec::new(),
@@ -176,8 +180,6 @@ pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> 
         matches: 0,
         truncated: false,
     };
-    let path = root.absolute();
-    let base = path.trim_start_matches('/');
     if matches!(query.action, Action::Tree { .. }) {
         walk.output.push('.');
     }
@@ -188,6 +190,7 @@ pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> 
         }
         walk.grep(base)?;
     } else {
+        walk.load_ancestors(base)?;
         walk.directory(base, "", 0)?;
     }
     Ok(walk.finish())
@@ -202,6 +205,53 @@ fn joined(base: &str, name: &str) -> String {
 }
 
 impl Walk<'_> {
+    fn load_ignore(&mut self, base: &str) -> Result<(), FsError> {
+        let path = self.checkout.resolve_path(&joined(base, ".gitignore"))?;
+        let bytes = match self.checkout.read_bounded(&path, self.budget.min(65536)) {
+            Ok(bytes) => bytes,
+            Err(FsError::System(rustix::io::Errno::NOENT)) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        self.budget -= bytes.len();
+        let mut builder = GitignoreBuilder::new("");
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            builder.add_line(None, line).map_err(|_| FsError::Unsafe)?;
+        }
+        let start = if base.is_empty() { 0 } else { base.len() + 1 };
+        self.filters.push((start, builder.build().map_err(|_| FsError::Limit)?));
+        Ok(())
+    }
+
+    fn load_ancestors(&mut self, base: &str) -> Result<(), FsError> {
+        if !self.ignore || base.is_empty() {
+            return Ok(());
+        }
+        let mut parent = "";
+        for (depth, end) in base.match_indices('/').map(|(i, _)| i).chain([base.len()]).enumerate() {
+            if depth >= 32 {
+                return Err(FsError::Limit);
+            }
+            self.load_ignore(parent)?;
+            parent = &base[..end];
+            if self.ignored(parent, true) {
+                self.ignore = false;
+                self.filters.clear();
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn ignored(&self, path: &str, dir: bool) -> bool {
+        for (start, filter) in self.filters.iter().rev() {
+            let decision = filter.matched(&path[*start..], dir);
+            if !decision.is_none() {
+                return decision.is_ignore();
+            }
+        }
+        false
+    }
+
     fn directory(&mut self, base: &str, relative: &str, level: usize) -> Result<(), FsError> {
         if let Action::Tree { depth, .. } = &self.query.action
             && level >= *depth
@@ -221,22 +271,12 @@ impl Walk<'_> {
             .checked_sub(entries.len())
             .ok_or(FsError::Limit)?;
         let prev = self.filters.len();
-        if self.query.ignore
+        if self.ignore
             && entries
                 .iter()
                 .any(|e| e.name == ".gitignore" && e.kind == EntryKind::File)
         {
-            let path = self.checkout.resolve_path(&joined(base, ".gitignore"))?;
-            let bytes = self.checkout.read_bounded(&path, self.budget.min(65536))?;
-            self.budget -= bytes.len();
-            let mut builder = GitignoreBuilder::new("");
-            for line in String::from_utf8_lossy(&bytes).lines() {
-                builder.add_line(None, line).map_err(|_| FsError::Unsafe)?;
-            }
-            self.filters.push((
-                relative.to_owned(),
-                builder.build().map_err(|_| FsError::Limit)?,
-            ));
+            self.load_ignore(base)?;
         }
         if matches!(self.query.action, Action::Tree { .. }) {
             entries.sort_by_key(|entry| entry.kind == EntryKind::File);
@@ -247,10 +287,10 @@ impl Walk<'_> {
                 break;
             }
             let rel = joined(relative, &entry.name);
-            if !self.include(&entry, &rel) {
+            let path = joined(base, &entry.name);
+            if !self.include(&entry, &rel, &path) {
                 continue;
             }
-            let path = joined(base, &entry.name);
             if matches!(self.query.action, Action::Tree { .. }) {
                 self.output.push('\n');
                 for _ in 0..level {
@@ -271,12 +311,12 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn include(&self, entry: &Entry, rel: &str) -> bool {
+    fn include(&self, entry: &Entry, rel: &str, path: &str) -> bool {
         let dir = entry.kind == EntryKind::Directory;
         if !self.query.hidden && entry.name.starts_with('.') {
             return false;
         }
-        if self.query.ignore && dir && entry.name == "node_modules" {
+        if dir && (entry.name == ".git" || (self.ignore && entry.name == "node_modules")) {
             return false;
         }
         if let Action::Tree {
@@ -297,17 +337,7 @@ impl Walk<'_> {
         if !dir && !self.query.pattern.is_empty() && !self.query.pattern.is_match(rel) {
             return false;
         }
-        for (prefix, filter) in self.filters.iter().rev() {
-            let local = rel
-                .strip_prefix(prefix.as_str())
-                .unwrap_or(rel)
-                .trim_start_matches('/');
-            let decision = filter.matched(local, dir);
-            if !decision.is_none() {
-                return !decision.is_ignore();
-            }
-        }
-        true
+        !self.ignored(path, dir)
     }
 
     fn grep(&mut self, path: &str) -> Result<(), FsError> {
