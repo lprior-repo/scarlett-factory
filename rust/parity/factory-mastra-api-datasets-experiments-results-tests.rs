@@ -2,6 +2,39 @@ use super::super::*;
 use super::*;
 
 #[tokio::test]
+async fn experiment_start_admits_validations_without_claiming_execution() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_item(&pool, "ds", "start-item", 0, r#"{"q":"a"}"#, None).await?;
+    let path = "/api/datasets/ds/experiments";
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            path,
+            json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET,"scorerIds":["missing-scorer"]}),
+        ).await?,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Experiment scorers not found: missing-scorer"}),
+        )
+    );
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            path,
+            json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET}),
+        ).await?,
+        (StatusCode::NOT_IMPLEMENTED, json!({"error":"native_route_unavailable"}))
+    );
+    let persisted: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM mastra_experiments),(SELECT count(*) FROM mastra_experiment_results)",
+    ).fetch_one(&pool).await?;
+    assert_eq!(persisted, (0, 0));
+    Ok(())
+}
+
 async fn experiment_version_and_trial_never_wrap_or_silently_default() -> Result<(), Box<dyn Error>>
 {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

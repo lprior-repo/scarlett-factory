@@ -469,6 +469,13 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
+    if start_requested {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
+            &headers,
+        );
+    }
     let item_count = match sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"datasetVersion\"<=$2 AND (\"validTo\" IS NULL OR \"validTo\">$2) AND NOT \"isDeleted\"",
     )
