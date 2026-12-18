@@ -18,6 +18,7 @@ pub struct FreshCredentials<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialState<'a> {
+    #[cfg(test)]
     Unregistered,
     Fresh(FreshCredentials<'a>),
     #[cfg(test)]
@@ -26,6 +27,7 @@ pub enum CredentialState<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution<'a> {
+    #[cfg(test)]
     Unregistered,
     #[cfg(test)]
     RefreshError,
@@ -51,6 +53,7 @@ pub fn resolve_tenant_provider_default_model(
     current_model_id: Option<&str>,
 ) -> Resolution<'static> {
     let credentials = match credential_state {
+        #[cfg(test)]
         CredentialState::Unregistered => return Resolution::Unregistered,
         #[cfg(test)]
         CredentialState::RefreshError => return Resolution::RefreshError,
