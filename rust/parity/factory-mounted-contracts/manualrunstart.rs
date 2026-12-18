@@ -102,6 +102,47 @@ async fn seed_registered_run_target(pool: &sqlx::PgPool) -> TestResult {
 }
 
 #[tokio::test]
+async fn assigned_gpu_survives_controller_restart_and_kickoff_replay() -> TestResult {
+    for (assigned, other) in [
+        ("local-5090/qwen4-35b-a3b", "local-3090/qwen4-35b-a3b"),
+        ("local-3090/qwen4-35b-a3b", "local-5090/qwen4-35b-a3b"),
+    ] {
+        let fx = fixture().await?;
+        seed_registered_run_target(&fx.pool).await?;
+        crate::units::factory_intake_registry::registry_snapshot(&fx.pool, "local", PROJECT)
+            .await?;
+        let start = format!("/web/factory/projects/{PROJECT}/runs/start");
+        let overview = format!("/api/agent-controller/code/sessions/{SESSION}");
+        let body = json!({
+            "sessionId": SESSION, "threadTitle": "Assigned worker", "kickoffKey": KICKOFF,
+            "workItem": {"id":CARD, "role":"work", "input":{
+                "title":"Persisted work", "metadata":{"workerModelId":other}
+            }}
+        });
+        for (replayed, assignment) in [(false, assigned), (true, other)] {
+            sqlx::query("UPDATE factory_board_items SET metadata = jsonb_build_object('workerModelId',$2::text) WHERE id=$1::uuid")
+                .bind(CARD).bind(assignment).execute(&fx.pool).await?;
+            let router = integration_router(&fx, &["github"]);
+            let (status, result) = send(&router, Method::POST, &start, Some(body.clone())).await?;
+            assert_eq!(status, StatusCode::ACCEPTED, "{result}");
+            assert_eq!(result["prepared"]["replayed"], replayed);
+            let reopened = integration_router(&fx, &["github"]);
+            let (status, state) = send(&reopened, Method::GET, &overview, None).await?;
+            assert_eq!(status, StatusCode::OK, "{state}");
+            assert_eq!(state["modelId"], assigned);
+            let selection: Value = sqlx::query_scalar(
+                "SELECT metadata->'factoryModelSelection' FROM mastra_threads WHERE id=$1",
+            )
+            .bind(SESSION)
+            .fetch_one(&fx.pool)
+            .await?;
+            assert_eq!(selection, json!({"kind":"model"}));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn manual_run_start_persists_registered_session_and_schedules_work_without_dispatch()
 -> TestResult {
     let fx = fixture().await?;

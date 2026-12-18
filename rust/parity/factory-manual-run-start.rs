@@ -11,20 +11,11 @@ use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_mastra_api_agent_generate::queue_reserved;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
-use super::factory_tenant_credentials::{prime_tenant_credentials_for_tenant, snapshot_providers};
-use super::factory_tenant_model_fallback::{
-    BUILD_MODE_MODEL, CredentialState, FreshCredentials, default_candidate,
-};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::insert_split_card;
 
 const LOCAL: &str = "local";
-const REVIEW_MODEL: &str = "openai/gpt-6-luna";
-const WORK_MODELS: &[&str] = &[
-    "local-5090/qwen3.8-27b-uncensored",
-    "local-3090/qwen3.8-27b-uncensored",
-];
 const TARGET_INSTRUCTION: &str = "Target repository: ";
 const UNNAMED_INSTRUCTION: &str = "This card names no repository.";
 
@@ -58,19 +49,12 @@ pub(super) trait RunStartController {
         title: &str,
         pin: bool,
     ) -> Result<(), ControllerError>;
-    async fn set_thread_setting(
-        &self,
-        thread: &str,
-        key: &str,
-        value: &Value,
-    ) -> Result<(), ControllerError>;
     async fn set_tool_policy(
         &self,
         session: &str,
         tool: &str,
         policy: &str,
     ) -> Result<(), ControllerError>;
-    async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
 }
 
 pub(super) struct LiveController {
@@ -108,26 +92,6 @@ impl RunStartController for LiveController {
         Ok(factory_run_start_session::plugin_instructions(&session))
     }
 
-    async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError> {
-        if let Some(model) = request["defaultModelId"].as_str() {
-            return Ok(Some(model.to_owned()));
-        }
-        let org = request["orgId"].as_str().unwrap_or(LOCAL);
-        let user = request["ownerUserId"].as_str().unwrap_or(LOCAL);
-        let scope = request["modelScope"].as_str().unwrap_or_default();
-        let providers = snapshot_providers(org, user, scope);
-        let ids: Vec<&str> = providers.iter().flatten().map(String::as_str).collect();
-        let state = if providers.is_some() {
-            CredentialState::Fresh(FreshCredentials {
-                available_provider_ids: &ids,
-                deployment_provider_allowlist: &[],
-            })
-        } else {
-            CredentialState::Unregistered
-        };
-        Ok(default_candidate(state, Some(BUILD_MODE_MODEL)).map(str::to_owned))
-    }
-
     async fn set_state(
         &self,
         session: &str,
@@ -162,16 +126,6 @@ impl RunStartController for LiveController {
         pin: bool,
     ) -> Result<(), ControllerError> {
         factory_run_start_session::rename_thread(&self.pool, thread, title, pin).await?;
-        Ok(())
-    }
-
-    async fn set_thread_setting(
-        &self,
-        thread: &str,
-        key: &str,
-        value: &Value,
-    ) -> Result<(), ControllerError> {
-        factory_run_start_session::set_thread_setting(&self.pool, thread, key, value).await?;
         Ok(())
     }
 }
@@ -243,7 +197,7 @@ pub(super) async fn start(
         )));
     }
     let pool = &storage.pool;
-    let (scope, session_model) = session_model(pool, request.project).await?;
+    let scope = session_scope(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
     let item_metadata = match stored {
         Some(card) => card.metadata.as_ref(),
@@ -316,57 +270,21 @@ pub(super) async fn start(
         }
     }
     controller.set_state(request.session, state).await?;
-    prime_tenant_credentials_for_tenant(
-        pool,
-        &storage.sandbox_env_key,
-        LOCAL,
-        &source.owner,
-        scope,
-    )
-    .await;
-
-    let context_model = (request.role == "review").then_some(REVIEW_MODEL);
-    let pinned = item_metadata
-        .and_then(|metadata| metadata.get("workerModelId"))
-        .and_then(Value::as_str)
-        .filter(|model| request.role == "work" && WORK_MODELS.contains(model));
-    let mut hydrate = json!({"orgId": LOCAL, "modelScope": scope, "ownerUserId": source.owner});
-    if let Some(model) = context_model.or(pinned).or(session_model.as_deref()) {
-        hydrate["defaultModelId"] = Value::String(model.to_owned());
-    }
-    let selected = controller.hydrate(hydrate).await?;
-    if let (None, Some(pinned)) = (context_model, pinned)
-        && selected.as_deref() != Some(pinned)
-    {
-        return Ok(Started::Refused(format!(
-            "Could not start Factory work on its assigned model {pinned}"
-        )));
-    }
     controller
         .set_tool_policy(request.session, "factory_report_outcome", "allow")
         .await?;
     controller
         .rename_thread(request.session, request.thread_title, false)
         .await?;
-    controller
-        .set_thread_setting(request.session, "factorySessionId", &json!(request.session))
-        .await?;
 
-    let prepared = match prepare_with_retry(pool, request, source, &resource).await? {
+    let pin_worker = request.role == "work" && !untrusted;
+    let prepared = match prepare_with_retry(pool, request, source, &resource, pin_worker).await? {
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
     };
-    if prepared.card_written {
-        if request.deferred.is_none() {
-            bump_board_version(pool, LOCAL, request.project).await?;
-        }
+    if !prepared.replayed {
         feed.touch(request.project);
-    }
-    if request.deferred.is_none() {
-        controller
-            .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
-            .await?;
     }
     let kickoff_status = if request.message.is_some() {
         "pending"
@@ -386,36 +304,17 @@ pub(super) async fn start(
     }})))
 }
 
-async fn session_model(
-    pool: &PgPool,
-    project: &str,
-) -> Result<(&'static str, Option<String>), sqlx::Error> {
-    let (scope, default_model): (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT model_scope, default_model_id FROM factory_projects \
-         WHERE id = $1::uuid AND org_id = $2",
+async fn session_scope(pool: &PgPool, project: &str) -> Result<&'static str, sqlx::Error> {
+    let scope: Option<String> = sqlx::query_scalar(
+        "SELECT model_scope FROM factory_projects WHERE id = $1::uuid AND org_id = $2",
     )
     .bind(project)
     .bind(LOCAL)
     .fetch_one(pool)
     .await?;
-    if matches!(scope.as_deref(), Some("factory" | "hybrid")) {
-        return Ok(("factory", default_model.filter(|model| !model.is_empty())));
-    }
-    let personal = sqlx::query_scalar::<_, String>(
-        "SELECT model_id FROM user_default_models WHERE org_id = $1 AND user_id = $2",
-    )
-    .bind(LOCAL)
-    .bind(LOCAL)
-    .fetch_optional(pool)
-    .await;
-    Ok(match personal {
-        Ok(model) => ("user", model.filter(|model| !model.is_empty())),
-        Err(failure) => {
-            eprintln!(
-                "[Factory] Owner default model lookup failed; using the mode default model: {failure}"
-            );
-            ("user", None)
-        }
+    Ok(match scope.as_deref() {
+        Some("factory" | "hybrid") => "factory",
+        _ => "user",
     })
 }
 
@@ -424,7 +323,6 @@ struct Prepared {
     binding: String,
     revision: i64,
     replayed: bool,
-    card_written: bool,
 }
 
 async fn prepare_with_retry(
@@ -432,6 +330,7 @@ async fn prepare_with_retry(
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
+    pin_worker: bool,
 ) -> Result<Result<Prepared, Rejection>, StartError> {
     let mut attempt = 0;
     loop {
@@ -445,10 +344,9 @@ async fn prepare_with_retry(
             tx.rollback().await?;
             return Ok(Err(Rejection::Superseded));
         }
-        match prepare(&mut tx, request, source, resource).await {
+        match prepare(&mut tx, request, source, resource, pin_worker).await {
             Ok(Ok(prepared)) => {
                 if request.deferred.is_some() {
-                    stage_registration_metadata(&mut tx, request, &prepared).await?;
                     commit_registration(tx).await.map_err(StartError::Commit)?;
                 } else {
                     tx.commit().await?;
@@ -463,30 +361,15 @@ async fn prepare_with_retry(
                 tx.rollback().await?;
                 attempt += 1;
                 if attempt == 3
-                    || !failure.as_database_error().is_some_and(|db| db.is_unique_violation())
+                    || !failure
+                        .as_database_error()
+                        .is_some_and(|db| db.is_unique_violation())
                 {
                     return Err(failure.into());
                 }
             }
         }
     }
-}
-
-async fn stage_registration_metadata(
-    tx: &mut PgConnection,
-    request: &StartRequest<'_>,
-    prepared: &Prepared,
-) -> Result<(), sqlx::Error> {
-    if prepared.card_written {
-        bump_board_version(&mut *tx, LOCAL, request.project).await?;
-    }
-    factory_run_start_session::set_thread_setting(
-        tx,
-        request.session,
-        "factoryWorkItemId",
-        &json!(prepared.item),
-    )
-    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -500,11 +383,13 @@ struct StoredCard {
     sessions: Option<Value>,
     revision: i64,
     primary_type: Option<String>,
+    worker_model: Option<String>,
 }
 
 const STORED_CARD: &str = "\
     SELECT b.id::text AS id, b.work_item_id, w.id IS NOT NULL AS joined, b.board, \
            b.stages::jsonb AS stages, b.stage_history::jsonb AS stage_history, \
+           b.metadata::jsonb ->> 'workerModelId' AS worker_model, \
            b.sessions::jsonb AS sessions, b.revision::bigint AS revision, \
            (SELECT s.source_type FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id \
             ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1) AS primary_type \
@@ -674,6 +559,7 @@ async fn prepare(
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
+    pin_worker: bool,
 ) -> Result<Result<Prepared, String>, sqlx::Error> {
     let project = request.project;
     let prior: Option<(String, String)> = sqlx::query_as(
@@ -707,7 +593,6 @@ async fn prepare(
                     binding: binding_id,
                     revision: card.revision,
                     replayed: true,
-                    card_written: false,
                 }));
             }
         }
@@ -736,17 +621,35 @@ async fn prepare(
             None => None,
         },
     };
-    let (item, revision) = match existing {
+    let (item, revision, worker_model) = match existing {
         Some(card) if !card.joined => return Ok(Err(orphan(&card))),
         Some(card) => {
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
-            (card.id, revision)
+            (card.id, revision, card.worker_model)
         }
         None => match insert_card(tx, request, session, now).await? {
-            Ok(id) => (id, 1),
+            Ok(id) => {
+                let model = request
+                    .input
+                    .get("metadata")
+                    .and_then(|metadata| metadata.get("workerModelId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                (id, 1, model)
+            }
             Err(message) => return Ok(Err(message)),
         },
     };
+    let pinned = worker_model.as_deref().filter(|id| {
+        pin_worker
+            && matches!(
+                id.split_once('/'),
+                Some((
+                    "local-5090" | "local-3090",
+                    "qwen4-35b-a3b" | "qwen3.8-27b-uncensored"
+                ))
+            )
+    });
 
     sqlx::query(
         "UPDATE factory_run_bindings SET status = 'revoked', revoked_at = $4 \
@@ -795,12 +698,13 @@ async fn prepare(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    factory_run_start_session::bind_work_item(tx, request.session, resource, &item, pinned).await?;
+    bump_board_version(&mut *tx, LOCAL, project).await?;
     Ok(Ok(Prepared {
         item,
         binding,
         revision,
         replayed: false,
-        card_written: true,
     }))
 }
 

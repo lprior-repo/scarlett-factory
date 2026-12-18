@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use dev::session_runtime::{LiveSession, SessionError, SessionRegistry, SessionSpec};
-use serde_json::{Map, Value};
-use sqlx::PgPool;
-use sqlx::types::Json;
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
 
 pub(super) struct CreateSession<'a> {
     pub(super) owner: &'a str,
@@ -62,17 +61,24 @@ pub(super) async fn rename_thread(
     Ok(())
 }
 
-pub(super) async fn set_thread_setting<'e>(
-    executor: impl sqlx::PgExecutor<'e>,
-    thread: &str,
-    key: &str,
-    value: &Value,
+pub(super) async fn bind_work_item(
+    tx: &mut PgConnection,
+    session: &str,
+    resource: &str,
+    item: &str,
+    worker_model: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    let written = sqlx::query(SET_THREAD_SETTING)
-        .bind(thread)
-        .bind(key)
-        .bind(Json(value))
-        .execute(executor)
+    let mut fields = json!({"factorySessionId":session, "factoryWorkItemId":item});
+    if let Some(model) = worker_model {
+        fields["currentModelId"] = json!(model);
+        fields["factoryModelSelection"] = json!({"kind":"model"});
+        fields["modelPersistenceVersion"] = json!(2);
+    }
+    let written = sqlx::query(BIND_WORK_ITEM)
+        .bind(session)
+        .bind(resource)
+        .bind(fields)
+        .execute(tx)
         .await?;
     if written.rows_affected() == 0 {
         return Err(sqlx::Error::RowNotFound);
@@ -85,7 +91,7 @@ const RENAME_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
     "updatedAt" = NOW(), "updatedAtZ" = NOW()
     WHERE id = $1"#;
 
-const SET_THREAD_SETTING: &str = r#"UPDATE mastra_threads SET
-    metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
+const BIND_WORK_ITEM: &str = r#"UPDATE mastra_threads SET
+    metadata = COALESCE(metadata, '{}'::jsonb) || $3::jsonb,
     "updatedAt" = NOW(), "updatedAtZ" = NOW()
-    WHERE id = $1"#;
+    WHERE id = $1 AND "resourceId" = $2"#;

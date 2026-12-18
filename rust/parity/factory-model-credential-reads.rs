@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::factory_js_text::is_whitespace;
 use super::factory_model_projection::{
     AccessLevel, AccessName, CredentialKind, CredentialScope, TenantCredentialGrant,
@@ -203,26 +201,6 @@ pub(super) fn missing_key(owner: Option<&str>, provider: &str, model: &str) -> S
     format!(
         "No usable {provider} credential is available for {provider}/{model}. This Factory uses {advice}"
     )
-}
-
-pub(crate) async fn read_credential_snapshot(
-    pool: &PgPool,
-    org: &str,
-    user: &str,
-    key: &SecretKey,
-    scope: CredentialScope,
-) -> Result<BTreeMap<String, Value>, CredentialReadError> {
-    let mut snapshot = BTreeMap::new();
-    for row in read_secret_rows(pool, org, user, key).await? {
-        let row_scope = match row.scope {
-            Scope::User => CredentialScope::User,
-            Scope::Org => CredentialScope::Org,
-        };
-        if row_scope == scope {
-            snapshot.insert(row.provider, row.secret);
-        }
-    }
-    Ok(snapshot)
 }
 
 pub(super) async fn list_initialized_credentials(
