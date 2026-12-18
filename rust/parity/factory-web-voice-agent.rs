@@ -7,6 +7,8 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
+use futures_util::StreamExt;
+use rig_reqwest::reqwest;
 use serde_json::{Map, Value, json};
 
 pub(in crate::units) enum Action {
@@ -150,47 +152,114 @@ async fn speak(
         "{}/audio/speech",
         provider::openai_base_url().trim_end_matches('/')
     );
-    let fail = || {
-        native_json(
-            StatusCode::BAD_GATEWAY,
-            json!({"error":"Failed to generate speech"}),
-            headers,
-        )
-    };
-    let mut response = match storage
+    let response = storage
         .provider_check_client
         .post(url)
         .bearer_auth(key)
         .json(&options)
         .timeout(Duration::from_secs(60))
         .send()
-        .await
-    {
-        Ok(response) if response.status().is_success() => response,
+        .await;
+    relay_speech(response, content_type, headers).await
+}
+
+async fn relay_speech(
+    response: Result<reqwest::Response, reqwest::Error>,
+    content_type: &'static str,
+    headers: &HeaderMap,
+) -> Response {
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let fail = || {
+        native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Failed to generate speech"}),
+            headers,
+        )
+    };
+    let mut response = match response {
+        Ok(response)
+            if response.status().is_success()
+                && response
+                    .content_length()
+                    .is_none_or(|size| size <= LIMIT as u64) =>
+        {
+            response
+        }
         _ => return fail(),
     };
-    const LIMIT: usize = 16 * 1024 * 1024;
-    let size = response.content_length().unwrap_or(0);
-    if size > LIMIT as u64 {
-        return fail();
-    }
-    let mut audio = Vec::with_capacity(size as usize);
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) if chunk.len() <= LIMIT - audio.len() => {
-                audio.extend_from_slice(&chunk)
-            }
-            Ok(None) => break,
-            _ => return fail(),
-        }
-    }
-    if audio.is_empty() {
-        return fail();
-    }
-    let mut reply = Response::new(Body::from(audio));
+    let first = match response.chunk().await {
+        Ok(Some(chunk)) if !chunk.is_empty() && chunk.len() <= LIMIT => chunk,
+        _ => return fail(),
+    };
+    let remaining = LIMIT - first.len();
+    let rest = futures_util::stream::try_unfold(
+        (response, remaining),
+        |(mut response, remaining)| async move {
+            let Some(chunk) = response.chunk().await.map_err(std::io::Error::other)? else {
+                return Ok(None);
+            };
+            let remaining = remaining
+                .checked_sub(chunk.len())
+                .ok_or_else(|| std::io::Error::other("Speech response exceeded size limit"))?;
+            Ok::<_, std::io::Error>(Some((chunk, (response, remaining))))
+        },
+    );
+    let audio = futures_util::stream::once(async move { Ok(first) }).chain(rest);
+    let mut reply = Response::new(Body::from_stream(audio));
     reply.headers_mut().insert(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static(content_type),
     );
     cors(reply, headers)
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+    use axum::{Router, body::Bytes, routing::get};
+    use std::{error::Error, io};
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn speech_releases_first_frame_before_eof_and_rejects_empty_audio()
+    -> Result<(), Box<dyn Error>> {
+        let app = Router::new()
+            .route(
+                "/speech",
+                get(|| async {
+                    let first = futures_util::stream::once(async {
+                        Ok::<_, io::Error>(Bytes::from_static(b"RIFF"))
+                    });
+                    Body::from_stream(first.chain(futures_util::stream::pending()))
+                }),
+            )
+            .route("/empty", get(|| async { Body::empty() }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()?;
+        let request = |path| client.get(format!("http://{addr}/{path}")).send();
+        let headers = HeaderMap::new();
+        let reply = timeout(
+            Duration::from_secs(2),
+            relay_speech(request("speech").await, "audio/wav", &headers),
+        )
+        .await?;
+        assert_eq!(reply.status(), StatusCode::OK);
+        assert_eq!(reply.headers()[header::CONTENT_TYPE], "audio/wav");
+        let mut stream = reply.into_body().into_data_stream();
+        let first = timeout(Duration::from_secs(2), stream.next())
+            .await?
+            .ok_or("missing first frame")??;
+        assert_eq!(first.as_ref(), b"RIFF");
+        for path in ["empty", "missing"] {
+            let reply = relay_speech(request(path).await, "audio/mpeg", &headers).await;
+            assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        Ok(())
+    }
 }

@@ -120,6 +120,13 @@ fn matching(bytes: &[u8], id: u32) -> Option<Value> {
     Some(message["result"].take())
 }
 
+fn append_sse_data(line: &[u8], data: &mut Vec<u8>) {
+    if let Some(field) = line.strip_prefix(b"data:") {
+        data.extend_from_slice(field.strip_prefix(b" ").unwrap_or(field));
+        data.push(b'\n');
+    }
+}
+
 async fn reply(mut response: reqwest::Response, id: u32) -> Option<Value> {
     let sse = response
         .headers()
@@ -133,34 +140,48 @@ async fn reply(mut response: reqwest::Response, id: u32) -> Option<Value> {
     let mut bytes = Vec::new();
     let mut data = Vec::new();
     let mut start = 0;
+    let mut scan = 0;
+    let mut skip_lf = false;
     while let Some(chunk) = response.chunk().await.ok()? {
         if chunk.len() > MAX_BYTES.saturating_sub(bytes.len()) {
             return None;
         }
-        let old = bytes.len();
         bytes.extend_from_slice(&chunk);
         if !sse {
             continue;
         }
-        for pos in old..bytes.len() {
-            if bytes[pos] != b'\n' {
-                continue;
-            }
-            let line = &bytes[start..pos];
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            start = pos + 1;
-            if line.is_empty() {
-                if let Some(result) = matching(&data, id) {
-                    return Some(result);
+        while scan < bytes.len() {
+            if skip_lf {
+                skip_lf = false;
+                if bytes[scan] == b'\n' {
+                    scan += 1;
+                    start = scan;
+                    continue;
                 }
-                data.clear();
-            } else if let Some(field) = line.strip_prefix(b"data:") {
-                data.extend_from_slice(field.strip_prefix(b" ").unwrap_or(field));
-                data.push(b'\n');
+            }
+            if matches!(bytes[scan], b'\r' | b'\n') {
+                let empty = scan == start;
+                append_sse_data(&bytes[start..scan], &mut data);
+                skip_lf = bytes[scan] == b'\r';
+                scan += 1;
+                start = scan;
+                if empty {
+                    if let Some(result) = matching(&data, id) {
+                        return Some(result);
+                    }
+                    data.clear();
+                }
+            } else {
+                scan += 1;
             }
         }
     }
-    matching(if sse { &data } else { &bytes }, id)
+    if sse {
+        append_sse_data(&bytes[start..], &mut data);
+        matching(&data, id)
+    } else {
+        matching(&bytes, id)
+    }
 }
 
 pub(super) async fn discover(

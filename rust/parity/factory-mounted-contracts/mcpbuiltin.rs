@@ -192,6 +192,10 @@ async fn executes_native_tool_and_reads_processor_result_through_new_router() ->
         -32602
     );
     let listing = rpc(&router, path, call).await?;
+    assert_eq!(listing["result"]["isError"], false);
+    let unknown = rpc(&router, path, tool("missing_tool", json!({}))).await?;
+    assert_eq!(unknown["error"]["code"], -32602);
+    assert_eq!(unknown["error"]["message"], "Unknown tool: missing_tool");
     assert!(
         listing["result"]["structuredContent"]["agents"]
             .as_array()

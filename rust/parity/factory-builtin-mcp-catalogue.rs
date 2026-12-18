@@ -238,12 +238,12 @@ impl<'a> Catalogue<'a> {
             .and_then(Value::as_str)
             .ok_or_else(invalid)?;
         match self.execute(name, params.get("arguments")).await? {
-            Execution::UnknownTool => Err((-32602, "Unknown tool".to_owned())),
+            Execution::UnknownTool => Err((-32602, format!("Unknown tool: {name}"))),
             Execution::Failure(text) => {
                 Ok(json!({"isError":true,"content":[{"type":"text","text":text}]}))
             }
             Execution::Success(value) => {
-                let mut reply = json!({"content":[{"type":"text","text":value.to_string()}]});
+                let mut reply = json!({"isError":false,"content":[{"type":"text","text":value.to_string()}]});
                 if value.is_object() {
                     reply["structuredContent"] = value;
                 }

@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
 use mastra_memory::om::{
+    config::{MIN_OBSERVATION_THRESHOLD, StoredOmRecord},
     error::OmError,
     message::{OmMessage, count_message, count_messages, get_unobserved_messages},
     observation_groups::observation_context_chunks,
@@ -49,6 +50,10 @@ pub(in super::super) enum Error {
     Write(#[from] OmLifecycleError),
     #[error(transparent)]
     Memory(#[from] mastra_pg::mastra_memory::MemoryError),
+    #[error(transparent)]
+    Settings(#[from] mastra_pg::memory_settings::MemorySettingsError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
 }
 
 pub(in super::super) struct Prepared {
@@ -125,6 +130,55 @@ pub(super) async fn context(
     Ok(sections)
 }
 
+pub(super) async fn scoped_config(
+    pool: &PgPool,
+    auth: &super::RequestAuth,
+    resource: &str,
+) -> Result<Option<Value>, Error> {
+    let key = if resource == auth.user_id {
+        std::borrow::Cow::Borrowed(auth.user_id.as_str())
+    } else if super::super::super::factory_projects::is_uuid(resource)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $1::uuid AND org_id = $2)",
+        )
+        .bind(resource)
+        .bind(&auth.org_id)
+        .fetch_one(pool)
+        .await?
+    {
+        format!("factory-project:{resource}").into()
+    } else {
+        return Ok(None);
+    };
+    let stored = mastra_pg::memory_settings::get_record(pool, &auth.org_id, &key).await?;
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
+    Ok(with_thresholds(
+        defaults,
+        &StoredOmRecord::from_json(Some(&stored)),
+    ))
+}
+
+fn with_thresholds(defaults: &Value, stored: &StoredOmRecord) -> Option<Value> {
+    if stored.observation_threshold.is_none() && stored.reflection_threshold.is_none() {
+        return None;
+    }
+    let mut config = defaults.clone();
+    if let Some(tokens) = stored.observation_threshold {
+        let tokens = tokens.max(MIN_OBSERVATION_THRESHOLD);
+        config["observation"]["messageTokens"] = json!(tokens);
+        config["observation"]["bufferTokens"] = json!((tokens / 5.0).floor());
+        config["observation"]["blockAfter"] = json!(tokens * 2.0);
+    }
+    if let Some(tokens) = stored.reflection_threshold {
+        config["reflection"]["observationTokens"] = json!(tokens);
+        config["reflection"]["blockAfter"] = json!((tokens * 1.1).round());
+    }
+    Some(config)
+}
+
 pub(super) async fn prepare(
     pool: &PgPool,
     run: &mut Run,
@@ -132,7 +186,8 @@ pub(super) async fn prepare(
     http: &RigHttp,
     wire: &WireRequest,
 ) -> Result<Prepared, Error> {
-    let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
+    let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
+    let config = run.observer_config.as_ref().unwrap_or(defaults);
     let mut record = get_or_create(pool, &run.thread, &run.resource, now, config).await?;
     if record.resource_id != run.resource || record.thread_id.as_deref() != Some(&run.thread) {
         return Err(Error::Scope);
@@ -371,6 +426,64 @@ mod tests {
     use super::super::sha256_hex;
     use super::*;
     use factory_turn::turn_wire::WireKind;
+
+    #[test]
+    fn configured_thresholds_change_observation_and_reflection_windows()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
+        let config = with_thresholds(
+            defaults,
+            &StoredOmRecord {
+                observation_threshold: Some(4_000.0),
+                reflection_threshold: Some(13_000.0),
+                ..StoredOmRecord::default()
+            },
+        )
+        .ok_or("missing configuration override")?;
+        assert_eq!(
+            budget(&config["observation"]["messageTokens"]),
+            Some(Threshold::Fixed(4_000.0))
+        );
+        assert_eq!(config["observation"]["blockAfter"].as_f64(), Some(8_000.0));
+        assert_eq!(
+            budget(&config["reflection"]["observationTokens"]),
+            Some(Threshold::Fixed(13_000.0))
+        );
+        assert_eq!(config["observation"]["bufferTokens"].as_f64(), Some(800.0));
+        assert!(with_thresholds(defaults, &StoredOmRecord::default()).is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn observer_thresholds_use_only_personal_or_owned_project_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fx = crate::units::observability_traces::delta_tests::fixture().await?;
+        let auth = super::super::RequestAuth {
+            org_id: "local".into(),
+            user_id: "local".into(),
+        };
+        let project = "2a10cbb5-ce8b-47cf-b5c9-ea6d6aa63f07";
+        sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Observer', now(), now())")
+            .bind(project).execute(&fx.pool).await?;
+        sqlx::query("INSERT INTO memory_settings (id, org_id, user_id, observation_threshold, created_at, updated_at) VALUES (gen_random_uuid(), 'local', 'local', 12000, now(), now()), (gen_random_uuid(), 'local', $1, 8000, now(), now()), (gen_random_uuid(), 'local', 'other', 6000, now(), now())")
+            .bind(format!("factory-project:{project}")).execute(&fx.pool).await?;
+        for (resource, tokens) in [("local", 12000.0), (project, 8000.0)] {
+            let config = scoped_config(&fx.pool, &auth, resource)
+                .await?
+                .ok_or("expected thresholds")?;
+            assert_eq!(
+                config["observation"]["messageTokens"].as_f64(),
+                Some(tokens)
+            );
+        }
+        assert!(scoped_config(&fx.pool, &auth, "other").await?.is_none());
+        sqlx::query("UPDATE factory_projects SET org_id='foreign' WHERE id=$1::uuid")
+            .bind(project)
+            .execute(&fx.pool)
+            .await?;
+        assert!(scoped_config(&fx.pool, &auth, project).await?.is_none());
+        Ok(())
+    }
 
     #[test]
     fn captured_anthropic_observer_request() -> Result<(), Box<dyn std::error::Error>> {

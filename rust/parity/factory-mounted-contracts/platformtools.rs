@@ -63,10 +63,13 @@ async fn mcp(headers: HeaderMap, Json(message): Json<Value>) -> Response {
             .into_response()
         }
         Some("tools/list") if message["params"]["cursor"] == "page-two" => {
-            let data = json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{"name":"archive","description":"Archive an item.","inputSchema":{"type":"object"}}]}});
+            let data = json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{"name":"archive","description":"Archive an item.","inputSchema":{"type":"object"}}]}}).to_string();
+            let Some((first, second)) = data.split_once(",\"result\":") else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
             (
                 [(header::CONTENT_TYPE, "text/event-stream")],
-                format!(": ready\r\n\r\ndata: {data}\r\n\r\n"),
+                format!(": ready\rdata: {first},\rdata: \"result\":{second}\r\r"),
             )
                 .into_response()
         }

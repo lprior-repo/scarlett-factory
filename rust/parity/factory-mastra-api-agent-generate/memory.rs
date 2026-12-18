@@ -67,6 +67,7 @@ pub(super) struct Run {
     history: Vec<Value>,
     active_observations: bool,
     observation_parts: Vec<Value>,
+    observer_config: Option<Value>,
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
@@ -238,6 +239,13 @@ pub(super) async fn prepare(
             Err(_) => return Err(storage_failure(headers)),
         }
     }
+    let observer_config = if call.agent_id == "code-agent" && call.stream {
+        observer::scoped_config(pool, auth, resource)
+            .await
+            .map_err(|_| storage_failure(headers))?
+    } else {
+        None
+    };
     let credential = if call.agent_id == "code-agent" {
         let provider = super::AgentProvider::from(call.provider).name();
         sqlx::query_scalar::<_, String>(
@@ -281,6 +289,7 @@ pub(super) async fn prepare(
             history,
             active_observations: !context.is_empty(),
             observation_parts: Vec::new(),
+            observer_config,
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
             incoming,
@@ -1604,6 +1613,7 @@ mod ordered_tool_tests {
             history: Vec::new(),
             active_observations: false,
             observation_parts: Vec::new(),
+            observer_config: None,
             estimated: false,
             task_steps: vec![step],
             incoming: None,
