@@ -158,6 +158,37 @@ async fn ungrouped_uses_bound_root_predicates_and_has_no_synthetic_empty_row() -
     Ok(())
 }
 
+#[tokio::test]
+async fn not_includes_matches_absent_or_nonmatching_tags() -> Result<()> {
+    let fx = fixture().await?;
+    let app = router_for(&fx).await?;
+    seed(
+        &fx.pool,
+        json!([
+            {"id":"empty","env":"empty","minute":0,"elapsed":1,"tags":[]},
+            {"id":"malformed","env":"malformed","minute":0,"elapsed":1,"tags":{"alpha":true}},
+            {"id":"missing","env":"missing","minute":0,"elapsed":1},
+            {"id":"nonstring","env":"nonstring","minute":0,"elapsed":1,"tags":[123,null,"   "]},
+            {"id":"other","env":"other","minute":0,"elapsed":1,"tags":["beta"]},
+            {"id":"match","env":"match","minute":0,"elapsed":1,"tags":["alpha"]}
+        ]),
+    )
+    .await?;
+    let request = json!({"timeRange":window(),"groupBy":["environment"],"measures":["count"],
+        "where":{"op":"notIncludes","path":"tags","value":"alpha"}});
+    assert_eq!(
+        submit(&app, request, StatusCode::OK).await?,
+        json!({"rows":[
+            {"dimensions":{"environment":"empty"},"measures":{"count":1}},
+            {"dimensions":{"environment":"malformed"},"measures":{"count":1}},
+            {"dimensions":{"environment":"missing"},"measures":{"count":1}},
+            {"dimensions":{"environment":"nonstring"},"measures":{"count":1}},
+            {"dimensions":{"environment":"other"},"measures":{"count":1}}
+        ],"truncated":false})
+    );
+    Ok(())
+}
+
 async fn large_labels(pool: &PgPool, label_size: i32) -> Result<()> {
     sqlx::query(
         r#"UPDATE public.mastra_ai_spans
