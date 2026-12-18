@@ -99,6 +99,13 @@ impl FixtureServer {
         self.state.lock().unwrap().requests.clone()
     }
 
+    pub fn set_primary_project_model(&self, model_id: &str, model_scope: &str) {
+        let mut state = self.state.lock().unwrap();
+        let project = &mut state.projects[0];
+        project["defaultModelId"] = json!(model_id);
+        project["modelScope"] = json!(model_scope);
+    }
+
     pub fn add_work_item(&self, item: Value) {
         self.state.lock().unwrap().work_items.push(item);
     }

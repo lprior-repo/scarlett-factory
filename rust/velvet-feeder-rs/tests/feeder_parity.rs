@@ -7,7 +7,7 @@ mod factory_fixture;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use serde_json::Value;
 
@@ -44,16 +44,7 @@ fn check(name: &str, ready: &str) -> TestResult {
     let server = factory_fixture::FixtureServer::new();
     configure_scenario(&server, name)?;
 
-    let output = Command::new(env!("CARGO_BIN_EXE_velvet-feeder"))
-        .args(["feed", "--once"])
-        .env("HOME", &home)
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", home.join("bin").display()),
-        )
-        .env("FACTORY_URL", server.url())
-        .current_dir(home.join("src/velvet-ballistics"))
-        .output()?;
+    let output = run_feed_once(&home, &server)?;
 
     let stdout: Vec<String> = String::from_utf8(output.stdout)?
         .lines()
@@ -105,6 +96,22 @@ fn check(name: &str, ready: &str) -> TestResult {
     Ok(())
 }
 
+fn run_feed_once(
+    home: &Path,
+    server: &factory_fixture::FixtureServer,
+) -> Result<Output, std::io::Error> {
+    Command::new(env!("CARGO_BIN_EXE_velvet-feeder"))
+        .args(["feed", "--once"])
+        .env("HOME", home)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .env("FACTORY_URL", server.url())
+        .current_dir(home.join("src/velvet-ballistics"))
+        .output()
+}
+
 fn normalize_request_id(line: &str) -> String {
     match line.split_once("\"requestId\":\"") {
         Some((head, rest)) => match rest.split_once('"') {
@@ -123,6 +130,34 @@ fn provisions_lanes_and_dispatches_nothing_when_no_bead_is_ready() -> TestResult
 #[test]
 fn claims_and_dispatches_one_ready_bead_to_planning() -> TestResult {
     check("one_ready_bead", READY_BEAD)
+}
+
+#[test]
+fn reconciles_existing_project_with_matching_model_and_user_scope() -> TestResult {
+    const PROJECT_ID: &str = "25f2524e-439f-4a78-b524-c13801228534";
+    const MODEL_ID: &str = "local-5090/qwen3.8-27b-uncensored";
+
+    let home = scratch_home("user_model_scope")?;
+    write_stub_bd(&home, "[]")?;
+    let server = factory_fixture::FixtureServer::new();
+    server.set_primary_project_model(MODEL_ID, "user");
+
+    let output = run_feed_once(&home, &server)?;
+    let requests = server.requests();
+    let _ = fs::remove_dir_all(&home);
+
+    assert_eq!(output.status.code(), Some(0), "feeder exit");
+    let path = format!("/web/factory/projects/{PROJECT_ID}");
+    let mut patches = requests
+        .iter()
+        .filter(|r| r.method == "PATCH" && r.path == path);
+    let repair = patches.next().ok_or("missing project model scope repair")?;
+    assert_eq!(
+        repair.body.as_ref(),
+        Some(&json!({"modelScope": "factory"}))
+    );
+    assert!(patches.next().is_none());
+    Ok(())
 }
 
 fn configure_scenario(server: &factory_fixture::FixtureServer, name: &str) -> TestResult {

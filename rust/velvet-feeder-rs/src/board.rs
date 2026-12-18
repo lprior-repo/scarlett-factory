@@ -83,6 +83,7 @@ struct Project {
     id: String,
     name: String,
     default_model_id: Option<String>,
+    model_scope: Option<String>,
 }
 #[derive(Deserialize)]
 struct Connections {
@@ -238,6 +239,9 @@ pub(crate) fn reconcile(io: &Effects) -> Result<Vec<ReadyLane>> {
                             &json!({"defaultModelId": model_id, "modelScope": "factory"}),
                         )?;
                         log(format_args!("lane {}: model -> {model_id}", lane.key));
+                    } else if project.model_scope.as_deref() != Some("factory") {
+                        io.patch(&path(&project.id, ""), &json!({"modelScope": "factory"}))?;
+                        log(format_args!("lane {}: model scope -> factory", lane.key));
                     }
                     project.id.clone()
                 }
