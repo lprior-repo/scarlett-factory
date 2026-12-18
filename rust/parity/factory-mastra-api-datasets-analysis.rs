@@ -111,6 +111,7 @@ pub(super) async fn compare_experiments(
     let mut versions = HashMap::with_capacity(experiment_ids.len());
     let mut results_by_experiment = HashMap::with_capacity(experiment_ids.len());
     let mut scores_by_experiment = HashMap::with_capacity(experiment_ids.len());
+    let mut scorers_by_experiment = HashMap::with_capacity(experiment_ids.len());
     let mut item_ids = Vec::new();
     let mut seen_item_ids = HashSet::new();
     let mut all_scorer_ids = Vec::new();
@@ -189,6 +190,7 @@ pub(super) async fn compare_experiments(
                 .push(score);
         }
         let mut per_item = HashMap::new();
+        let mut scorer_ids = HashSet::with_capacity(grouped.len());
         for (scorer_id, items) in grouped {
             for (item_id, attempts) in items {
                 let first = attempts.first().copied().flatten();
@@ -203,10 +205,13 @@ pub(super) async fn compare_experiments(
                     .or_insert_with(HashMap::new)
                     .insert(scorer_id.clone(), score);
             }
+            scorer_ids.insert(scorer_id);
         }
+        scorers_by_experiment.insert(experiment_id.as_str(), scorer_ids);
         scores_by_experiment.insert(experiment_id.clone(), per_item);
     }
 
+    let baseline_scorers = scorers_by_experiment.get(baseline_id);
     let mut items = Vec::with_capacity(item_ids.len());
     for item_id in item_ids {
         let mut source = None;
@@ -219,8 +224,14 @@ pub(super) async fn compare_experiments(
                 source = result;
             }
             if let Some((_, _, output)) = result {
+                let contender = scorers_by_experiment.get(experiment_id.as_str());
                 let scores = all_scorer_ids
                     .iter()
+                    .filter(|id| {
+                        experiment_id == baseline_id
+                            || baseline_scorers.is_some_and(|ids| ids.contains(*id))
+                            || contender.is_some_and(|ids| ids.contains(*id))
+                    })
                     .map(|scorer_id| {
                         let score = scores_by_experiment
                             .get(experiment_id)

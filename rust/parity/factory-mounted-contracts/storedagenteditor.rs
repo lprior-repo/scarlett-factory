@@ -34,13 +34,14 @@ async fn mounted_stored_agent_preview_uses_scoped_draft_blocks_rules_and_variabl
             {"type":"text","content":"Hello {{user.name}}"},
             {"type":"prompt_block_ref","id":id},
             {"type":"prompt_block_ref","id":"missing-prompt-block"},
-            {"type":"prompt_block_ref","id":id,"rules":{"operator":"AND","conditions":[{"field":"user.role","operator":"equals","value":"guest"}]}}
-        ],"context":{"user":{"role":"admin","name":"Ada"}}})),
+            {"type":"prompt_block_ref","id":id,"rules":{"operator":"AND","conditions":[{"field":"user.role","operator":"equals","value":"guest"}]}},
+            {"type":"prompt_block","content":"First {{items.0.name}} of {{items.length}}","rules":{"operator":"AND","conditions":[{"field":"items.length","operator":"greater_than","value":0},{"field":"items.0.name","operator":"equals","value":"Ada"}]}}
+        ],"context":{"user":{"role":"admin","name":"Ada"},"items":[{"name":"Ada"}]}})),
     ).await?;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(
         preview["result"],
-        "Hello Ada\n\nAdmin Ada {{unknown}} fallback"
+        "Hello Ada\n\nAdmin Ada {{unknown}} fallback\n\nFirst Ada of 1"
     );
 
     let (_, not_matched) = send(

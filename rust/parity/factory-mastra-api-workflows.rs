@@ -218,7 +218,10 @@ pub(super) fn run_state_conflict(
             json!({"code":"WORKFLOW_RUN_NOT_SUSPENDED","error":"This workflow run was not suspended"}),
             headers,
         )),
-        ("restart-async", Some("suspended")) => Some(error(
+        ("restart", Some("suspended" | "canceled" | "bailed")) => Some(native_json(
+            StatusCode::OK, json!({"message":"Workflow run restarted"}), headers,
+        )),
+        ("restart-async", Some("suspended" | "canceled" | "bailed")) => Some(error(
             StatusCode::INTERNAL_SERVER_ERROR, "This workflow run was not active", headers,
         )),
         ("time-travel-async", Some("running")) => Some(native_json(

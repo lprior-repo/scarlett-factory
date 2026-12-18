@@ -6,6 +6,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::LazyLock,
 };
@@ -107,7 +108,7 @@ fn render(out: &mut String, template: &str, context: &Map<String, Value>) -> Res
     for captures in VARIABLE.as_ref().ok_or(())?.captures_iter(template) {
         let full = captures.get(0).ok_or(())?;
         push(out, &template[offset..full.start()])?;
-        match resolve_path(context, &captures[1]) {
+        match resolve_path(context, &captures[1]).as_deref() {
             Some(Value::String(value)) => push(out, value)?,
             None | Some(Value::Null) => push(
                 out,
@@ -165,7 +166,8 @@ fn rules_match(
 fn rule_matches(rule: &Value, context: &Map<String, Value>) -> Result<bool, ()> {
     let field = rule.get("field").and_then(Value::as_str).ok_or(())?;
     let operator = rule.get("operator").and_then(Value::as_str).ok_or(())?;
-    let actual = resolve_path(context, field);
+    let resolved = resolve_path(context, field);
+    let actual = resolved.as_deref();
     let expected = rule.get("value");
     Ok(match operator {
         "equals" => match (actual, expected) {
@@ -230,15 +232,22 @@ fn numeric_compare(
         .is_some_and(|(a, b)| compare(a, b))
 }
 
-fn resolve_path<'a>(context: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
+fn resolve_path<'a>(context: &'a Map<String, Value>, path: &str) -> Option<Cow<'a, Value>> {
     let mut parts = path.split('.');
     let mut value = context.get(parts.next()?)?;
-    for part in parts {
-        if value.is_array() {
-            value = value.get(part.parse::<usize>().ok()?)?;
-        } else {
-            value = value.get(part)?;
-        }
+    while let Some(part) = parts.next() {
+        value = match value {
+            Value::Array(items) if part == "length" => {
+                return parts.next().is_none().then(|| Cow::Owned(Value::from(items.len())));
+            }
+            Value::Array(items) => {
+                if part.starts_with('+') || (part.len() > 1 && part.starts_with('0')) {
+                    return None;
+                }
+                items.get(part.parse::<usize>().ok()?)?
+            }
+            _ => value.get(part)?,
+        };
     }
-    Some(value)
+    Some(Cow::Borrowed(value))
 }

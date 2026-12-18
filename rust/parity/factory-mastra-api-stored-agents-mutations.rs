@@ -231,18 +231,29 @@ impl<'a> AgentWrite<'a> {
     }
 
     async fn restore(&mut self, version_id: &str) -> Result<Value, WriteError> {
-        let source: Option<(i32, Value)> = sqlx::query_as(
-            r#"SELECT v."versionNumber", to_jsonb(v) FROM mastra_agent_versions v WHERE v."agentId"=$1 AND v.id=$2"#,
+        let source: Option<(i32, Value, Value)> = sqlx::query_as(
+            r#"SELECT v."versionNumber", to_jsonb(v),
+                      (SELECT to_jsonb(latest) FROM mastra_agent_versions latest
+                       WHERE latest."agentId"=$1 ORDER BY latest."versionNumber" DESC LIMIT 1)
+               FROM mastra_agent_versions v WHERE v."agentId"=$1 AND v.id=$2"#,
         )
         .bind(self.id)
         .bind(version_id)
         .fetch_optional(&mut *self.tx)
         .await?;
-        let (number, config) = self.version_result(version_id, source).await?;
-        let config = parsed_version(config);
-        self.insert_snapshot(&config, Some(&format!("Restored from version {number}")))
-            .await
-            .map_err(Into::into)
+        let (number, config, latest) = self.version_result(version_id, source).await?;
+        let changed = super::SNAPSHOT_CONFIG_FIELDS
+            .iter()
+            .filter(|field| latest.get(**field) != config.get(**field))
+            .map(|field| json!(field))
+            .collect();
+        self.insert_snapshot(
+            &parsed_version(config),
+            Some(&format!("Restored from version {number}")),
+            Value::Array(changed),
+        )
+        .await
+        .map_err(Into::into)
     }
 
     async fn insert_version(
@@ -266,9 +277,10 @@ impl<'a> AgentWrite<'a> {
         &mut self,
         config: &Value,
         message: Option<&str>,
+        changed: Value,
     ) -> Result<Value, sqlx::Error> {
         let (_, snapshot) = self
-            .insert_version(config, message, json!([]), true)
+            .insert_version(config, message, changed, true)
             .await?;
         snapshot.map(parsed_version).ok_or(sqlx::Error::RowNotFound)
     }
@@ -521,7 +533,7 @@ async fn create_version(
 async fn append_draft(mut writer: AgentWrite<'_>, body: &Value) -> Result<Value, WriteError> {
     let config = writer.resolved("draft").await?;
     let value = writer
-        .insert_snapshot(&config, body.get("changeMessage").and_then(Value::as_str))
+        .insert_snapshot(&config, body.get("changeMessage").and_then(Value::as_str), json!([]))
         .await?;
     writer.finish(value).await
 }

@@ -933,7 +933,8 @@ pub(in crate::units) async fn open_sandbox_thread(
     resource: &str,
     owner: &str,
 ) -> Result<(), sqlx::Error> {
-    let metadata = thread_metadata(Map::new(), owner, &build_model());
+    let mut metadata = thread_metadata(Map::new(), owner, &build_model());
+    metadata.insert("factorySessionId".to_owned(), json!(id));
     let mut tx = pool.begin().await?;
     insert_thread(&mut tx, Some(id), resource, metadata)
         .await
@@ -1016,7 +1017,19 @@ mod tests {
         let host = "sc-fixture-session-local";
         let resource = "5c000000-0000-4000-8000-0000000000c1";
         let draft = "workspace-draft";
-        ensure_thread(&storage.pool, host, resource, "").await?;
+        open_sandbox_thread(&storage.pool, host, resource, "mastra-code").await?;
+        let metadata: Value = sqlx::query_scalar("SELECT metadata FROM mastra_threads WHERE id = $1")
+            .bind(host)
+            .fetch_one(&storage.pool)
+            .await?;
+        assert_eq!(metadata["factorySessionId"], host);
+        let cold_start = registry();
+        let mut cold_shard = cold_start.shard(host).lock().await;
+        let resumed = resume_session(&mut cold_shard, &storage, host)
+            .await?
+            .ok_or("sandbox thread could not be resumed after restart")?;
+        assert_eq!(resumed.thread, host);
+        drop(cold_shard);
         let created = handle(
             &registry(),
             &storage,

@@ -189,9 +189,10 @@ const SEARCH: &str = r#"WITH messages AS (
         coalesce(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') AS stamp,
         CASE jsonb_typeof(m.content::jsonb)
             WHEN 'string' THEN m.content::jsonb #>> '{}'
-            ELSE COALESCE((SELECT string_agg(p->>'text',' ' ORDER BY n)
+            WHEN 'object' THEN COALESCE((SELECT p->>'text'
                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.content::jsonb->'parts')='array' THEN m.content::jsonb->'parts' ELSE '[]'::jsonb END)
-                    WITH ORDINALITY AS part(p,n) WHERE p->>'type'='text'),m.content::jsonb->>'content') END AS content
+                    WITH ORDINALITY AS part(p,n) WHERE p->>'type'='text' ORDER BY n LIMIT 1),'')
+            ELSE '' END AS content
     FROM mastra_messages m JOIN mastra_threads t ON t.id=m.thread_id AND t."resourceId"=m."resourceId"
     WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2)
 ), contextual AS (

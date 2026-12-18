@@ -236,5 +236,7 @@ fn github_page_number_follows_parse_int() {
     assert_eq!(github::requested_page(Some("1.9")), 1);
     assert_eq!(github::requested_page(Some("abc")), 1);
     assert_eq!(github::requested_page(Some("9007199254740993")), 1);
+    assert_eq!(github::requested_page(Some("18446744073709551618")), 1);
+    assert_eq!(github::requested_page(Some("-9223372036854775808")), 1);
     assert_eq!(github::requested_page(Some(" 3 ")), 3);
 }

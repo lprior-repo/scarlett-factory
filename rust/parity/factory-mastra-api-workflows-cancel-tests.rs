@@ -168,6 +168,48 @@ async fn cancel_live_checkpoint_retains_state() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn canceled_run_cannot_be_restarted() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    let run_id = "run-cancel-then-restart";
+    seed_run(&pool, WORKFLOW, run_id, "running").await?;
+
+    let (status, body) = request(
+        &router,
+        Method::POST,
+        &format!("/api/workflows/{WORKFLOW}/runs/{run_id}/cancel"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["message"], "Workflow run cancelled");
+    let canceled = stored_checkpoint(&pool, run_id).await?;
+
+    for (route, expected) in [("restart", StatusCode::OK), ("restart-async", StatusCode::INTERNAL_SERVER_ERROR)] {
+        let (status, body) = request(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/{WORKFLOW}/{route}?runId={run_id}"),
+            Some(json!({})),
+        )
+        .await?;
+        assert_eq!(status, expected, "{route}: {body}");
+        if route == "restart" {
+            assert_eq!(body["message"], "Workflow run restarted");
+        } else {
+            assert_eq!(body["error"], "This workflow run was not active");
+        }
+        assert_eq!(
+            stored_status(&pool, WORKFLOW, run_id).await?.as_deref(),
+            Some("canceled"),
+            "{route} must not revive a canceled run",
+        );
+        assert_eq!(stored_checkpoint(&pool, run_id).await?, canceled, "{route}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancel_bailed_run_keeps_terminal_status() -> Result<(), Box<dyn Error>> {
     let (db, router) = mounted_router().await?;
     let pool = sqlx::PgPool::connect(&db.url()).await?;

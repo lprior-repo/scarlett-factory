@@ -386,7 +386,7 @@ async fn foreign_and_legacy_rows_are_invisible_and_collisions_do_not_mutate()
 }
 
 #[tokio::test]
-async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
+async fn compare_preserves_pairwise_scorer_sets_and_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
@@ -404,13 +404,14 @@ async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
     .execute(&pool)
     .await?;
     sqlx::query(r#"CREATE TABLE mastra_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT,attempt INTEGER)"#).execute(&pool).await?;
-    sqlx::query(r#"INSERT INTO mastra_experiments (id,"datasetVersion") VALUES ('exp-local',1),('exp-other',1)"#).execute(&pool).await?;
-    sqlx::query(r#"INSERT INTO mastra_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id) VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1'),('exp-other','item-1','{}','{}',NULL,now(),'res-2')"#).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO mastra_experiments (id,"datasetVersion") VALUES ('exp-local',1),('exp-other',1),('exp-third',1)"#).execute(&pool).await?;
+    sqlx::query(r#"INSERT INTO mastra_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id) VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1'),('exp-other','item-1','{}','{}',NULL,now(),'res-2'),('exp-third','item-1','{}','{}',NULL,now(),'res-3')"#).execute(&pool).await?;
     // Score entity IDs align with the result item IDs so the compare projection can resolve them.
     sqlx::query(r#"INSERT INTO mastra_scorers ("id","runId","userId","organizationId","scorerId","entityId",score,"createdAt") VALUES
         ('s-local','exp-local','local','local','scorer-1','item-1',91.5,now()),
         ('s-foreign-attempt','exp-local','other-user','local','scorer-1','item-1',12.5,now()),
-        ('s-foreign-only','exp-local','other-user','local','scorer-2','item-1',5.0,now())"#).execute(&pool).await?;
+        ('s-foreign-only','exp-local','other-user','local','scorer-2','item-1',5.0,now()),
+        ('s-third','exp-third','local','local','scorer-2','item-1',75.0,now())"#).execute(&pool).await?;
 
     let (_stop, shutdown) = watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
@@ -425,7 +426,7 @@ async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
         &router,
         Method::POST,
         "/api/datasets/ds-1/compare",
-        Some(json!({"experimentIds":["exp-local","exp-other"]})),
+        Some(json!({"experimentIds":["exp-local","exp-other","exp-third"]})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -435,7 +436,7 @@ async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
     let results = &items[0]["results"];
     assert_eq!(
         results["exp-local"]["scores"],
-        json!({"scorer-1": 91.5}),
+        json!({"scorer-1": 91.5, "scorer-2": null}),
         "{body}"
     );
     assert_eq!(results["exp-local"]["output"], json!({}), "{body}");
@@ -445,12 +446,13 @@ async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
         json!({"scorer-1": null}),
         "{body}"
     );
+    assert_eq!(
+        results["exp-third"]["scores"],
+        json!({"scorer-1": null, "scorer-2": 75.0}),
+        "{body}"
+    );
     let text = body.to_string();
     assert!(!text.contains("12.5"), "foreign attempt leaked: {text}");
-    assert!(
-        !text.contains("scorer-2"),
-        "foreign-only scorer leaked: {text}"
-    );
     Ok(())
 }
 

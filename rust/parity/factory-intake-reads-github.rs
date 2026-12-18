@@ -157,21 +157,15 @@ fn token_from_env() -> Option<String> {
 pub(super) fn requested_page(cursor: Option<&str>) -> i64 {
     cursor
         .and_then(|cursor| js_parse_int(cursor).ok())
-        .filter(|page| js_is_safe_integer(*page) && *page > 0)
+        .filter(|page| (1..=9_007_199_254_740_991).contains(page))
         .unwrap_or(1)
-}
-
-fn js_is_safe_integer(value: i64) -> bool {
-    value.abs() <= 9_007_199_254_740_991
 }
 
 pub(super) fn js_parse_int(raw: &str) -> Result<i64, ()> {
     let text = js_trim(raw);
     let bytes = text.as_bytes();
     let mut index = 0;
-    let mut sign = 1i64;
     if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
-        sign = if bytes[index] == b'-' { -1 } else { 1 };
         index += 1;
     }
     let start = index;
@@ -181,9 +175,7 @@ pub(super) fn js_parse_int(raw: &str) -> Result<i64, ()> {
     if start == index {
         return Err(());
     }
-    let digits = &text[start..index];
-    let value = digits.parse::<i128>().map_err(|_| ())?;
-    Ok((sign as i128 * value) as i64)
+    text[..index].parse().map_err(|_| ())
 }
 
 fn js_trim(value: &str) -> &str {

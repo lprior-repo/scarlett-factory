@@ -149,7 +149,21 @@ async fn stored_agent_version_compare_activate_restore_and_delete() -> TestResul
     assert_eq!(status, StatusCode::OK, "{restored}");
     assert_eq!(restored["versionNumber"], 4);
     assert_eq!(restored["instructions"], "initial instructions");
+    assert_eq!(restored["changedFields"], json!(["name", "description", "instructions"]));
     assert_eq!(restored["changeMessage"], "Restored from version 1");
+    let (status, restored_history) = send(
+        &router,
+        Method::GET,
+        "/api/stored/agents/version-lifecycle/versions",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{restored_history}");
+    let persisted_restore = restored_history["versions"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == restored["id"]))
+        .ok_or("restored version was not persisted in version history")?;
+    assert_eq!(persisted_restore["changedFields"], restored["changedFields"]);
     let restored_id = restored["id"]
         .as_str()
         .ok_or("restore did not return the new version id")?

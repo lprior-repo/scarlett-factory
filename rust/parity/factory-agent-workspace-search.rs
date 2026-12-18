@@ -134,6 +134,21 @@ pub(super) fn parse(tool: &str, data: &Value) -> Result<Query, &'static str> {
     })
 }
 
+fn is_text_file(path: &str) -> bool {
+    let Some(ext) = std::path::Path::new(path).extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    const TEXT: &[&str] = &[
+        "md", "txt", "json", "yaml", "yml", "js", "mjs", "ts", "tsx", "jsx", "py", "rb", "go",
+        "rs", "java", "c", "cpp", "h", "hpp", "sh", "bash", "zsh", "html", "htm", "css", "xml",
+        "toml", "ini", "env", "csv", "sql", "graphql", "gql", "vue", "svg", "mdx", "scss", "sass",
+        "less", "svelte", "php", "swift", "kt", "kts", "dart", "lua", "r", "tf", "tfvars", "sas",
+        "log", "jsonl", "erb", "hbs", "handlebars", "haml", "slim", "ejs", "mustache", "jinja",
+        "j2", "twig", "cshtml", "gemspec", "lock", "proto", "gradle", "properties",
+    ];
+    TEXT.iter().any(|known| ext.eq_ignore_ascii_case(known))
+}
+
 struct Walk<'a> {
     checkout: &'a Checkout,
     query: &'a Query,
@@ -168,6 +183,9 @@ pub(super) fn run(checkout: &Checkout, query: Query) -> Result<String, FsError> 
     }
     if matches!(query.action, Action::Grep { .. }) && checkout.stat(&root)?.kind == EntryKind::File
     {
+        if !is_text_file(base) {
+            return Ok("0 matches across 0 files (1 file skipped: unsupported extension)\n---".into());
+        }
         walk.grep(base)?;
     } else {
         walk.directory(base, "", 0)?;
@@ -245,7 +263,7 @@ impl Walk<'_> {
                 self.directory(&path, &rel, level + 1)?;
             } else if matches!(self.query.action, Action::Tree { .. }) {
                 self.files += 1;
-            } else {
+            } else if is_text_file(&path) {
                 self.grep(&path)?;
             }
         }

@@ -13,6 +13,7 @@ async fn direct_workspace_search_respects_globs_ignores_and_per_file_limits() ->
         ("src/other.ts", "Needle code\n"),
         ("src/nested/ignored.rs", "needle ignored"),
         ("src/nested/.gitignore", "ignored.rs\n"),
+        ("src/nested/payload.bin", "needle hidden in a binary payload\n"),
         ("outside.txt", "needle outside\n"),
         ("src/.private.rs", "needle hidden"),
     ] {
@@ -65,5 +66,14 @@ async fn direct_workspace_search_respects_globs_ignores_and_per_file_limits() ->
         results,
         "1 match across 1 file\n---\nsrc/nested/target.rs:1- first marker\nsrc/nested/target.rs:2:1: second needle\nsrc/nested/target.rs:3- third needle"
     );
+    let (status, results) = fixture
+        .request(
+            Method::POST,
+            &grep,
+            Some(json!({"data":{"pattern":"needle","path":"src/nested/payload.bin"}})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{results}");
+    assert_eq!(results, "0 matches across 0 files (1 file skipped: unsupported extension)\n---");
     Ok(())
 }

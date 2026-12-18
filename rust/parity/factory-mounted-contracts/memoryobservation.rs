@@ -143,6 +143,53 @@ async fn mounted_observational_memory_and_buffer_status_read_the_requested_store
 }
 
 #[tokio::test]
+async fn mounted_memory_search_uses_only_first_text_part_as_searchable_content() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_thread(&fx.pool, "memory-search-parts-thread", "memory-search-parts-resource").await?;
+    let content = json!({
+        "format": 2,
+        "parts": [
+            {"type": "text", "text": "Primary searchable phrase"},
+            {"type": "image", "url": "unused"},
+            {"type": "text", "text": "Secondary searchable phrase"}
+        ],
+        "content": "Primary searchable phrase Secondary searchable phrase"
+    });
+    sqlx::query(
+        r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ($1, $2, $3, 'user', 'v2', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $4)"#,
+    )
+    .bind("memory-search-parts-message")
+    .bind("memory-search-parts-thread")
+    .bind(content.to_string())
+    .bind("memory-search-parts-resource")
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, response) = send(
+        &router,
+        Method::GET,
+        "/api/memory/search?agentId=code-agent&searchQuery=Primary%20searchable&resourceId=memory-search-parts-resource",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["count"], 1);
+    assert_eq!(response["results"][0]["content"], "Primary searchable phrase");
+
+    let (status, response) = send(
+        &router,
+        Method::GET,
+        "/api/memory/search?agentId=code-agent&searchQuery=Secondary%20searchable&resourceId=memory-search-parts-resource",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["count"], 0, "{response}");
+    Ok(())
+}
+#[tokio::test]
 async fn mounted_memory_search_reads_disposable_messages_from_storage_without_cross_resource_leaks()
 -> TestResult {
     let fx = fixture().await?;
