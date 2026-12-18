@@ -262,6 +262,44 @@ async fn seed_legacy(pool: &PgPool, workflow: &str, run: &str, stamp: &str) -> T
     Ok(())
 }
 
+#[tokio::test]
+async fn workflow_run_counts_resolve_cross_store_rows_once_using_effective_status() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    legacy_source(&pool).await?;
+
+    seed_legacy(&pool, PROCESSOR, "counts-v1-suspended", "2026-01-01 00:00:00").await?;
+    sqlx::query("UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"suspended\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-v1-suspended'")
+        .bind(PROCESSOR).execute(&pool).await?;
+
+    checkpoint(&pool, PROCESSOR, "counts-v2-running", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='running', header=jsonb_set(header, '{status}', '\"failed\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-v2-running'")
+        .bind(PROCESSOR).execute(&pool).await?;
+
+    seed_legacy(&pool, PROCESSOR, "counts-shadow", "2026-01-01 00:00:00").await?;
+    sqlx::query("UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot, '{status}', '\"suspended\"'::jsonb) WHERE workflow_name=$1 AND run_id='counts-shadow'")
+        .bind(PROCESSOR).execute(&pool).await?;
+    checkpoint(&pool, PROCESSOR, "counts-shadow", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='failed', \"createdAt\"='2026-01-02 00:00:00' WHERE workflow_name=$1 AND run_id='counts-shadow'")
+        .bind(PROCESSOR).execute(&pool).await?;
+
+    checkpoint(&pool, PROCESSOR, "counts-tie", None, None).await?;
+    sqlx::query("UPDATE public.mastra_workflow_runs SET status='failed', \"createdAt\"='2026-01-03 00:00:00' WHERE workflow_name=$1 AND run_id='counts-tie'")
+        .bind(PROCESSOR).execute(&pool).await?;
+    seed_legacy(&pool, PROCESSOR, "counts-tie", "2026-01-03 00:00:00").await?;
+
+    checkpoint(&pool, PROCESSOR, "counts-v2-suspended", None, None).await?;
+
+    let before = get(&router, "/api/workflows/run-counts", StatusCode::OK).await?;
+    assert_eq!(before[PROCESSOR], json!({"running":1,"suspended":1}));
+    let page_size = NonZeroU32::new(8).ok_or("invalid import page size")?;
+    import_workflow_history_v1_page(&pool, page_size).await?;
+    assert_eq!(import_workflow_history_v1_page(&pool, page_size).await?, WorkflowHistoryImportPage::Complete);
+    let counts = get(&router, "/api/workflows/run-counts", StatusCode::OK).await?;
+    assert_eq!(counts[PROCESSOR], json!({"running":1,"suspended":2}));
+    assert_eq!(counts["code-agent-output-processor"], json!({"running":0,"suspended":0}));
+    Ok(())
+}
+
 fn expected_legacy(workflow: &str, run: &str) -> Value {
     json!({
         "runId":run,"workflowName":workflow,"resourceId":"legacy-owner",

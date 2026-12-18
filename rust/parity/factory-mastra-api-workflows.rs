@@ -543,15 +543,40 @@ pub(super) async fn handle(
             .flat_map(|all| all.keys())
             .cloned()
             .collect::<Vec<_>>();
-        let rows = sqlx::query_as::<_, (String, i64, i64)>(
-            "SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'), COUNT(*) FILTER (WHERE status = 'suspended') FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1) GROUP BY workflow_name",
-        )
-        .bind(&workflow_ids)
-        .fetch_all(&storage.pool)
+        // Startup imports legacy snapshots, so use the same journal as run list and detail.
+        let rows = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut tx = storage.pool.begin().await?;
+            sqlx::query(
+                "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true)
+                 FROM pg_settings WHERE name = 'statement_timeout'",
+            )
+            .execute(&mut *tx)
+            .await?;
+            let counts = sqlx::query_as::<_, (String, i64, i64)>(
+                "SELECT workflow_name, COUNT(*) FILTER (WHERE status = 'running'),
+                        COUNT(*) FILTER (WHERE status = 'suspended')
+                 FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1)
+                 GROUP BY workflow_name",
+            )
+            .bind(&workflow_ids)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(counts)
+        })
         .await;
+        let budget_error = || error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Workflow run counts exceed the read budget",
+            headers,
+        );
         let rows = match rows {
-            Ok(rows) => rows,
-            Err(_) => {
+            Ok(Ok(rows)) => rows,
+            Err(_) => return budget_error(),
+            Ok(Err(sqlx::Error::Database(e))) if e.code().as_deref() == Some("57014") => {
+                return budget_error();
+            }
+            Ok(Err(_)) => {
                 return error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Error getting workflow run counts",
