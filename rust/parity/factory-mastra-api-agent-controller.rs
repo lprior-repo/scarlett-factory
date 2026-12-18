@@ -345,7 +345,7 @@ pub(super) async fn handle(
     {
         return threads::handle(storage, &registry, controller_id, session_id, request).await;
     }
-    if request.method() == Method::GET
+    if matches!(*request.method(),Method::GET | Method::HEAD)
         && let [
             "",
             "api",

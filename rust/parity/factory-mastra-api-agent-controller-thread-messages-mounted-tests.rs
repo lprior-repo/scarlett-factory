@@ -13,7 +13,8 @@ use tower::ServiceExt;
 async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
 
@@ -76,6 +77,10 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
         .await?;
     }
 
+    sqlx::query(r#"UPDATE mastra_messages SET "createdAt"='2026-02-02' WHERE id='history-a-1'"#)
+        .execute(&pool)
+        .await?;
+
     let (_shutdown, shutdown_rx) = watch::channel(false);
     let router = crate::units::router(
         storage,
@@ -108,7 +113,12 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
     assert_eq!(first_page["perPage"], json!(2));
     assert_eq!(first_page["hasMore"], json!(true));
     assert_eq!(
-        first_page["messages"].as_array().ok_or("messages missing")?.iter().map(|message| message["id"].as_str().unwrap_or_default()).collect::<Vec<_>>(),
+        first_page["messages"]
+            .as_array()
+            .ok_or("messages missing")?
+            .iter()
+            .map(|message| message["id"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
         ["history-a-3", "history-a-2"]
     );
     assert_eq!(
@@ -132,7 +142,27 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
     assert_eq!(second_page["hasMore"], json!(false));
     assert_eq!(second_page["messages"][0]["id"], json!("history-a-1"));
 
-    let (status, denied) = read("/api/agent-controller/code/sessions/history-session-a/threads/history-thread-b/messages").await?;
+    let (status, all) = read("/api/agent-controller/code/sessions/history-session-a/threads/history-thread-a/messages?perPage=false").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["perPage"], false);
+    assert_eq!(all["messages"][0], first_page["messages"][0]);
+    assert_eq!(all["messages"][2], second_page["messages"][0]);
+    let (status, distant) = read("/api/agent-controller/code/sessions/history-session-a/threads/history-thread-a/messages?perPage=1&page=9007199254740991").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(distant["total"], 3);
+    assert_eq!(distant["messages"], json!([]));
+    for path in [
+        "/api/agent-controller/code/sessions/history-session-a/threads/history-thread-a/messages?perPage=x",
+        "/api/agent-controller/code/sessions/history-session-a/threads/history-thread-a/messages?page=-1",
+    ] {
+        let (status, invalid) = read(path).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    }
+
+    let (status, denied) = read(
+        "/api/agent-controller/code/sessions/history-session-a/threads/history-thread-b/messages",
+    )
+    .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(denied, json!({"error":"Thread not found"}));
     Ok(())

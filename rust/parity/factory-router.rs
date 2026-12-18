@@ -667,73 +667,6 @@ async fn session_rows_or_original(
     }
 }
 
-#[derive(serde::Deserialize)]
-struct TranscriptPath {
-    session_id: String,
-    thread_id: String,
-}
-
-async fn transcript_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    Extension(registry): Extension<Arc<factory_mastra_api_agent_controller::Registry>>,
-    path: Result<Path<TranscriptPath>, PathRejection>,
-    request: Request,
-) -> Response {
-    use factory_session_reads::Read;
-
-    macro_rules! generic {
-        ($original:expr, $storage:expr, $request:expr) => {
-            factory_mastra_api_agent_controller::handle(
-                State($original),
-                Extension($storage),
-                Extension(registry.clone()),
-                $request,
-            )
-            .await
-        };
-    }
-
-    if !plain_loopback_request(&request) {
-        return generic!(original, storage, request);
-    }
-    let (Ok(Path(path)), Some(query)) = (path, query_pairs(&request)) else {
-        return generic!(original, storage, request);
-    };
-    let pairs = query
-        .iter()
-        .map(|(key, value)| (key.as_ref(), value.as_ref()));
-    let Some(parsed) = factory_session_reads::parse_query(pairs) else {
-        return generic!(original, storage, request);
-    };
-    match factory_session_reads::get(
-        &storage.pool,
-        &path.session_id,
-        &path.thread_id,
-        parsed,
-        storage.integrations,
-        registry.resource_for(&path.session_id).await.as_deref(),
-    )
-    .await
-    {
-        Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
-        Ok(Read::Denied) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Session not found"}),
-            request.headers(),
-        ),
-        Ok(Read::ThreadNotFound) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Thread not found"}),
-            request.headers(),
-        ),
-        Err(error) => {
-            eprintln!("Native transcript fallback: {error}");
-            generic!(original, storage, request)
-        }
-    }
-}
-
 async fn thresholds_or_original(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
@@ -1873,10 +1806,6 @@ pub(super) fn router_with_provider_registry(
         .route(
             "/api/scores/entity/{entity_type}/{entity_id}",
             any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
-            any(factory_route_registry::fallback).get(transcript_or_original),
         )
         .route(
             "/api/agent-controller",
