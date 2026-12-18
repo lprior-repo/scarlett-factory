@@ -502,8 +502,12 @@ pub(super) async fn handle(
         return update_feedback_review(&storage.pool, request, id, local).await;
     }
     let headers = request.headers();
-    if !local && is_score_path(&path) {
-        return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
+    if let Some((trace, span)) = score_path(&path) {
+        if !matches!(*request.method(), Method::GET | Method::HEAD) {
+            return not_found();
+        }
+        return super::factory_mastra_api_scores::list_span(&storage.pool, request, trace, span)
+            .await;
     }
     if path == "/api/observability/capabilities" {
         let mut info = capabilities();
@@ -581,24 +585,6 @@ pub(super) async fn handle(
                 super::observability_traces::read_delta(pool, query, path.ends_with("/light")).await
             } else if signal_delta {
                 super::observability_signal_delta::read_delta(pool, &path, query).await
-            } else if is_score_path(&path) {
-                let mut parts = path.split('/').skip(4);
-                let filters = url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("traceId", parts.next().unwrap_or_default())
-                    .append_pair("spanId", parts.next().unwrap_or_default())
-                    .finish();
-                super::observability_events::read(
-                    pool,
-                    "/api/observability/scores",
-                    &format!("{filters}&{query}"),
-                )
-                .await
-                .map(|(status, mut body)| {
-                    if let Some(object) = body.as_object_mut() {
-                        object.shift_remove("deltaCursor");
-                    }
-                    (status, body)
-                })
             } else if path.starts_with("/api/observability/discovery/") {
                 super::observability_discovery::read(pool, &path, query).await
             } else if path.starts_with("/api/observability/traces")
@@ -839,11 +825,7 @@ fn is_observability_path(path: &str) -> bool {
     let parts = suffix.split('/').collect::<Vec<_>>();
     matches!(
         parts.as_slice(),
-        [_] | [_, "light"]
-            | [_, "trajectory"]
-            | [_, "spans", _]
-            | [_, "branches", _]
-            | [_, _, "scores"]
+        [_] | [_, "light"] | [_, "trajectory"] | [_, "spans", _] | [_, "branches", _]
     )
 }
 fn single_id_path(path: &str, prefix: &str) -> bool {
@@ -880,24 +862,12 @@ fn capabilities() -> Value {
     })
 }
 
-fn is_score_path(path: &str) -> bool {
-    path.strip_prefix("/api/observability/traces/")
-        .is_some_and(|suffix| {
-            matches!(
-                suffix.split('/').collect::<Vec<_>>().as_slice(),
-                [_, _, "scores"]
-            )
-        })
-}
-
-fn score_list(query: Option<&str>) -> Value {
-    let page = query_value(query, "page")
-        .and_then(|value| value.parse::<u64>().ok())
-        .map_or(0, |value| value);
-    let per_page = query_value(query, "perPage")
-        .and_then(|value| value.parse::<u64>().ok())
-        .map_or(10, |value| value);
-    json!({"pagination":{"hasMore":false,"page":page,"perPage":per_page,"total":0},"scores":[]})
+fn score_path(path: &str) -> Option<(&str, &str)> {
+    let (trace, span) = path
+        .strip_prefix("/api/observability/traces/")?
+        .strip_suffix("/scores")?
+        .split_once('/')?;
+    (!trace.is_empty() && !span.is_empty() && !span.contains('/')).then_some((trace, span))
 }
 
 fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMap) -> Response {

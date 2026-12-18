@@ -128,6 +128,119 @@ VALUES ($1,$2,$3,$4,$5,'EXTERNAL',$6,$7,$8,'{"name":"accuracy"}',NULL,NULL,NULL,
     Ok(())
 }
 
+#[tokio::test]
+async fn span_scores_read_scoped_scorer_rows_with_and_without_telemetry()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let uri = "/api/observability/traces/run-a%2Fb/span-x/scores";
+    for (id, user, org, trace, span) in [
+        ("earlier", "local", "local", "run-a/b", "span-x"),
+        ("later", "local", "local", "run-a/b", "span-x"),
+        ("another-user", "other", "local", "run-a/b", "span-x"),
+        ("another-org", "local", "other", "run-a/b", "span-x"),
+        ("another-span", "local", "local", "run-a/b", "other"),
+        ("another-trace", "local", "local", "other", "span-x"),
+    ] {
+        insert_score(
+            &pool,
+            id,
+            "r",
+            Some(user),
+            Some(org),
+            7.5,
+            "judge",
+            "entity",
+            Some(trace),
+            Some(span),
+        )
+        .await?;
+    }
+    sqlx::query(r#"UPDATE mastra_scorers SET "createdAt" = '2025-01-01' WHERE id = 'earlier'"#)
+        .execute(&pool)
+        .await?;
+    let (status, body) = send(&router, Method::GET, uri, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["pagination"],
+        json!({"page":0,"perPage":10,"total":2,"hasMore":false})
+    );
+    assert_eq!(body["scores"][0]["id"], "later");
+    assert_eq!(body["scores"][1]["id"], "earlier");
+    assert_eq!(body["scores"][0]["traceId"], "run-a/b");
+    assert_eq!(body["scores"][0]["spanId"], "span-x");
+    assert_eq!(body["scores"][0]["score"], 7.5);
+    assert!(body.get("deltaCursor").is_none());
+
+    crate::units::observability_store::install(&pool).await?;
+    let router = router.layer(axum::Extension(
+        crate::units::observability_store::LocalObservabilityForTest,
+    ));
+    for (page, id) in [(0, "later"), (1, "earlier")] {
+        let path = format!("{uri}?page={page}&perPage=1&traceId=other&spanId=other");
+        let (status, body) = send(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["pagination"],
+            json!({"page":page,"perPage":1,"total":2,"hasMore":page == 0})
+        );
+        assert_eq!(body["scores"].as_array().ok_or("missing scores")?.len(), 1);
+        assert_eq!(body["scores"][0]["id"], id);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn span_scores_validate_before_lookup_and_keep_real_empty_pagination()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let uri = "/api/observability/traces/no-trace/no-span/scores";
+    for (query, field, message) in [
+        ("page=-1", "page", "Too small: expected number to be >=0"),
+        (
+            "perPage=0",
+            "perPage",
+            "Too small: expected number to be >=1",
+        ),
+        (
+            "perPage=101",
+            "perPage",
+            "Too big: expected number to be <=100",
+        ),
+        (
+            "page=abc",
+            "page",
+            "Invalid input: expected number, received NaN",
+        ),
+        (
+            "perPage=1.5",
+            "perPage",
+            "Invalid input: expected int, received number",
+        ),
+    ] {
+        let (status, body) = send(&router, Method::GET, &format!("{uri}?{query}"), None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(
+            body,
+            json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]})
+        );
+    }
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        &format!("{uri}?page=1&perPage=2"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"pagination":{"page":1,"perPage":2,"total":0,"hasMore":false},"scores":[]})
+    );
+    Ok(())
+}
+
 fn issue_fields(resp: &Value) -> Vec<String> {
     resp["issues"]
         .as_array()

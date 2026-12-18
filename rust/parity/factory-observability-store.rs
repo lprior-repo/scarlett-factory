@@ -109,6 +109,26 @@ pub(super) async fn record_review(
         event["environment"] = json!("local");
         event["serviceName"] = json!("scarlett");
         event["tags"] = json!(["verification"]);
+        if kind == "score" {
+            sqlx::query(
+                r#"INSERT INTO public.mastra_scorers
+                    (id, "userId", "organizationId", "scorerId", "entityId", "entityType",
+                     "runId", "traceId", "spanId", scorer, score, input, output, entity, source,
+                     "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+                   VALUES ($1, 'local', 'local', 'verified-factory', 'verified-factory', 'workflow_run',
+                           $2, $2, $3, '{"name":"Verified Factory"}', $4, '{}', $5,
+                           '{"name":"Verified Factory"}', 'LIVE', $6, $6, $7, $7)"#,
+            )
+            .bind(&id)
+            .bind(&trace)
+            .bind(&span)
+            .bind(f64::from(u8::from(approved)))
+            .bind(json!({"approved":approved}))
+            .bind(ended.naive_utc())
+            .bind(ended)
+            .execute(&mut *tx)
+            .await?;
+        }
         sqlx::query("INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES ($1,$2,$3,$4)")
             .bind(kind).bind(&id).bind(event).bind(ended).execute(&mut *tx).await?;
     }

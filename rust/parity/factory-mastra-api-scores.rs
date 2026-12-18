@@ -100,7 +100,7 @@ pub(super) async fn handle(
     if method != Method::GET {
         return not_found();
     }
-    let pagination = parse_pagination(query.as_deref());
+    let pagination = parse_pagination(query.as_deref(), PagePolicy::Scores);
     if let Some(run_id) = path.strip_prefix("/api/scores/run/") {
         let run_id = hono_decode_component(run_id).into_owned();
         return list_scoped(
@@ -395,7 +395,35 @@ fn apply_trace_overlay(row: &ScoreRow, projected: &mut Map<String, Value>) {
         projected.insert("spanId".into(), json!(tail));
     }
 }
+pub(super) async fn list_span(
+    pool: &PgPool,
+    request: Request,
+    trace: &str,
+    span: &str,
+) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(error) => return auth_failure(request.headers(), error),
+    };
+    list_scoped(
+        pool,
+        &auth,
+        request.headers(),
+        parse_pagination(request.uri().query(), PagePolicy::Observability),
+        None,
+        Filter::Span {
+            trace_id: hono_decode_component(trace).into_owned(),
+            span_id: hono_decode_component(span).into_owned(),
+        },
+    )
+    .await
+}
+
 enum Filter {
+    Span {
+        trace_id: String,
+        span_id: String,
+    },
     Run(String),
     Scorer(String),
     Entity {
@@ -429,15 +457,22 @@ async fn list_scoped(
     ];
     let mut bound_filters: Vec<String> = Vec::new();
     let mut param = 3;
-    match &filter {
+    let by_span = matches!(filter, Filter::Span { .. });
+    let by_scorer = matches!(filter, Filter::Scorer(_));
+    match filter {
+        Filter::Span { trace_id, span_id } => {
+            where_parts.push("\"traceId\" = $3 AND \"spanId\" = $4".to_owned());
+            bound_filters.extend([trace_id, span_id]);
+            param += 2;
+        }
         Filter::Run(value) => {
             where_parts.push(format!("\"runId\" = ${param}"));
-            bound_filters.push(value.clone());
+            bound_filters.push(value);
             param += 1;
         }
         Filter::Scorer(value) => {
             where_parts.push(format!("\"scorerId\" = ${param}"));
-            bound_filters.push(value.clone());
+            bound_filters.push(value);
             param += 1;
         }
         Filter::Entity {
@@ -445,14 +480,14 @@ async fn list_scoped(
             entity_id,
         } => {
             where_parts.push(format!("\"entityId\" = ${param}"));
-            bound_filters.push(entity_id.clone());
+            bound_filters.push(entity_id);
             param += 1;
             where_parts.push(format!("\"entityType\" = ${param}"));
-            bound_filters.push(entity_type.clone());
+            bound_filters.push(entity_type);
             param += 1;
         }
     }
-    if matches!(filter, Filter::Scorer(_)) {
+    if by_scorer {
         if let Some(value) = query_filter(query, "entityId") {
             where_parts.push(format!("\"entityId\" = ${param}"));
             bound_filters.push(value);
@@ -521,8 +556,10 @@ async fn list_scoped(
         .iter()
         .map(|row| {
             let mut projected = project_row(row, &auth.org_id);
-            apply_trace_overlay(row, &mut projected);
-            json!(projected)
+            if !by_span {
+                apply_trace_overlay(row, &mut projected);
+            }
+            Value::Object(projected)
         })
         .collect();
     let has_more = offset + per_page < total;
@@ -634,7 +671,7 @@ fn code_agent_exists(agent_id: &str) -> bool {
     })
 }
 
-fn coerce_query_number(value: &str) -> Result<i64, &'static str> {
+fn coerce_query_number(value: &str, minimum: i64) -> Result<i64, &'static str> {
     let trimmed =
         value.trim_matches(|ch: char| ch != '\u{85}' && ch.is_whitespace() || ch == '\u{feff}');
     let number = if trimmed.is_empty() {
@@ -648,8 +685,12 @@ fn coerce_query_number(value: &str) -> Result<i64, &'static str> {
     if number.fract() != 0.0 {
         return Err("Invalid input: expected int, received number");
     }
-    if number < 0.0 {
-        return Err("Too small: expected number to be >=0");
+    if number < minimum as f64 {
+        return Err(if minimum == 1 {
+            "Too small: expected number to be >=1"
+        } else {
+            "Too small: expected number to be >=0"
+        });
     }
     if number > MAX_SAFE {
         return Err("Too big: expected number to be <=9007199254740991");
@@ -687,7 +728,12 @@ fn js_number(text: &str) -> Option<f64> {
     text.parse().ok()
 }
 
-fn parse_pagination(query: Option<&str>) -> Result<(i64, i64), Vec<Value>> {
+enum PagePolicy {
+    Scores,
+    Observability,
+}
+
+fn parse_pagination(query: Option<&str>, policy: PagePolicy) -> Result<(i64, i64), Vec<Value>> {
     let mut issues: Vec<Value> = Vec::new();
     let mut page_value = None;
     let mut per_page_value = None;
@@ -707,7 +753,7 @@ fn parse_pagination(query: Option<&str>) -> Result<(i64, i64), Vec<Value>> {
     } else {
         match page_value.as_deref() {
             None => DEFAULT_PAGE,
-            Some(value) => match coerce_query_number(value) {
+            Some(value) => match coerce_query_number(value, 0) {
                 Ok(number) => number,
                 Err(message) => {
                     issues.push(json!({"field":"page","message":message}));
@@ -724,17 +770,28 @@ fn parse_pagination(query: Option<&str>) -> Result<(i64, i64), Vec<Value>> {
     } else {
         match per_page_value.as_deref() {
             None => DEFAULT_PER_PAGE,
-            Some(value) => match coerce_query_number(value) {
-                Ok(number) => number,
-                Err(message) => {
-                    issues.push(json!({"field":"perPage","message":message}));
-                    DEFAULT_PER_PAGE
+            Some(value) => {
+                let parsed = match policy {
+                    PagePolicy::Scores => {
+                        coerce_query_number(value, 0).map(|n| n.min(MAX_PER_PAGE))
+                    }
+                    PagePolicy::Observability => match coerce_query_number(value, 1) {
+                        Ok(n) if n > MAX_PER_PAGE => Err("Too big: expected number to be <=100"),
+                        result => result,
+                    },
+                };
+                match parsed {
+                    Ok(number) => number,
+                    Err(message) => {
+                        issues.push(json!({"field":"perPage","message":message}));
+                        DEFAULT_PER_PAGE
+                    }
                 }
-            },
+            }
         }
     };
     if issues.is_empty() {
-        Ok((page, per_page.min(MAX_PER_PAGE)))
+        Ok((page, per_page))
     } else {
         Err(issues)
     }

@@ -310,6 +310,57 @@ async fn signal_delta_delivers_verification_metrics_from_the_native_writer()
 }
 
 #[tokio::test]
+async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure()
+-> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let review = json!({"approved":true,"findings":["private-finding"]});
+    crate::units::observability_store::record_review(&fx.pool, chrono::Utc::now(), &review).await?;
+    let (status, signals) = get_json(&router, "/api/observability/scores").await?;
+    assert_eq!(status, StatusCode::OK, "{signals}");
+    let event = &signals["scores"][0];
+    let trace = event["traceId"].as_str().ok_or("missing trace")?;
+    let span = event["spanId"].as_str().ok_or("missing span")?;
+    let path = format!("/api/observability/traces/{trace}/{span}/scores");
+    let (status, page) = get_json(&router, &path).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["pagination"]["total"], 1);
+    let score = &page["scores"][0];
+    assert_eq!(
+        score["id"].as_str().ok_or("missing score")?,
+        event["scoreId"]
+    );
+    assert_eq!(score["scorerId"], "verified-factory");
+    assert_eq!(score["score"].as_f64(), Some(1.0));
+    assert_eq!(score["output"], json!({"approved": true}));
+    assert!(!page.to_string().contains("private-finding"));
+
+    sqlx::query(
+        "ALTER TABLE mastra_scorers ADD CONSTRAINT reject_new_scores CHECK (false) NOT VALID",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let failure =
+        crate::units::observability_store::record_review(&fx.pool, chrono::Utc::now(), &review)
+            .await;
+    assert_eq!(
+        failure
+            .unwrap_err()
+            .as_database_error()
+            .and_then(|e| e.constraint()),
+        Some("reject_new_scores")
+    );
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM mastra_ai_spans), (SELECT count(*) FROM mastra_scorers),
+         (SELECT count(*) FROM scarlett_observability_events)",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(counts, (1, 1, 3));
+    Ok(())
+}
+
+#[tokio::test]
 async fn signal_delta_delivers_payload_verbatim_and_isolates_kinds_by_resource()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
