@@ -89,6 +89,8 @@ mod controllerresources;
 mod controllersettings;
 #[path = "factory-mounted-contracts/controllerthreads.rs"]
 mod controllerthreads;
+#[path = "factory-mounted-contracts/directinbox.rs"]
+mod directinbox;
 #[path = "factory-mounted-contracts/editorregistries.rs"]
 mod editorregistries;
 #[path = "factory-mounted-contracts/editorsettings.rs"]

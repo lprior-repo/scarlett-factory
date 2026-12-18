@@ -8,6 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
 use super::factory_mastra_api_stored_extra;
+use super::factory_request_auth::{RequestAuth, resolve_request_auth};
+#[path = "factory-agent-direct-inbox.rs"]
+mod direct_inbox;
 #[path = "factory-agent-save-workflow.rs"]
 mod save_workflow;
 #[path = "factory-agent-workflow-management.rs"]
@@ -990,13 +993,13 @@ pub(super) async fn execute_tool(
     Path(tool_id): Path<String>,
     request: Request,
 ) -> Response {
-    if !factory_request_gate::local_request(&request) {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             request.headers(),
         );
-    }
+    };
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
@@ -1011,7 +1014,7 @@ pub(super) async fn execute_tool(
         Ok(call) => call,
         Err(response) => return response,
     };
-    dispatch_tool(&tool_id, &data, &headers, &storage.pool, &readiness).await
+    dispatch_tool(&tool_id, &data, &headers, &storage, &readiness, &auth, None).await
 }
 
 async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
@@ -1072,9 +1075,15 @@ async fn dispatch_tool(
     tool_id: &str,
     data: &Value,
     headers: &HeaderMap,
-    pool: &sqlx::PgPool,
+    storage: &ProjectReads,
     readiness: &factory_mastra_api_stored_extra::Readiness,
+    auth: &RequestAuth,
+    agent_id: Option<&str>,
 ) -> Response {
+    if tool_id == "notification-inbox" {
+        return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
+    }
+    let pool = &storage.pool;
     if tool_id == "save-workflow" {
         return save_workflow::execute(data, pool, readiness, headers).await;
     }
@@ -1293,13 +1302,13 @@ pub(super) async fn execute_agent_tool(
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if !factory_request_gate::local_request(&request) {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             request.headers(),
         );
-    }
+    };
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
@@ -1371,8 +1380,10 @@ pub(super) async fn execute_agent_tool(
         &tool_id,
         &data,
         request.headers(),
-        &storage.pool,
+        &storage,
         &readiness,
+        &auth,
+        Some(&agent_id),
     )
     .await
 }
