@@ -40,7 +40,10 @@ struct Catalog {
     skills: Vec<Skill>,
 }
 
+struct AmbiguousSkill;
+
 enum SkillLookup<T> {
+    Ambiguous,
     Unconfigured,
     MissingSkill,
     MissingContent,
@@ -129,11 +132,20 @@ async fn skill_detail(
         Ok(if !catalog.configured {
             SkillLookup::Unconfigured
         } else {
-            find_skill(catalog, &lookup).map_or(SkillLookup::MissingSkill, SkillLookup::Found)
+            match find_skill(catalog, &lookup) {
+                Ok(Some(skill)) => SkillLookup::Found(skill),
+                Ok(None) => SkillLookup::MissingSkill,
+                Err(AmbiguousSkill) => SkillLookup::Ambiguous,
+            }
         })
     })
     .await;
     match outcome {
+        Ok(Some(Ok(SkillLookup::Ambiguous))) => error_parts(
+            &parts,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Multiple local skills share this name; specify the skill path",
+        ),
         Ok(Some(Ok(SkillLookup::Found(skill)))) if references_only => ok_parts(
             json!({"skillName":skill.name,"references":skill.references}),
             &parts,
@@ -192,8 +204,10 @@ async fn reference_read(
         if !catalog.configured {
             return Ok(SkillLookup::Unconfigured);
         }
-        let Some(skill) = find_skill(catalog, &lookup) else {
-            return Ok(SkillLookup::MissingSkill);
+        let skill = match find_skill(catalog, &lookup) {
+            Ok(Some(skill)) => skill,
+            Ok(None) => return Ok(SkillLookup::MissingSkill),
+            Err(AmbiguousSkill) => return Ok(SkillLookup::Ambiguous),
         };
         let skill_name = skill.name;
         let path = WorkspacePath::parse(&format!(
@@ -211,6 +225,11 @@ async fn reference_read(
     })
     .await;
     match outcome {
+        Ok(Some(Ok(SkillLookup::Ambiguous))) => error_parts(
+            &parts,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Multiple local skills share this name; specify the skill path",
+        ),
         Ok(Some(Ok(SkillLookup::Found((skill_name, content))))) => ok_parts(
             json!({"skillName":skill_name,"referencePath":reference,"content":content}),
             &parts,
@@ -557,8 +576,10 @@ pub(in crate::units) fn activation(
     use crate::units::factory_agent_skills::Activation;
     use std::fmt::Write;
 
-    let Some(skill) = find_skill(catalog(checkout)?, name) else {
-        return Ok(Activation::Absent);
+    let skill = match find_skill(catalog(checkout)?, name) {
+        Ok(Some(skill)) => skill,
+        Ok(None) => return Ok(Activation::Absent),
+        Err(AmbiguousSkill) => return Ok(Activation::Hidden),
     };
     if skill.user_invocable == Some(Value::Bool(false)) {
         return Ok(Activation::Hidden);
@@ -584,16 +605,21 @@ pub(in crate::units) fn assigned_detail(
     identifier: &str,
 ) -> Result<Option<Value>, FsError> {
     Ok(find_skill(catalog(checkout)?, identifier)
+        .map_err(|AmbiguousSkill| std::io::Error::new(std::io::ErrorKind::InvalidData, "Ambiguous skill name"))?
         .as_ref()
         .map(skill_detail_value))
 }
 
-fn find_skill(catalog: Catalog, identifier: &str) -> Option<Skill> {
+fn find_skill(mut catalog: Catalog, identifier: &str) -> Result<Option<Skill>, AmbiguousSkill> {
+    let mut named = catalog.skills.iter().enumerate().filter(|(_, skill)| skill.name == identifier);
+    if let Some((index, _)) = named.next() {
+        if named.next().is_some() {
+            return Err(AmbiguousSkill);
+        }
+        return Ok(Some(catalog.skills.swap_remove(index)));
+    }
     let path = identifier.strip_suffix("/SKILL.md").unwrap_or(identifier);
-    catalog
-        .skills
-        .into_iter()
-        .find(|skill| skill.name == identifier || skill.path == path)
+    Ok(catalog.skills.into_iter().find(|skill| skill.path == path))
 }
 
 fn search_catalog(

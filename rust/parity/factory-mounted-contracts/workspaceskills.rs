@@ -119,6 +119,35 @@ async fn mounted_workspace_lists_and_reads_discovered_skills_and_references() ->
 }
 
 #[tokio::test]
+async fn duplicate_workspace_skill_names_require_the_requested_path() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    for dir in ["first", "second"] {
+        let root = fixture.checkout.join(".agents/skills").join(dir);
+        fs::create_dir_all(root.join("references/nested"))?;
+        fs::write(root.join("SKILL.md"), format!("---\nname: shared\ndescription: {dir}\n---\nActivate {dir}"))?;
+        fs::write(root.join("references/nested/guide.md"), format!("Guide for {dir}"))?;
+    }
+    let endpoint = format!("/{KEY}/skills/shared");
+    for suffix in ["", "/references", "/references/nested%2Fguide.md"] {
+        let (status, error) = fixture.send(Method::GET, &format!("{endpoint}{suffix}"), None).await?;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{error}");
+        assert_eq!(error["error"], "Multiple local skills share this name; specify the skill path");
+    }
+    for dir in ["first", "second"] {
+        let path = format!("?path=.agents%2Fskills%2F{dir}%2FSKILL.md");
+        let (status, detail) = fixture.send(Method::GET, &format!("{endpoint}{path}"), None).await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["instructions"], format!("Activate {dir}"));
+        let (status, reference) = fixture.send(Method::GET,
+            &format!("{endpoint}/references/nested%2Fguide.md{path}"), None).await?;
+        assert_eq!(status, StatusCode::OK, "{reference}");
+        assert_eq!(reference["content"], format!("Guide for {dir}"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
