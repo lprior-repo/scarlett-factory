@@ -232,6 +232,8 @@ mod apishapes;
 mod boardlifecycle;
 #[path = "factory-mounted-contracts/builderdiscover.rs"]
 mod builderdiscover;
+#[path = "factory-mounted-contracts/builderactions.rs"]
+mod builderactions;
 #[path = "factory-mounted-contracts/controllerrun.rs"]
 mod controllerrun;
 #[path = "factory-mounted-contracts/controllerstate.rs"]

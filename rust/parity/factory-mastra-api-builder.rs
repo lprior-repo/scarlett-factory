@@ -20,6 +20,10 @@ use super::{
     native_raw_json,
 };
 
+#[path = "factory-mastra-api-builder/actions.rs"]
+mod actions;
+#[path = "factory-mastra-api-builder/planning.rs"]
+pub(super) mod planning;
 #[path = "factory-mastra-api-builder-run-list.rs"]
 pub(super) mod run_list;
 
@@ -577,6 +581,38 @@ pub(crate) async fn handle(
     }
     let query = request.uri().query().unwrap_or_default();
     let segments = path.split('/').collect::<Vec<_>>();
+    if method == "GET"
+        && let [_, "api", "agent-builder", action] = segments.as_slice()
+        && let Some(info) = actions::info(&decode_segment(action))
+    {
+        return native_json(StatusCode::OK, info, request.headers());
+    }
+    if method == "POST"
+        && let [_, "api", "agent-builder", action, route] = segments.as_slice()
+        && decode_segment(action) == "workflow-builder"
+        && matches!(
+            *route,
+            "stream"
+                | "stream-legacy"
+                | "observe"
+                | "observe-stream-legacy"
+                | "start"
+                | "start-async"
+                | "resume"
+                | "resume-async"
+                | "resume-no-wait"
+                | "resume-stream"
+        )
+    {
+        let route = (*route).to_owned();
+        return actions::handle(storage, request, &body_bytes, &route).await;
+    }
+    if method == "GET"
+        && path == "/api/editor/workflow-builder/settings"
+        && planning::Project::configured(request.extensions()).is_some()
+    {
+        return native_json(StatusCode::OK, json!({"enabled":true}), request.headers());
+    }
     if method == "POST" && path == "/api/editor/workflow-builder/stream" {
         if body_bytes.is_empty() {
             return super::factory_mastra_api_agents::root_not_expected(
@@ -586,6 +622,20 @@ pub(crate) async fn handle(
         }
         return match super::factory_mastra_api_agents::validate_agent_execution_body(request).await
         {
+            Ok((mut request, _))
+                if planning::Project::configured(request.extensions()).is_some() =>
+            {
+                *request.uri_mut() =
+                    axum::http::Uri::from_static("/api/agents/workflow-builder/stream");
+                super::factory_mastra_api_agent_generate::handle(
+                    Extension(storage),
+                    request.extensions().get().cloned().map(Extension),
+                    #[cfg(test)]
+                    request.extensions().get().cloned().map(Extension),
+                    request,
+                )
+                .await
+            }
             Ok((request, _)) => native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Workflow builder is not enabled"}),

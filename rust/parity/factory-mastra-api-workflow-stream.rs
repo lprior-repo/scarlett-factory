@@ -182,6 +182,14 @@ pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     response
 }
 
+pub(super) fn events(workflow_id: &str, run_id: &str, run: &Value, legacy: bool) -> Vec<String> {
+    if legacy {
+        legacy_events(workflow_id, run_id, run)
+    } else {
+        new_events(workflow_id, run_id, run, 0)
+    }
+}
+
 pub(super) fn respond_run(
     workflow_id: &str,
     run_id: &str,
@@ -189,11 +197,7 @@ pub(super) fn respond_run(
     legacy: bool,
     headers: &HeaderMap,
 ) -> Response {
-    let events = if legacy {
-        legacy_events(workflow_id, run_id, run)
-    } else {
-        new_events(workflow_id, run_id, run, 0)
-    };
+    let events = events(workflow_id, run_id, run, legacy);
     respond(Body::from(frame(&events)), headers)
 }
 
