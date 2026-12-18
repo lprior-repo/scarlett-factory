@@ -460,6 +460,62 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
 }
 
 #[tokio::test]
+async fn concurrent_retries_share_a_receipt_and_other_stale_moves_report_the_terminal_stage()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let (_, _, revision) = f.placement().await?;
+    let id = uuid::Uuid::new_v4();
+    let mut gate = f.pool.begin().await?;
+    sqlx::query("SELECT id FROM factory_board_items WHERE id = $1::uuid FOR UPDATE")
+        .bind(&f.card)
+        .fetch_one(&mut *gate)
+        .await?;
+    let release = async {
+        timeout(DELIVERY_LIMIT, async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock' AND state = 'active'",
+                )
+                .fetch_one(&f.pool)
+                .await?;
+                if waiting >= 2 {
+                    return Ok::<_, sqlx::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await??;
+        gate.rollback().await?;
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (first, retry, ()) = tokio::try_join!(
+        f.move_to("done", revision, id, StatusCode::OK),
+        f.move_to("done", revision, id, StatusCode::OK),
+        release,
+    )?;
+    assert_eq!(first["status"], "accepted");
+    assert_eq!(first["revision"], revision + 1);
+    assert_eq!(first, retry);
+    assert_eq!(f.effects(id).await?, (1, 1, 1));
+    let other = uuid::Uuid::new_v4();
+    let stale = f
+        .move_to("held", revision, other, StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(stale["code"], "stale");
+    assert!(
+        stale["reason"]
+            .as_str()
+            .is_some_and(|text| text.contains("in done"))
+    );
+    assert_eq!(f.effects(other).await?, (0, 0, 0));
+    let (stages, _, current) = f.placement().await?;
+    assert_eq!(stages, json!(["done"]));
+    assert_eq!(current, revision + 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_transition_preserves_explicit_empty_edges_and_same_phase_revision()
 -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(Some(json!([]))).await?;

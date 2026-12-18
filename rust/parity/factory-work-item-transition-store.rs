@@ -179,12 +179,12 @@ async fn commit_once(
     let Some(from) = stage(&stages) else {
         return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
     };
+    if binding_id.is_none() && i64::from(snapshot_revision) != request.expected {
+        return replay_or_stale(tx, request, title, from, snapshot_revision).await;
+    }
     match verdict(from, allows) {
         Ok(()) => {}
         Err(None) => return Ok(Outcome::OutsideContract),
-        Err(Some(_)) if i64::from(snapshot_revision) != request.expected => {
-            return stale_before_verdict(tx, request, title, from, snapshot_revision).await;
-        }
         Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
     }
     if !lock_board(&mut tx, request).await? {
@@ -215,20 +215,14 @@ async fn commit_once(
     let Some(current) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
     };
+    if i64::from(revision) != request.expected {
+        return replay_or_stale(tx, request, title, current, revision).await;
+    }
     let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
     )
     .fetch_one(&mut *tx)
     .await?;
-    if i64::from(revision) != request.expected {
-        return Ok(Outcome::Evaluated {
-            result: stale(&transition, request.card, revision, current),
-            from: Some(from.to_owned()),
-            title: Some(title),
-            changed: false,
-            queued: false,
-        });
-    }
     if current != from {
         return Ok(Outcome::OutsideContract);
     }
@@ -475,16 +469,17 @@ async fn settle(
     })
 }
 
-async fn stale_before_verdict(
+async fn replay_or_stale(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
     title: String,
     from: &str,
     revision: i32,
 ) -> Result<Outcome, sqlx::Error> {
-    let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-        .fetch_one(&mut *tx)
-        .await?;
+    if let Some(result) = replay(&mut tx, request.org, request.project, request.ingress).await? {
+        return Ok(Outcome::Replay(result));
+    }
+    let transition = uuid::Uuid::new_v4().to_string();
     Ok(Outcome::Evaluated {
         result: stale(&transition, request.card, revision, from),
         from: Some(from.to_owned()),
