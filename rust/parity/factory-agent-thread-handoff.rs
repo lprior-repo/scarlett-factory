@@ -160,6 +160,7 @@ pub(super) fn begin_thread_run(
         ticket: None,
         cancel,
         acknowledged: ack_receiver,
+        inbox: Default::default(),
     });
     Ok(ThreadRunGuard {
         key,
@@ -268,6 +269,7 @@ pub(super) fn reserve_thread_work(
         ticket: None,
         cancel,
         acknowledged: ack_receiver,
+        inbox: Default::default(),
     });
     Ok(ThreadWorkAdmission::Immediate(ThreadRunGuard {
         key,
@@ -365,6 +367,7 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
             ticket: Some(work.ticket),
             cancel,
             acknowledged: ack_receiver,
+            inbox: Default::default(),
         });
         let permit = RunPermit {
             key: key.clone(),

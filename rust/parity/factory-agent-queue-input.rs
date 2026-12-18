@@ -185,6 +185,19 @@ pub(super) struct QueuedInput {
 }
 
 impl QueuedInput {
+    pub(super) fn select_active_attributes(&mut self) -> Result<(), (StatusCode, Value)> {
+        let attributes = self.if_active.as_mut().and_then(|active| active.attributes.take());
+        if attributes.is_some() || self.if_idle.as_ref().is_some_and(|idle| idle.attributes.is_some()) {
+            self.model_messages[0] = payload_model_message(&self.payload, attributes.as_ref())?;
+        }
+        self.if_idle = Some(IdleOptions {
+            behavior: None,
+            attributes,
+            stream_options: None,
+        });
+        Ok(())
+    }
+
     pub(super) fn into_execution(self) -> (QueueTarget, Value, Value) {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let Self {

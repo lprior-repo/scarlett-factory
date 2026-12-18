@@ -33,6 +33,9 @@ const SIGNAL_PATH: &str = "/api/agents/code-agent/queue-signal";
 const CANCEL_PATH: &str = "/api/agents/code-agent/threads/signals/cancel";
 const MODEL_PATH: &str = "/api/agents/code-agent/generate";
 
+#[path = "factory-agent-mail-mounted-tests.rs"]
+mod mail;
+
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 struct Fixture {
@@ -209,18 +212,24 @@ async fn responses(
         };
         (index, gate)
     };
+    let streaming = body["stream"] == true;
     let _ = state.request_tx.send(body);
     if let Some(gate) = gate {
         let _ = gate.await;
     }
-    Json(json!({
+    let response = json!({
         "id": format!("queue-response-{index}"),
         "output": [{"type":"message","id":format!("queue-message-{index}"),"role":"assistant",
             "content":[{"type":"output_text","text":format!("loopback response {index}")}]}],
         "status":"completed",
         "usage":{"input_tokens":8,"output_tokens":3,"total_tokens":11}
-    }))
-    .into_response()
+    });
+    if streaming {
+        let event = json!({"type":"response.completed","response":response});
+        ([(header::CONTENT_TYPE, "text/event-stream")], format!("data: {event}\n\n")).into_response()
+    } else {
+        Json(response).into_response()
+    }
 }
 
 fn idle_options() -> Value {

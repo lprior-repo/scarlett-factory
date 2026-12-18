@@ -175,6 +175,7 @@ impl Projection {
         mut response: Value,
         reply_text: &str,
         memory: Option<StreamFinish<'_>>,
+        continuing: bool,
     ) {
         self.start(out);
         js_numbers(&mut response);
@@ -197,7 +198,12 @@ impl Projection {
             }
         };
         self.end_text(out);
-        self.finish_step(out, step, memory);
+        if continuing {
+            event(out, json!({"type":"step-finish","runId":self.run_id,"from":"AGENT","payload":step}));
+            self.step_started = false;
+        } else {
+            self.finish_step(out, step, memory);
+        }
     }
 
     fn end_text(&mut self, out: &mut String) {
@@ -341,9 +347,9 @@ impl Completion {
         memory: Option<StreamFinish<'_>>,
     ) {
         match self {
-            Self::Responses(response) => projection.finish(out, response, "", memory),
-            Self::Messages { response, text } => projection.finish(out, response, &text, memory),
-            Self::LegacyMessages => projection.finish(out, json!({}), "", memory),
+            Self::Responses(response) => projection.finish(out, response, "", memory, false),
+            Self::Messages { response, text } => projection.finish(out, response, &text, memory, false),
+            Self::LegacyMessages => projection.finish(out, json!({}), "", memory, false),
         }
     }
 }
@@ -683,6 +689,31 @@ impl Relay {
                 }
             }
             ControlFlow::Break(End::Complete(completion)) => {
+                let pending = self.subscription.as_ref()
+                    .map(ThreadRunGuard::take_follow_ups).unwrap_or_default();
+                if !pending.is_empty() {
+                    let (Some(retry), StreamOutcome::Reply { response, text }) =
+                        (self.retry.as_mut(), completion.outcome())
+                    else {
+                        return (self.projection.failure(out, StreamFailure::Invalid), Delivery::Failed);
+                    };
+                    if super::follow_up::extend(&mut retry.wire, self.projection.provider, text, &pending).is_err() {
+                        return (self.projection.failure(out, StreamFailure::Invalid), Delivery::Failed);
+                    }
+                    self.projection.finish(&mut out, response.clone(), text, None, true);
+                    if !text.is_empty() {
+                        self.projection.ctx.input_messages.push(json!({"role":"assistant","content":[{"type":"text","text":text}]}));
+                    }
+                    for item in &pending {
+                        event(&mut out, json!({"type":"data-signal","data":item.signal,"transient":true}));
+                        self.projection.ctx.input_messages.push(json!({"role":"user","content":[{"type":"text","text":item.text}]}));
+                    }
+                    if let Some(memory) = &mut self.memory {
+                        memory.run_mut().append_follow_ups(text, pending);
+                    }
+                    retry.pending = true;
+                    return (Ok(out), Delivery::More);
+                }
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,
                     Err(error) => return (self.projection.failure(out, error), Delivery::Failed),

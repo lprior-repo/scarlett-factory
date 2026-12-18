@@ -18,6 +18,9 @@ use tokio::sync::broadcast;
 #[path = "factory-agent-thread-handoff.rs"]
 mod handoff;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
+#[path = "factory-agent-thread-inbox.rs"]
+mod inbox;
+pub(super) use inbox::{FollowUp, active_thread_run, deliver_active_signal};
 
 use super::factory_mastra_api_agents::{
     json_type_name, malformed_json, root_not_expected, root_not_object,
@@ -86,6 +89,7 @@ pub(super) struct ThreadChannel {
 }
 
 pub(super) struct ActiveRun {
+    inbox: inbox::Inbox,
     pub(super) run_id: String,
     pub(super) model: String,
     pub(super) epoch: u64,

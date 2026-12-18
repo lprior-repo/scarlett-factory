@@ -49,6 +49,8 @@ use factory_turn::provider_endpoint as provider;
 pub(super) mod network;
 #[path = "factory-mastra-api-agent-generate/queue.rs"]
 mod queue;
+#[path = "factory-mastra-api-agent-generate/follow_up.rs"]
+mod follow_up;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
 #[path = "factory-mastra-api-agent-generate/scoring.rs"]
@@ -195,7 +197,8 @@ pub(super) async fn dispatch(
     };
     if !matches!(
         action,
-        "generate" | "stream" | "queue-message" | "queue-signal" | "threads/signals/cancel"
+        "generate" | "stream" | "queue-message" | "queue-signal" | "send-message" | "signals"
+            | "threads/signals/cancel"
     ) || request.method() != Method::POST
     {
         return plain_not_found(&headers);
@@ -248,7 +251,7 @@ pub(super) async fn dispatch(
     let until_idle = path.ends_with("/stream-until-idle")
         || path.ends_with("/resume-stream-until-idle")
         || (path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false));
-    let (input, pending) = match queue::decode(action, input, &headers) {
+    let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
         Ok(result) => result,
         Err(response) => return response,
     };
@@ -732,6 +735,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 turns: &turns,
                 headers: &headers,
                 retry: (task_stream
+                    || thread_guard.scope().is_some()
                     || builder_stream
                     || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
                 .then_some((http, wire)),
@@ -752,7 +756,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             AgentProvider::Chat(_) => Vec::new(),
         };
         tool_policy.apply(&mut wire.body);
-        let stored = stored.map(|(run, _)| run);
+        let mut stored = stored.map(|(run, _)| run);
         let thread_scope = stored.as_ref().map(memory::Run::thread_scope).or_else(|| {
             ephemeral
                 .as_ref()
@@ -769,6 +773,16 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     thread_guard.finish("failed");
                     return response;
                 }
+            }
+        };
+        let (provider_headers, provider_response) = match follow_up::complete(
+            &thread_guard, provider, &mut wire, &http, stored.as_mut(), &headers,
+            (provider_headers, provider_response),
+        ).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                thread_guard.finish("failed");
+                return error;
             }
         };
         let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))

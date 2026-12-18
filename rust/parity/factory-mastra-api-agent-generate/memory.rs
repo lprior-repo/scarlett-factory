@@ -63,6 +63,7 @@ pub(super) struct Run {
     thread: String,
     resource: String,
     inputs: Vec<InputMessage>,
+    observed_inputs: usize,
     history: Vec<Value>,
     active_observations: bool,
     observation_parts: Vec<Value>,
@@ -74,6 +75,29 @@ pub(super) struct Run {
 impl Run {
     pub(super) fn thread_scope(&self) -> (&str, &str) {
         (&self.resource, &self.thread)
+    }
+
+    pub(super) fn append_follow_ups(
+        &mut self,
+        assistant: &str,
+        pending: Vec<super::super::factory_mastra_api_agent_subscribe::FollowUp>,
+    ) {
+        if !assistant.is_empty() {
+            self.inputs.push(InputMessage {
+                id: Uuid::new_v4().to_string(),
+                role: "assistant".into(),
+                text: assistant.to_owned(),
+                signal: None,
+            });
+        }
+        for item in pending {
+            self.inputs.push(InputMessage {
+                id: item.signal["id"].as_str().unwrap_or_default().to_owned(),
+                role: "user".into(),
+                text: item.text,
+                signal: Some(item.signal),
+            });
+        }
     }
 
     pub(super) fn attach_signal(&mut self, signal: Value) {
@@ -241,6 +265,7 @@ pub(super) async fn prepare(
             model_id: call.model_id.to_owned(),
             thread: thread.to_owned(),
             resource: resource.to_owned(),
+            observed_inputs: 0,
             inputs: turns
                 .iter()
                 .filter(|turn| turn.role != "system")
@@ -744,12 +769,10 @@ impl Run {
                 created_at: marker["createdAt"].as_str().unwrap_or_default().to_owned(),
             });
         }
-        let unsaved = if self.observation_parts.is_empty() {
-            plain
-        } else {
-            0
-        };
-        for (input, at, mut content) in self.input_rows(user_at).take(unsaved) {
+        for (input, at, mut content) in self.input_rows(user_at).take(plain).skip(self.observed_inputs) {
+            if input.signal.as_ref().is_some_and(|signal| signal["transient"] == true) {
+                continue;
+            }
             if let Some(signal) = &input.signal {
                 content["metadata"]["signal"] = signal.clone();
             }
@@ -1009,6 +1032,10 @@ pub(super) struct StreamTurn {
 }
 
 impl StreamTurn {
+    pub(super) fn run_mut(&mut self) -> &mut Run {
+        &mut self.run
+    }
+
     pub(super) async fn start(
         pool: &PgPool,
         mut run: Run,
@@ -1020,6 +1047,7 @@ impl StreamTurn {
         let started_at = Utc::now();
         let observation = observer::prepare(pool, &mut run, started_at, http, wire).await?;
         if !run.observation_parts.is_empty() {
+            run.observed_inputs = run.inputs.len();
             let stored = mastra_memory::get_thread(pool, &run.thread, &run.resource).await?;
             let context =
                 observer::context(pool, &run.thread, &run.resource, stored.as_ref()).await?;
@@ -1572,6 +1600,7 @@ mod ordered_tool_tests {
             thread: "thread".into(),
             resource: "resource".into(),
             inputs: Vec::new(),
+            observed_inputs: 0,
             history: Vec::new(),
             active_observations: false,
             observation_parts: Vec::new(),

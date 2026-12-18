@@ -15,6 +15,10 @@ use super::super::{
 };
 use super::{ProjectReads, ToolPolicy, memory, native_json, stream};
 
+#[path = "signal_route.rs"]
+mod signal_route;
+use signal_route::Routing;
+
 static WORK: Semaphore = Semaphore::const_new(64);
 const TURN_LIMIT: Duration = Duration::from_secs(180);
 
@@ -38,24 +42,32 @@ pub(super) struct Generation {
 }
 
 pub(super) struct Pending {
+    routing: Routing,
     target: QueueTarget,
     signal: Value,
 }
 
 pub(super) fn decode(
+    storage: &ProjectReads,
+    agent: &str,
     action: &str,
     input: Value,
     headers: &HeaderMap,
 ) -> Result<(Value, Option<Pending>), Response> {
     let is_signal = match action {
-        "queue-message" => false,
-        "queue-signal" => true,
+        "queue-message" | "send-message" => false,
+        "queue-signal" | "signals" => true,
         _ => return Ok((input, None)),
     };
-    let queued = factory_agent_queue_input::parse(Some(input), is_signal)
+    let mut queued = factory_agent_queue_input::parse(Some(input), is_signal)
         .map_err(|(status, body)| native_json(status, body, headers))?;
+    let routing = if matches!(action, "send-message" | "signals") {
+        signal_route::resolve(storage, agent, &mut queued, headers)?
+    } else {
+        Routing::Queue
+    };
     let (target, input, signal) = queued.into_execution();
-    Ok((input, Some(Pending { target, signal })))
+    Ok((input, Some(Pending { target, signal, routing })))
 }
 
 fn rejected(error: ThreadRunError, headers: &HeaderMap) -> Response {
@@ -263,9 +275,6 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         Ok(target) => target,
         Err(response) => return response,
     };
-    let Ok(permit) = WORK.try_acquire() else {
-        return rejected(ThreadRunError::QueueFull, headers);
-    };
     if let Err(response) = check_owner(
         &job.storage,
         Some(&target.resource),
@@ -278,6 +287,12 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     }
     let Some(signal_id) = pending.signal["id"].as_str().filter(|id| !id.is_empty()) else {
         return super::invalid_request(headers, "signal.id", "Expected a nonempty signal ID");
+    };
+    if !matches!(pending.routing, Routing::Wake | Routing::Queue) {
+        return signal_route::route(&job, &target, pending.routing, pending.signal).await;
+    }
+    let Ok(permit) = WORK.try_acquire() else {
+        return rejected(ThreadRunError::QueueFull, headers);
     };
     let model = job.input["model"].as_str().or(job.stored_model.as_deref());
     let admission = match runs::reserve_thread_work(
@@ -293,6 +308,15 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
         Ok(admission) => admission,
         Err(error) => return rejected(error, headers),
     };
+    if matches!(pending.routing, Routing::Wake)
+        && matches!(&admission, ThreadWorkAdmission::Deferred(_))
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Thread became active during admission"}),
+            headers,
+        );
+    }
     if model.is_none()
         && let ThreadWorkAdmission::Deferred(reservation) = &admission
     {
