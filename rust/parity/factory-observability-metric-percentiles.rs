@@ -348,7 +348,10 @@ fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<Strin
     let percentile_bind = binds.len() + 1;
     binds.push(Bind::PercentileArray(request.percentiles.clone()));
     Ok(format!(
-        "SELECT {bucket} AS bucket, COALESCE(percentile_cont(${percentile_bind}::float8[]) WITHIN GROUP (ORDER BY (payload->>'value')::double precision), ARRAY[]::float8[]) AS \"values\" FROM {TABLE} WHERE {} GROUP BY bucket ORDER BY bucket LIMIT {}",
+        "SELECT {bucket} AS bucket, COALESCE(percentile_cont(${percentile_bind}::float8[]) WITHIN GROUP (
+             ORDER BY CASE WHEN jsonb_typeof(payload->'value') IN ('number', 'string')
+                           THEN (payload->>'value')::double precision END
+         ), ARRAY[]::float8[]) AS \"values\" FROM {TABLE} WHERE {} GROUP BY bucket ORDER BY bucket LIMIT {}",
         conditions.join(" AND "),
         max_buckets + 1
     ))

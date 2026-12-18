@@ -412,6 +412,8 @@ async fn percentile_uses_postgres_metric_value_type_and_defaults_null_only_bucke
         ("n2", "2026-02-10T10:10:00Z", json!("5")),
         ("n3", "2026-02-10T10:20:00Z", json!(4.0)),
         ("n4", "2026-02-10T10:30:00Z", json!(1.0)),
+        // Numeric strings are accepted, but booleans are not measurements.
+        ("n6", "2026-02-10T10:40:00Z", json!(true)),
         ("n5", "2026-02-10T11:00:00Z", json!(null)),
     ] {
         f.event("metric", id, timestamp, metric(value)).await?;
