@@ -11,9 +11,7 @@ use super::factory_intake_config::get_config;
 use super::factory_intake_init::{ensure_intake_ready, selection_enabled, selection_source_ids};
 use super::factory_intake_order_routes::OrderError;
 use super::factory_intake_order_store::uses_intake_order;
-use super::factory_intake_route_again::{
-    Placement, Resolution, Source, SourceOwnership, resolve_for,
-};
+use super::factory_intake_route_again::{Resolution, Source, SourceOwnership, resolve_for};
 use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{history, resolve_source};
 use super::github_collaborator::GithubAppAuth;
@@ -119,6 +117,7 @@ enum GithubIngress {
 
 pub(super) async fn github(
     State(original): State<Original>,
+    Extension(feed): Extension<Arc<Feed>>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -158,6 +157,7 @@ pub(super) async fn github(
     match github_ingress(
         &projects.pool,
         projects.github_app.as_deref(),
+        &feed,
         &parsed,
     )
     .await
@@ -169,7 +169,9 @@ pub(super) async fn github(
         Err(error) => {
             eprintln!("[Mastra Factory] POST /web/github/webhook failed: {error}");
             let message = match &error {
-                sqlx::Error::Database(database) => database.message().to_owned(),
+                OrderError::Database(sqlx::Error::Database(database)) => {
+                    database.message().to_owned()
+                }
                 other => other.to_string(),
             };
             response(
@@ -208,8 +210,9 @@ async fn linked_projects(
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
+    feed: &Feed,
     parsed: &ParsedWebhook,
-) -> Result<GithubIngress, sqlx::Error> {
+) -> Result<GithubIngress, OrderError> {
     let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
     eprintln!("[GitHub Webhook] {}", github_log(&metadata));
     if parsed.event == "push" {
@@ -218,19 +221,28 @@ async fn github_ingress(
     let (Some(installation_id), Some(repository_id)) =
         (metadata.installation_id, metadata.repository_id)
     else {
-        return dispatch(pool, app, parsed).await;
+        return Ok(dispatch(pool, app, parsed).await?);
     };
     let installation_id = js_number_string(installation_id);
     let repository_id = js_number_string(repository_id);
     let linked =
         linked_projects(pool, "github", Some(&installation_id), &repository_id, None).await?;
     if linked.is_empty() {
-        return dispatch(pool, app, parsed).await;
+        return Ok(dispatch(pool, app, parsed).await?);
     }
     if parsed.event == "issues"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("opened")
     {
-        return issue_opened(pool, parsed, &repository_id, &linked).await;
+        return github_issues::opened(
+            pool,
+            app,
+            feed,
+            parsed,
+            &installation_id,
+            &repository_id,
+            &linked,
+        )
+        .await;
     }
     if parsed.event == "pull_request"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
@@ -354,46 +366,8 @@ fn linked_ingest(
     })
 }
 
-async fn issue_opened(
-    pool: &PgPool,
-    parsed: &ParsedWebhook,
-    repository_id: &str,
-    linked: &[(String, String)],
-) -> Result<GithubIngress, sqlx::Error> {
-    let payload = &parsed.payload;
-    let (Some(repository), Some(number)) = (
-        field_object(payload, "repository").and_then(|repo| text(repo, "full_name")),
-        field_object(payload, "issue")
-            .and_then(|issue| issue.get("number"))
-            .and_then(Value::as_u64),
-    ) else {
-        return Ok(GithubIngress::Proxy);
-    };
-    if ensure_intake_ready(pool).await.is_err() {
-        return Ok(GithubIngress::Proxy);
-    }
-    for (org, _) in linked {
-        let Some(config) = get_config(pool, org, &["github"], true)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return Ok(GithubIngress::Proxy);
-        };
-        if intake_selects(&config, repository) != Some(false) {
-            return Ok(GithubIngress::Proxy);
-        }
-    }
-    let needles = [
-        format!("github-issue:{number}"),
-        format!("github:{repository_id}:issue:{number}"),
-    ];
-    let mut conn = pool.acquire().await?;
-    if related_work_item_exists(&mut conn, linked, &needles).await? {
-        return Ok(GithubIngress::Proxy);
-    }
-    Ok(GithubIngress::Acknowledged(true))
-}
+#[path = "factory-github-issue-intake.rs"]
+mod github_issues;
 
 fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {
@@ -746,12 +720,12 @@ async fn resolve_gitlab_actor(
     json!({"type":"gitlab","username":username,"trusted":trusted,"factoryAuthored":factory_authored})
 }
 
-struct GitlabPlan<'a> {
+struct IntakePlan<'a> {
     org: &'a str,
     project: &'a str,
     decision: Value,
     proposal: Option<Value>,
-    site: Placement,
+    resolution: Resolution,
     evaluator: &'static str,
 }
 
@@ -761,7 +735,7 @@ async fn gitlab_plan<'a>(
     project: &'a str,
     arrival: &Value,
     trusted: bool,
-) -> Result<Option<GitlabPlan<'a>>, OrderError> {
+) -> Result<Option<IntakePlan<'a>>, OrderError> {
     let mut decision = arrival.clone();
     if trusted
         && decision["metadata"]["authorTrusted"] == true
@@ -803,12 +777,12 @@ async fn gitlab_plan<'a>(
     } else {
         return Ok(None);
     };
-    Ok(Some(GitlabPlan {
+    Ok(Some(IntakePlan {
         org,
         project,
         decision,
         proposal,
-        site,
+        resolution: Resolution::Placed(site),
         evaluator: if ordered {
             "intake-order"
         } else {
@@ -1159,12 +1133,6 @@ async fn gitlab_intake_requires_original(
         return Ok(true);
     };
     let arrival = arrival.value();
-    let Some(key) = Source::linked(arrival) else {
-        return Ok(true);
-    };
-    let Some(attempt) = arrival["idempotencyKey"].as_str() else {
-        return Ok(true);
-    };
     if arrival["source"] == "gitlab-pr"
         && event.payload["object_attributes"]["description"]
             .as_str()
@@ -1180,25 +1148,41 @@ async fn gitlab_intake_requires_original(
         };
         plans.push(plan);
     }
+    apply_intake(pool, feed, &identity, &actor, &plans).await
+}
+
+async fn apply_intake(
+    pool: &PgPool,
+    feed: &Feed,
+    identity: &str,
+    actor: &Value,
+    plans: &[IntakePlan<'_>],
+) -> Result<bool, OrderError> {
     let now = Utc::now().trunc_subsecs(3);
     let mut tx = pool.begin().await?;
     let mut changed = Vec::new();
-    for plan in &plans {
-        let GitlabPlan {
+    for plan in plans {
+        let IntakePlan {
             org,
             project,
             decision: arrival,
             proposal,
-            site,
+            resolution,
             evaluator,
         } = plan;
+        let Some(key) = Source::linked(arrival) else {
+            return Ok(true);
+        };
+        let Some(attempt) = arrival["idempotencyKey"].as_str() else {
+            return Ok(true);
+        };
         key.lock(&mut tx, org, project).await?;
         if record_evaluation(
             &mut tx,
             org,
             project,
-            &identity,
-            Some((&actor, arrival, &[])),
+            identity,
+            Some((actor, arrival, &[])),
             None,
             now,
         )
@@ -1209,9 +1193,19 @@ async fn gitlab_intake_requires_original(
                 "SELECT result->>'status'='accepted' AND result->'decisions'->0->>'sourceKey'=$4
                  FROM factory_rule_ingress WHERE org_id=$1 AND factory_project_id=$2 AND identity=$3",
             )
-                .bind(org).bind(project).bind(&identity).bind(key.key).fetch_one(&mut *tx).await?;
-            if !replay || key.ownership(&mut tx, org, project).await? != SourceOwnership::Linked {
+                .bind(org).bind(project).bind(identity).bind(key.key).fetch_one(&mut *tx).await?;
+            if !replay {
                 return Ok(true);
+            }
+            if key.ownership(&mut tx, org, project).await? != SourceOwnership::Linked {
+                let queued: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT FROM factory_intake_decisions WHERE org_id=$1
+                     AND factory_project_id=$2 AND idempotency_key=$3 AND source_key=$4 AND outcome='not_routed')",
+                )
+                .bind(org).bind(project).bind(attempt).bind(key.key).fetch_one(&mut *tx).await?;
+                if !queued {
+                    return Ok(true);
+                }
             }
             continue;
         }
@@ -1232,6 +1226,13 @@ async fn gitlab_intake_requires_original(
                 return Ok(true);
             }
         }
+        let site = match resolution {
+            Resolution::Placed(site) => site,
+            Resolution::NotRouted(reason) => {
+                history(&mut tx, org, project, arrival, evaluator, Err(reason), now).await?;
+                continue;
+            }
+        };
         history(&mut tx, org, project, arrival, evaluator, Ok(site), now).await?;
         let filed = file(
             &mut tx,

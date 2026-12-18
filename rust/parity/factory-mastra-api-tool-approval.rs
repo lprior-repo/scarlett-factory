@@ -94,6 +94,24 @@ pub(super) async fn handle(
     }
     let body = Value::Object(body);
     let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default();
+    if matches!(action, Action::Send) {
+        for (key, message) in [
+            ("toolCallId", "Tool call id is required"),
+            ("threadId", "threadId is required"),
+            ("resourceId", "resourceId is required"),
+        ] {
+            if field(key).is_empty() {
+                return native_json(StatusCode::BAD_REQUEST, json!({"error": message}), &headers);
+            }
+        }
+        if body.get("resumeData").is_some_and(|data| !data.is_object()) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Approval resumeData must be a non-null object"}),
+                &headers,
+            );
+        }
+    }
     if !matches!(action, Action::Send) && field("runId").is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -134,15 +152,19 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        let stream = !path.ends_with("-generate");
+        let target = match action {
+            Action::Send => approval::Target::Thread,
+            Action::Network => approval::Target::Network,
+            Action::Resume(_) if path.ends_with("-generate") => approval::Target::Generate,
+            Action::Resume(_) => approval::Target::Stream,
+        };
         match approval::claim(
             &storage.pool,
             &auth.user_id,
             agent_id,
             &body,
             approved,
-            stream,
-            matches!(action, Action::Network),
+            target,
         )
         .await
         {
@@ -174,7 +196,7 @@ pub(super) async fn handle(
                         return approval::storage_error(error, &headers);
                     }
                     response
-                } else if stream {
+                } else if state.stream {
                     let mut reply = super::native_raw_json(
                         StatusCode::OK,
                         Body::from(state.stream_output()),
@@ -198,6 +220,13 @@ pub(super) async fn handle(
                 return response;
             }
             Err(approval::ClaimError::Missing) => {}
+            Err(approval::ClaimError::ForeignThread) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"Access denied: thread belongs to a different resource"}),
+                    &headers,
+                );
+            }
             Err(approval::ClaimError::Database(error)) => {
                 return approval::storage_error(error, &headers);
             }

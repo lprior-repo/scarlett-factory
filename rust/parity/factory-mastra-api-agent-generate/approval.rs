@@ -252,10 +252,19 @@ pub(in crate::units) fn storage_error(error: sqlx::Error, headers: &HeaderMap) -
 pub(in crate::units) enum ClaimError {
     #[error("No suspended run")]
     Missing,
+    #[error("Thread belongs to a different resource")]
+    ForeignThread,
     #[error("Tool call is not pending approval")]
     Conflict,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+pub(in crate::units) enum Target {
+    Thread,
+    Generate,
+    Stream,
+    Network,
 }
 
 pub(in crate::units) async fn claim(
@@ -264,8 +273,7 @@ pub(in crate::units) async fn claim(
     agent: &str,
     body: &Value,
     approved: bool,
-    stream: bool,
-    network: bool,
+    target: Target,
 ) -> Result<Cursor, ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -277,6 +285,17 @@ pub(in crate::units) async fn claim(
         .or_else(|| body.pointer("/memory/resource").and_then(Value::as_str));
     let call_id = body["toolCallId"].as_str();
     let mut tx = pool.begin().await?;
+    if matches!(target, Target::Thread) {
+        let current = sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1 FOR SHARE"#,
+        )
+        .bind(thread)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if current.as_deref().is_some_and(|id| Some(id) != resource) {
+            return Err(ClaimError::ForeignThread);
+        }
+    }
     let mut rows=sqlx::query_scalar::<_,sqlx::types::Json<Cursor>>(r#"SELECT snapshot FROM public.mastra_workflow_snapshot
  WHERE workflow_name=$1 AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'status'='suspended'
  AND ($4::text IS NULL OR run_id=$4) AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
@@ -284,7 +303,13 @@ pub(in crate::units) async fn claim(
  AND ($4 IS NOT NULL OR snapshot->'calls' @> jsonb_build_array(jsonb_build_object('toolCallId',$7::text)))
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
-    if !rows.is_empty() || state.stream != stream || state.network.is_some() != network {
+    let compatible = match target {
+        Target::Thread => state.network.is_none(),
+        Target::Generate => !state.stream && state.network.is_none(),
+        Target::Stream => state.stream && state.network.is_none(),
+        Target::Network => state.stream && state.network.is_some(),
+    };
+    if !rows.is_empty() || !compatible {
         return Err(ClaimError::Conflict);
     }
     let index = if let Some(id) = call_id {

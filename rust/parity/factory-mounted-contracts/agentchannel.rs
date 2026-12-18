@@ -1,6 +1,9 @@
 use super::*;
 use futures_util::StreamExt;
 
+#[path = "threadapproval.rs"]
+mod threadapproval;
+
 #[tokio::test]
 async fn mounted_subscribe_returns_the_requested_owned_thread_history() -> TestResult {
     let fx = fixture().await?;

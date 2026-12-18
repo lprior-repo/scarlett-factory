@@ -252,6 +252,8 @@ mod experimentedits;
 mod experimentlists;
 #[path = "factory-mounted-contracts/githubactions.rs"]
 mod githubactions;
+#[path = "factory-mounted-contracts/githubdelivery.rs"]
+mod githubdelivery;
 #[path = "factory-mounted-contracts/githubreads.rs"]
 mod githubreads;
 #[path = "factory-mounted-contracts/gitlabconfigured.rs"]
