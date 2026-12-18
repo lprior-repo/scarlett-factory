@@ -33,6 +33,8 @@ const TRACES_LIGHT: &str = "/api/observability/traces/light";
 mod delete;
 #[path = "factory-observability-trace-delta-tests-detail.rs"]
 mod detail;
+#[path = "factory-observability-discovery-mounted-tests.rs"]
+mod discovery;
 #[path = "factory-observability-trace-grouped-tests.rs"]
 mod grouped;
 #[path = "factory-observability-trace-delta-tests-query.rs"]
