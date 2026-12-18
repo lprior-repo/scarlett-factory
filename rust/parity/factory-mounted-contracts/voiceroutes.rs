@@ -3,6 +3,9 @@ use super::*;
 const VOICE_FIXTURES: &str = include_str!("../sql/web-voice-fixtures.sql");
 const FACTORY_ID: &str = "00000000-0000-4000-8000-000000000061";
 
+#[path = "voiceprovider.rs"]
+mod voiceprovider;
+
 #[tokio::test]
 async fn mounted_voice_settings_are_persisted_per_scope_and_drive_voice_routes() -> TestResult {
     let fx = fixture().await?;

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Path, Request};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -10,26 +11,42 @@ use super::factory_mastra_api_agents::{
     agent_is_registered, json_type_name, malformed_json, optional_string_schema_issue,
     root_not_object, route_gate_failure, string_schema_issue,
 };
-use super::{factory_request_gate, native_json};
+use super::{
+    ProjectReads, factory_request_gate,
+    factory_web_voice::agent::{self, Action},
+    native_json,
+};
 
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 const BODY_LIMIT: usize = 1_048_576;
 
-pub(super) async fn get_speakers(Path(agent_id): Path<String>, request: Request) -> Response {
+pub(super) async fn get_speakers(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    voice_unavailable(&agent_id, request.headers())
+    dispatch(&storage, &agent_id, request.headers(), Action::Speakers).await
 }
 
-pub(super) async fn get_listener(Path(agent_id): Path<String>, request: Request) -> Response {
+pub(super) async fn get_listener(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    voice_unavailable(&agent_id, request.headers())
+    dispatch(&storage, &agent_id, request.headers(), Action::Listener).await
 }
 
-pub(super) async fn speak(Path(agent_id): Path<String>, request: Request) -> Response {
+pub(super) async fn speak(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
     let headers = request.headers().clone();
     if let Some(response) = post_gate(&request) {
         return response;
@@ -38,20 +55,14 @@ pub(super) async fn speak(Path(agent_id): Path<String>, request: Request) -> Res
         Ok(body) => body,
         Err(response) => return response,
     };
-    if !agent_is_registered(&agent_id) {
-        return agent_not_found(&agent_id, &headers);
-    }
-    if body.get("text").and_then(Value::as_str) == Some("") {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "text is required"}),
-            &headers,
-        );
-    }
-    no_model(&headers)
+    dispatch(&storage, &agent_id, &headers, Action::Speak(body)).await
 }
 
-pub(super) async fn listen(Path(agent_id): Path<String>, request: Request) -> Response {
+pub(super) async fn listen(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent_id): Path<String>,
+    request: Request,
+) -> Response {
     let headers = request.headers().clone();
     if let Some(response) = post_gate(&request) {
         return response;
@@ -60,24 +71,48 @@ pub(super) async fn listen(Path(agent_id): Path<String>, request: Request) -> Re
         Ok(body) => body,
         Err(response) => return response,
     };
-    if !agent_is_registered(&agent_id) {
-        return agent_not_found(&agent_id, &headers);
-    }
-    if body.get("audio").is_none_or(is_falsy) {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Audio data is required"}),
-            &headers,
-        );
-    }
-    no_model(&headers)
+    dispatch(&storage, &agent_id, &headers, Action::Listen(body)).await
 }
 
-fn voice_unavailable(agent_id: &str, headers: &HeaderMap) -> Response {
+async fn dispatch(
+    storage: &ProjectReads,
+    agent_id: &str,
+    headers: &HeaderMap,
+    action: Action,
+) -> Response {
     if !agent_is_registered(agent_id) {
-        return agent_not_found(agent_id, headers);
+        match super::factory_mastra_api_a2a::published(storage, agent_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return agent_not_found(agent_id, headers),
+            Err(_) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal Server Error"}),
+                    headers,
+                );
+            }
+        }
     }
-    no_model(headers)
+    match &action {
+        Action::Speak(body) if body.get("text").and_then(Value::as_str) == Some("") => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"text is required"}),
+                headers,
+            );
+        }
+        Action::Listen(body) if body.get("audio").is_none_or(is_falsy) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Audio data is required"}),
+                headers,
+            );
+        }
+        _ => {}
+    }
+    agent::execute(storage, headers, action)
+        .await
+        .unwrap_or_else(|| no_model(headers))
 }
 
 fn agent_not_found(agent_id: &str, headers: &HeaderMap) -> Response {

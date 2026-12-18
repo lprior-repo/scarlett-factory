@@ -15,10 +15,38 @@ fn boundary_digits() -> String {
         .collect()
 }
 
-fn encode(model: &str, audio: &[u8], filetype: &str, content_type: &str) -> Body {
+fn encode(
+    model: &str,
+    audio: &[u8],
+    filetype: &str,
+    content_type: &str,
+    options: Option<&serde_json::Value>,
+) -> Body {
+    use std::fmt::Write;
     let boundary = format!("----formdata-undici-{}", boundary_digits());
-    let head = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{filetype}\"\r\nContent-Type: {content_type}\r\n\r\n"
+    let mut head = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+    );
+    if let Some(options) = options {
+        for field in ["language", "prompt", "temperature"] {
+            let value = &options[field];
+            if value.is_string() || value.is_number() {
+                let _ = write!(
+                    head,
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n"
+                );
+                if let Some(text) = value.as_str() {
+                    head.push_str(text);
+                } else {
+                    let _ = write!(head, "{value}");
+                }
+                head.push_str("\r\n");
+            }
+        }
+    }
+    let _ = write!(
+        head,
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{filetype}\"\r\nContent-Type: {content_type}\r\n\r\n"
     );
     let tail = format!("\r\n--{boundary}--\r\n");
     let mut bytes = Vec::with_capacity(head.len() + audio.len() + tail.len());
@@ -28,8 +56,13 @@ fn encode(model: &str, audio: &[u8], filetype: &str, content_type: &str) -> Body
     Body { boundary, bytes }
 }
 
-pub(super) fn transcription(model: &str, audio: &[u8], filetype: &str) -> Body {
-    encode(model, audio, filetype, "application/octet-stream")
+pub(super) fn transcription(
+    model: &str,
+    audio: &[u8],
+    filetype: &str,
+    options: Option<&serde_json::Value>,
+) -> Body {
+    encode(model, audio, filetype, "application/octet-stream", options)
 }
 
 pub(super) fn mistral(model: &str, audio: &[u8], filetype: &str) -> Body {
@@ -39,5 +72,5 @@ pub(super) fn mistral(model: &str, audio: &[u8], filetype: &str) -> Body {
         "wav" => "audio/wav",
         _ => "application/octet-stream",
     };
-    encode(model, audio, filetype, content_type)
+    encode(model, audio, filetype, content_type, None)
 }

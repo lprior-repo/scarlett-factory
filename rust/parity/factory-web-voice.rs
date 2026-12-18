@@ -18,6 +18,8 @@ use super::{ProjectReads, factory_projects, native_json};
 
 #[path = "factory-web-voice-provider.rs"]
 mod provider;
+#[path = "factory-web-voice-agent.rs"]
+pub(super) mod agent;
 
 const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
 const VOICE_REQUESTS_PER_MINUTE: usize = 20;
@@ -667,6 +669,7 @@ async fn transcribe(
         entry.model,
         &body,
         audio_filetype(&mime_type),
+        None,
     )
     .await;
     match text {

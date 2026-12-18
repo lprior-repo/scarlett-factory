@@ -149,11 +149,12 @@ async fn transcribe_openai(
     model: &str,
     audio: &[u8],
     filetype: &str,
+    options: Option<&Value>,
 ) -> Result<String, Failure> {
     let url = format!("{}/audio/transcriptions", base_url.trim_end_matches('/'));
     let mut remaining = STT_MAX_RETRIES;
     loop {
-        let body = multipart::transcription(model, audio, filetype);
+        let body = multipart::transcription(model, audio, filetype, options);
         let response = client
             .post(&url)
             .header(
@@ -258,6 +259,13 @@ pub(super) async fn transcribe_deepgram_at(
     Ok(transcript.trim().to_owned())
 }
 
+pub(super) fn openai_base_url() -> String {
+    std::env::var("OPENAI_BASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| OPENAI_BASE_URL.to_owned())
+}
+
 pub(super) async fn transcribe(
     client: &reqwest::Client,
     resolver: Resolver,
@@ -265,12 +273,10 @@ pub(super) async fn transcribe(
     model: &str,
     audio: &[u8],
     filetype: &str,
+    options: Option<&Value>,
 ) -> Result<String, Failure> {
     let base_url = match resolver {
-        Resolver::OpenAi => std::env::var("OPENAI_BASE_URL")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| OPENAI_BASE_URL.to_owned()),
+        Resolver::OpenAi => openai_base_url(),
         Resolver::OpenAiCompatible(base_url) => base_url.to_owned(),
         Resolver::Deepgram => {
             return transcribe_deepgram_at(client, DEEPGRAM_LISTEN_URL, api_key, model, audio)
@@ -280,7 +286,7 @@ pub(super) async fn transcribe(
             return transcribe_mistral(client, api_key, model, audio, filetype).await;
         }
     };
-    transcribe_openai(client, &base_url, api_key, model, audio, filetype).await
+    transcribe_openai(client, &base_url, api_key, model, audio, filetype, options).await
 }
 
 async fn transcribe_mistral(

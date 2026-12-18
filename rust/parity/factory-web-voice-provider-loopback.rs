@@ -128,7 +128,7 @@ fn client() -> reqwest::Client {
 }
 
 async fn upload(base: &str, client: &reqwest::Client, audio: &[u8]) -> Result<String, Failure> {
-    transcribe_openai(client, base, KEY, "whisper-1", audio, "webm").await
+    transcribe_openai(client, base, KEY, "whisper-1", audio, "webm", None).await
 }
 
 #[tokio::test]
