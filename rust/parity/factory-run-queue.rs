@@ -85,16 +85,11 @@ impl Lane {
 impl Decision {
     fn lane(&self) -> Option<Lane> {
         let actor = self.actor.as_ref();
-        let no_cause = match self.causal_chain.as_ref() {
-            None | Some(Value::Null) => true,
-            Some(Value::Array(chain)) => chain.is_empty(),
-            Some(Value::String(chain)) => chain.is_empty(),
-            Some(other) => other["length"].as_f64() == Some(0.0),
-        };
+        let root_event = matches!(self.causal_chain.as_ref(), Some(Value::Array(chain)) if chain.is_empty());
         match self.decision["type"].as_str()? {
             "sendMessage" | "signalActivity"
                 if self.decision["idleBehavior"] != "persist"
-                    && no_cause
+                    && root_event
                     && actor.is_some_and(|actor| {
                         actor["type"] == "github"
                             && actor["human"].as_bool() == Some(true)
@@ -189,7 +184,10 @@ impl<'a> Queue<'a> {
         for row in rows {
             let Some(lane) = row.lane() else { continue };
             if row.status == "leased" {
-                if row.lease_expires_at.map_or(0, |at| at.timestamp_millis()) > now {
+                if row
+                    .lease_expires_at
+                    .is_some_and(|expires_at| expires_at.timestamp_millis() > now)
+                {
                     queue.claimed.push((lane, row));
                     continue;
                 }
@@ -659,11 +657,17 @@ mod tests {
         let minute_later = now + chrono::TimeDelta::minutes(1);
         let mut expired = decision("expired", "leased", minute_later);
         expired.lease_expires_at = Some(now);
+        let mut abandoned = decision("abandoned", "leased", now);
+        abandoned.lease_expires_at = None;
         let mut live = decision("live", "leased", now);
         live.lease_expires_at = Some(minute_later);
+        let mut legacy_cause = decision("legacy-cause", "pending", now);
+        legacy_cause.causal_chain = Some(json!("[]"));
         let rows = [
             expired,
+            abandoned,
             live,
+            legacy_cause,
             decision("due", "pending", now),
             decision("future", "retry", minute_later),
         ];
@@ -680,16 +684,81 @@ mod tests {
         );
         assert_eq!(report["running"], 1);
         assert_eq!(report["claimed"][0]["decisionId"], "live");
-        assert_eq!(report["queuedCount"], 2);
+        assert_eq!(report["claimed"][0]["state"], "claimed");
+        assert_eq!(report["queuedCount"], 4);
         assert_eq!(report["queued"][0]["decisionId"], "expired");
         assert_eq!(
             report["queued"][0]["queuedSince"],
             "1970-01-01T00:01:00.000Z"
         );
-        assert_eq!(report["queued"][1]["decisionId"], "due");
+        assert_eq!(report["queued"][1]["decisionId"], "abandoned");
+        assert_eq!(report["queued"][2]["decisionId"], "legacy-cause");
+        assert_eq!(report["queued"][3]["decisionId"], "due");
         assert_eq!(
             Queue::collect(&rows, now).body(None, &HashMap::new())["slots"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn only_empty_persisted_causal_arrays_are_interactive_claims() {
+        let now = DateTime::UNIX_EPOCH;
+        let actor = json!({
+            "type": "github",
+            "human": true,
+            "trusted": true,
+            "factoryAuthored": false
+        });
+        let mut cases = [
+            decision("empty-array", "pending", now),
+            decision("null-chain", "pending", now),
+            decision("no-chain", "pending", now),
+            decision("empty-string", "pending", now),
+            decision("empty-object-length", "pending", now),
+        ];
+        for row in &mut cases {
+            row.actor = Some(actor.clone());
+            row.decision = json!({"type": "sendMessage"});
+        }
+        cases[0].causal_chain = Some(json!([]));
+        cases[1].causal_chain = Some(Value::Null);
+        cases[2].causal_chain = None;
+        cases[3].causal_chain = Some(json!(""));
+        cases[4].causal_chain = Some(json!({"length": 0}));
+
+        let report = Queue::collect(&cases, now).body(None, &HashMap::new());
+
+        assert_eq!(report["queuedByLane"]["interactive"], 1);
+        assert_eq!(report["queuedByLane"]["automated"], 4);
+        assert_eq!(report["queued"][0]["decisionId"], "empty-array");
+        assert_eq!(report["queued"][0]["lane"], "interactive");
+        assert!(report["queued"].iter().skip(1).all(|row| row["lane"] == "automated"));
+    }
+
+    #[test]
+    fn normalizes_persisted_queue_states_at_submillisecond_deadlines() {
+        let now = DateTime::UNIX_EPOCH + chrono::TimeDelta::microseconds(500);
+        let mut live = decision("live", "leased", now);
+        live.lease_expires_at = Some(now + chrono::TimeDelta::microseconds(1));
+        let mut expired = decision("expired", "leased", now);
+        expired.lease_expires_at = Some(now - chrono::TimeDelta::microseconds(1));
+        let future = decision(
+            "future",
+            "pending",
+            now + chrono::TimeDelta::microseconds(1),
+        );
+        let ready = decision("ready", "retry", now);
+        let rows = [live, expired, future, ready];
+
+        let report = Queue::collect(&rows, now).body(None, &HashMap::new());
+
+        assert_eq!(report["running"], 0);
+        assert_eq!(report["claimed"], json!([]));
+        assert_eq!(report["queuedCount"], 4);
+        assert_eq!(report["queued"][0]["decisionId"], "live");
+        assert_eq!(report["queued"][0]["state"], "waiting");
+        assert_eq!(report["queued"][1]["decisionId"], "expired");
+        assert_eq!(report["queued"][2]["decisionId"], "future");
+        assert_eq!(report["queued"][3]["decisionId"], "ready");
     }
 }
