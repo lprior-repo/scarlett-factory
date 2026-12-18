@@ -1309,6 +1309,7 @@ pub(super) fn router_with_provider_registry(
             "/api/tools/{tool_id}",
             any(factory_mastra_api_agents::get_tool),
         )
+        .route("/__restart-active-workflow-runs", post(factory_mastra_api_workflows::handle))
         .route("/api/workflows", any(factory_mastra_api_workflows::handle))
         .route(
             "/api/workflows/{*path}",

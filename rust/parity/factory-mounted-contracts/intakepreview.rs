@@ -1,0 +1,444 @@
+use super::*;
+
+const PROJECT: &str = "c0010000-0000-4000-8000-000000000001";
+const TEST_DECISION: &str = "c0100000-0000-4000-8000-000000000001";
+const ROUTE_AGAIN_DECISION: &str = "c0100000-0000-4000-8000-000000000002";
+
+async fn insert_decision(
+    pool: &sqlx::PgPool,
+    id: &str,
+    key: &str,
+    outcome: &str,
+    route_id: Option<&str>,
+    title: &str,
+    arrival: Option<Value>,
+    age_minutes: i32,
+) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_intake_decisions
+            (id, org_id, factory_project_id, idempotency_key, outcome, evaluator,
+             board_key, route_id, reason, source_key, title, url, arrival, decided_at)
+         VALUES ($1::uuid, 'local', $2, $3, $4, 'intake-order', NULL, $5, NULL,
+                 $6, $7, NULL, $8::jsonb,
+                 date_trunc('milliseconds', statement_timestamp()) - $9 * interval '1 minute')",
+    )
+    .bind(id)
+    .bind(PROJECT)
+    .bind(key)
+    .bind(outcome)
+    .bind(route_id)
+    .bind(
+        arrival
+            .as_ref()
+            .and_then(|value| value["sourceKey"].as_str()),
+    )
+    .bind(title)
+    .bind(arrival.as_ref())
+    .bind(age_minutes)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_only() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx)
+        .await?
+        .layer(axum::Extension(crate::units::RouteAgainWake::default()));
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'local', 'Mounted intake evidence', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+
+    let test_arrival = json!({
+        "type":"upsertLinkedWorkItem",
+        "idempotencyKey":"mounted-intake-test",
+        "board":"work",
+        "source":"github-issue",
+        "sourceKey":"mounted:test:issue:1",
+        "title":"Mounted intake test issue",
+        "url":null,
+        "stage":"intake",
+        "metadata":{"labels":["parity"],"author":"local-fixture"}
+    });
+    let reroute_arrival = json!({
+        "type":"upsertLinkedWorkItem",
+        "idempotencyKey":"mounted-route-again",
+        "board":"work",
+        "source":"github-issue",
+        "sourceKey":"mounted:route-again:issue:2",
+        "title":"Mounted route again issue",
+        "url":null,
+        "stage":"intake",
+        "metadata":{"labels":[],"author":"local-fixture"}
+    });
+    sqlx::query(
+        "INSERT INTO factory_intake_route_locks
+            (id, org_id, factory_project_id, locked_at, seeded_defaults, intake_order, intake_order_origin, intake_evaluator)
+         VALUES (gen_random_uuid(), 'local', $1, now(),
+                 '[\"outside-authors\",\"outside-author-pull-requests\",\"pull-requests\",\"closed-completed\",\"closed-canceled\",\"reopened\",\"pull-request-merged\",\"pull-request-closed\",\"pull-request-closed-issue\",\"pull-request-updated\",\"pull-request-review-requested\",\"linked-pull-request\",\"everything-else\"]'::jsonb,
+                 '[\"work\"]'::jsonb, 'explicit', 'intake-order')",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_intake_routes
+            (id, org_id, factory_project_id, name, enabled, position, when_condition,
+             board_key, phase_key, on_events, join_closed_issue, opened_files_pull_requests,
+             outsider_pull_requests_gated, revision, created_by, created_at, updated_by, updated_at)
+         VALUES ('c0200000-0000-4000-8000-000000000001', 'local', $1,
+                 'Local intake issue fallback', true, 0, NULL, 'work', 'intake',
+                 '[\"work_item.opened\"]'::jsonb, false, true, false, 1,
+                 'local', now(), 'local', now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    insert_decision(
+        &fx.pool,
+        TEST_DECISION,
+        "mounted:intake:test",
+        "not_routed",
+        None,
+        "Mounted intake test issue",
+        Some(test_arrival.clone()),
+        4,
+    )
+    .await?;
+    insert_decision(
+        &fx.pool,
+        ROUTE_AGAIN_DECISION,
+        "mounted:intake:route-again",
+        "not_routed",
+        None,
+        "Mounted route again issue",
+        Some(reroute_arrival),
+        3,
+    )
+    .await?;
+    insert_decision(
+        &fx.pool,
+        "c0100000-0000-4000-8000-000000000003",
+        "mounted:intake:skip:first",
+        "rule_skipped",
+        Some("mounted-rule"),
+        "Older skipped intake",
+        None,
+        5,
+    )
+    .await?;
+    insert_decision(
+        &fx.pool,
+        "c0100000-0000-4000-8000-000000000004",
+        "mounted:intake:skip:latest",
+        "rule_skipped",
+        Some("mounted-rule"),
+        "Latest skipped intake",
+        None,
+        2,
+    )
+    .await?;
+    insert_decision(
+        &fx.pool,
+        "c0100000-0000-4000-8000-000000000005",
+        "mounted:intake:skip:retired",
+        "rule_retired",
+        Some("mounted-rule"),
+        "Retired is not skipped",
+        None,
+        1,
+    )
+    .await?;
+    insert_decision(
+        &fx.pool,
+        "c0100000-0000-4000-8000-000000000006",
+        "mounted:intake:skip:foreign",
+        "rule_skipped",
+        Some("mounted-rule"),
+        "Foreign organization skip",
+        None,
+        1,
+    )
+    .await?;
+    sqlx::query(
+        "UPDATE factory_intake_decisions SET org_id = 'other-org'
+         WHERE id = 'c0100000-0000-4000-8000-000000000006'::uuid",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let initial_decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let initial_cards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+
+    let draft = json!({
+        "boards":[{
+            "boardKey":"work",
+            "routes":[{
+                "name":"Draft intake match",
+                "when":{"operator":"AND","conditions":[
+                    {"field":"item.title","operator":"equals","value":"Mounted intake test issue"}
+                ]},
+                "target":{"phaseKey":"intake"},
+                "on":["work_item.opened"]
+            }]
+        }]
+    });
+    let (dry_status, dry) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/intake/dry-run"),
+        Some(draft),
+    )
+    .await?;
+    assert_eq!(dry_status, StatusCode::OK, "{dry}");
+    assert_eq!(dry["sampled"], 2);
+    assert_eq!(dry["items"].as_array().map(Vec::len), Some(2));
+    let dry_item = dry["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == TEST_DECISION))
+        .expect("dry run includes the stored not-routed issue");
+    assert_eq!(dry_item["kind"], "not_routed");
+    assert_eq!(dry_item["title"], "Mounted intake test issue");
+    assert_eq!(dry_item["placement"]["boardKey"], "work");
+    assert_eq!(dry_item["placement"]["phase"], "intake");
+    assert_eq!(dry_item["placement"]["routeId"], "draft:work:0");
+    assert_eq!(dry_item["before"]["boardKey"], "work");
+    assert_eq!(dry_item["matched"][0]["routeId"], "draft:work:0");
+    let after_dry_routes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_dry_routes, 1);
+    let after_dry_decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let after_dry_cards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_dry_decisions, initial_decisions);
+    assert_eq!(after_dry_cards, initial_cards);
+    let rules_before_test: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'id', id::text, 'name', name, 'enabled', enabled, 'position', position,
+            'when', when_condition, 'board', board_key, 'phase', phase_key, 'events', on_events
+         ) ORDER BY position), '[]'::jsonb)
+         FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let test_decision_before: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('outcome', outcome, 'arrival', arrival,
+                                  'resolvedAt', resolved_at, 'resolvedBy', resolved_by)
+         FROM factory_intake_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(PROJECT)
+    .bind(TEST_DECISION)
+    .fetch_one(&fx.pool)
+    .await?;
+
+    let (test_status, test) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/intake/test"),
+        Some(json!({"itemId":TEST_DECISION})),
+    )
+    .await?;
+    assert_eq!(test_status, StatusCode::OK, "{test}");
+    assert_eq!(test["item"]["kind"], "not_routed");
+    assert_eq!(test["item"]["id"], TEST_DECISION);
+    assert_eq!(test["item"]["title"], "Mounted intake test issue");
+    assert_eq!(test["placement"]["boardKey"], "work");
+    assert_eq!(test["placement"]["phase"], "intake");
+    let test_routes_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(test_routes_after, 1);
+    let saved_route: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id', id::text, 'name', name, 'enabled', enabled,
+                                  'position', position, 'board', board_key, 'phase', phase_key,
+                                  'events', on_events, 'when', when_condition)
+         FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        saved_route,
+        json!({
+            "id":"c0200000-0000-4000-8000-000000000001",
+            "name":"Local intake issue fallback",
+            "enabled":true,
+            "position":0,
+            "board":"work",
+            "phase":"intake",
+            "events":["work_item.opened"],
+            "when":null
+        })
+    );
+
+    let after_test_decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let after_test_cards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_test_decisions, initial_decisions);
+    assert_eq!(after_test_cards, initial_cards);
+    let rules_after_test: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'id', id::text, 'name', name, 'enabled', enabled, 'position', position,
+            'when', when_condition, 'board', board_key, 'phase', phase_key, 'events', on_events
+         ) ORDER BY position), '[]'::jsonb)
+         FROM factory_intake_routes WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(rules_after_test, rules_before_test);
+    let test_decision_after: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('outcome', outcome, 'arrival', arrival,
+                                  'resolvedAt', resolved_at, 'resolvedBy', resolved_by)
+         FROM factory_intake_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(PROJECT)
+    .bind(TEST_DECISION)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(test_decision_after, test_decision_before);
+
+    let history_path = format!("/web/factory/projects/{PROJECT}/intake/not-routed?limit=10");
+    let (history_status, history) = send(&router, Method::GET, &history_path, None).await?;
+    assert_eq!(history_status, StatusCode::OK, "{history}");
+    let not_routed = history["notRouted"].as_array().expect("notRouted array");
+    assert_eq!(not_routed.len(), 2);
+    assert!(not_routed.iter().any(|row| {
+        row["id"] == TEST_DECISION
+            && row["title"] == "Mounted intake test issue"
+            && row["outcome"] == "not_routed"
+    }));
+    assert!(
+        not_routed
+            .iter()
+            .any(|row| row["id"] == ROUTE_AGAIN_DECISION)
+    );
+    assert!(not_routed.iter().all(|row| row.get("arrival").is_none()));
+    assert_eq!(history["nextCursor"], Value::Null);
+    assert_eq!(history["canEdit"], true);
+
+    let (skipped_status, skipped) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{PROJECT}/intake/skipped?limit=invalid"),
+        None,
+    )
+    .await?;
+    assert_eq!(skipped_status, StatusCode::OK, "{skipped}");
+    let groups = skipped["skipped"].as_array().expect("skipped array");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["routeId"], "mounted-rule");
+    assert_eq!(groups[0]["count"], 2);
+    assert_eq!(groups[0]["latest"]["title"], "Latest skipped intake");
+
+    let (again_status, again) = send(
+        &router,
+        Method::POST,
+        &format!(
+            "/web/factory/projects/{PROJECT}/intake/not-routed/{ROUTE_AGAIN_DECISION}/route-again"
+        ),
+        None,
+    )
+    .await?;
+    assert_eq!(again_status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(again["status"], "queued");
+    assert_eq!(again["boardKey"], "work");
+    assert_eq!(again["phaseKey"], "intake");
+    assert!(
+        again["routeId"]
+            .as_str()
+            .is_some_and(|route| !route.is_empty())
+    );
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_deferred_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(queued, 1);
+
+    let after_decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let after_cards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_decisions, initial_decisions);
+    assert_eq!(after_cards, initial_cards);
+    let current: (String, Option<chrono::DateTime<chrono::Utc>>, Value) = sqlx::query_as(
+        "SELECT outcome, resolved_at, arrival FROM factory_intake_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(PROJECT)
+    .bind(ROUTE_AGAIN_DECISION)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(current.0, "not_routed");
+    assert_eq!(current.1, None);
+    assert_eq!(
+        current.2,
+        json!({
+            "type":"upsertLinkedWorkItem",
+            "idempotencyKey":"mounted-route-again",
+            "board":"work",
+            "source":"github-issue",
+            "sourceKey":"mounted:route-again:issue:2",
+            "title":"Mounted route again issue",
+            "url":null,
+            "stage":"intake",
+            "metadata":{"labels":[],"author":"local-fixture"}
+        })
+    );
+    Ok(())
+}

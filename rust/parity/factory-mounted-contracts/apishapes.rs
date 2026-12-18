@@ -1,0 +1,38 @@
+use super::*;
+
+#[tokio::test]
+async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    let (status, headers, body) = raw(&router, Method::GET, "/api/openapi.json", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    let document: Value = serde_json::from_slice(&body)?;
+    assert_eq!(document["openapi"], "3.1.0");
+    assert_eq!(document["info"]["title"], "Mastra API");
+    assert_eq!(document["servers"][0]["url"], "/api");
+    assert_eq!(
+        document["paths"]["/agents"]["get"]["summary"],
+        "List all agents"
+    );
+
+    let (status, headers, body) = raw(&router, Method::GET, "/swagger-ui", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/html; charset=UTF-8")
+    );
+    let html = std::str::from_utf8(&body)?;
+    assert!(html.contains("<title>SwaggerUI</title>"), "{html}");
+    assert!(html.contains("id=\"swagger-ui\""), "{html}");
+    assert!(html.contains("url: '/api/openapi.json'"), "{html}");
+    Ok(())
+}

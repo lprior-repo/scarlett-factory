@@ -22,6 +22,8 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 #[path = "factory-workflow-dynamic-run/graph.rs"]
 mod graph;
+#[path = "factory-workflow-dynamic-run/remote.rs"]
+pub(in crate::units::factory_mastra_api_workflows) mod remote;
 
 pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,

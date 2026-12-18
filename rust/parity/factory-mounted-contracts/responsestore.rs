@@ -1,0 +1,205 @@
+use super::*;
+
+const RESPONSE_ID: &str = "msg_route_evidence";
+const THREAD_ID: &str = "route-evidence-thread";
+const AGENT_ID: &str = "route-evidence-agent";
+const RESPONSE_TEXT: &str = "Seeded mounted response text.";
+
+#[tokio::test]
+async fn mounted_responses_create_get_and_delete_use_the_production_router() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    sqlx::query(
+        r#"INSERT INTO public.mastra_agents
+           (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt")
+           VALUES ($1,'published',$2,'local','private',now(),now())"#,
+    )
+    .bind(AGENT_ID)
+    .bind("route-evidence-agent-v1")
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_agent_versions
+           (id,"agentId","versionNumber",name,instructions,model,"createdAt")
+           VALUES ($1,$2,1,'Route evidence agent','Answer clearly',$3,now())"#,
+    )
+    .bind("route-evidence-agent-v1")
+    .bind(AGENT_ID)
+    .bind(json!({"provider":"openai","name":"gpt-4o-mini"}))
+    .execute(&fx.pool)
+    .await?;
+
+    sqlx::query(
+        r#"INSERT INTO public.mastra_threads (id,"resourceId",title,"createdAt","updatedAt")
+           VALUES ($1,'local','Mounted response fixture',now(),now())"#,
+    )
+    .bind(THREAD_ID)
+    .execute(&fx.pool)
+    .await?;
+    let user_id = "msg_route_evidence_input";
+    let user_content = json!({"format":2,"parts":[{"type":"text","text":"Original prompt."}]});
+    let response_content = json!({
+        "format":2,
+        "parts":[{"type":"text","text":RESPONSE_TEXT}],
+        "metadata":{"mastra":{"response":{
+            "agentId":AGENT_ID,
+            "model":"openai/gpt-4o-mini",
+            "createdAt":1_700_000_000,
+            "completedAt":1_700_000_001,
+            "status":"completed",
+            "usage":{"input_tokens":3,"output_tokens":5,"total_tokens":8,
+                "input_tokens_details":{"cached_tokens":0},
+                "output_tokens_details":{"reasoning_tokens":0}},
+            "tools":[],
+            "store":true,
+            "messageIds":[RESPONSE_ID],
+            "outputItems":[{
+                "id":RESPONSE_ID,"type":"message","role":"assistant","status":"completed",
+                "content":[{"type":"output_text","text":RESPONSE_TEXT,"annotations":[],"logprobs":[]}]
+            }]
+        }}}
+    });
+    for (id, role, content) in [
+        (user_id, "user", user_content.to_string()),
+        (RESPONSE_ID, "assistant", response_content.to_string()),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO public.mastra_messages
+               (id,thread_id,content,role,type,"createdAt","resourceId")
+               VALUES ($1,$2,$3,$4,'text',now(),'local')"#,
+        )
+        .bind(id)
+        .bind(THREAD_ID)
+        .bind(content)
+        .bind(role)
+        .execute(&fx.pool)
+        .await?;
+    }
+    sqlx::query(
+        r#"INSERT INTO public.mastra_responses
+           (response_id,conversation_id,agent_id,member_count)
+           VALUES ($1,$2,$3,2)"#,
+    )
+    .bind(RESPONSE_ID)
+    .bind(THREAD_ID)
+    .bind(AGENT_ID)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_response_members
+           (message_id,response_id,ordinal,role,content)
+           VALUES ($1,$3,1,'user',$4),($2,$3,2,'assistant',$5)"#,
+    )
+    .bind(user_id)
+    .bind(RESPONSE_ID)
+    .bind(RESPONSE_ID)
+    .bind(user_content.to_string())
+    .bind(response_content.to_string())
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, response) = send(
+        &router,
+        Method::GET,
+        &format!("/api/v1/responses/{RESPONSE_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["id"], RESPONSE_ID);
+    assert_eq!(response["object"], "response");
+    assert_eq!(response["model"], "openai/gpt-4o-mini");
+    assert_eq!(response["status"], "completed");
+    assert_eq!(response["store"], true);
+    assert_eq!(response["conversation_id"], THREAD_ID);
+    assert_eq!(response["previous_response_id"], Value::Null);
+    assert_eq!(response["output"][0]["id"], RESPONSE_ID);
+    assert_eq!(response["output"][0]["content"][0]["text"], RESPONSE_TEXT);
+    assert_eq!(response["usage"]["total_tokens"], 8);
+
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/v1/responses",
+        Some(json!({"input":"A root response needs an agent."})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{created}");
+    assert_eq!(
+        created,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"root","message":"agent_id is required unless previous_response_id is provided"}]
+        })
+    );
+    let (status, invalid_input) = send(
+        &router,
+        Method::POST,
+        "/api/v1/responses",
+        Some(json!({"agent_id":AGENT_ID,"input":5})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_input}");
+    assert_eq!(
+        invalid_input,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"input","message":"Invalid input"}]
+        })
+    );
+    let unchanged: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM public.mastra_responses), (SELECT count(*) FROM public.mastra_messages)",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(unchanged, (1, 2));
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/v1/responses/{RESPONSE_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(
+        deleted,
+        json!({"id":RESPONSE_ID,"object":"response","deleted":true})
+    );
+    let remaining: (i64, i64, i64, i64) = sqlx::query_as(
+        r#"SELECT
+            (SELECT count(*) FROM public.mastra_responses),
+            (SELECT count(*) FROM public.mastra_response_members),
+            (SELECT count(*) FROM public.mastra_messages WHERE id=$1),
+            (SELECT count(*) FROM public.mastra_messages WHERE id=$2)"#,
+    )
+    .bind(RESPONSE_ID)
+    .bind(user_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(remaining, (0, 0, 0, 1));
+
+    let (status, missing_get) = send(
+        &router,
+        Method::GET,
+        &format!("/api/v1/responses/{RESPONSE_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_get}");
+    assert_eq!(
+        missing_get,
+        json!({"error":format!("Stored response {RESPONSE_ID} was not found")})
+    );
+    let (status, missing_delete) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/v1/responses/{RESPONSE_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_delete}");
+    assert_eq!(missing_delete, missing_get);
+    Ok(())
+}

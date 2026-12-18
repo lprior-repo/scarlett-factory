@@ -1,0 +1,234 @@
+use super::*;
+
+async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
+    sqlx::query(
+        r#"INSERT INTO mastra_datasets (id,name,version,"createdAt","updatedAt")
+           VALUES ($1,$2,0,now(),now())"#,
+    )
+    .bind(id)
+    .bind(format!("{id} dataset"))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_item(pool: &sqlx::PgPool, dataset_id: &str, item_id: &str) -> TestResult {
+    sqlx::query(
+        r#"INSERT INTO mastra_dataset_items
+           (id,"datasetId","datasetVersion","isDeleted",input,"groundTruth","createdAt","updatedAt")
+           VALUES ($1,$2,0,false,'{"question":"capital"}'::jsonb,'{"answer":"Paris"}'::jsonb,now(),now())"#,
+    )
+    .bind(item_id)
+    .bind(dataset_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn seed_experiment(
+    pool: &sqlx::PgPool,
+    dataset_id: &str,
+    experiment_id: &str,
+    name: &str,
+) -> TestResult {
+    sqlx::query(
+        r#"INSERT INTO mastra_experiments
+           (id,name,description,metadata,status,"totalItems","succeededCount","failedCount",
+            "skippedCount","datasetId","datasetVersion","createdAt","startedAt","updatedAt")
+           VALUES ($1,$2,'initial description','{"revision":1}'::jsonb,'running',1,0,0,0,$3,0,now(),now(),now())"#,
+    )
+    .bind(experiment_id)
+    .bind(name)
+    .bind(dataset_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_dataset(&fx.pool, "mounted-experiment-patch").await?;
+    seed_experiment(
+        &fx.pool,
+        "mounted-experiment-patch",
+        "experiment-patch",
+        "Before patch",
+    )
+    .await?;
+
+    let path = "/api/datasets/mounted-experiment-patch/experiments/experiment-patch";
+    let (status, updated) = send(
+        &router,
+        Method::PATCH,
+        path,
+        Some(json!({
+            "name":"After patch",
+            "description":"Updated by the mounted route",
+            "metadata":{"revision":2,"source":"mounted"}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["id"], "experiment-patch");
+    assert_eq!(updated["name"], "After patch");
+    assert_eq!(updated["description"], "Updated by the mounted route");
+    assert_eq!(
+        updated["metadata"],
+        json!({"revision":2,"source":"mounted"})
+    );
+
+    let persisted: (String, Option<String>, Value) = sqlx::query_as(
+        r#"SELECT name,description,metadata FROM mastra_experiments
+           WHERE id='experiment-patch' AND "datasetId"='mounted-experiment-patch'"#,
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(persisted.0, "After patch");
+    assert_eq!(persisted.1.as_deref(), Some("Updated by the mounted route"));
+    assert_eq!(persisted.2, json!({"revision":2,"source":"mounted"}));
+
+    let (status, reread) = send(&router, Method::GET, path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{reread}");
+    assert_eq!(reread["name"], "After patch");
+    assert_eq!(reread["metadata"], json!({"revision":2,"source":"mounted"}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_dataset(&fx.pool, "mounted-experiment-results").await?;
+    seed_item(&fx.pool, "mounted-experiment-results", "item-result").await?;
+    seed_experiment(
+        &fx.pool,
+        "mounted-experiment-results",
+        "experiment-results",
+        "Result experiment",
+    )
+    .await?;
+
+    let results_path =
+        "/api/datasets/mounted-experiment-results/experiments/experiment-results/results";
+    let (status, submitted) = send(
+        &router,
+        Method::POST,
+        results_path,
+        Some(json!({
+            "itemId":"item-result",
+            "output":{"answer":"Paris"},
+            "attempt":2,
+            "traceId":"trace-mounted-result"
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{submitted}");
+    assert_eq!(submitted["experimentId"], "experiment-results");
+    assert_eq!(submitted["itemId"], "item-result");
+    assert_eq!(submitted["input"], json!({"question":"capital"}));
+    assert_eq!(submitted["groundTruth"], json!({"answer":"Paris"}));
+    assert_eq!(submitted["output"], json!({"answer":"Paris"}));
+    assert_eq!(submitted["attempt"], 2);
+    assert_eq!(submitted["traceId"], "trace-mounted-result");
+    let result_id = submitted["id"]
+        .as_str()
+        .ok_or("POST result response has no id")?
+        .to_owned();
+
+    let review_path = format!("{results_path}/{result_id}");
+    let (status, reviewed) = send(
+        &router,
+        Method::PATCH,
+        &review_path,
+        Some(json!({
+            "status":"needs-review",
+            "tags":["mounted","quality"],
+            "comment":"Check the grounded answer"
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(reviewed["id"], result_id);
+    assert_eq!(reviewed["status"], "needs-review");
+    assert_eq!(reviewed["tags"], json!(["mounted", "quality"]));
+    assert_eq!(reviewed["comment"], "Check the grounded answer");
+    assert_eq!(reviewed["output"], json!({"answer":"Paris"}));
+
+    let (status, listing) = send(&router, Method::GET, results_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(listing["pagination"]["total"], 1);
+    assert_eq!(listing["results"][0]["id"], result_id);
+    assert_eq!(listing["results"][0]["status"], "needs-review");
+    assert_eq!(listing["results"][0]["tags"], json!(["mounted", "quality"]));
+    assert_eq!(
+        listing["results"][0]["comment"],
+        "Check the grounded answer"
+    );
+
+    let persisted: (Option<String>, Option<Value>, Option<String>, Option<Value>) = sqlx::query_as(
+        r#"SELECT status,tags,comment,output FROM mastra_experiment_results WHERE id=$1"#,
+    )
+    .bind(&result_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(persisted.0.as_deref(), Some("needs-review"));
+    assert_eq!(persisted.1, Some(json!(["mounted", "quality"])));
+    assert_eq!(persisted.2.as_deref(), Some("Check the grounded answer"));
+    assert_eq!(persisted.3, Some(json!({"answer":"Paris"})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_experiment_delete_removes_results_but_keeps_dataset_items() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_dataset(&fx.pool, "mounted-experiment-delete").await?;
+    seed_item(&fx.pool, "mounted-experiment-delete", "item-delete").await?;
+    seed_experiment(
+        &fx.pool,
+        "mounted-experiment-delete",
+        "experiment-delete",
+        "Delete me",
+    )
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO mastra_experiment_results
+           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"createdAt")
+           VALUES ('result-delete','experiment-delete','item-delete','{"question":"capital"}'::jsonb,
+                   '{"answer":"Paris"}'::jsonb,now(),now(),0,0,now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        "/api/datasets/mounted-experiment-delete/experiments/experiment-delete",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted, json!({"success":true}));
+
+    let experiment_count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM mastra_experiments WHERE id='experiment-delete'"#,
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    let result_count: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM mastra_experiment_results WHERE id='result-delete'"#,
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    let item: Option<Value> = sqlx::query_scalar(
+        r#"SELECT input FROM mastra_dataset_items WHERE id='item-delete' AND "datasetId"='mounted-experiment-delete'"#,
+    )
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(experiment_count, 0);
+    assert_eq!(result_count, 0);
+    assert_eq!(item, Some(json!({"question":"capital"})));
+    Ok(())
+}

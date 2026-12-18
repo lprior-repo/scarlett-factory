@@ -505,6 +505,16 @@ pub(super) async fn handle(
             );
         }
     };
+    if request.method() == Method::POST && request.uri().path() == "/__restart-active-workflow-runs" {
+        if let Some(definitions) = workflows.as_object() {
+            for (id, workflow) in definitions {
+                if !spawn_bulk_restart_sweep(&storage.pool, id, workflow).await {
+                    execution::bulk_restart_sweep(&storage.pool, id, workflow).await;
+                }
+            }
+        }
+        return native_json(StatusCode::OK, json!({"message":"Restarting all active workflow runs..."}), headers);
+    }
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
     }
@@ -617,11 +627,19 @@ pub(super) async fn handle(
                         return dynamic::handle(&storage, readiness, workflow_id, &definition, params.run_id.as_deref(), route, request, headers).await;
                     }
                     (&Method::POST, [_, "create-run" | "observe" | "observe-stream-legacy"])
+                    | (&Method::POST, [_, "runs", _, "steps", "execute"])
                     | (&Method::POST, [_, "runs", _, "cancel"])
                     | (&Method::DELETE, [_, "runs", _]) => &definition,
                     _ => return plain_not_found(headers),
                 }
             };
+            if request.method() == Method::POST
+                && let [_, "runs", run_id, "steps", "execute"] = segments.as_slice()
+            {
+                return dynamic::remote::handle(
+                    &storage, readiness, workflow_id, &run_detail::decode_segment(run_id), request, headers,
+                ).await;
+            }
             if request.method() == Method::POST
                 && let [_, route @ ("start" | "start-async")] = segments.as_slice()
             {

@@ -304,6 +304,18 @@ async fn bulk_restart_isolates_unrestartable_runs() -> TestResult {
 
 #[tokio::test]
 async fn background_route_restarts_after_response() -> TestResult {
+    assert_background_restart(ROUTE, message()).await
+}
+
+#[tokio::test]
+async fn global_restart_recovers_registered_workflow_after_response() -> TestResult {
+    assert_background_restart(
+        "/__restart-active-workflow-runs",
+        json!({"message":"Restarting all active workflow runs..."}),
+    ).await
+}
+
+async fn assert_background_restart(route: &str, expected: Value) -> TestResult {
     let (_db, pool, router) = mounted().await?;
     seed_running_run(&pool, "bulk-restart-background", true).await?;
     let mut gate = pool.begin().await?;
@@ -315,8 +327,8 @@ async fn background_route_restarts_after_response() -> TestResult {
     .execute(&mut *gate)
     .await?;
     assert_eq!(
-        timeout(Duration::from_secs(5), post(&router, ROUTE)).await??,
-        message(),
+        timeout(Duration::from_secs(5), post(&router, route)).await??,
+        expected,
         "the plain route answers while the sweep is still blocked on the run's claim lock"
     );
     assert_eq!(

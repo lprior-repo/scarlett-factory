@@ -407,7 +407,11 @@ async fn restore_suspension(
     if sessions.get(session_id).is_some_and(|session| {
         Arc::ptr_eq(&session.hub, hub) && session.thread == thread && session.resource == resource
     }) && let Err(error) = hub.with_state(|state| {
-        state.register_suspension_named(&parsed.tool_call_id, &thread, run_id, &tool_name)
+        if !state.resumes().iter().any(|resume| {
+            resume.call == parsed.tool_call_id && resume.run == run_id
+        }) {
+            state.register_suspension_named(&parsed.tool_call_id, &thread, run_id, &tool_name);
+        }
     }) {
         tracing::error!(%error, "controller suspension registration failed");
     }

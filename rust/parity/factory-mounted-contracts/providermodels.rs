@@ -1,0 +1,250 @@
+use super::*;
+
+const DEFAULT_PACKS: &str = "[{\"id\":\"synthetic-fast\",\"name\":\"Synthetic Fast\",\"models\":[{\"modelId\":\"offline-fixture/synthetic-model\",\"thinkingLevel\":\"low\"},{\"modelId\":\"offline-fixture/synthetic-precise\",\"thinkingLevel\":\"high\"}]}]";
+
+#[tokio::test]
+async fn mounted_model_preferences_round_trip_defaults_and_packs() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    let (status, cold) = send(&router, Method::GET, "/web/config/default-model", None).await?;
+    assert_eq!(status, StatusCode::OK, "{cold}");
+    assert_eq!(cold["modelId"], Value::Null);
+    assert_eq!(cold["modelPacks"], json!([]));
+
+    let (status, updated_default) = send(
+        &router,
+        Method::PUT,
+        "/web/config/default-model",
+        Some(json!({"modelId":" fixture-provider/model-default "})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated_default}");
+    assert_eq!(updated_default["modelId"], "fixture-provider/model-default");
+    let (status, default_readback) =
+        send(&router, Method::GET, "/web/config/default-model", None).await?;
+    assert_eq!(status, StatusCode::OK, "{default_readback}");
+    assert_eq!(
+        default_readback["modelId"],
+        "fixture-provider/model-default"
+    );
+    assert_eq!(
+        default_readback["modelPacks"][0]["models"][0]["modelId"],
+        "fixture-provider/model-default"
+    );
+
+    let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    let (status, saved_packs) = send(
+        &router,
+        Method::PUT,
+        "/web/config/model-packs",
+        Some(json!({"modelPacks":packs,"defaultModelPackId":"synthetic-fast"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved_packs}");
+    assert_eq!(saved_packs["modelId"], "offline-fixture/synthetic-model");
+    assert_eq!(saved_packs["defaultModelPackId"], "synthetic-fast");
+    assert_eq!(
+        saved_packs["modelPacks"][0]["models"][1]["modelId"],
+        "offline-fixture/synthetic-precise"
+    );
+
+    let (status, readback) = send(&router, Method::GET, "/web/config/default-model", None).await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    assert_eq!(readback["modelPacks"][0]["id"], "synthetic-fast");
+    assert_eq!(
+        readback["modelPacks"][0]["models"][1]["thinkingLevel"],
+        "high"
+    );
+    assert_eq!(readback["defaultModelPackId"], "synthetic-fast");
+
+    let (status, rejected) = send(
+        &router,
+        Method::PUT,
+        "/web/config/model-packs",
+        Some(json!({"modelPacks":[{"id":"empty","name":"Empty","models":[]}],"defaultModelPackId":"empty"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "invalid_model_packs");
+    let (status, unchanged) = send(&router, Method::GET, "/web/config/default-model", None).await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["defaultModelPackId"], "synthetic-fast");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResult {
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+
+    let (status, features) = send(&router, Method::GET, "/web/config/features", None).await?;
+    assert_eq!(status, StatusCode::OK, "{features}");
+    assert_eq!(features["knowledge"], false);
+    assert_eq!(features["mcp"], false);
+
+    let (status, versions) = send(&router, Method::GET, "/web/config/versions", None).await?;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    assert_eq!(versions["nodeVersion"], "v24.14.0");
+    assert_eq!(versions["packages"][0]["name"], "@mastra/code-sdk");
+    assert_eq!(versions["packages"][0]["version"], "1.22.0-alpha.12");
+
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000069")
+    .bind(json!(["synthetic-model"]))
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, models) = send(&router, Method::GET, "/web/config/models?scope=org", None).await?;
+    assert_eq!(status, StatusCode::OK, "{models}");
+    let catalog = models["models"]
+        .as_array()
+        .ok_or("model catalog omitted models")?;
+    let synthetic = catalog
+        .iter()
+        .find(|model| model["id"] == "offline-fixture/synthetic-model")
+        .ok_or("model catalog omitted synthetic local provider model")?;
+    assert_eq!(synthetic["provider"], "offline-fixture");
+    assert_eq!(synthetic["modelName"], "synthetic-model");
+
+    let (status, providers) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{providers}");
+    let descriptors = providers["providers"]
+        .as_array()
+        .ok_or("provider catalog omitted providers")?;
+    let offline = descriptors
+        .iter()
+        .find(|provider| provider["provider"] == "offline-fixture")
+        .ok_or("provider catalog omitted synthetic local provider")?;
+    assert_eq!(offline["custom"], true);
+    assert_eq!(offline["source"], "stored-org");
+    assert_eq!(offline["orgKey"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_session_model_selection_persists_the_selected_synthetic_model() -> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000071";
+    const THREAD: &str = "mounted-providermodels-session-thread";
+
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000073")
+    .bind(json!(["synthetic-model", "synthetic-precise"]))
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, default_thinking_level, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Synthetic model route fixture', 'factory', 'offline-fixture/synthetic-model', 'low', $2::jsonb, 'synthetic-fast', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(packs)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(started["sessionId"], PROJECT);
+    assert_eq!(started["threadId"], THREAD);
+
+    let (status, selection) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"pack","packId":"synthetic-fast"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{selection}");
+    assert_eq!(
+        selection["modelSelection"],
+        json!({"kind":"pack","packId":"synthetic-fast"})
+    );
+
+    let metadata: Value = sqlx::query_scalar(
+        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        metadata["currentModelId"],
+        "offline-fixture/synthetic-model"
+    );
+    assert_eq!(metadata["thinkingLevel"], "low");
+    assert_eq!(
+        metadata["factoryModelSelection"],
+        json!({"kind":"pack","packId":"synthetic-fast"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_session_model_selection_rejects_stale_pack_without_changing_thread_state()
+-> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000081";
+    const THREAD: &str = "mounted-providermodels-stale-thread";
+
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000082")
+    .bind(json!(["synthetic-model", "synthetic-precise"]))
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, default_thinking_level, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Synthetic stale-pack fixture', 'factory', 'offline-fixture/synthetic-model', 'low', $2::jsonb, 'synthetic-fast', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(packs)
+    .execute(&fx.pool)
+    .await?;
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    let initial: Value = sqlx::query_scalar(
+        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let (status, stale) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"pack","packId":"removed-pack"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{stale}");
+    assert_eq!(stale["error"], "model_pack_not_found");
+    let after: Value = sqlx::query_scalar(
+        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after, initial);
+    Ok(())
+}

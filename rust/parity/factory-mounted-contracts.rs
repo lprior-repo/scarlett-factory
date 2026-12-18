@@ -1,4 +1,4 @@
-use super::observability_traces::delta_tests::{fixture, router_for};
+use super::observability_traces::delta_tests::{Fixture, fixture, router_for};
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
@@ -10,6 +10,44 @@ use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn catalog_router(fx: &Fixture) -> Router {
+    let mut storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.native_features = true;
+    storage.catalog_state = crate::catalog_environment::CatalogState::Uncredentialed;
+    storage.pool = fx.pool.clone();
+    let providers = std::sync::Arc::new(crate::units::CustomProviders::new(
+        fx.pool.clone(),
+        storage.sandbox_env_key.clone(),
+        false,
+    ));
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    crate::units::router(
+        storage,
+        std::sync::Arc::default(),
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown),
+    )
+    .layer(axum::Extension(providers))
+}
+
+fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Router {
+    let mut storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    storage.integrations = integrations;
+    storage.native_features = true;
+    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+    crate::units::router(
+        storage,
+        std::sync::Arc::default(),
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown_rx),
+    )
+}
 
 async fn raw(
     router: &Router,
@@ -141,12 +179,16 @@ mod processors;
 mod providerwrites;
 #[path = "factory-mounted-contracts/storedagentextras.rs"]
 mod storedagentextras;
+#[path = "factory-mounted-contracts/storedagentremoval.rs"]
+mod storedagentremoval;
 #[path = "factory-mounted-contracts/storedagentversions.rs"]
 mod storedagentversions;
 #[path = "factory-mounted-contracts/storedmcp.rs"]
 mod storedmcp;
 #[path = "factory-mounted-contracts/storedmcpversions.rs"]
 mod storedmcpversions;
+#[path = "factory-mounted-contracts/storedmcpdetail.rs"]
+mod storedmcpdetail;
 #[path = "factory-mounted-contracts/storedprompt.rs"]
 mod storedprompt;
 #[path = "factory-mounted-contracts/storedpromptversions.rs"]
@@ -167,5 +209,98 @@ mod workflowbuilder;
 mod workflowcatalog;
 #[path = "factory-mounted-contracts/workflowdynamicrun.rs"]
 mod workflowdynamicrun;
+#[path = "factory-mounted-contracts/workflowremote.rs"]
+mod workflowremote;
 #[path = "factory-mounted-contracts/workflowpreflight.rs"]
 mod workflowpreflight;
+
+#[path = "factory-mounted-contracts/agentchannel.rs"]
+mod agentchannel;
+#[path = "factory-mounted-contracts/agentresource.rs"]
+mod agentresource;
+#[path = "factory-mounted-contracts/agentvnext.rs"]
+mod agentvnext;
+#[path = "factory-mounted-contracts/apishapes.rs"]
+mod apishapes;
+#[path = "factory-mounted-contracts/boardlifecycle.rs"]
+mod boardlifecycle;
+#[path = "factory-mounted-contracts/builderdiscover.rs"]
+mod builderdiscover;
+#[path = "factory-mounted-contracts/controllerrun.rs"]
+mod controllerrun;
+#[path = "factory-mounted-contracts/controllerstate.rs"]
+mod controllerstate;
+#[path = "factory-mounted-contracts/datasetgenerate.rs"]
+mod datasetgenerate;
+#[path = "factory-mounted-contracts/datasetlife.rs"]
+mod datasetlife;
+#[path = "factory-mounted-contracts/decisionactions.rs"]
+mod decisionactions;
+#[path = "factory-mounted-contracts/environmentbuild.rs"]
+mod environmentbuild;
+#[path = "factory-mounted-contracts/experimentedits.rs"]
+mod experimentedits;
+#[path = "factory-mounted-contracts/experimentlists.rs"]
+mod experimentlists;
+#[path = "factory-mounted-contracts/githubactions.rs"]
+mod githubactions;
+#[path = "factory-mounted-contracts/githubreads.rs"]
+mod githubreads;
+#[path = "factory-mounted-contracts/gitlabconfigured.rs"]
+mod gitlabconfigured;
+#[path = "factory-mounted-contracts/globalworkflow.rs"]
+mod globalworkflow;
+#[path = "factory-mounted-contracts/intakecatalog.rs"]
+mod intakecatalog;
+#[path = "factory-mounted-contracts/intakepreview.rs"]
+mod intakepreview;
+#[path = "factory-mounted-contracts/observerprefs.rs"]
+mod observerprefs;
+#[path = "factory-mounted-contracts/pgvector.rs"]
+mod pgvector;
+#[path = "factory-mounted-contracts/platformstatus.rs"]
+mod platformstatus;
+#[path = "factory-mounted-contracts/projectcrud.rs"]
+mod projectcrud;
+#[path = "factory-mounted-contracts/projectintake.rs"]
+mod projectintake;
+#[path = "factory-mounted-contracts/projectsignals.rs"]
+mod projectsignals;
+#[path = "factory-mounted-contracts/projectskills.rs"]
+mod projectskills;
+#[path = "factory-mounted-contracts/projectsources.rs"]
+mod projectsources;
+#[path = "factory-mounted-contracts/providerauthui.rs"]
+mod providerauthui;
+#[path = "factory-mounted-contracts/providermodels.rs"]
+mod providermodels;
+#[path = "factory-mounted-contracts/responsestore.rs"]
+mod responsestore;
+#[path = "factory-mounted-contracts/sandboxvars.rs"]
+mod sandboxvars;
+#[path = "factory-mounted-contracts/servicediscovery.rs"]
+mod servicediscovery;
+#[path = "factory-mounted-contracts/sessionedits.rs"]
+mod sessionedits;
+#[path = "factory-mounted-contracts/skillcatalog.rs"]
+mod skillcatalog;
+#[path = "factory-mounted-contracts/sourcesessions.rs"]
+mod sourcesessions;
+#[path = "factory-mounted-contracts/storedschedule.rs"]
+mod storedschedule;
+#[path = "factory-mounted-contracts/voiceroutes.rs"]
+mod voiceroutes;
+#[path = "factory-mounted-contracts/workflowcontrol.rs"]
+mod workflowcontrol;
+#[path = "factory-mounted-contracts/workflowlegacy.rs"]
+mod workflowlegacy;
+#[path = "factory-mounted-contracts/providerprobe.rs"]
+mod providerprobe;
+#[path = "factory-mounted-contracts/manualrunstart.rs"]
+mod manualrunstart;
+#[path = "factory-mounted-contracts/workflowhistory.rs"]
+mod workflowhistory;
+#[path = "factory-mounted-contracts/workpanels.rs"]
+mod workpanels;
+#[path = "factory-mounted-contracts/workspacefiles.rs"]
+mod workspacefiles;
