@@ -71,8 +71,8 @@ async fn mounted_mcp_transports_fail_promptly_when_unavailable() -> TestResult {
 
     for method in [Method::GET, Method::POST] {
         let (status, body) = send(&router, method, "/api/mcp", None).await?;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
-        assert_eq!(body, json!({"error":"native_route_unavailable"}));
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body, json!({"error":"Not Found"}));
     }
 
     let expected_server = json!({"error":"MCP server with ID 'no-such-server' not found"});

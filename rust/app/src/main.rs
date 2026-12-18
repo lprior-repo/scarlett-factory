@@ -158,6 +158,9 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if units::builtin_mcp::discovery_path(request.uri().path()) {
+        return next.run(request).await;
+    }
     if let Some(response) =
         units::login_redirect(&request).or_else(|| dioxus_home_redirect(&routes, &request))
     {
@@ -691,6 +694,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
+    let app = units::builtin_mcp::mount(app, units::builtin_mcp::discover());
     let app = if ui_routes.studio.is_some() || ui_routes.dioxus.is_some() {
         app.layer(middleware::from_fn_with_state(
             (ui_routes, mcp_discovery_mounted, mcp_enabled),

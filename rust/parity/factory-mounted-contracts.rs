@@ -149,6 +149,8 @@ mod editorsettings;
 mod globaltools;
 #[path = "factory-mounted-contracts/logs.rs"]
 mod logs;
+#[path = "factory-mounted-contracts/mcpbuiltin.rs"]
+mod mcpbuiltin;
 #[path = "factory-mounted-contracts/mcpdiscovery.rs"]
 mod mcpdiscovery;
 #[path = "factory-mounted-contracts/mcpevents.rs"]

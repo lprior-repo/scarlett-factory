@@ -625,12 +625,10 @@ pub(super) async fn handle(request: Request) -> Response {
             ),
         };
     }
-    // The native Factory MCP service at /mcp is separate from Mastra's
-    // optional built-in transport at /api/mcp, which is not mounted here.
     if path == "/api/mcp/builtin" {
         return native_json(
             StatusCode::OK,
-            json!({"enabled":false, "disabledReason":"config"}),
+            super::builtin_mcp::descriptor(&request),
             request.headers(),
         );
     }

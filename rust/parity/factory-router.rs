@@ -1222,6 +1222,15 @@ pub(super) fn router_with_provider_registry(
             "/api/channels/{platform}/installations",
             any(factory_mastra_api_auth::installations),
         )
+        .route("/api/mcp", any(super::builtin_mcp::handle))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(super::builtin_mcp::handle),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/api/mcp",
+            get(super::builtin_mcp::handle),
+        )
         .route("/api/mcp/builtin", get(factory_mastra_api_mcp::handle))
         .route("/api/mcp/v0/servers", any(factory_mastra_api_mcp::handle))
         .route(

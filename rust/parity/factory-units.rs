@@ -724,6 +724,8 @@ pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 
+#[path = "factory-builtin-mcp.rs"]
+pub(crate) mod builtin_mcp;
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;
 
