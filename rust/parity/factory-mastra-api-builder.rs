@@ -301,61 +301,101 @@ fn registry_body_issues(body: Option<&Value>) -> Vec<Value> {
     issues
 }
 
-fn editor_registry_response_for(
-    method: &str,
-    path: &str,
-    query: &str,
+async fn editor_registry(
+    storage: &ProjectReads,
+    request: Request,
     body_bytes: &[u8],
     is_json: bool,
-) -> Option<(StatusCode, Value)> {
-    let segments = path.split('/').collect::<Vec<_>>();
-    let (operation, install) = match (method, segments.as_slice()) {
-        (
-            "GET",
-            [
-                "",
-                "api",
-                "editor",
-                "builder",
-                "registries",
-                _,
-                operation @ ("search" | "popular" | "preview"),
-            ],
-        ) => (*operation, false),
-        ("POST", ["", "api", "editor", "builder", "registries", _, "install"]) => ("install", true),
-        _ => return None,
+) -> Response {
+    use super::factory_mastra_api_workspaces as workspaces;
+    let enabled = workspaces::editor_registry_enabled(&request);
+    let headers = request.headers();
+    let path = request.uri().path();
+    if request.method() == axum::http::Method::GET {
+        if path == "/api/editor/builder/registries" {
+            return native_json(
+                StatusCode::OK,
+                json!({"registries": [
+                    {"id":"skills-sh","enabled":enabled,"label":"skills.sh"}
+                ]}),
+                headers,
+            );
+        }
+        if path == "/api/editor/builder/infrastructure" {
+            let mut body: Value = match serde_json::from_str(include_str!(
+                "factory-mastra-api-builder-infrastructure.json"
+            )) {
+                Ok(body) => body,
+                Err(_) => return not_found(),
+            };
+            body["registries"]["skillsSh"]["enabled"] = json!(enabled);
+            return native_json(StatusCode::OK, body, headers);
+        }
+    }
+    let Some((id, operation)) = path
+        .strip_prefix("/api/editor/builder/registries/")
+        .and_then(|tail| tail.split_once('/'))
+    else {
+        return not_found();
+    };
+    let install = match (request.method().as_str(), operation) {
+        ("POST", "install") => true,
+        ("GET", "search" | "popular" | "preview") => false,
+        _ => return not_found(),
+    };
+    let body = if !install || body_bytes.is_empty() {
+        None
+    } else if !is_json {
+        Some(Value::String(
+            String::from_utf8_lossy(body_bytes).into_owned(),
+        ))
+    } else {
+        serde_json::from_slice::<Value>(body_bytes).ok()
     };
     let issues = if install {
-        let body = if body_bytes.is_empty() {
-            None
-        } else if !is_json {
-            Some(Value::String(
-                String::from_utf8_lossy(body_bytes).into_owned(),
-            ))
-        } else if body_bytes.trim_ascii().is_empty() {
-            None
-        } else {
-            serde_json::from_slice::<Value>(body_bytes).ok()
-        };
         registry_body_issues(body.as_ref())
     } else {
-        registry_query_issues(operation, query)
+        registry_query_issues(operation, request.uri().query().unwrap_or_default())
     };
     if !issues.is_empty() {
-        let (status, label) = if install {
-            (StatusCode::BAD_REQUEST, "request body")
+        let label = if install {
+            "request body"
         } else {
-            (StatusCode::BAD_REQUEST, "query parameters")
+            "query parameters"
         };
-        return Some((
-            status,
+        return native_json(
+            StatusCode::BAD_REQUEST,
             json!({"error": format!("Invalid {label}"), "issues": issues}),
-        ));
+            headers,
+        );
     }
-    Some((
-        StatusCode::NOT_FOUND,
-        json!({"error": "Registry not found"}),
-    ))
+    if !enabled || decode_segment(id) != "skills-sh" {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Registry not found"}),
+            headers,
+        );
+    }
+    if !super::factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            headers,
+        );
+    }
+    match operation {
+        "search" => workspaces::skills_sh_search(request).await,
+        "popular" => workspaces::skills_sh_popular(request).await,
+        "preview" => workspaces::skills_sh_preview(request, true).await,
+        _ => {
+            super::factory_mastra_api_stored_extra::import_registry_skill(
+                &storage.pool,
+                request,
+                body.unwrap_or_default(),
+            )
+            .await
+        }
+    }
 }
 
 fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Value)> {
@@ -401,15 +441,6 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         ("GET", "/api/editor/workflow-builder/settings") => {
             Some((StatusCode::OK, json!({"enabled": false})))
         }
-        ("GET", "/api/editor/builder/infrastructure") => serde_json::from_str(include_str!(
-            "factory-mastra-api-builder-infrastructure.json"
-        ))
-        .ok()
-        .map(|body| (StatusCode::OK, body)),
-        ("GET", "/api/editor/builder/registries") => Some((
-            StatusCode::OK,
-            json!({"registries": [{"id": "skills-sh", "enabled": false, "label": "skills.sh"}]}),
-        )),
         ("POST", path) if path.starts_with("/api/agent-builder/") && path.ends_with("/stream") => {
             Some((StatusCode::BAD_REQUEST, invalid_query("runId")))
         }
@@ -740,10 +771,10 @@ pub(crate) async fn handle(
         let headers = request.headers().clone();
         return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
     }
-    if let Some((status, body)) =
-        editor_registry_response_for(method, path, query, &body_bytes, is_json)
+    if path.starts_with("/api/editor/builder/registries")
+        || path == "/api/editor/builder/infrastructure"
     {
-        return native_json(status, body, request.headers());
+        return editor_registry(&storage, request, &body_bytes, is_json).await;
     }
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, request.headers()),

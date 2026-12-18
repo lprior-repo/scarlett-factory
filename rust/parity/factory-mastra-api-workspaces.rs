@@ -201,7 +201,7 @@ async fn route(request: Request, rest: &str) -> Response {
         ),
         ("GET", "skills-sh/search") => skills_sh_search(request).await,
         ("GET", "skills-sh/popular") => skills_sh_popular(request).await,
-        ("GET", "skills-sh/preview") => skills_sh_preview(request).await,
+        ("GET", "skills-sh/preview") => skills_sh_preview(request, false).await,
         _ => error(StatusCode::NOT_FOUND, "Not found", &request),
     }
 }
@@ -431,7 +431,19 @@ async fn skills_sh_mutation(request: Request, rest: &str) -> Response {
     body_error(&parts, StatusCode::NOT_FOUND, "Workspace not found")
 }
 
-async fn skills_sh_search(request: Request) -> Response {
+#[derive(Clone)]
+pub(super) struct SkillsRegistry(pub String);
+
+pub(super) fn editor_registry_enabled(request: &Request) -> bool {
+    request.extensions().get::<SkillsRegistry>().is_some()
+        || matches!(crate::launch_environment::var("SCARLETT_SKILLS_SH_ENABLED").as_deref(), Some("true" | "1"))
+}
+
+pub(super) fn skills_base(request: &Request) -> &str {
+    request.extensions().get::<SkillsRegistry>().map_or(SKILLS_SH_API_URL, |base| &base.0)
+}
+
+pub(super) async fn skills_sh_search(request: Request) -> Response {
     let Some(search) = query(&request, "q") else {
         return invalid_query(vec![missing_query_issue("q")], &request);
     };
@@ -441,7 +453,8 @@ async fn skills_sh_search(request: Request) -> Response {
         return invalid_query(vec![number_query_issue("limit", &limit)], &request);
     }
     let url = format!(
-        "{SKILLS_SH_API_URL}/api/skills?query={}&pageSize={}",
+        "{}/api/skills?query={}&pageSize={}",
+        skills_base(&request),
         encode_uri_component(&search),
         js_number_string(number_param(&request, "limit", 10.0))
     );
@@ -451,7 +464,7 @@ async fn skills_sh_search(request: Request) -> Response {
     .await
 }
 
-async fn skills_sh_popular(request: Request) -> Response {
+pub(super) async fn skills_sh_popular(request: Request) -> Response {
     let mut issues = Vec::new();
     for name in ["limit", "offset"] {
         if let Some(value) = query(&request, name)
@@ -471,7 +484,8 @@ async fn skills_sh_popular(request: Request) -> Response {
         1.0
     };
     let url = format!(
-        "{SKILLS_SH_API_URL}/api/skills/top?pageSize={}&page={}",
+        "{}/api/skills/top?pageSize={}&page={}",
+        skills_base(&request),
         js_number_string(limit),
         js_number_string(page)
     );
@@ -481,7 +495,7 @@ async fn skills_sh_popular(request: Request) -> Response {
     .await
 }
 
-async fn skills_sh_preview(request: Request) -> Response {
+pub(super) async fn skills_sh_preview(request: Request, editor: bool) -> Response {
     let (Some(owner), Some(repo), Some(skill_name)) = (
         query(&request, "owner"),
         query(&request, "repo"),
@@ -495,14 +509,15 @@ async fn skills_sh_preview(request: Request) -> Response {
         return invalid_query(issues, &request);
     };
     let url = format!(
-        "{SKILLS_SH_API_URL}/api/skills/{}/{}/{}/content",
+        "{}/api/skills/{}/{}/{}/content",
+        skills_base(&request),
         encode_uri_component(&owner),
         encode_uri_component(&repo),
         encode_uri_component(&skill_name)
     );
     let data = match fetch_skills_sh(&url).await {
         Ok(data) => data,
-        Err(UpstreamError::Status(_)) => {
+        Err(UpstreamError::Status(status)) if !editor || status == StatusCode::NOT_FOUND => {
             return error(
                 StatusCode::NOT_FOUND,
                 format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
@@ -540,24 +555,32 @@ static SKILLS_SH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .unwrap_or_else(|_| reqwest::Client::new())
 });
 
-enum UpstreamError {
+pub(super) enum UpstreamError {
     Status(StatusCode),
     Failed(Vec<u16>),
 }
 
+pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, UpstreamError> {
+    const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+    tokio::time::timeout(timeout, async {
+        let mut response = SKILLS_SH_CLIENT.get(url).send().await
+            .map_err(|_| UpstreamError::Failed(js_units("fetch failed")))?;
+        if !response.status().is_success() {
+            return Err(UpstreamError::Status(response.status()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| UpstreamError::Failed(js_units("terminated")))? {
+            if chunk.len() > MAX_RESPONSE - bytes.len() {
+                return Err(UpstreamError::Failed(js_units("Skills API response too large")));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }).await.map_err(|_| UpstreamError::Failed(js_units("This operation was aborted")))?
+}
+
 async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
-    let sent = tokio::time::timeout(SKILLS_SH_TIMEOUT, SKILLS_SH_CLIENT.get(url).send())
-        .await
-        .map_err(|_| UpstreamError::Failed(js_units("This operation was aborted")))?;
-    let response = sent.map_err(|_| UpstreamError::Failed(js_units("fetch failed")))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(UpstreamError::Status(status));
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| UpstreamError::Failed(js_units("terminated")))?;
+    let bytes = registry_bytes(url, SKILLS_SH_TIMEOUT).await?;
     factory_js_text::json_value(&bytes).map_err(UpstreamError::Failed)
 }
 
@@ -601,7 +624,7 @@ fn number_param(request: &Request, name: &str, default: f64) -> f64 {
     })
 }
 
-fn encode_uri_component(value: &str) -> String {
+pub(super) fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {

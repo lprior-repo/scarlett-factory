@@ -7,6 +7,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[path = "factory-editor-skill-import.rs"]
+mod registry_import;
+pub(in crate::units) use registry_import::import_registry_skill;
+
 async fn resolved_skill(pool: &PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
     let row = sqlx::query("SELECT to_jsonb(s) || jsonb_build_object('isFavorited',EXISTS(SELECT 1 FROM mastra_favorites f WHERE f.\"userId\"=$2 AND f.\"entityType\"='skill' AND f.\"entityId\"=s.id)) AS parent,to_jsonb(v) AS version FROM mastra_skills s LEFT JOIN mastra_skill_versions v ON v.id=COALESCE(s.\"activeVersionId\",(SELECT x.id FROM mastra_skill_versions x WHERE x.\"skillId\"=s.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) WHERE s.id=$1 AND (s.\"authorId\" IS NULL OR s.\"authorId\"=$2 OR s.visibility='public')").bind(id).bind(crate::units::factory_request_auth::LOCAL_USER_ID).fetch_optional(pool).await?;
     Ok(row.map(skill_record))
@@ -50,8 +54,8 @@ fn skill_record(row: sqlx::postgres::PgRow) -> Value {
     );
     parent
 }
-async fn create_skill_version(
-    pool: &PgPool,
+async fn create_skill_version<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     id: &str,
     config: &Value,
     changed: Value,
@@ -170,40 +174,45 @@ async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> R
             headers,
         );
     }
-    let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_skills WHERE id=$1)",
-    )
-    .bind(&id)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    };
-    if exists {
-        return err(
-            StatusCode::CONFLICT,
-            format!("Skill with id {id} already exists"),
-            headers,
-        );
-    }
-    let author_id = crate::units::factory_request_auth::LOCAL_USER_ID;
     let visibility = match config.get("visibility").and_then(Value::as_str) {
         Some("public") => "public",
         Some("private") | None => "private",
         _ => return err(StatusCode::BAD_REQUEST, "Invalid request body", headers),
     };
-    if sqlx::query("INSERT INTO mastra_skills (id,status,\"authorId\",visibility,\"favoriteCount\",\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,0,now(),now())").bind(&id).bind(author_id).bind(visibility).execute(pool).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
-    if create_skill_version(
-        pool,
-        &id,
-        &config,
+    match insert_skill(pool, &id, visibility, &config).await {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::CONFLICT, format!("Skill with id {id} already exists"), headers),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    }
+    match resolved_skill(pool, &id).await {
+        Ok(Some(v)) => native_json(StatusCode::OK, v, headers),
+        _ => err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    }
+}
+
+async fn insert_skill(
+    pool: &PgPool,
+    id: &str,
+    visibility: &str,
+    config: &Value,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let inserted = sqlx::query(
+        r#"INSERT INTO mastra_skills (id,status,"authorId",visibility,"favoriteCount","createdAt","updatedAt")
+        VALUES ($1,'draft',$2,$3,0,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(id)
+    .bind(crate::units::factory_request_auth::LOCAL_USER_ID)
+    .bind(visibility)
+    .execute(&mut *tx)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(false);
+    }
+    create_skill_version(
+        &mut *tx,
+        id,
+        config,
         json!([
             "name",
             "description",
@@ -220,28 +229,9 @@ async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> R
         ]),
         Some("Initial version"),
     )
-    .await
-    .is_err()
-    {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
-    }
-    match resolved_skill(pool, &id).await {
-        Ok(Some(v)) => native_json(StatusCode::OK, v, headers),
-        Ok(None) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
-        Err(_) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
-    }
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {

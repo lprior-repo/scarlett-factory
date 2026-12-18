@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "registryimport.rs"]
+mod registryimport;
+
 #[tokio::test]
 async fn editor_registry_catalog_and_required_input_validation_are_mounted() -> TestResult {
     let fx = fixture().await?;

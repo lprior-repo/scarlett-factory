@@ -239,6 +239,7 @@ fn response_version(mut version: Value, optional: &[&str]) -> Value {
 mod clients;
 #[path = "factory-stored-skills.rs"]
 mod skill_store;
+pub(super) use skill_store::import_registry_skill;
 #[path = "factory-stored-workspaces.rs"]
 mod spaces;
 

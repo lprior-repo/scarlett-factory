@@ -30,6 +30,16 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
             assert!(body["provider"]["orgCredential"].is_null());
         }
         assert!(!body.to_string().contains(marker));
+        let (status, connected) = send(
+            &router,
+            Method::POST,
+            "/web/config/providers/mastra/connect",
+            Some(json!({"scope":scope})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{connected}");
+        assert_eq!(connected["provider"], body["provider"]);
+        assert!(!connected.to_string().contains(marker));
     }
 
     let (status, body) = send(
