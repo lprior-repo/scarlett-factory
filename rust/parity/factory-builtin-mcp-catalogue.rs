@@ -8,6 +8,13 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 type RpcResult = Result<Value, (i64, String)>;
+
+pub(super) enum Execution {
+    Success(Value),
+    Failure(String),
+    UnknownTool,
+}
+
 struct Operation {
     name: &'static str,
     group: &'static str,
@@ -143,6 +150,12 @@ impl Operation {
         json!({"name":self.name,"description":self.description,"inputSchema":{"type":"object","properties":properties,"required":self.required,"additionalProperties":false},"annotations":{"readOnlyHint":!self.write,"destructiveHint":self.name=="cancel_workflow_run"}})
     }
 
+    fn registry_info(&self) -> Value {
+        let mut info = self.describe();
+        info["id"] = json!(self.name);
+        info
+    }
+
     fn validate(&self, args: &Map<String, Value>) -> Result<(), (i64, String)> {
         if self.required.iter().any(|key| !args.contains_key(*key)) {
             return Err(invalid());
@@ -208,18 +221,47 @@ impl<'a> Catalogue<'a> {
         json!({"tools":self.offered().map(Operation::describe).collect::<Vec<_>>()})
     }
 
+    pub(super) fn registry_tools(&self) -> Value {
+        json!({"tools":self.offered().map(Operation::registry_info).collect::<Vec<_>>()})
+    }
+
+    pub(super) fn registry_tool(&self, name: &str) -> Option<Value> {
+        self.offered()
+            .find(|op| op.name == name)
+            .map(Operation::registry_info)
+    }
+
     pub(super) async fn call(&self, params: Option<&Map<String, Value>>) -> RpcResult {
         let params = params.ok_or_else(invalid)?;
         let name = params
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(invalid)?;
-        let op = self
-            .offered()
-            .find(|op| op.name == name)
-            .ok_or_else(|| (-32602, "Unknown tool".to_owned()))?;
+        match self.execute(name, params.get("arguments")).await? {
+            Execution::UnknownTool => Err((-32602, "Unknown tool".to_owned())),
+            Execution::Failure(text) => {
+                Ok(json!({"isError":true,"content":[{"type":"text","text":text}]}))
+            }
+            Execution::Success(value) => {
+                let mut reply = json!({"content":[{"type":"text","text":value.to_string()}]});
+                if value.is_object() {
+                    reply["structuredContent"] = value;
+                }
+                Ok(reply)
+            }
+        }
+    }
+
+    pub(super) async fn execute(
+        &self,
+        name: &str,
+        arguments: Option<&Value>,
+    ) -> Result<Execution, (i64, String)> {
+        let Some(op) = self.offered().find(|op| op.name == name) else {
+            return Ok(Execution::UnknownTool);
+        };
         let empty = Map::new();
-        let args = match params.get("arguments") {
+        let args = match arguments {
             Some(v) => v.as_object().ok_or_else(invalid)?,
             None => &empty,
         };
@@ -332,9 +374,9 @@ impl<'a> Catalogue<'a> {
             .await
             .map_err(|_| (-32603, "Tool result too large".to_owned()))?;
         if !status.is_success() {
-            return Ok(
-                json!({"isError":true,"content":[{"type":"text","text":String::from_utf8_lossy(&bytes)}]}),
-            );
+            return Ok(Execution::Failure(
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ));
         }
         let mut value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| (-32603, "Invalid tool result".to_owned()))?;
@@ -365,10 +407,6 @@ impl<'a> Catalogue<'a> {
         if let Some(thread) = thread {
             value = json!({"text":value["text"],"threadId":thread,"runId":value["runId"],"usage":value.get("totalUsage").or_else(||value.get("usage"))});
         }
-        let mut reply = json!({"content":[{"type":"text","text":value.to_string()}]});
-        if value.is_object() {
-            reply["structuredContent"] = value;
-        }
-        Ok(reply)
+        Ok(Execution::Success(value))
     }
 }

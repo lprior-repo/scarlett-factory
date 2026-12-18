@@ -14,6 +14,8 @@ use std::sync::Arc;
 mod catalogue;
 #[path = "factory-builtin-mcp-protocol.rs"]
 mod protocol;
+#[path = "factory-mcp-registry.rs"]
+pub(super) mod registry;
 
 const ROOT: &str = "/.well-known/oauth-protected-resource";
 const SUFFIX: &str = "/.well-known/oauth-protected-resource/api/mcp";
@@ -119,13 +121,20 @@ pub(crate) fn discover(port: u16) -> Option<Settings> {
 struct Server {
     settings: Settings,
     routes: Router,
+    release_date: String,
 }
 
 pub(crate) fn mount(router: Router, settings: Option<Settings>) -> Router {
     match settings {
         Some(settings) => {
             let routes = router.clone();
-            router.layer(Extension(Arc::new(Server { settings, routes })))
+            let release_date =
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            router.layer(Extension(Arc::new(Server {
+                settings,
+                routes,
+                release_date,
+            })))
         }
         None => router,
     }
@@ -186,12 +195,20 @@ pub(super) async fn handle(request: Request) -> Response {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return response;
     }
-    if !factory_request_gate::local_request(&request) {
-        return native_json(
+    if let Err(response) = authorize(&request, &server) {
+        return response;
+    }
+    transport(request, &server).await
+}
+
+fn authorize(request: &Request, server: &Server) -> Result<(), Response> {
+    let headers = request.headers();
+    if !factory_request_gate::local_request(request) {
+        return Err(native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
             headers,
-        );
+        ));
     }
     if let Some(protection) = &server.settings.protection {
         if !authenticated(headers, protection) {
@@ -203,18 +220,22 @@ pub(super) async fn handle(request: Request) -> Response {
             response
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, protection.challenge.clone());
-            return response;
+            return Err(response);
         }
     } else if headers.contains_key(header::AUTHORIZATION) {
-        return native_json(
+        return Err(native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"Bearer authentication is not configured"}),
             headers,
-        );
+        ));
     }
+    Ok(())
+}
+
+async fn transport(request: Request, server: &Server) -> Response {
     if request.method() != Method::POST {
-        return protocol::method_not_allowed(headers);
+        return protocol::method_not_allowed(request.headers());
     }
-    let catalogue = catalogue::Catalogue::new(&server, &request);
+    let catalogue = catalogue::Catalogue::new(server, &request);
     protocol::handle_post(request, &catalogue).await
 }

@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use super::builtin_mcp::registry::Hosted;
 use super::factory_mastra_api_builder::plain_not_found;
 use super::{factory_health, factory_js_text, local_auth_host, native_json, native_raw_json};
 
@@ -211,22 +212,59 @@ fn query_number(values: &[&str]) -> f64 {
     factory_js_text::js_number(Some(&values.join(",")))
 }
 
-fn pagination_error(request: &Request) -> Option<Value> {
-    let query = request.uri().query()?;
-    let pairs = form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>();
-    ["page", "perPage", "offset", "limit"]
+fn list_servers(request: &Request, hosted: Option<&Hosted>) -> Response {
+    let pairs = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .collect::<Vec<_>>();
+    let mut numbers = [None; 4];
+    for (field, slot) in ["page", "perPage", "offset", "limit"]
         .into_iter()
-        .find_map(|field| {
-            let values = pairs
-                .iter()
-                .filter(|(key, _)| key == field)
-                .map(|(_, value)| value.as_ref())
-                .collect::<Vec<_>>();
-            (!values.is_empty())
-                .then(|| query_number(&values))
-                .and_then(|number| number_message(number, 0.0, None))
-                .map(|message| query_error(field, &message))
+        .zip(&mut numbers)
+    {
+        let values = pairs
+            .iter()
+            .filter(|(key, _)| key == field)
+            .map(|(_, value)| value.as_ref())
+            .collect::<Vec<_>>();
+        if !values.is_empty() {
+            let number = query_number(&values);
+            if let Some(message) = number_message(number, 0.0, None) {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    query_error(field, &message),
+                    request.headers(),
+                );
+            }
+            *slot = Some(number);
+        }
+    }
+    let [page, per_page, offset, limit] = numbers;
+    let legacy = page.is_none() && per_page.is_none();
+    let size = per_page.or(limit);
+    let first = size.is_none_or(|n| {
+        n > 0.0 && page.map_or_else(|| offset.unwrap_or_default() < n, |p| p == 0.0)
+    });
+    let servers = hosted
+        .filter(|_| first)
+        .map(Hosted::info)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let next = if hosted.is_some() && size == Some(0.0) {
+        Some(if legacy {
+            "/api/mcp/v0/servers?limit=0&offset=0".to_owned()
+        } else {
+            format!(
+                "/api/mcp/v0/servers?perPage=0&page={}",
+                page.unwrap_or_default() + 1.0
+            )
         })
+    } else {
+        None
+    };
+    native_json(
+        StatusCode::OK,
+        json!({"servers":servers,"total_count":usize::from(hosted.is_some()),"next":next}),
+        request.headers(),
+    )
 }
 
 fn tasks_query_error(request: &Request) -> Option<Value> {
@@ -467,26 +505,44 @@ fn schema_issues(schema: PostSchema, body: &Value) -> Vec<Value> {
     }
 }
 
-async fn post_server_not_found(request: Request) -> Response {
+async fn post_server(mut request: Request, hosted: Option<Hosted>) -> Response {
     let Some((schema, not_found)) = post_route(request.uri().path()) else {
         return plain_not_found(request.headers());
     };
-    let (parts, body) = request.into_parts();
-    let bytes = match to_bytes(body, POST_BODY_LIMIT).await {
+    let limit = if hosted.is_some() {
+        1_048_576
+    } else {
+        POST_BODY_LIMIT
+    };
+    let bytes = match to_bytes(std::mem::take(request.body_mut()), limit).await {
         Ok(bytes) => bytes,
+        Err(_) if hosted.is_some() => {
+            return native_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error":"Request body too large"}),
+                request.headers(),
+            );
+        }
         Err(_) => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": not_found}),
-                &parts.headers,
+                request.headers(),
             );
         }
     };
-    let is_json = parts
-        .headers
+    let is_json = request
+        .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.contains("application/json"));
+    if hosted.is_some() && !is_json && !bytes.is_empty() {
+        return native_json(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            json!({"error":"Content-Type must be application/json"}),
+            request.headers(),
+        );
+    }
     let has_json_body = is_json
         && String::from_utf8_lossy(&bytes)
             .chars()
@@ -499,7 +555,7 @@ async fn post_server_not_found(request: Request) -> Response {
                     r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
                     factory_js_text::json_string_literal(&message)
                 ),
-                &parts.headers,
+                request.headers(),
             );
         }
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
@@ -512,7 +568,7 @@ async fn post_server_not_found(request: Request) -> Response {
                         "error": "Invalid request body",
                         "issues": [{"field": "body", "message": error.to_string()}],
                     }),
-                    &parts.headers,
+                    request.headers(),
                 );
             }
         }
@@ -527,7 +583,7 @@ async fn post_server_not_found(request: Request) -> Response {
                     "error": "Invalid request body",
                     "issues": [invalid_input("object", "root", Some(body))],
                 }),
-                &parts.headers,
+                request.headers(),
             );
         }
         let issues = schema_issues(schema, body);
@@ -535,7 +591,7 @@ async fn post_server_not_found(request: Request) -> Response {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error": "Invalid request body", "issues": issues}),
-                &parts.headers,
+                request.headers(),
             );
         }
     } else {
@@ -545,14 +601,17 @@ async fn post_server_not_found(request: Request) -> Response {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error": "Invalid request body", "issues": issues}),
-                &parts.headers,
+                request.headers(),
             );
         }
+    }
+    if let Some(server) = hosted {
+        return server.post(request, body.as_ref()).await;
     }
     native_json(
         StatusCode::NOT_FOUND,
         json!({"error": not_found}),
-        &parts.headers,
+        request.headers(),
     )
 }
 
@@ -567,13 +626,25 @@ pub(super) async fn handle(request: Request) -> Response {
             request.headers(),
         );
     }
+    let hosted = match Hosted::resolve(&request) {
+        Ok(hosted) => hosted,
+        Err(response) => return response,
+    };
     let method = request.method().clone();
+    if let Some(server) = &hosted {
+        match server.route(&request) {
+            "mcp" => return server.transport(request).await,
+            "sse" => return server.no_sse(request.headers()),
+            "messages" if method == Method::POST => return server.no_sse(request.headers()),
+            _ => {}
+        }
+    }
     if method != Method::GET && method != Method::HEAD {
         if let Some(response) = transport_not_found(request.uri().path(), request.headers()) {
             return response;
         }
         if method == Method::POST {
-            return post_server_not_found(request).await;
+            return post_server(request, hosted).await;
         }
         return plain_not_found(request.headers());
     }
@@ -633,14 +704,7 @@ pub(super) async fn handle(request: Request) -> Response {
         );
     }
     if path == "/api/mcp/v0/servers" {
-        if let Some(error) = pagination_error(&request) {
-            return native_json(StatusCode::BAD_REQUEST, error, request.headers());
-        }
-        return native_json(
-            StatusCode::OK,
-            json!({"servers": [], "total_count": 0, "next": null}),
-            request.headers(),
-        );
+        return list_servers(&request, hosted.as_ref());
     }
     if let Some(id) = path
         .strip_prefix("/api/mcp/v0/servers/")
@@ -648,6 +712,9 @@ pub(super) async fn handle(request: Request) -> Response {
     {
         if let Some(error) = server_detail_query_error(&request) {
             return native_json(StatusCode::BAD_REQUEST, error, request.headers());
+        }
+        if let Some(server) = hosted {
+            return server.detail(&request);
         }
         return native_json(
             StatusCode::NOT_FOUND,
@@ -661,6 +728,11 @@ pub(super) async fn handle(request: Request) -> Response {
         .is_some_and(|id| !id.is_empty() && !id.contains('/'));
     if is_tasks_list && let Some(error) = tasks_query_error(&request) {
         return native_json(StatusCode::BAD_REQUEST, error, request.headers());
+    }
+    if let Some(server) = hosted
+        && let Some(response) = server.get(&request)
+    {
+        return response;
     }
     if let Some(response) = server_scoped_not_found(path, request.headers()) {
         return response;

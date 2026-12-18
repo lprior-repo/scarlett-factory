@@ -1,6 +1,9 @@
 use super::*;
 use crate::units::builtin_mcp::{Settings, mount};
 
+#[path = "mcpregistry.rs"]
+mod registry;
+
 const TOKEN: &str = "example-local-test-token-1234567890";
 const META: &str = "/.well-known/oauth-protected-resource";
 const ORIGIN: &str = "http://localhost:4111";
