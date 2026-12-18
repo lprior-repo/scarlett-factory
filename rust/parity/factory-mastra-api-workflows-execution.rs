@@ -407,16 +407,7 @@ fn stream_projection(mut snapshot: Value) -> Value {
     snapshot
 }
 
-pub(super) async fn observe_run(run: MountedRun<'_>, legacy: bool, headers: &HeaderMap) -> Response {
-    match super::snapshot_for(run.pool, run.workflow_id, run.run_id).await {
-        Ok(Some(snapshot)) => factory_mastra_api_workflow_stream::respond_run(
-            run.workflow_id, run.run_id, &stream_projection(snapshot), legacy, headers,
-        ),
-        Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
-        Err(WorkflowRunDetailError::Budget) => checkpoint_failure(StartError::SnapshotBudget, "Error observing workflow run", headers),
-        Err(cause) => checkpoint_failure(StartError::Detail(cause), "Error observing workflow run", headers),
-    }
-}
+
 
 async fn replay_execution(
     run: MountedRun<'_>,

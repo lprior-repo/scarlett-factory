@@ -61,46 +61,49 @@ fn step_call_id(workflow_id: &str, run_id: &str, step: &str, record: &Value, ind
     uuid::Builder::from_custom_bytes(id).into_uuid().to_string()
 }
 
-fn new_events(workflow_id: &str, run_id: &str, run: &Value, start_index: usize) -> Vec<String> {
-    let mut events = vec![
+pub(super) fn workflow_start(workflow_id: &str, run_id: &str) -> String {
+    json!({
+        "type": "workflow-start",
+        "runId": run_id,
+        "from": "WORKFLOW",
+        "payload": {"workflowId": workflow_id}
+    })
+    .to_string()
+}
+
+pub(super) fn workflow_step_events(
+    workflow_id: &str,
+    run_id: &str,
+    id: &str,
+    record: &Value,
+    index: usize,
+) -> [String; 2] {
+    let call_id = step_call_id(workflow_id, run_id, id, record, index);
+    [
         json!({
-            "type": "workflow-start",
+            "type": "workflow-step-start",
             "runId": run_id,
             "from": "WORKFLOW",
-            "payload": {"workflowId": workflow_id}
+            "payload": {
+                "stepName": id,
+                "id": id,
+                "stepCallId": call_id,
+                "startedAt": record["startedAt"],
+                "status": "running"
+            }
         })
         .to_string(),
-    ];
-    for (index, (id, record)) in executed_steps(run).enumerate().skip(start_index) {
-        let call_id = step_call_id(workflow_id, run_id, id, record, index);
-        events.push(
-            json!({
-                "type": "workflow-step-start",
-                "runId": run_id,
-                "from": "WORKFLOW",
-                "payload": {
-                    "stepName": id,
-                    "id": id,
-                    "stepCallId": call_id,
-                    "startedAt": record["startedAt"],
-                    "status": "running"
-                }
-            })
-            .to_string(),
-        );
-        events.push(
-            json!({
-                "type": "workflow-step-result",
-                "runId": run_id,
-                "from": "WORKFLOW",
-                "payload": step_result(id, &call_id, record, true)
-            })
-            .to_string(),
-        );
-    }
-    if matches!(run["status"].as_str(), Some("pending" | "running" | "suspended")) {
-        return events;
-    }
+        json!({
+            "type": "workflow-step-result",
+            "runId": run_id,
+            "from": "WORKFLOW",
+            "payload": step_result(id, &call_id, record, true)
+        })
+        .to_string(),
+    ]
+}
+
+pub(super) fn workflow_finish(run_id: &str, run: &Value) -> String {
     let mut payload = json!({
         "workflowStatus": run["status"],
         "metadata": {},
@@ -111,18 +114,28 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value, start_index: usize) 
     } else if let Some(error) = run.get("error") {
         payload["metadata"]["error"] = error.clone();
     }
-    events.push(
-        json!({
-            "type": "workflow-finish",
-            "runId": run_id,
-            "from": "WORKFLOW",
-            "payload": payload
-        })
-        .to_string(),
-    );
-    events
+    json!({
+        "type": "workflow-finish",
+        "runId": run_id,
+        "from": "WORKFLOW",
+        "payload": payload
+    })
+    .to_string()
 }
 
+fn new_events(workflow_id: &str, run_id: &str, run: &Value, start_index: usize) -> Vec<String> {
+    let mut events = vec![workflow_start(workflow_id, run_id)];
+    for (index, (id, record)) in executed_steps(run).enumerate().skip(start_index) {
+        let [start, result] = workflow_step_events(workflow_id, run_id, id, record, index);
+        events.push(start);
+        events.push(result);
+    }
+    if matches!(run["status"].as_str(), Some("pending" | "running" | "suspended")) {
+        return events;
+    }
+    events.push(workflow_finish(run_id, run));
+    events
+}
 pub(super) fn legacy_start(run_id: &str) -> String {
     json!({"type": "start", "payload": {"runId": run_id}}).to_string()
 }

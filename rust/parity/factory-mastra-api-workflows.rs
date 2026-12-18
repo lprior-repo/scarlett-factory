@@ -11,7 +11,7 @@ use mastra_pg::{
         CancelV2WorkflowRunOutcome, WorkflowLifecycleError, WorkflowRunResourceScope,
         cancel_v2_workflow_run, delete_v2_workflow_run, load_v2_workflow_run_status,
     },
-    workflow_snapshot_compat::{WorkflowRunDetailError, read_v2_workflow_run_detail},
+
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -36,7 +36,7 @@ const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
 #[path = "factory-mastra-api-workflows-execution.rs"]
 mod execution;
 pub(super) use execution::{NATIVE_ORIGIN, StartError, dynamic, persist_scheduled_processor};
-use execution::{MountedRun, handle_replay, handle_start, handle_stream, observe_run, persist_prepared_run};
+use execution::{MountedRun, handle_replay, handle_start, handle_stream, persist_prepared_run};
 
 #[path = "factory-mastra-api-workflow-follow.rs"]
 mod follow;
@@ -54,8 +54,7 @@ pub(super) struct RunQuery {
     _per_page: Option<String>,
     #[serde(rename = "limit")]
     _limit: Option<String>,
-    #[serde(rename = "offset")]
-    _offset: Option<String>,
+    offset: Option<String>,
     #[serde(rename = "fromDate")]
     _from_date: Option<String>,
     #[serde(rename = "toDate")]
@@ -121,15 +120,7 @@ fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<
     Ok(body)
 }
 
-async fn snapshot_for(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-) -> Result<Option<Value>, WorkflowRunDetailError> {
-    Ok(read_v2_workflow_run_detail(pool, workflow_id, run_id)
-        .await?
-        .map(|run| run.snapshot))
-}
+
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
@@ -728,7 +719,14 @@ pub(super) async fn handle(
                     return handle_stream(run, route == "stream-legacy", request, headers).await;
                 }
                 if route == "observe" {
-                    return observe_run(run, false, headers).await;
+                    let offset = match params.offset.as_deref().map(str::trim) {
+                        None | Some("") => 0,
+                        Some(value) => match value.parse::<usize>() {
+                            Ok(index) => index,
+                            Err(_) => return invalid_query("offset", "Expected a non-negative event index", headers),
+                        },
+                    };
+                    return follow::observe_v2_run(run, offset, headers).await;
                 }
                 if route == "observe-stream-legacy" {
                     return follow::observe_run(run, headers).await;

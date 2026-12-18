@@ -169,9 +169,11 @@ struct Follow {
     run_id: String,
     deadline: Instant,
     revision: Revision,
+    legacy: bool,
     started: bool,
     seen: HashMap<Call, SeenCall>,
     remaining: usize,
+    skip_events: usize,
     initial: Option<Bytes>,
 }
 
@@ -180,6 +182,8 @@ impl Follow {
         run: MountedRun<'_>,
         snapshot: Snapshot,
         deadline: Instant,
+        offset: usize,
+        legacy: bool,
     ) -> Result<Self, FollowError> {
         let mut follow = Self {
             pool: run.pool.clone(),
@@ -187,12 +191,15 @@ impl Follow {
             run_id: run.run_id.to_owned(),
             deadline,
             revision: snapshot.revision,
+            legacy,
             started: false,
             seen: HashMap::new(),
             remaining: MAX_OUTPUT_BYTES,
+            skip_events: offset,
             initial: None,
         };
         follow.initial = follow.encode(&snapshot.run, &snapshot.steps, !follow.revision.active)?;
+        follow.skip_events = 0;
         Ok(follow)
     }
 
@@ -203,6 +210,9 @@ impl Follow {
         finite_capture: bool,
     ) -> Result<Option<Bytes>, FollowError> {
         let mut batch = String::new();
+        if !self.legacy {
+            self.start(&mut batch)?;
+        }
         let path = run["stepExecutionPath"]
             .as_array()
             .into_iter()
@@ -225,22 +235,32 @@ impl Follow {
             self.start(&mut batch)?;
         }
         if self.revision.terminal {
-            push(
-                &mut batch,
-                &mut self.remaining,
-                &wire::legacy_finish(&self.run_id),
-            )?;
+            let finish = if self.legacy {
+                wire::legacy_finish(&self.run_id)
+            } else {
+                wire::workflow_finish(&self.run_id, run)
+            };
+            self.emit(&mut batch, &finish)?;
         }
         Ok((!batch.is_empty()).then(|| Bytes::from(batch)))
     }
 
+    fn emit(&mut self, batch: &mut String, event: &str) -> Result<(), FollowError> {
+        if self.skip_events > 0 {
+            self.skip_events -= 1;
+            return Ok(());
+        }
+        push(batch, &mut self.remaining, event)
+    }
+
     fn start(&mut self, batch: &mut String) -> Result<(), FollowError> {
         if !self.started {
-            push(
-                batch,
-                &mut self.remaining,
-                &wire::legacy_start(&self.run_id),
-            )?;
+            let event = if self.legacy {
+                wire::legacy_start(&self.run_id)
+            } else {
+                wire::workflow_start(&self.workflow_id, &self.run_id)
+            };
+            self.emit(batch, &event)?;
             self.started = true;
         }
         Ok(())
@@ -261,28 +281,46 @@ impl Follow {
             started_at: record["startedAt"].as_i64().map_or(0, |time| time),
         };
         let at_capacity = self.seen.len() >= MAX_CALLS;
-        let (seen, new_call) = match self.seen.entry(call) {
-            Entry::Occupied(entry) => (entry.into_mut(), false),
+        let (new_call, new_result, new_finish) = match self.seen.entry(call) {
+            Entry::Occupied(mut entry) => {
+                let seen = entry.get_mut();
+                let new_result = result_ready && seen.result_seq.is_none_or(|previous| previous < seq);
+                let new_finish = new_result && seen.result_seq.is_none();
+                if new_result {
+                    seen.result_seq = Some(seq);
+                }
+                (false, new_result, new_finish)
+            }
             Entry::Vacant(_) if at_capacity => {
                 return Err(FollowError::OutputBudget);
             }
-            Entry::Vacant(entry) => (entry.insert(SeenCall::default()), true),
+            Entry::Vacant(entry) => {
+                entry.insert(SeenCall {
+                    result_seq: result_ready.then_some(seq),
+                });
+                (true, result_ready, result_ready)
+            }
         };
-        let new_result = result_ready && seen.result_seq.is_none_or(|previous| previous < seq);
         if !new_call && !new_result {
             return Ok(());
         }
-        let [start, result, finish] =
-            wire::legacy_step_events(&self.workflow_id, &self.run_id, id, record, index);
+        let (start, result, finish) = if self.legacy {
+            let [start, result, finish] =
+                wire::legacy_step_events(&self.workflow_id, &self.run_id, id, record, index);
+            (start, result, Some(finish))
+        } else {
+            let [start, result] =
+                wire::workflow_step_events(&self.workflow_id, &self.run_id, id, record, index);
+            (start, result, None)
+        };
         if new_call {
-            push(batch, &mut self.remaining, &start)?;
+            self.emit(batch, &start)?;
         }
         if new_result {
-            push(batch, &mut self.remaining, &result)?;
-            if seen.result_seq.is_none() {
-                push(batch, &mut self.remaining, &finish)?;
+            self.emit(batch, &result)?;
+            if new_finish && let Some(finish) = finish.as_deref() {
+                self.emit(batch, finish)?;
             }
-            seen.result_seq = Some(seq);
         }
         Ok(())
     }
@@ -349,6 +387,23 @@ fn push(batch: &mut String, remaining: &mut usize, event: &str) -> Result<(), Fo
 }
 
 pub(super) async fn observe_run(run: MountedRun<'_>, headers: &HeaderMap) -> Response {
+    observe(run, 0, true, headers).await
+}
+
+pub(super) async fn observe_v2_run(
+    run: MountedRun<'_>,
+    offset: usize,
+    headers: &HeaderMap,
+) -> Response {
+    observe(run, offset, false, headers).await
+}
+
+async fn observe(
+    run: MountedRun<'_>,
+    offset: usize,
+    legacy: bool,
+    headers: &HeaderMap,
+) -> Response {
     if run.run_id.is_empty() {
         return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
     }
@@ -359,7 +414,7 @@ pub(super) async fn observe_run(run: MountedRun<'_>, headers: &HeaderMap) -> Res
     .await
     {
         Ok(Ok(Read::Changed(snapshot))) => {
-            response(run, snapshot, Instant::now() + FOLLOW_BUDGET, headers)
+            response(run, snapshot, Instant::now() + FOLLOW_BUDGET, offset, legacy, headers)
         }
         Ok(Ok(Read::End | Read::Unchanged)) => {
             error(StatusCode::NOT_FOUND, "Workflow run not found", headers)
@@ -373,9 +428,11 @@ fn response(
     run: MountedRun<'_>,
     snapshot: Snapshot,
     deadline: Instant,
+    offset: usize,
+    legacy: bool,
     headers: &HeaderMap,
 ) -> Response {
-    let follow = match Follow::initial(run, snapshot, deadline) {
+    let follow = match Follow::initial(run, snapshot, deadline, offset, legacy) {
         Ok(follow) => follow,
         Err(cause) => return admission_failure(cause, headers),
     };
@@ -521,6 +578,23 @@ mod tests {
         response.into_body().into_data_stream()
     }
 
+    async fn open_v2(
+        pool: &PgPool,
+        run_id: &str,
+        offset: usize,
+    ) -> axum::body::BodyDataStream {
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", "http://localhost".parse().expect("test origin"));
+        let response = observe_v2_run(mounted(pool, run_id), offset, &headers).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "text/plain");
+        assert_eq!(
+            response.headers()["access-control-allow-origin"],
+            "http://localhost"
+        );
+        response.into_body().into_data_stream()
+    }
+
     #[tokio::test]
     async fn concurrent_observers_only_receive_committed_step_versions() -> TestResult {
         let (_db, pool) = database().await?;
@@ -598,6 +672,108 @@ mod tests {
         );
         assert!(timeout(TEST_TIMEOUT, a.next()).await?.is_none());
         assert!(timeout(TEST_TIMEOUT, b.next()).await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn v2_observer_follows_committed_changes_and_emits_terminal_frame() -> TestResult {
+        let (_db, pool) = database().await?;
+        let run_id = "follow-v2-terminal";
+        let mut tx = pool.begin().await?;
+        checkpoint(&mut tx, run_id, "running", Some("running")).await?;
+        tx.commit().await?;
+
+        let mut body = open_v2(&pool, run_id, 0).await;
+        let initial = body.next().await.ok_or("missing initial v2 frame")??;
+        assert_eq!(
+            types(&frames(&initial)?),
+            ["workflow-start", "workflow-step-start"]
+        );
+
+        let mut tx = pool.begin().await?;
+        checkpoint(&mut tx, run_id, "running", Some("success")).await?;
+        tx.commit().await?;
+        let result = timeout(TEST_TIMEOUT, body.next())
+            .await?
+            .ok_or("observer missed committed step result")??;
+        assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
+
+        update_workflow_run_header(
+            &pool,
+            WORKFLOW,
+            run_id,
+            &Map::from_iter([
+                ("status".to_owned(), json!("success")),
+                ("result".to_owned(), json!({"value":42})),
+            ]),
+            Some(&["running"]),
+            None,
+        )
+        .await?
+        .ok_or("terminal workflow status was not committed")?;
+        let finish = timeout(TEST_TIMEOUT, body.next())
+            .await?
+            .ok_or("observer missed terminal frame")??;
+        let finish = frames(&finish)?;
+        assert_eq!(types(&finish), ["workflow-finish"]);
+        assert_eq!(finish[0]["payload"]["workflowStatus"], "success");
+        assert_eq!(finish[0]["payload"]["finalWorkflowResult"], json!({"value":42}));
+        assert_eq!(finish[0]["payload"]["output"]["usage"], json!({}));
+        assert!(timeout(TEST_TIMEOUT, body.next()).await?.is_none());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn v2_observer_offset_does_not_skip_future_live_events() -> TestResult {
+        let (_db, pool) = database().await?;
+        let run_id = "follow-v2-offset-live";
+        let mut tx = pool.begin().await?;
+        checkpoint(&mut tx, run_id, "running", Some("running")).await?;
+        tx.commit().await?;
+
+        let mut body = open_v2(&pool, run_id, 3).await;
+        let mut tx = pool.begin().await?;
+        checkpoint(&mut tx, run_id, "running", Some("success")).await?;
+        tx.commit().await?;
+        let result = timeout(TEST_TIMEOUT, body.next())
+            .await?
+            .ok_or("offset incorrectly skipped a future live result")??;
+        assert_eq!(types(&frames(&result)?), ["workflow-step-result"]);
+
+        update_workflow_run_header(
+            &pool,
+            WORKFLOW,
+            run_id,
+            &Map::from_iter([("status".to_owned(), json!("success"))]),
+            Some(&["running"]),
+            None,
+        )
+        .await?
+        .ok_or("terminal workflow status was not committed")?;
+        let finish = timeout(TEST_TIMEOUT, body.next())
+            .await?
+            .ok_or("offset incorrectly skipped a future terminal frame")??;
+        assert_eq!(types(&frames(&finish)?), ["workflow-finish"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn v2_observer_offset_resumes_and_can_skip_past_terminal_frame() -> TestResult {
+        let (_db, pool) = database().await?;
+        let run_id = "follow-v2-offset";
+        let mut tx = pool.begin().await?;
+        checkpoint(&mut tx, run_id, "success", Some("success")).await?;
+        tx.commit().await?;
+        let mut body = open_v2(&pool, run_id, 2).await;
+        let resumed = timeout(TEST_TIMEOUT, body.next())
+            .await?
+            .ok_or("offset observer omitted cached suffix")??;
+        let resumed = frames(&resumed)?;
+        assert_eq!(types(&resumed), ["workflow-step-result", "workflow-finish"]);
+        assert_eq!(resumed[0]["payload"]["output"], json!({"value":42}));
+        assert!(timeout(TEST_TIMEOUT, body.next()).await?.is_none());
+
+        let mut past_end = open_v2(&pool, run_id, 4).await;
+        assert!(timeout(TEST_TIMEOUT, past_end.next()).await?.is_none());
         Ok(())
     }
 
@@ -728,6 +904,8 @@ mod tests {
                     mounted(&pool, run_id),
                     initial,
                     Instant::now() + POLL_DELAY * 2,
+                    0,
+                    true,
                     &HeaderMap::new(),
                 )
                 .into_body()

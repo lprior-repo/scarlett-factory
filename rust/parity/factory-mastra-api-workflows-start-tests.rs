@@ -127,6 +127,13 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
             .map(serde_json::from_str::<Value>).collect::<Result<_, _>>()?)
     };
     assert_eq!(decode(&observed)?, decode(&first)?);
+    let tail = request_bytes(&fresh, Method::POST, &format!("{INPUT}/observe?runId={id}&offset=2"),
+        Body::empty(), StatusCode::OK).await?;
+    assert_eq!(decode(&tail)?, decode(&first)?[2..]);
+    for invalid in ["-1", "1.5", "bad"] {
+        request_bytes(&fresh, Method::POST, &format!("{INPUT}/observe?runId={id}&offset={invalid}"),
+            Body::empty(), StatusCode::BAD_REQUEST).await?;
+    }
     let frames = std::str::from_utf8(&observed)?.split_terminator('\u{1e}')
         .map(serde_json::from_str::<Value>).collect::<Result<Vec<_>, _>>()?;
     let finish = frames.last().ok_or("missing finish frame")?;
