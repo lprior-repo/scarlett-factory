@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 
 use super::{Original, native_json};
 
+#[cfg(target_os = "linux")]
+#[path = "factory-workspace-session.rs"]
+mod session;
+
 const MAX_TEXT_FILE_BYTES: u64 = 524_288;
 const APPROVED_RENDERED_ROOT: &str = ".artifacts";
 fn collation() -> Result<&'static CollatorBorrowed<'static>, String> {
@@ -446,7 +450,7 @@ fn is_session_id(value: &str) -> bool {
         })
 }
 
-pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(State(_original): State<Original>, mut request: Request) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -454,24 +458,15 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
             request.headers(),
         );
     }
-    let session_path =
-        query_value(&request, "workspacePath").is_some_and(|workspace| is_session_id(&workspace));
-    if session_path
-        && matches!(
-            request.uri().path(),
-            "/web/workspace/rendered/list"
-                | "/web/workspace/file"
-                | "/web/workspace/changes"
-                | "/web/workspace/changes/patches"
-                | "/web/workspace/tree"
-                | "/web/workspace/files"
-        )
+    #[cfg(target_os = "linux")]
+    if request.uri().path().starts_with("/web/workspace/")
+        && let Some(workspace) = query_value(&request, "workspacePath")
+        && let Some(storage) = request.extensions_mut().remove::<super::ProjectReads>()
     {
-        return response_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "native_route_unavailable",
-            &request,
-        );
+        let entry = storage.sessions.session_workspace(&workspace);
+        if entry.is_some() || is_session_id(&workspace) {
+            return session::handle(&storage, entry, workspace, request).await;
+        }
     }
     let root = match resolve_fs_root() {
         Ok(root) => root,

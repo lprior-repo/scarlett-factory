@@ -391,6 +391,11 @@ impl SessionRegistry {
         self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner).get(key).cloned()
     }
 
+    pub fn session_workspace(&self, id: &str) -> Option<Arc<WorkspaceRegistration>> {
+        self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner)
+            .values().find(|entry| entry.session.id() == id).cloned()
+    }
+
     pub fn registered_workspaces(&self) -> Vec<Arc<WorkspaceRegistration>> {
         self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
     }

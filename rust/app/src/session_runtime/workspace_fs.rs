@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod inspection;
+
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
@@ -149,19 +151,27 @@ impl Checkout {
     }
 
     pub fn read_bounded(&self, path: &WorkspacePath, max_bytes: usize) -> Result<Vec<u8>, FsError> {
-        let limit = max_bytes.min(MAX_FILE_BYTES);
+        self.read_bytes(path, max_bytes.min(MAX_FILE_BYTES), false)
+    }
+
+    pub fn read_prefix(&self, path: &WorkspacePath, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+        self.read_bytes(path, max_bytes.min(MAX_FILE_BYTES), true)
+    }
+
+    fn read_bytes(&self, path: &WorkspacePath, limit: usize, prefix: bool) -> Result<Vec<u8>, FsError> {
         let pinned = open_at(&self.root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
         let expected = fs::fstat(&pinned)?;
         if kind(&expected)? != EntryKind::File {
             return Err(FsError::Unsafe);
         }
         let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
-        if size > limit {
+        if !prefix && size > limit {
             return Err(FsError::Limit);
         }
         let file = reopen_regular(&pinned, &expected)?;
-        let mut bytes = Vec::with_capacity(size);
-        File::from(file).take((limit + 1) as u64).read_to_end(&mut bytes)?;
+        let mut bytes = Vec::with_capacity(size.min(limit));
+        let cap = if prefix { limit } else { limit + 1 };
+        File::from(file).take(cap as u64).read_to_end(&mut bytes)?;
         if bytes.len() > limit {
             return Err(FsError::Limit);
         }

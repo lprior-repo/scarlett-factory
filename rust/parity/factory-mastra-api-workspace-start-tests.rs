@@ -4,6 +4,9 @@ use std::process::Command;
 use super::*;
 use crate::units::{ProjectReads, factory_session_workspace::Mappings};
 
+#[path = "factory-mounted-contracts/workspacesession.rs"]
+mod workspacesession;
+
 struct Native {
     storage: ProjectReads,
     temp: tempfile::TempDir,

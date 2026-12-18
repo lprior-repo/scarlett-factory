@@ -17,7 +17,7 @@ pub(in crate::units) async fn read<T: Send + 'static>(
     read_entry(storage, auth, entry, operation).await
 }
 
-async fn read_entry<T: Send + 'static>(
+pub(in crate::units) async fn read_entry<T: Send + 'static>(
     storage: &ProjectReads,
     auth: &RequestAuth,
     entry: Arc<WorkspaceRegistration>,
