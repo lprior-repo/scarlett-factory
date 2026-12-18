@@ -576,6 +576,15 @@ pub(in crate::units) fn activation(
     Ok(Activation::Ready(contents))
 }
 
+pub(in crate::units) fn assigned_detail(
+    checkout: &Checkout,
+    identifier: &str,
+) -> Result<Option<Value>, FsError> {
+    Ok(find_skill(catalog(checkout)?, identifier)
+        .as_ref()
+        .map(skill_detail_value))
+}
+
 fn find_skill(catalog: Catalog, identifier: &str) -> Option<Skill> {
     let path = identifier.strip_suffix("/SKILL.md").unwrap_or(identifier);
     catalog

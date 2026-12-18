@@ -276,6 +276,19 @@ async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Erro
         .collect())
 }
 
+pub(super) async fn published_agent(
+    pool: &PgPool,
+    readiness: &Readiness,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    ensure_tables(pool, readiness).await?;
+    Ok(get_resolved(pool, id, "published").await?.filter(|agent| {
+        agent["status"] == "published"
+            && agent["resolvedVersionId"].is_string()
+            && readable(agent, "published")
+    }))
+}
+
 pub(super) async fn editor_agent(
     pool: &PgPool,
     readiness: &Readiness,

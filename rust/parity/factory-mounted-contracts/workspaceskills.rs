@@ -54,6 +54,21 @@ async fn mounted_workspace_lists_and_reads_discovered_skills_and_references() ->
     );
     assert_eq!(detail["references"], json!(["guide.md"]));
     assert_eq!(detail["scripts"], json!([]));
+    let (status, agent) = fixture.request(Method::POST, "/api/stored/agents", Some(json!({
+        "id":"skill-reader","name":"Skill reader","instructions":"Read assigned workspace skills",
+        "model":{"provider":"openai","name":"gpt-4o-mini"},
+        "workspace":{"type":"id","workspaceId":KEY},"autoPublish":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let (status, assigned) = fixture
+        .request(
+            Method::GET,
+            "/api/agents/skill-reader/skills/demo-skill",
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    assert_eq!(assigned, detail);
     assert_eq!(detail["assets"], json!([]));
 
     let (status, references) = fixture

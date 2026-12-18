@@ -1517,43 +1517,9 @@ pub(super) async fn execute_agent_tool(
     .await
 }
 
-pub(super) async fn get_agent_skill(
-    Path((agent_id, skill_name)): Path<(String, String)>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let registry = registry();
-    if registry
-        .get("agents")
-        .and_then(|agents| agents.get(&agent_id))
-        .is_none()
-    {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
-    }
-    let requested_path = super::query_pairs(&request).and_then(|pairs| {
-        pairs
-            .into_iter()
-            .find_map(|(key, value)| (key == "path").then(|| value.into_owned()))
-    });
-    let identifier = requested_path.as_deref().unwrap_or(&skill_name);
-    let Some(skill) = registry
-        .get("agentSkills")
-        .and_then(|skills| skills.get(&agent_id))
-        .and_then(Value::as_object)
-        .and_then(|skills| {
-            skills.get(identifier).or_else(|| {
-                skills
-                    .values()
-                    .find(|skill| skill.get("path").and_then(Value::as_str) == Some(identifier))
-            })
-        })
-    else {
-        return not_found(format!("Skill \"{identifier}\" not found"), &request);
-    };
-    native_json(StatusCode::OK, skill.clone(), request.headers())
-}
+#[path = "factory-agent-skill-read.rs"]
+mod skill_read;
+pub(super) use skill_read::get_agent_skill;
 
 #[path = "factory-agent-plan-file.rs"]
 mod agent_plan_file;

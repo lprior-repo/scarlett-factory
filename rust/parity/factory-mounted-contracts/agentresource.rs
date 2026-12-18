@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "assignedskill.rs"]
+mod assignedskill;
+
 #[tokio::test]
 async fn mounted_agent_skill_read_returns_the_skill_specific_not_found_contract() -> TestResult {
     let fx = fixture().await?;
