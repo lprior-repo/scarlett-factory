@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "storedagenteditor.rs"]
+mod editor_contracts;
+
 #[tokio::test]
 async fn mounted_stored_agent_export_is_deterministic_and_does_not_write_overrides() -> TestResult {
     let fx = fixture().await?;
@@ -85,8 +88,8 @@ async fn mounted_stored_agent_preview_change_request_and_favorites_are_available
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{preview}");
-    assert_eq!(preview, json!({"error":"Editor is not configured"}));
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview, json!({"result":"Hello Ada"}));
 
     let (status, malformed_preview) = send(
         &router,

@@ -11,6 +11,11 @@ use super::factory_mastra_api_stored_agent_schema::snapshot_config_issues;
 use super::factory_request_auth::LOCAL_USER_ID;
 use super::{ProjectReads, local_mutation_request, native_json};
 
+#[path = "factory-mastra-api-stored-agents-editor.rs"]
+pub(super) mod editor;
+#[path = "factory-agent-instruction-preview.rs"]
+mod preview;
+
 #[path = "factory-agent-clone.rs"]
 mod agent_clone;
 #[path = "factory-agent-model-selection.rs"]
@@ -642,23 +647,47 @@ async fn export(
             headers,
         );
     }
+    match build_export(pool, id, &body, headers).await {
+        Ok(export) => native_json(
+            StatusCode::OK,
+            json!({
+                "agentId":id, "fileName":export.file_name, "content":export.content, "config":export.config
+            }),
+            headers,
+        ),
+        Err(response) => response,
+    }
+}
+
+struct AgentExport {
+    file_name: String,
+    content: String,
+    config: Value,
+}
+
+async fn build_export(
+    pool: &PgPool,
+    id: &str,
+    body: &serde_json::Map<String, Value>,
+    headers: &axum::http::HeaderMap,
+) -> Result<AgentExport, Response> {
     let code_agent = id == "code-agent";
     let stored = match get_resolved(pool, id, "draft").await {
         Ok(Some(stored)) if owned(&stored) => stored,
         Ok(None) if code_agent => Value::Object(serde_json::Map::new()),
         Ok(_) => {
-            return response(
+            return Err(response(
                 StatusCode::NOT_FOUND,
                 format!("Agent with id {id} not found"),
                 headers,
-            );
+            ));
         }
         Err(_) => {
-            return response(
+            return Err(response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
                 headers,
-            );
+            ));
         }
     };
     let fields: &[&str] = if code_agent {
@@ -676,20 +705,19 @@ async fn export(
             })
             .collect(),
     ));
-    let content = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&config).unwrap_or_default()
-    );
-    native_json(
-        StatusCode::OK,
-        json!({
-            "agentId": id,
-            "fileName": format!("agents/{}.json", encode_uri_component(id)),
-            "content": content,
-            "config": config,
-        }),
-        headers,
-    )
+    let mut content = serde_json::to_string_pretty(&config).map_err(|_| {
+        response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        )
+    })?;
+    content.push('\n');
+    Ok(AgentExport {
+        file_name: format!("agents/{}.json", encode_uri_component(id)),
+        content,
+        config,
+    })
 }
 
 async fn export_body(
@@ -809,7 +837,17 @@ fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Val
     issues
 }
 
-async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) -> Response {
+async fn open_change_request(
+    pool: &PgPool,
+    id: &str,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let editor = request
+        .extensions()
+        .get::<editor::StoredAgentEditor>()
+        .cloned()
+        .or_else(editor::StoredAgentEditor::from_environment);
     let body = match export_body(request, headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -819,11 +857,14 @@ async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) 
     if !issues.is_empty() {
         return invalid_issues(issues, headers);
     }
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Source control provider cannot open change requests"}),
-        headers,
-    )
+    let Some(editor) = editor else {
+        return response(
+            StatusCode::BAD_REQUEST,
+            "Source control provider cannot open change requests",
+            headers,
+        );
+    };
+    editor.change_request(pool, id, &body, headers).await
 }
 
 const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
@@ -944,7 +985,18 @@ async fn favorite_agent(
     }
 }
 
-async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap) -> Response {
+async fn preview_instructions(
+    pool: &PgPool,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    use super::factory_mastra_api_stored_resources as resources;
+    let scope =
+        super::factory_mastra_api_responses::compose::scope(request.extensions()).to_owned();
+    let readiness = request
+        .extensions()
+        .get::<std::sync::Arc<resources::Readiness>>()
+        .cloned();
     let body = match read_body(request, headers).await {
         Ok(Value::Object(body)) => body,
         Ok(other) => {
@@ -990,11 +1042,31 @@ async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap)
             headers,
         );
     }
-    response(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Editor is not configured",
-        headers,
-    )
+    let Some(readiness) = readiness else {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Editor is not configured",
+            headers,
+        );
+    };
+    let blocks = body
+        .get("blocks")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let empty = serde_json::Map::new();
+    let context = body
+        .get("context")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    match preview::resolve(pool, &readiness, &scope, blocks, context).await {
+        Ok(result) => native_json(StatusCode::OK, json!({"result":result}), headers),
+        Err(()) => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error previewing instructions",
+            headers,
+        ),
+    }
 }
 
 fn references_target(sub_agents: &Value, target_id: &str) -> bool {
@@ -1154,7 +1226,7 @@ pub(super) async fn handle(
         return export(&storage.pool, &hono_param(segments[0]), request, &headers).await;
     }
     if segments.len() == 1 && segments[0] == "preview-instructions" && method == Method::POST {
-        return preview_instructions(request, &headers).await;
+        return preview_instructions(&storage.pool, request, &headers).await;
     }
     if segments.len() == 2
         && segments[1] == "favorite"
@@ -1174,7 +1246,8 @@ pub(super) async fn handle(
         && method == Method::POST
         && !segments[0].is_empty()
     {
-        return open_change_request(request, &headers).await;
+        return open_change_request(&storage.pool, &hono_param(segments[0]), request, &headers)
+            .await;
     }
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))

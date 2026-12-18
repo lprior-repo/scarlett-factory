@@ -38,7 +38,7 @@ const CREATE_SCORER_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_scorer_d
 #[derive(Default)]
 pub(super) struct Readiness(tokio::sync::OnceCell<()>);
 
-async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
+pub(super) async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
     readiness
         .0
         .get_or_try_init(|| async {
