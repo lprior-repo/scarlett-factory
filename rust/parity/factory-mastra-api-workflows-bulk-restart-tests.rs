@@ -17,6 +17,9 @@ use tokio::{
 };
 use tower::ServiceExt;
 
+#[path = "factory-workflow-event-step-tests.rs"]
+mod step_events;
+
 const WORKFLOW: &str = "code-agent-input-processor";
 const ROUTE: &str = "/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs";
 const ROUTE_ASYNC: &str = "/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs-async";

@@ -46,6 +46,8 @@ mod composio;
 mod connection_status;
 #[path = "factory-mastra-api-providers-update-connection.rs"]
 mod update_connection;
+#[path = "factory-mastra-api-provider-usage.rs"]
+mod usage;
 
 #[cfg(test)]
 #[path = "factory-mastra-api-providers-mounted-tests.rs"]
@@ -594,11 +596,16 @@ async fn provider_read(
                 ("connections", toolkit.as_deref().unwrap_or_default())
             } else if let Some(x) = route.strip_prefix("auth-status/") {
                 ("authStatus", x)
-            } else if let Some(x) = route
+            } else if let Some(connection) = route
                 .strip_prefix("connections/")
-                .and_then(|x| x.strip_suffix("/usage"))
+                .and_then(|tail| tail.strip_suffix("/usage"))
             {
-                ("usage", x)
+                let auth = match resolve_request_auth(&request) {
+                    Ok(auth) => auth,
+                    Err(reason) => return request_auth_error(reason, headers),
+                };
+                let connection = super::hono_decode_component(connection);
+                return usage::read(pool, id, &connection, &auth.user_id, toolkit.as_deref(), headers).await;
             } else if let Some(x) = route
                 .strip_prefix("tools/")
                 .and_then(|x| x.strip_suffix("/schema"))

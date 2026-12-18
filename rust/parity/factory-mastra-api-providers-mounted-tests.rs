@@ -738,3 +738,6 @@ mod composio_tests;
 
 #[path = "factory-mounted-contracts/providercatalog.rs"]
 mod providercatalog;
+
+#[path = "factory-mounted-contracts/providerusage.rs"]
+mod providerusage;

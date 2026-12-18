@@ -360,6 +360,13 @@ pub(super) struct ReplayPlan<'a> {
 }
 
 impl ReplayPlan<'_> {
+    pub(super) fn next_step_index(&self) -> Option<usize> {
+        match &self.action {
+            ReplayAction::Execute(replay) => Some(replay.retained.len()),
+            _ => None,
+        }
+    }
+
     pub(super) fn requires_checkpoint(&self) -> bool {
         matches!(self.action, ReplayAction::Execute(_))
     }

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "sessiontitle.rs"]
+mod sessiontitle;
+
 const PROJECT: &str = "8b000000-0000-4000-8000-000000000001";
 const CONNECTION: &str = "8b000000-0000-4000-8000-000000000002";
 const REPOSITORY: &str = "8b000000-0000-4000-8000-000000000003";
@@ -14,7 +17,6 @@ const SESSION_DELETE: &str = "session-delete-local";
 const SESSION_TITLE: &str = "session-title-local";
 const SESSION_PARKED: &str = "session-parked-local";
 const SESSION_PARKED_PRIVATE: &str = "session-parked-private";
-const SESSION_PARKED_APPROVAL: &str = "session-parked-approval-local";
 const LINK: &str = "8b000000-0000-4000-8000-000000000005";
 const INTEGRATIONS: &[&str] = &["github"];
 
@@ -40,9 +42,8 @@ async fn seed_sessions(pool: &sqlx::PgPool) -> TestResult {
          ('8b000000-0000-4000-8000-000000000017', '{SESSION_DELETE}', '{LINK}', '{PROJECT}', 'local', 'local', 'user/delete', 'main', 'Delete fixture', 'org', now(), now()),\
          ('8b000000-0000-4000-8000-000000000018', '{SESSION_TITLE}', '{LINK}', '{PROJECT}', 'local', 'local', 'user/title', 'main', 'Original fixture title', 'org', now(), now()),\
          ('8b000000-0000-4000-8000-000000000019', '{SESSION_PARKED}', '{LINK}', '{PROJECT}', 'local', 'local', 'user/parked', 'main', 'Parked fixture', 'org', now(), now()),\
-         ('8b000000-0000-4000-8000-000000000020', '{SESSION_PARKED_PRIVATE}', '{LINK}', '{PROJECT}', 'local', 'peer-user', 'user/parked-private', 'main', 'Private parked fixture', 'private', now(), now()),\
-         ('8b000000-0000-4000-8000-000000000021', '{SESSION_PARKED_APPROVAL}', '{LINK}', '{PROJECT}', 'local', 'local', 'user/parked-approval', 'main', 'Parked approval fixture', 'org', now(), now());\
-         UPDATE source_control_sessions SET resources_migrated_at = created_at, visibility_checked_at = created_at);\
+         ('8b000000-0000-4000-8000-000000000020', '{SESSION_PARKED_PRIVATE}', '{LINK}', '{PROJECT}', 'local', 'peer-user', 'user/parked-private', 'main', 'Private parked fixture', 'private', now(), now());\
+         UPDATE source_control_sessions SET resources_migrated_at = created_at, visibility_checked_at = created_at;\
          INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\") \
          VALUES ('{SESSION_TITLE}', '{PROJECT}', 'Thread title', '{{}}', now(), now());\
          INSERT INTO mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") \

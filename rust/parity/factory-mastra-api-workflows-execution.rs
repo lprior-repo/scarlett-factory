@@ -25,6 +25,8 @@ use super::{
 
 #[path = "factory-workflow-dynamic-run.rs"]
 pub(in crate::units) mod dynamic;
+#[path = "factory-mastra-api-workflow-events.rs"]
+pub(super) mod events;
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
 pub(super) const BULK_RESTART_BATCH_SIZE: i64 = 256;

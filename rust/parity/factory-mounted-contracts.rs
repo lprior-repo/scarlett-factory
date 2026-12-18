@@ -292,6 +292,13 @@ mod storedschedule;
 mod voiceroutes;
 #[path = "factory-mounted-contracts/workflowcontrol.rs"]
 mod workflowcontrol;
+#[path = "factory-mounted-contracts/workflowevents.rs"]
+mod workflowevents;
+#[path = "factory-mounted-contracts/providerchild.rs"]
+mod providerchild;
+use providerchild::run_with_provider;
+#[path = "factory-mounted-contracts/datasetmodel.rs"]
+mod datasetmodel;
 #[path = "factory-mounted-contracts/workflowlegacy.rs"]
 mod workflowlegacy;
 #[path = "factory-mounted-contracts/providerprobe.rs"]

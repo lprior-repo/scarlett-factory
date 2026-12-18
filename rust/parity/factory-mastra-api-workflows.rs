@@ -518,6 +518,9 @@ pub(super) async fn handle(
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
     }
+    if request.method() == Method::POST && segments.as_slice() == ["events"] {
+        return execution::events::receive(&storage.pool, &workflows, request, headers).await;
+    }
     if request.method() == Method::GET {
         let result = catalog::resolve_read(&storage.pool, &readiness, workflows, &segments).await;
         workflows = match result {
