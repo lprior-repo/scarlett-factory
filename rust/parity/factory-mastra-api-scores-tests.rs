@@ -403,7 +403,7 @@ async fn compare_excludes_foreign_scores() -> Result<(), Box<dyn Error>> {
     )
     .execute(&pool)
     .await?;
-    sqlx::query(r#"CREATE TABLE mastra_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT)"#).execute(&pool).await?;
+    sqlx::query(r#"CREATE TABLE mastra_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT,attempt INTEGER)"#).execute(&pool).await?;
     sqlx::query(r#"INSERT INTO mastra_experiments (id,"datasetVersion") VALUES ('exp-local',1),('exp-other',1)"#).execute(&pool).await?;
     sqlx::query(r#"INSERT INTO mastra_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id) VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1'),('exp-other','item-1','{}','{}',NULL,now(),'res-2')"#).execute(&pool).await?;
     // Score entity IDs align with the result item IDs so the compare projection can resolve them.
