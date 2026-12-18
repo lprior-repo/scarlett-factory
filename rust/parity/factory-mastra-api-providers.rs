@@ -5,7 +5,7 @@ use axum::{
     response::Response,
 };
 use mastra_pg::tool_provider_connections::{
-    ToolProviderConnectionKey, delete_tool_provider_connection,
+    Disconnection, ToolProviderConnectionKey, delete_tool_provider_connection_gated,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -450,8 +450,7 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
         issues.push(field_issue("force", "Invalid input"));
     }
     if request.method() == Method::DELETE
-        && query_value(request, "toolkit")
-            .is_some_and(|value| value.is_empty())
+        && query_value(request, "toolkit").is_some_and(|value| value.is_empty())
     {
         issues.push(field_issue(
             "toolkit",
@@ -460,11 +459,7 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     }
     issues
 }
-async fn provider_read(
-    path: &str,
-    request: Request,
-    config: &ProviderRegistryConfig,
-) -> Response {
+async fn provider_read(path: &str, request: Request, config: &ProviderRegistryConfig) -> Response {
     let headers = request.headers();
     let key = editor_error_key(path).unwrap_or("toolProviders");
     match configured_registry(config).await {
@@ -598,10 +593,7 @@ fn missing_editor(key: &str, headers: &HeaderMap) -> Response {
     }
 }
 
-fn provider_write_unavailable(
-    headers: &HeaderMap,
-    config: &ProviderRegistryConfig,
-) -> Response {
+fn provider_write_unavailable(headers: &HeaderMap, config: &ProviderRegistryConfig) -> Response {
     if config.path.is_none() {
         return missing_editor("toolProviders", headers);
     }
@@ -776,7 +768,8 @@ async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Respo
     let provider_id = super::hono_decode_component(provider_id).into_owned();
     let connection_id = super::hono_decode_component(connection_id).into_owned();
     let toolkit = query_value(&request, "toolkit");
-    match delete_tool_provider_connection(
+    let force = query_value(&request, "force").is_some_and(|value| value == "true");
+    match delete_tool_provider_connection_gated(
         pool,
         ToolProviderConnectionKey {
             author_id: &auth.user_id,
@@ -784,13 +777,26 @@ async fn delete_connection(pool: &PgPool, request: Request, path: &str) -> Respo
             toolkit: toolkit.as_deref(),
             connection_id: &connection_id,
         },
+        force,
     )
     .await
     {
-        Ok(true) => native_json(StatusCode::OK, json!({"ok": true, "revoked": false}), &headers),
-        Ok(false) => connection_not_found(&headers),
+        Ok(Disconnection::Deleted) => native_json(
+            StatusCode::OK,
+            json!({"ok": true, "revoked": false}),
+            &headers,
+        ),
+        Ok(Disconnection::NotFound) => connection_not_found(&headers),
+        Ok(Disconnection::Pinned(count)) => connection_pinned(&connection_id, count, &headers),
         Err(_) => connection_delete_failed(&headers),
     }
+}
+
+fn connection_pinned(connection_id: &str, count: i64, headers: &HeaderMap) -> Response {
+    let message = format!(
+        "Connection {connection_id} is still pinned by {count} agent(s). Pass ?force=true to disconnect anyway."
+    );
+    native_json(StatusCode::CONFLICT, json!({"error": message}), headers)
 }
 
 fn request_auth_error(auth_error: RequestAuthError, headers: &HeaderMap) -> Response {

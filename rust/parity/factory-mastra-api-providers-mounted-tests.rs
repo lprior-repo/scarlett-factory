@@ -1,21 +1,32 @@
 use std::sync::Arc;
 
-use axum::{Router, body::{Body, to_bytes}, http::{Method, StatusCode}};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, StatusCode},
+};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
-use super::ProviderRegistryConfig;
 use super::super::{
     DispatchRuntime, Original, factory_mastra_api_agent_controller::test_support::storage_at,
-    factory_pg_collection::ensure_collection, factory_router::router_with_provider_registry,
+    factory_router::router_with_provider_registry,
 };
+use super::ProviderRegistryConfig;
 
 fn mounted(url: &str, config: ProviderRegistryConfig) -> Router {
     let storage = storage_at(url);
     let runtime = DispatchRuntime::new(storage.pool.clone(), watch::channel(false).1);
-    router_with_provider_registry(storage, Arc::default(), Arc::new(Notify::new()), Original::Disabled, runtime, config)
+    router_with_provider_registry(
+        storage,
+        Arc::default(),
+        Arc::new(Notify::new()),
+        Original::Disabled,
+        runtime,
+        config,
+    )
 }
 
 async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
@@ -34,7 +45,47 @@ async fn get(router: &Router, path: &str) -> (StatusCode, Value) {
     let body = to_bytes(response.into_body(), 1_048_576)
         .await
         .expect("bounded provider response");
-    (status, serde_json::from_slice(&body).expect("JSON provider response"))
+    (
+        status,
+        serde_json::from_slice(&body).expect("JSON provider response"),
+    )
+}
+
+async fn delete(router: &Router, path: &str) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::DELETE)
+                .uri(path)
+                .header("host", "localhost")
+                .body(Body::empty())
+                .expect("valid disconnect request"),
+        )
+        .await
+        .expect("mounted disconnect route responds")
+}
+
+async fn json_response(response: axum::response::Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1_048_576)
+        .await
+        .expect("bounded disconnect response");
+    (
+        status,
+        serde_json::from_slice(&body).expect("JSON disconnect response"),
+    )
+}
+
+async fn connection_exists(pool: &sqlx::PgPool, connection_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM mastra_tool_provider_connections \
+         WHERE \"providerId\" = 'disconnect-pins-fixture' AND \"connectionId\" = $1)",
+    )
+    .bind(connection_id)
+    .fetch_one(pool)
+    .await
+    .expect("read disconnect fixture row")
 }
 
 #[tokio::test]
@@ -72,7 +123,8 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     .expect("write isolated provider fixture");
 
     let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
-        .await.expect("start isolated PostgreSQL");
+        .await
+        .expect("start isolated PostgreSQL");
     let url = db.url();
     let unconfigured = mounted(&url, ProviderRegistryConfig::default());
     let (status, body) = get(&unconfigured, "/api/tool-providers").await;
@@ -110,9 +162,15 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
         .expect("start isolated PostgreSQL");
     let url = db.url();
     let storage = storage_at(&url);
-    ensure_collection(&storage.pool, &crate::mastra_schemas::MASTRA_TOOL_PROVIDER_CONNECTIONS)
-        .await
-        .expect("create native connection collection");
+    crate::fresh_schema::ensure_public_schema(
+        &mut *storage
+            .pool
+            .acquire()
+            .await
+            .expect("acquire schema connection"),
+    )
+    .await
+    .expect("create native public schema");
     sqlx::query(
         "INSERT INTO mastra_tool_provider_connections \
          (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
@@ -141,9 +199,14 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
                 .expect("mounted disconnect route responds")
         }
     };
-    let wrong_toolkit = disconnect("/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=other").await;
+    let wrong_toolkit =
+        disconnect("/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=other")
+            .await;
     assert_eq!(wrong_toolkit.status(), StatusCode::FORBIDDEN);
-    let response = disconnect("/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=disconnect-toolkit").await;
+    let response = disconnect(
+        "/api/tool-providers/disconnect-fixture/connections/conn-owned?toolkit=disconnect-toolkit",
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 1_048_576)
         .await
@@ -181,7 +244,8 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
         ]
     );
 
-    let missing = disconnect("/api/tool-providers/disconnect-fixture/connections/conn-missing").await;
+    let missing =
+        disconnect("/api/tool-providers/disconnect-fixture/connections/conn-missing").await;
     assert_eq!(missing.status(), StatusCode::FORBIDDEN);
     let body = to_bytes(missing.into_body(), 1_048_576)
         .await
@@ -191,4 +255,164 @@ async fn mounted_disconnect_deletes_only_the_callers_own_connection_row() {
         body,
         json!({"error": "You do not have permission to disconnect this connection"})
     );
+}
+
+#[tokio::test]
+async fn mounted_disconnect_honors_resolved_agent_pins_and_force() {
+    let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+        .await
+        .expect("start isolated PostgreSQL");
+    let url = db.url();
+    let storage = storage_at(&url);
+    crate::fresh_schema::ensure_public_schema(
+        &mut *storage
+            .pool
+            .acquire()
+            .await
+            .expect("acquire schema connection"),
+    )
+    .await
+    .expect("create native public schema");
+    sqlx::query(
+        "INSERT INTO mastra_tool_provider_connections \
+         (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
+         VALUES ('local', 'disconnect-pins-fixture', 'conn-pinned', 'tools', 'per-author', now(), now()), \
+                ('local', 'disconnect-pins-fixture', 'conn-array', 'tools', 'per-author', now(), now()), \
+                ('local', 'disconnect-pins-fixture', 'conn-not-active', 'tools', 'per-author', now(), now()), \
+                ('local', 'disconnect-pins-fixture', 'conn-free', 'tools', 'per-author', now(), now())",
+    )
+    .execute(&storage.pool)
+    .await
+    .expect("seed connection rows");
+    sqlx::query(
+        r#"INSERT INTO mastra_agents
+           (id, status, "activeVersionId", "authorId", "createdAt", "updatedAt") VALUES
+           ('pin-active-agent', 'published', 'pin-active-version', 'peer-a', now(), now()),
+           ('pin-cross-agent', 'published', 'pin-active-version', 'peer-f', now(), now()),
+           ('pin-fallback-agent', 'draft', NULL, 'peer-b', now(), now()),
+           ('pin-malformed-agent', 'published', 'pin-malformed-version', 'peer-c', now(), now()),
+           ('pin-scalar-agent', 'published', 'pin-scalar-version', 'peer-d', now(), now()),
+           ('pin-null-agent', 'published', 'pin-null-version', 'peer-e', now(), now())"#,
+    )
+    .execute(&storage.pool)
+    .await
+    .expect("seed agents");
+    sqlx::query(
+        r#"INSERT INTO mastra_agent_versions
+           (id, "agentId", "versionNumber", name, instructions, model, "toolProviders", "createdAt") VALUES
+           ('pin-active-version', 'pin-active-agent', 1, 'Pinned', '', '{}'::jsonb, $1::jsonb, now()),
+           ('pin-latest-version', 'pin-active-agent', 2, 'Latest draft', '', '{}'::jsonb, $2::jsonb, now()),
+           ('pin-fallback-version', 'pin-fallback-agent', 2, 'Fallback latest', '', '{}'::jsonb, $3::jsonb, now()),
+           ('pin-fallback-old-version', 'pin-fallback-agent', 1, 'Fallback older', '', '{}'::jsonb, $6::jsonb, now()),
+           ('pin-malformed-version', 'pin-malformed-agent', 1, 'Malformed', '', '{}'::jsonb, $4::jsonb, now()),
+           ('pin-scalar-version', 'pin-scalar-agent', 1, 'Scalar', '', '{}'::jsonb, $5::jsonb, now()),
+           ('pin-null-version', 'pin-null-agent', 1, 'Null', '', '{}'::jsonb, 'null'::jsonb, now())"#,
+    )
+    .bind(json!({
+        "sample-tools": {"connections": {
+            "first": [{"connectionId": "conn-pinned"}, 7, null, {"connectionId": "conn-pinned"}],
+            "second": [{"connectionId": "conn-pinned"}]
+        }}
+    }))
+    .bind(json!({"sample-tools": {"connections": {"newer": [{"connectionId": "conn-not-active"}]}}}))
+    .bind(json!([{"connections": [[
+        {"connectionId": "conn-array"},
+        {"connectionId": "conn-pinned"},
+        {"connectionId": "conn-pinned"}
+    ]]}]))
+    .bind(json!({"null-connections": {"connections": null}, "scalar-connections": {"connections": 7}}))
+    .bind(json!("invalid-root-shape"))
+    .bind(json!({"sample-tools": {"connections": {"old": [{"connectionId": "conn-not-active"}]}}}))
+    .execute(&storage.pool)
+    .await
+    .expect("seed resolved agent versions");
+
+    let router = mounted(&url, ProviderRegistryConfig::default());
+    let (status, body) = json_response(
+        delete(
+            &router,
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        body,
+        json!({"error": "Connection conn-pinned is still pinned by 3 agent(s). Pass ?force=true to disconnect anyway."})
+    );
+    assert!(connection_exists(&storage.pool, "conn-pinned").await);
+
+    let (status, body) = json_response(
+        delete(
+            &router,
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?toolkit=wrong",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body,
+        json!({"error": "You do not have permission to disconnect this connection"})
+    );
+    assert!(connection_exists(&storage.pool, "conn-pinned").await);
+
+    let (status, body) = json_response(
+        delete(
+            &router,
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?force=false",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        body,
+        json!({"error": "Connection conn-pinned is still pinned by 3 agent(s). Pass ?force=true to disconnect anyway."})
+    );
+    assert!(connection_exists(&storage.pool, "conn-pinned").await);
+
+    let (status, body) = json_response(
+        delete(
+            &router,
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-pinned?force=true",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"ok": true, "revoked": false}));
+    assert!(!connection_exists(&storage.pool, "conn-pinned").await);
+
+    let (status, body) = json_response(
+        delete(
+            &router,
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-array",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        body,
+        json!({"error": "Connection conn-array is still pinned by 1 agent(s). Pass ?force=true to disconnect anyway."})
+    );
+    assert!(connection_exists(&storage.pool, "conn-array").await);
+
+    for (connection_id, path) in [
+        (
+            "conn-not-active",
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-not-active",
+        ),
+        (
+            "conn-free",
+            "/api/tool-providers/disconnect-pins-fixture/connections/conn-free",
+        ),
+    ] {
+        let (status, body) = json_response(delete(&router, path).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok": true, "revoked": false}));
+        assert!(!connection_exists(&storage.pool, connection_id).await);
+    }
 }
