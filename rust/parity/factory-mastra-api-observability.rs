@@ -689,6 +689,7 @@ async fn delete_traces(pool: &sqlx::PgPool, request: Request) -> Response {
     }
 }
 
+
 fn feedback_review_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/observability/feedback/")?
         .strip_suffix("/review-status")

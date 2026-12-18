@@ -312,7 +312,6 @@ mod observability_score_timeseries;
 mod observability_score_timeseries_tests;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
-#[path = "factory-observability-store.rs"]
 pub(crate) mod observability_store;
 #[path = "factory-observability-trace-delete.rs"]
 mod observability_trace_delete;
