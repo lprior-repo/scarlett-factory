@@ -469,13 +469,21 @@ async fn single_replay_after_delete_conflicts() -> Result<(), Box<dyn Error>> {
     let body = json!({"externalId":"ext-d","input":{"q":"a"}});
     let (status, inserted) = dataset_request(&router, Method::POST, "", body.clone()).await?;
     assert_eq!(status, StatusCode::OK, "{inserted}");
-    let item_id = inserted["id"].as_str().expect("item id present").to_owned();
-    let (status, deleted) = dataset_request(&router, Method::DELETE, &format!("/{item_id}"), json!({})).await?;
+    let item_id = inserted["id"].as_str().ok_or("missing inserted item id")?;
+    let path = format!("/{item_id}");
+    let (status, deleted) = dataset_request(&router, Method::DELETE, &path, json!({})).await?;
     assert_eq!(status, StatusCode::OK, "{deleted}");
+    let after_delete = counts(&pool).await?;
     let (status, conflicted) = dataset_request(&router, Method::POST, "", body).await?;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(conflicted["error"], json!(CONFLICT_MESSAGE));
-    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    assert_eq!(counts(&pool).await?, after_delete);
+    let (status, current) = dataset_request(&router, Method::GET, &path, Value::Null).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{current}");
+    let original = format!("{path}/versions/{}", inserted["datasetVersion"]);
+    let (status, version) = dataset_request(&router, Method::GET, &original, Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{version}");
+    assert_eq!(version["input"], inserted["input"]);
     Ok(())
 }
 
