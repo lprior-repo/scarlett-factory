@@ -15,7 +15,8 @@ const THREAD_READ_SQL: &str = r#"SELECT "resourceId", COALESCE(metadata, '{}'::j
 
 const OWNER_TRANSFER_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
         UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $2::jsonb,
-        "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp WHERE id = $1"#;
+        "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp
+        WHERE id = $1 AND "resourceId" = $3"#;
 
 enum TransferError {
     ThreadNotFound,
@@ -90,9 +91,10 @@ async fn transfer(
     let resource = resolve_resource(registry, pool, session_id)
         .await
         .map_err(TransferError::Storage)?;
+    let mut tx = pool.begin().await.map_err(TransferError::Storage)?;
     let row = sqlx::query(THREAD_READ_SQL)
         .bind(thread_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(TransferError::Storage)?;
     let Some(row) = row else {
@@ -105,24 +107,32 @@ async fn transfer(
     }
     let metadata: Value = row.try_get("metadata").map_err(TransferError::Storage)?;
     if metadata.get("ownerId").and_then(Value::as_str) == Some("local") {
+        tx.commit().await.map_err(TransferError::Storage)?;
         return Ok(());
     }
-    sqlx::query(OWNER_TRANSFER_SQL)
+    let result = sqlx::query(OWNER_TRANSFER_SQL)
         .bind(thread_id)
         .bind(json!({"ownerId": "local"}))
-        .execute(pool)
+        .bind(resource.as_str())
+        .execute(&mut *tx)
         .await
         .map_err(TransferError::Storage)?;
+    if result.rows_affected() == 0 {
+        return Err(TransferError::ThreadNotFound);
+    }
+    tx.commit().await.map_err(TransferError::Storage)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage};
+    use super::super::test_support::{ensure_schema, registry, storage};
     use super::*;
     use axum::body::to_bytes;
-    use axum::http::{Method, Request};
+    use axum::http::{HeaderMap, Method, Request};
 
     const PIN: &[u8] = include_bytes!("rust-controller-thread-owner-glm-original.json");
 
@@ -197,5 +207,65 @@ mod tests {
             assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
             assert_eq!(value, row["body"], "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {
+        ensure_schema().await;
+        let toctou_storage = storage();
+        let pool = &toctou_storage.pool;
+        sqlx::query(
+            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+               VALUES ('owner-toctou-thread', 'owner-toctou-res-a', 'Toctou synthetic', '{}'::jsonb, now(), now())
+               ON CONFLICT (id) DO UPDATE SET "resourceId" = EXCLUDED."resourceId", metadata = '{}'::jsonb"#,
+        )
+        .execute(pool)
+        .await
+        .expect("seed thread");
+        let mut mover = pool.begin().await.expect("mover transaction opens");
+        sqlx::query(
+            r#"UPDATE mastra_threads SET "resourceId" = 'owner-toctou-res-b' WHERE id = 'owner-toctou-thread'"#,
+        )
+        .execute(&mut *mover)
+        .await
+        .expect("resource moved");
+        let handler_registry = registry();
+        let handler_storage = storage();
+        let handler = tokio::spawn(async move {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                "application/json".parse().expect("header parses"),
+            );
+            handle(
+                &handler_registry,
+                &handler_storage,
+                "code",
+                "owner-toctou-res-a",
+                "owner-toctou-thread",
+                Body::from("{}"),
+                &headers,
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        mover.commit().await.expect("move commits");
+        let response = tokio::time::timeout(Duration::from_secs(10), handler)
+            .await
+            .expect("handler completes")
+            .expect("handler task joins");
+        assert_eq!(u64::from(response.status().as_u16()), 404);
+        let metadata: Option<Value> = sqlx::query_scalar(
+            r#"SELECT metadata FROM mastra_threads WHERE id = 'owner-toctou-thread'"#,
+        )
+        .fetch_one(pool)
+        .await
+        .expect("thread row reads");
+        let metadata = metadata.expect("thread survives");
+        assert_ne!(
+            metadata.get("ownerId").and_then(Value::as_str),
+            Some("local"),
+            "ownership must not land on a thread whose resource moved mid-flight"
+        );
     }
 }
