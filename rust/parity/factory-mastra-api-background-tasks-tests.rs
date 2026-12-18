@@ -330,6 +330,29 @@ async fn background_task_reads_preserve_local_auth_idle_sse_and_disabled_resume(
     Ok(())
 }
 
+#[tokio::test]
+async fn disabled_resume_preserves_a_suspended_task_across_reopen() -> TestResult {
+    let (db, reader, _serial) = fixture(r#"
+        INSERT INTO public.mastra_background_tasks
+            (id, tool_call_id, tool_name, agent_id, run_id, status, args, suspend_payload,
+             retry_count, max_retries, timeout_ms, "createdAt", "suspendedAt")
+        VALUES ('paused', 'call-1', 'build', 'agent-a', 'run-a', 'suspended', '{}',
+                '{"prompt":"approve build"}', 1, 3, 7000, '2026-01-01', '2026-01-02');
+    "#).await?;
+    let (pool, router) = mounted_router(&Url::parse(&db.url())?, Some("yes"));
+    let path = "/api/background-tasks/paused";
+    let before = get(&router, path, StatusCode::OK).await?;
+    assert_eq!(before["status"], "suspended");
+    assert_eq!(before["suspendPayload"], json!({"prompt":"approve build"}));
+    let response = request(&router, Method::POST, "/api/background-tasks/paused/resume",
+        Some(r#"{"resumeData":{"approve":true}}"#)).await?;
+    assert_eq!(json_response(response, StatusCode::NOT_FOUND).await?, json!({"error":MISSING}));
+    pool.close().await;
+    let (_, reopened) = mounted_router(&reader, Some("yes"));
+    assert_eq!(get(&reopened, path, StatusCode::OK).await?, before);
+    Ok(())
+}
+
 const BUDGET_ROWS: &str = r#"
     SET default_toast_compression = 'pglz';
 

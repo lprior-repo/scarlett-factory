@@ -43,6 +43,23 @@ async fn lifecycle_endpoints_validate_required_run_fields_before_run_lookup() ->
     Ok(())
 }
 
+async fn assert_recovery_unavailable(router: &Router) -> TestResult {
+    let (status, body) = send(
+        router,
+        Method::POST,
+        "/api/agents/workflow-builder/recover",
+        Some(json!({"runId":"replay"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("durable"))
+    );
+    Ok(())
+}
+
 fn events(bytes: &[u8]) -> TestResult<Vec<Value>> {
     Ok(std::str::from_utf8(bytes)?
         .lines()
@@ -131,6 +148,7 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
         .await?
         .ok_or("No replay before EOF")??;
     assert_eq!(events(&observed)?, prefix);
+    assert_recovery_unavailable(&fresh).await?;
     release.notify_one();
     let tail = timeout(Duration::from_secs(5), async {
         let mut values = Vec::new();
@@ -160,18 +178,6 @@ async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -
     )
     .await?;
     assert!(bytes.is_empty());
-    let (status, body) = send(
-        &fresh,
-        Method::POST,
-        "/api/agents/workflow-builder/recover",
-        Some(json!({"runId":"replay"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        body["error"]
-            .as_str()
-            .is_some_and(|s| s.contains("durable"))
-    );
+    assert_recovery_unavailable(&fresh).await?;
     Ok(())
 }
