@@ -18,7 +18,12 @@ static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 const SCORE_SOURCE: &str = "COALESCE(payload->>'scoreSource', payload->>'source')";
 const EXECUTION_SOURCE: &str = "COALESCE(payload->>'executionSource', payload->>'source')";
-const MEASURE_GATE: &str = "jsonb_typeof(payload->'score')='number' AND abs((payload->'score')::numeric) <= 1.7976931348623157e308";
+// PostgreSQL rejects a float cast when a nonzero JSON number rounds to zero.
+// Match JS underflow, and omit overflow without losing the other groups.
+const MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'score') = 'number' THEN
+    CASE WHEN pg_input_is_valid(payload->>'score', 'double precision')
+         THEN (payload->>'score')::double precision
+         WHEN abs((payload->'score')::numeric) < 1 THEN 0::double precision END END";
 const TABLE: &str = "scarlett_observability_events";
 const MAX_GROUPS: usize = 1024;
 const RAW_DIMENSION_BYTE_BUDGET: usize = 2 * 1024 * 1024;
@@ -583,18 +588,18 @@ enum Bind {
 
 fn aggregation_expression(aggregation: &str) -> &'static str {
     match aggregation {
-        "avg" => "AVG((payload->>'score')::double precision)",
-        "min" => "MIN((payload->>'score')::double precision)",
-        "max" => "MAX((payload->>'score')::double precision)",
-        "count" => "COUNT((payload->>'score')::double precision)::double precision",
-        "last" => "(array_agg((payload->>'score')::double precision ORDER BY timestamp DESC))[1]",
-        _ => "SUM((payload->>'score')::double precision)",
+        "avg" => "AVG(measure)",
+        "min" => "MIN(measure)",
+        "max" => "MAX(measure)",
+        "count" => "COUNT(measure)::double precision",
+        "last" => "(array_agg(measure ORDER BY timestamp DESC))[1]",
+        _ => "SUM(measure)",
     }
 }
 
 fn dimension_expression(key: &str) -> String {
     match key {
-        "score" => "(payload->>'score')::double precision".to_owned(),
+        "score" => "measure".to_owned(),
         "timestamp" => "\"timestamp\"::text".to_owned(),
         "scoreSource" => SCORE_SOURCE.to_owned(),
         "executionSource" => EXECUTION_SOURCE.to_owned(),
@@ -653,7 +658,6 @@ async fn fetch(
     let mut conditions: Vec<String> = vec![
         "kind='score'".to_owned(),
         BASELINE_CONDITION.to_owned(),
-        MEASURE_GATE.to_owned(),
     ];
     let mut binds = Vec::new();
     binds.push(Bind::Text(request.scorer_id.clone()));
@@ -703,7 +707,7 @@ async fn fetch(
     }
     let grouped = format!(
         "SELECT {selection}, {} AS \"value\" \
-         FROM {TABLE} WHERE {where_clause} \
+         FROM (SELECT payload, timestamp, {MEASURE} AS measure FROM {TABLE} WHERE {where_clause}) AS samples WHERE measure IS NOT NULL \
          GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST {limit}",
         aggregation_expression(request.aggregation)
     );
@@ -769,7 +773,13 @@ fn encode_groups(
         if index != 0 {
             body.push(',');
         }
-        mastra_contracts::js_json::write_js_value(&group, &mut body);
+        // PostgreSQL strings are literal UTF-8. The JS encoder reserves private-use
+        // characters as internal surrogate markers, so only use it for the number.
+        body.push_str(r#"{"dimensions":"#);
+        body.push_str(&group["dimensions"].to_string());
+        body.push_str(r#","value":"#);
+        mastra_contracts::js_json::write_js_value(&group["value"], &mut body);
+        body.push('}');
         if body.len() > RESPONSE_BYTE_BUDGET - 2 {
             return Ok(respond(
                 StatusCode::INTERNAL_SERVER_ERROR,
