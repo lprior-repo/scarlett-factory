@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, StatusCode, header},
@@ -16,20 +14,15 @@ use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
 };
 
-use mastra_agent::tool_permissions::{FACTORY_TOOLS_WITHOUT_APPROVAL, plan_factory_tool_grants};
+use super::permissions_read::{current_thread, view};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const LOCAL: &str = "local";
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
 const POLICIES: [&str; 3] = ["allow", "ask", "deny"];
 const CATEGORIES: [&str; 5] = ["read", "edit", "execute", "mcp", "other"];
-const CURRENT_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
-    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
-const NAMED_THREAD_SQL: &str =
-    r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
 const THREAD_METADATA_SQL: &str =
-    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
+    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
 const FACTORY_PROJECT_SQL: &str =
     r#"SELECT factory_project_id FROM source_control_sessions WHERE session_id = $1"#;
 const UPDATE_RULES_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
@@ -97,7 +90,8 @@ pub(super) async fn handle(
         Ok(_) => return session_not_found(headers),
         Err(error) => return storage_error(error, kind, headers),
     };
-    let thread = match current_thread(&storage.pool, &session_id, &resource).await {
+    let live_thread = registry.thread_for(&session_id).await;
+    let thread = match current_thread(&storage.pool, &session_id, &resource, live_thread.as_deref()).await {
         Ok(Some(thread)) => thread,
         Ok(None) => {
             return native_json(
@@ -257,25 +251,6 @@ fn validation_error(issues: Vec<Value>) -> Value {
     json!({"error": "Invalid request body", "issues": issues})
 }
 
-async fn current_thread(
-    pool: &PgPool,
-    session_id: &str,
-    resource: &str,
-) -> Result<Option<String>, sqlx::Error> {
-    let named = sqlx::query_scalar::<_, String>(NAMED_THREAD_SQL)
-        .bind(session_id)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await?;
-    if named.is_some() {
-        return Ok(named);
-    }
-    sqlx::query_scalar::<_, String>(CURRENT_THREAD_SQL)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await
-}
-
 fn session_not_found(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
@@ -320,15 +295,15 @@ async fn write(
     model_context::check_authority(pool, LOCAL, address, integrations)
         .await?
         .map_err(WriteError::Policy)?;
+    let mut tx = pool.begin().await?;
     let metadata: Option<Value> = sqlx::query_scalar(THREAD_METADATA_SQL)
         .bind(thread)
         .bind(resource)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
+        .fetch_one(&mut *tx)
+        .await?;
     let in_factory_project: Option<String> = sqlx::query_scalar(FACTORY_PROJECT_SQL)
         .bind(session_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?
         .flatten();
     let merged = merged_rules(
@@ -344,8 +319,9 @@ async fn write(
         .bind(thread)
         .bind(resource)
         .bind(hydrate)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -355,23 +331,7 @@ fn merged_rules(
     kind: &str,
     body: Option<&Value>,
 ) -> Value {
-    let empty_categories = Map::new();
-    let mut categories = object(
-        stored.and_then(|rules| rules.get("categories")),
-        &empty_categories,
-    )
-    .into_owned();
-    let empty_tools = Map::new();
-    let mut tools = object(stored.and_then(|rules| rules.get("tools")), &empty_tools).into_owned();
-    let grants = plan_factory_tool_grants(
-        in_factory_project,
-        categories.contains_key("mcp"),
-        |name| tools.contains_key(name),
-        &FACTORY_TOOLS_WITHOUT_APPROVAL,
-    );
-    for name in grants {
-        tools.insert(name.to_owned(), json!("allow"));
-    }
+    let mut rules = view(stored, in_factory_project);
     if let Some(field) = body
         .and_then(|body| {
             body.get(if kind == "tool" {
@@ -385,26 +345,10 @@ fn merged_rules(
             .and_then(|body| body.get("policy"))
             .and_then(Value::as_str)
     {
-        match kind {
-            "tool" => {
-                tools.insert(field.to_owned(), json!(policy));
-            }
-            _ => {
-                categories.insert(field.to_owned(), json!(policy));
-            }
-        }
+        let section = if kind == "tool" { "tools" } else { "categories" };
+        rules[section][field] = json!(policy);
     }
-    json!({"categories": categories, "tools": tools})
-}
-
-fn object<'a>(
-    source: Option<&'a Value>,
-    empty: &'a Map<String, Value>,
-) -> Cow<'a, Map<String, Value>> {
-    match source {
-        Some(Value::Object(map)) => Cow::Borrowed(map),
-        _ => Cow::Borrowed(empty),
-    }
+    rules
 }
 
 fn policy_denied(denial: model_context::PolicyDenial, headers: &HeaderMap) -> Response {

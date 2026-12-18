@@ -1103,13 +1103,19 @@ fn available_agents() -> Vec<Value> {
         .collect()
 }
 
-// @mastra/deployer exposes this descriptor even without a browser stream service.
 pub(super) async fn browser_session(request: Request) -> Response {
+    if let Some(response) = route_gate_failure(&request) {
+        return response;
+    }
     native_json(
         StatusCode::OK,
         json!({"hasSession": false, "screencastAvailable": false}),
         request.headers(),
     )
+}
+
+pub(super) async fn browser_unconfigured(request: Request) -> Response {
+    super::factory_route_registry::not_found(request.headers())
 }
 
 pub(super) async fn get_agent(

@@ -222,17 +222,7 @@ async fn post_trace_delta_reuses_offset_baseline_and_rejects_incompatible_cursor
 #[tokio::test]
 async fn post_trace_delta_checks_readiness_and_rejects_body_scope() -> TestResult<()> {
     let fx = fixture().await?;
-    let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
-    let pool = storage.pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let disabled = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    );
+    let disabled = super::router_without_local_store(&fx);
     let (_, caps) = get_json(&disabled, "/api/observability/capabilities").await?;
     assert_eq!(caps["capabilities"]["deltaPolling"], false);
     assert_eq!(caps["capabilities"]["traceAggregate"], false);

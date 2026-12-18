@@ -1044,6 +1044,14 @@ pub(super) fn router_with_provider_registry(
             get(factory_mastra_api_agents::browser_session),
         )
         .route(
+            "/api/agents/{agent_id}/browser/close",
+            post(factory_mastra_api_agents::browser_unconfigured),
+        )
+        .route(
+            "/api/agents/{agent_id}/browser/stream-ticket",
+            post(factory_mastra_api_agents::browser_unconfigured),
+        )
+        .route(
             "/api/agents/providers",
             any(factory_mastra_api_agents::list_agent_providers),
         )

@@ -309,6 +309,14 @@ async fn completed_trace_query_distinguishes_invalid_input_from_an_unsupported_p
         json!(["where", "args", 1, "left", "path"])
     );
 
+    let mut aggregated = selection();
+    aggregated["rootSource"] = json!("aggregated");
+    let refused = submit(&router, aggregated.to_string(), StatusCode::NOT_IMPLEMENTED).await?;
+    assert_eq!(refused, json!({
+        "code":"TRACE_QUERY_UNSUPPORTED",
+        "message":"Aggregated trace roots are not supported by this server"
+    }));
+
     let mut invalid_range = selection();
     invalid_range["timeRange"]["from"] = json!("not a timestamp");
     let rejected = submit(

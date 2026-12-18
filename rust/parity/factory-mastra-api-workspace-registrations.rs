@@ -44,7 +44,7 @@ pub(super) fn unavailable(headers: &HeaderMap, cause: ReadError) -> axum::respon
     native_json(status, json!({"error": message}), headers)
 }
 
-pub(super) fn info(id: &str, detail: bool, bm25: bool) -> Value {
+pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool) -> Value {
     let mut info = json!({
         "id": id,
         "name": "Mastra Code Factory Session Workspace",
@@ -56,7 +56,7 @@ pub(super) fn info(id: &str, detail: bool, bm25: bool) -> Value {
             "canBM25": bm25,
             "canVector": false,
             "canHybrid": false,
-            "hasSkills": false
+            "hasSkills": skills
         },
         "safety": {"readOnly": true}
     });
@@ -85,8 +85,8 @@ pub(super) async fn discovery(
     let mut visible = Vec::with_capacity(entries.len());
     for entry in entries {
         let id = entry.binding().key();
-        match read_entry(storage, auth, entry, |_| ()).await {
-            Ok(Some(())) => visible.push(info(&id, false, storage.bm25_search)),
+        match read_entry(storage, auth, entry, super::workspace_skills::configured).await {
+            Ok(Some(skills)) => visible.push(info(&id, false, storage.bm25_search, skills)),
             Ok(None) => {},
             Err(cause) => return unavailable(headers, cause),
         }

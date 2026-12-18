@@ -57,6 +57,8 @@ async fn send(
     Ok((status, body))
 }
 
+#[path = "factory-mounted-contracts/agentbrowser.rs"]
+mod agentbrowser;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
@@ -69,6 +71,14 @@ mod authsurface;
 mod channelplatforms;
 #[path = "factory-mounted-contracts/controllergoals.rs"]
 mod controllergoals;
+#[path = "factory-mounted-contracts/controllernotifications.rs"]
+mod controllernotifications;
+#[path = "factory-mounted-contracts/controllerresources.rs"]
+mod controllerresources;
+#[path = "factory-mounted-contracts/controllersettings.rs"]
+mod controllersettings;
+#[path = "factory-mounted-contracts/controllerthreads.rs"]
+mod controllerthreads;
 #[path = "factory-mounted-contracts/editorregistries.rs"]
 mod editorregistries;
 #[path = "factory-mounted-contracts/editorsettings.rs"]
@@ -77,9 +87,19 @@ mod editorsettings;
 mod globaltools;
 #[path = "factory-mounted-contracts/logs.rs"]
 mod logs;
+#[path = "factory-mounted-contracts/mcpdiscovery.rs"]
+mod mcpdiscovery;
+#[path = "factory-mounted-contracts/mcpevents.rs"]
+mod mcpevents;
+#[path = "factory-mounted-contracts/mcptasks.rs"]
+mod mcptasks;
+#[path = "factory-mounted-contracts/mcptools.rs"]
+mod mcptools;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
 #[path = "factory-mounted-contracts/modeldiscovery.rs"]
 mod modeldiscovery;
+#[path = "factory-mounted-contracts/observabilitydisabled.rs"]
+mod observabilitydisabled;
 #[path = "factory-mounted-contracts/processors.rs"]
 mod processors;

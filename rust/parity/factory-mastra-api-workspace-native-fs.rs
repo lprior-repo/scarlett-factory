@@ -11,8 +11,8 @@ use super::{
 };
 
 pub(in super::super) async fn detail(storage: &ProjectReads, auth: &RequestAuth, id: &str, headers: &HeaderMap) -> axum::response::Response {
-    match registrations::read(storage, auth, id, |_| ()).await {
-        Ok(Some(())) => native_json(StatusCode::OK, registrations::info(id, true, storage.bm25_search), headers),
+    match registrations::read(storage, auth, id, super::super::workspace_skills::configured).await {
+        Ok(Some(skills)) => native_json(StatusCode::OK, registrations::info(id, true, storage.bm25_search, skills), headers),
         Ok(None) => not_configured(headers),
         Err(cause) => registrations::unavailable(headers, cause),
     }

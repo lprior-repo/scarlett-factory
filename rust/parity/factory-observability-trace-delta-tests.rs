@@ -87,20 +87,23 @@ pub(in crate::units) async fn fixture() -> Result<Fixture, Box<dyn Error>> {
 }
 
 pub(in crate::units) async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
+    Ok(router_without_local_store(fx).layer(Extension(
+        crate::units::observability_store::LocalObservabilityForTest,
+    )))
+}
+
+pub(in crate::units) fn router_without_local_store(fx: &Fixture) -> Router {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
     let pool = storage.pool.clone();
     let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
+    crate::units::router(
         storage,
         Arc::default(),
         Arc::new(Notify::new()),
         crate::units::Original::Disabled,
         crate::units::DispatchRuntime::new(pool, shutdown_rx),
     )
-    .layer(Extension(
-        crate::units::observability_store::LocalObservabilityForTest,
-    )))
 }
 
 async fn insert_root(

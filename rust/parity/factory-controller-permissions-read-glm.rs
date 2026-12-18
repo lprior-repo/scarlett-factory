@@ -181,7 +181,7 @@ fn storage_error(error: impl std::fmt::Display, headers: &HeaderMap) -> Response
     )
 }
 
-async fn current_thread(
+pub(super) async fn current_thread(
     pool: &PgPool,
     session_id: &str,
     resource: &str,
@@ -195,7 +195,7 @@ async fn current_thread(
     .bind(resource)
     .fetch_optional(pool)
     .await?;
-    if named.is_some() {
+    if live_thread.is_some() || named.is_some() {
         return Ok(named);
     }
     sqlx::query_scalar::<_, String>(
@@ -208,7 +208,7 @@ async fn current_thread(
     .await
 }
 
-fn view(stored: Option<&Value>, in_factory_project: bool) -> Value {
+pub(super) fn view(stored: Option<&Value>, in_factory_project: bool) -> Value {
     let empty_categories = Map::new();
     let categories = object(
         stored.and_then(|rules| rules.get("categories")),

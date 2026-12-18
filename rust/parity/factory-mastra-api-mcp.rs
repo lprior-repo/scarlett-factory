@@ -164,22 +164,6 @@ fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response 
     )
 }
 
-fn js_number(text: &str) -> f64 {
-    let trimmed = text.trim();
-    match trimmed {
-        "" => 0.0,
-        "Infinity" | "+Infinity" => f64::INFINITY,
-        "-Infinity" => f64::NEG_INFINITY,
-        _ if trimmed
-            .chars()
-            .any(|c| c.is_ascii_alphabetic() && c != 'e' && c != 'E') =>
-        {
-            f64::NAN
-        }
-        _ => trimmed.parse().unwrap_or(f64::NAN),
-    }
-}
-
 fn number_message(number: f64, min: f64, max: Option<f64>) -> Option<String> {
     if number.is_nan() {
         return Some("Invalid input: expected number, received NaN".to_owned());
@@ -200,29 +184,85 @@ fn query_error(field: &str, message: &str) -> Value {
     json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]})
 }
 
+fn query_number(values: &[&str]) -> f64 {
+    if values.len() == 1 {
+        return factory_js_text::js_number(values.first().copied());
+    }
+    factory_js_text::js_number(Some(&values.join(",")))
+}
+
 fn pagination_error(request: &Request) -> Option<Value> {
     let query = request.uri().query()?;
-    form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| {
-        if !matches!(key.as_ref(), "page" | "perPage" | "offset" | "limit") {
-            return None;
-        }
-        let message = number_message(js_number(&value), 0.0, None)?;
-        Some(query_error(&key, &message))
-    })
+    let pairs = form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>();
+    ["page", "perPage", "offset", "limit"]
+        .into_iter()
+        .find_map(|field| {
+            let values = pairs
+                .iter()
+                .filter(|(key, _)| key == field)
+                .map(|(_, value)| value.as_ref())
+                .collect::<Vec<_>>();
+            (!values.is_empty())
+                .then(|| query_number(&values))
+                .and_then(|number| number_message(number, 0.0, None))
+                .map(|message| query_error(field, &message))
+        })
 }
 
 fn tasks_query_error(request: &Request) -> Option<Value> {
     let query = request.uri().query()?;
-    form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| {
-        let message = match key.as_ref() {
-            "limit" => number_message(js_number(&value), 1.0, Some(200.0))?,
-            "cursor" | "surface" | "client" | "key" if value.is_empty() => {
-                "Too small: expected string to have >=1 characters".to_owned()
-            }
-            _ => return None,
-        };
-        Some(query_error(&key, &message))
-    })
+    tasks_query_error_query(query)
+}
+
+fn server_detail_query_error(request: &Request) -> Option<Value> {
+    let query = request.uri().query()?;
+    let values = form_urlencoded::parse(query.as_bytes())
+        .filter(|(key, _)| key == "version")
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    (values.len() > 1)
+        .then(|| query_error("version", "Invalid input: expected string, received array"))
+}
+
+fn tasks_query_error_query(query: &str) -> Option<Value> {
+    const STATUSES: [&str; 5] = [
+        "working",
+        "input_required",
+        "completed",
+        "failed",
+        "cancelled",
+    ];
+    let pairs = form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>();
+    ["limit", "cursor", "status", "surface", "client", "key"]
+        .into_iter()
+        .find_map(|field| {
+            let values = pairs
+                .iter()
+                .filter(|(key, _)| key == field)
+                .map(|(_, value)| value.as_ref())
+                .collect::<Vec<_>>();
+            let value = *values.first()?;
+            let repeated = values.len() > 1;
+            let message = match field {
+                "limit" => number_message(query_number(&values), 1.0, Some(200.0))?,
+                "cursor" | "surface" | "client" | "key" if repeated => {
+                    "Invalid input: expected string, received array".to_owned()
+                }
+                "cursor" | "surface" | "client" | "key" if value.is_empty() => {
+                    "Too small: expected string to have >=1 characters".to_owned()
+                }
+                "status" if repeated || !STATUSES.contains(&value) => format!(
+                    "Invalid option: expected one of {}",
+                    STATUSES
+                        .iter()
+                        .map(|status| format!("\"{status}\""))
+                        .collect::<Vec<_>>()
+                        .join("|")
+                ),
+                _ => return None,
+            };
+            Some(query_error(field, &message))
+        })
 }
 
 fn transport_not_found(path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
@@ -246,17 +286,16 @@ fn server_scoped_not_found(path: &str, headers: &axum::http::HeaderMap) -> Optio
     if id.is_empty() {
         return None;
     }
-    let message = match route {
-        "resources" | "events" | "tasks" | "tools" => {
-            format!("MCP server with ID '{id}' not found")
-        }
-        _ => match route.strip_prefix("tools/") {
-            Some(tool) if !tool.is_empty() && !tool.contains('/') => {
-                format!("MCP server with ID '{id}' not found")
-            }
-            _ => return None,
-        },
+    let segments = route.split('/').collect::<Vec<_>>();
+    let known_route = match segments.as_slice() {
+        ["resources"] | ["events"] | ["tasks"] | ["tools"] => true,
+        ["tools", tool] => !tool.is_empty(),
+        _ => false,
     };
+    if !known_route {
+        return None;
+    }
+    let message = format!("MCP server with ID '{id}' not found");
     Some(native_json(
         StatusCode::NOT_FOUND,
         json!({"error": message}),
@@ -271,6 +310,7 @@ enum PostSchema {
     None,
     Object,
     Poll,
+    EventStream,
     Emit,
     FindTask,
     TaskInput,
@@ -293,7 +333,11 @@ fn post_route(path: &str) -> Option<(PostSchema, String)> {
             PostSchema::Poll,
             format!("MCP server with ID '{id}' not found"),
         ),
-        ["events", _, "stream"] | ["tools", _, "execute"] => (
+        ["events", _, "stream"] => (
+            PostSchema::EventStream,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        ["tools", _, "execute"] => (
             PostSchema::Object,
             format!("MCP server with ID '{id}' not found"),
         ),
@@ -340,16 +384,34 @@ fn invalid_input(expected: &str, field: &str, value: Option<&Value>) -> Value {
 fn schema_issues(schema: PostSchema, body: &Value) -> Vec<Value> {
     match schema {
         PostSchema::None | PostSchema::Object => Vec::new(),
-        PostSchema::Poll => match body.get("maxEvents") {
-            None => Vec::new(),
-            Some(Value::Number(number)) => {
-                number_message(number.as_f64().unwrap_or(f64::NAN), 1.0, Some(1000.0))
-                    .map(|message| json!({"field": "maxEvents", "message": message}))
-                    .into_iter()
-                    .collect()
+        PostSchema::Poll | PostSchema::EventStream => {
+            let mut issues = Vec::new();
+            if let Some(arguments) = body.get("arguments")
+                && !arguments.is_object()
+            {
+                issues.push(invalid_input("record", "arguments", Some(arguments)));
             }
-            other => vec![invalid_input("number", "maxEvents", other)],
-        },
+            if let Some(cursor) = body.get("cursor")
+                && !cursor.is_string()
+                && !cursor.is_null()
+            {
+                issues.push(invalid_input("string", "cursor", Some(cursor)));
+            }
+            if schema == PostSchema::Poll {
+                match body.get("maxEvents") {
+                    None => {}
+                    Some(Value::Number(number)) => {
+                        if let Some(message) =
+                            number_message(number.as_f64().unwrap_or(f64::NAN), 1.0, Some(1000.0))
+                        {
+                            issues.push(json!({"field": "maxEvents", "message": message}));
+                        }
+                    }
+                    other => issues.push(invalid_input("number", "maxEvents", other)),
+                }
+            }
+            issues
+        }
         PostSchema::Emit => match body.get("data") {
             Some(Value::Object(_)) => Vec::new(),
             other => vec![invalid_input("record", "data", other)],
@@ -400,32 +462,29 @@ async fn post_server_not_found(request: Request) -> Response {
             );
         }
     };
-    if bytes.is_empty()
-        && matches!(
-            schema,
-            PostSchema::Emit
-                | PostSchema::FindTask
-                | PostSchema::TaskInput
-                | PostSchema::ResourceRead
-        )
-    {
-        return super::factory_mastra_api_agents::root_not_expected("undefined", &parts.headers);
-    }
-    let body = if bytes.is_empty() {
-        json!({})
-    } else if let Some(message) = factory_js_text::json_parse_error(&bytes) {
-        return native_raw_json(
-            StatusCode::BAD_REQUEST,
-            format!(
-                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
-                factory_js_text::json_string_literal(&message)
-            ),
-            &parts.headers,
-        );
-    } else {
+    let is_json = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    let has_json_body = is_json
+        && String::from_utf8_lossy(&bytes)
+            .chars()
+            .any(|character| !factory_js_text::is_whitespace(character));
+    let body = if has_json_body {
+        if let Some(message) = factory_js_text::json_parse_error(&bytes) {
+            return native_raw_json(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
+                    factory_js_text::json_string_literal(&message)
+                ),
+                &parts.headers,
+            );
+        }
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
         match serde_json::from_str::<Value>(&text) {
-            Ok(body) => body,
+            Ok(body) => Some(body),
             Err(error) => {
                 return native_json(
                     StatusCode::BAD_REQUEST,
@@ -437,24 +496,38 @@ async fn post_server_not_found(request: Request) -> Response {
                 );
             }
         }
+    } else {
+        None
     };
-    if schema != PostSchema::None && !body.is_object() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [invalid_input("object", "root", Some(&body))],
-            }),
-            &parts.headers,
-        );
-    }
-    let issues = schema_issues(schema, &body);
-    if !issues.is_empty() {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": issues}),
-            &parts.headers,
-        );
+    if let Some(body) = body.as_ref() {
+        if schema != PostSchema::None && !body.is_object() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "Invalid request body",
+                    "issues": [invalid_input("object", "root", Some(body))],
+                }),
+                &parts.headers,
+            );
+        }
+        let issues = schema_issues(schema, body);
+        if !issues.is_empty() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": issues}),
+                &parts.headers,
+            );
+        }
+    } else {
+        let empty_object = json!({});
+        let issues = schema_issues(schema, &empty_object);
+        if !issues.is_empty() {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": issues}),
+                &parts.headers,
+            );
+        }
     }
     native_json(
         StatusCode::NOT_FOUND,
@@ -540,14 +613,14 @@ pub(super) async fn handle(request: Request) -> Response {
         .strip_prefix("/api/mcp/v0/servers/")
         .filter(|id| !id.is_empty() && !id.contains('/'))
     {
+        if let Some(error) = server_detail_query_error(&request) {
+            return native_json(StatusCode::BAD_REQUEST, error, request.headers());
+        }
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": format!("MCP server with ID '{id}' not found")}),
             request.headers(),
         );
-    }
-    if post_route(path).is_some() {
-        return plain_not_found(request.headers());
     }
     let is_tasks_list = path
         .strip_prefix("/api/mcp/")

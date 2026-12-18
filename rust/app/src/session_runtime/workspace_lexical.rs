@@ -85,6 +85,29 @@ fn current(checkout: &Checkout, path: &WorkspacePath, content: &str) -> Result<(
 }
 
 impl Checkout {
+    pub fn rank_documents(
+        documents: impl IntoIterator<Item = (String, String)>,
+        query: &str,
+        limit: usize,
+        min_score: f64,
+    ) -> Result<Vec<Match>, FsError> {
+        let query: Vec<_> = tokens(query).collect();
+        if query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut index = IndexMap::new();
+        let mut remaining = MAX_INDEX_BYTES;
+        for (id, content) in documents {
+            if content.len() > MAX_DOCUMENT_BYTES || index.len() == MAX_DOCUMENTS {
+                return Err(FsError::Limit);
+            }
+            let doc = Document::new(id.clone(), content, &id)?;
+            remaining = remaining.checked_sub(doc.index_bytes).ok_or(FsError::Limit)?;
+            index.insert(id, doc);
+        }
+        Ok(matches(&index, &query, limit as f64, min_score))
+    }
+
     pub fn index_keyword_document(&self, id: String, content: String) -> Result<(), FsError> {
         if content.len() > MAX_DOCUMENT_BYTES {
             return Err(FsError::Limit);
@@ -111,17 +134,21 @@ impl Checkout {
         }
         let mut index = self.keyword_index.0.lock().unwrap_or_else(PoisonError::into_inner);
         index.retain(|key, doc| self.resolve_path(key).and_then(|path| current(self, &path, &doc.content)).is_ok());
-        let mut ranked = rank(&index, &query, min_score);
-        let count = if top_k < 0.0 { ranked.len().saturating_sub(-top_k as usize) } else { top_k as usize };
-        ranked.truncate(count);
-        let terms: HashSet<_> = query.iter().map(String::as_str).collect();
-        ranked.into_iter().map(|(doc, score)| Match {
-            id: doc.id.clone(),
-            content: doc.content.clone(),
-            score,
-            line_range: line_range(&doc.content, &terms),
-        }).collect()
+        matches(&index, &query, top_k, min_score)
     }
+}
+
+fn matches(index: &IndexMap<String, Document>, query: &[String], top_k: f64, min_score: f64) -> Vec<Match> {
+    let mut ranked = rank(index, query, min_score);
+    let count = if top_k < 0.0 { ranked.len().saturating_sub(-top_k as usize) } else { top_k as usize };
+    ranked.truncate(count);
+    let terms: HashSet<_> = query.iter().map(String::as_str).collect();
+    ranked.into_iter().map(|(doc, score)| Match {
+        id: doc.id.clone(),
+        content: doc.content.clone(),
+        score,
+        line_range: line_range(&doc.content, &terms),
+    }).collect()
 }
 
 fn rank<'a>(index: &'a IndexMap<String, Document>, query: &[String], min_score: f64) -> Vec<(&'a Document, f64)> {

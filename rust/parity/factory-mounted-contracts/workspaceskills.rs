@@ -1,0 +1,187 @@
+use super::*;
+
+#[tokio::test]
+async fn mounted_workspace_lists_and_reads_discovered_skills_and_references() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let skill_dir = fixture.checkout.join(".agents/skills/demo-skill");
+    fs::create_dir_all(skill_dir.join("references"))?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: A fixture skill for mounted reads\nlicense: Apache-2.0\n---\n\nUse the tungsten workflow for local examples.\n",
+    )?;
+    fs::write(
+        skill_dir.join("references/guide.md"),
+        "The zirconium reference explains the fixture-specific procedure.\n",
+    )?;
+
+    let (status, workspace) = fixture.send(Method::GET, &format!("/{KEY}"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{workspace}");
+    assert_eq!(workspace["capabilities"]["hasSkills"], true);
+    let (status, catalog) = fixture.request(Method::GET, PREFIX, None).await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(catalog["workspaces"][0]["capabilities"]["hasSkills"], true);
+    let (status, listed) = fixture
+        .send(Method::GET, &format!("/{KEY}/skills"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["isSkillsConfigured"], true);
+    let skills = listed["skills"]
+        .as_array()
+        .ok_or("skills list is not an array")?;
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0]["name"], "demo-skill");
+    assert_eq!(
+        skills[0]["description"],
+        "A fixture skill for mounted reads"
+    );
+    assert_eq!(skills[0]["license"], "Apache-2.0");
+    assert_eq!(skills[0]["path"], ".agents/skills/demo-skill");
+
+    let (status, detail) = fixture
+        .send(Method::GET, &format!("/{KEY}/skills/demo-skill"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["name"], "demo-skill");
+    assert_eq!(detail["description"], "A fixture skill for mounted reads");
+    assert_eq!(detail["license"], "Apache-2.0");
+    assert_eq!(detail["path"], ".agents/skills/demo-skill");
+    assert_eq!(detail["source"]["type"], "local");
+    assert_eq!(detail["source"]["projectPath"], ".agents/skills/demo-skill");
+    assert_eq!(
+        detail["instructions"],
+        "Use the tungsten workflow for local examples."
+    );
+    assert_eq!(detail["references"], json!(["guide.md"]));
+    assert_eq!(detail["scripts"], json!([]));
+    assert_eq!(detail["assets"], json!([]));
+
+    let (status, references) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/demo-skill/references"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{references}");
+    assert_eq!(references["skillName"], "demo-skill");
+    assert_eq!(references["references"], json!(["guide.md"]));
+
+    let (status, reference) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/demo-skill/references/guide.md"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{reference}");
+    assert_eq!(reference["skillName"], "demo-skill");
+    assert_eq!(reference["referencePath"], "guide.md");
+    assert_eq!(
+        reference["content"],
+        "The zirconium reference explains the fixture-specific procedure.\n"
+    );
+
+    assert_eq!(
+        fixture
+            .send(Method::GET, &format!("/{KEY}/skills/missing-skill"), None)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        fixture
+            .send(
+                Method::GET,
+                &format!("/{KEY}/skills/demo-skill/references/missing.md"),
+                None,
+            )
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let skill_dir = fixture.checkout.join(".agents/skills/demo-skill");
+    fs::create_dir_all(skill_dir.join("references"))?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Mounted search fixture\n---\n\nUse the tungsten procedure for sample work.\n",
+    )?;
+    fs::write(
+        skill_dir.join("references/guide.md"),
+        "The zirconium protocol only exists in this reference file.\n",
+    )?;
+
+    let (status, search) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=zirconium&skillNames=demo-skill"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{search}");
+    assert_eq!(search["query"], "zirconium");
+    let results = search["results"]
+        .as_array()
+        .ok_or("search results are not an array")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["skillName"], "demo-skill");
+    assert_eq!(results[0]["skillPath"], ".agents/skills/demo-skill");
+    assert_eq!(results[0]["source"], "references/guide.md");
+    assert!(
+        results[0]["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("zirconium protocol"))
+    );
+    assert!(
+        results[0]["score"]
+            .as_f64()
+            .is_some_and(|score| score > 0.0)
+    );
+
+    let (status, filtered) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=zirconium&includeReferences=false"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(filtered["results"], json!([]));
+
+    let (status, instructions) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=tungsten&includeReferences=false"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{instructions}");
+    let results = instructions["results"]
+        .as_array()
+        .ok_or("instruction results are not an array")?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["skillName"], "demo-skill");
+    assert_eq!(results[0]["source"], "SKILL.md");
+    assert!(
+        results[0]["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("tungsten procedure"))
+    );
+
+    let (status, bad_traversal) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/demo-skill/references/..%2F..%2Foutside"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_traversal}");
+    Ok(())
+}

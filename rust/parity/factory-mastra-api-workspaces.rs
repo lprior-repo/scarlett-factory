@@ -22,6 +22,9 @@ mod filesystem;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-registrations.rs"]
 mod registrations;
+#[cfg(target_os = "linux")]
+#[path = "factory-mastra-api-workspace-skills.rs"]
+mod workspace_skills;
 #[cfg(all(target_os = "linux", test))]
 #[path = "factory-mastra-api-workspace-tests.rs"]
 mod mounted_tests;
@@ -110,6 +113,7 @@ fn string_field_issue(value: &Value, field: &str) -> Option<Value> {
     }))
 }
 
+#[cfg(not(target_os = "linux"))]
 fn ok(body: Value, request: &Request) -> Response {
     native_json(StatusCode::OK, body, request.headers())
 }
@@ -157,6 +161,14 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
         let workspace_id = workspace_id.to_owned();
         return filesystem::handle(&storage, &auth, &workspace_id, operation, request).await;
     }
+    #[cfg(target_os = "linux")]
+    if request.method() == axum::http::Method::GET
+        && (matches!(rest, "skills" | "skills/search") || rest.starts_with("skills/"))
+    {
+        let workspace_id = workspace_id.to_owned();
+        let workspace_rest = rest.to_owned();
+        return workspace_skills::handle(&storage, &auth, &workspace_id, &workspace_rest, request).await;
+    }
     match (request.method().as_str(), rest) {
         ("GET", "search") => {
             let workspace_id = workspace_id.to_owned();
@@ -174,11 +186,14 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
 
 async fn route(request: Request, rest: &str) -> Response {
     match (request.method().as_str(), rest) {
+        #[cfg(not(target_os = "linux"))]
         ("GET", "skills") => ok(json!({"skills": [], "isSkillsConfigured": false}), &request),
+        #[cfg(not(target_os = "linux"))]
         ("GET", "skills/search") => skills_search(request),
         ("POST", "skills-sh/install" | "skills-sh/remove" | "skills-sh/update") => {
             skills_sh_mutation(request, rest).await
         }
+        #[cfg(not(target_os = "linux"))]
         ("GET", path) if path.starts_with("skills/") => error(
             StatusCode::NOT_FOUND,
             "No workspace with skills configured",
@@ -208,6 +223,7 @@ fn string_fields_issues(value: &Value, fields: &[&str]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(not(target_os = "linux"))]
 fn required_search_query(request: &Request) -> Result<String, Response> {
     let Some(query_value) = query(request, "query") else {
         return Err(invalid_query(vec![missing_query_issue("query")], request));
@@ -383,6 +399,7 @@ async fn index_registered(
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn skills_search(request: Request) -> Response {
     let search = match required_search_query(&request) {
         Ok(search) => search,

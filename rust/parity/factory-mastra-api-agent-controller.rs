@@ -50,6 +50,8 @@ mod thread_delete;
 
 #[path = "factory-controller-goal-view-glm.rs"]
 mod goal_view;
+#[path = "factory-controller-notifications.rs"]
+mod notifications;
 
 #[path = "factory-controller-thread-owner-glm.rs"]
 mod thread_owner;
@@ -823,6 +825,18 @@ pub(super) async fn handle(
         {
             return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
         }
+    }
+    if parts.method == Method::POST
+        && let ["", "api", "agent-controller", controller, "sessions", session, "notifications"] = segments.as_slice()
+    {
+        return notifications::handle(
+            &storage,
+            &registry,
+            controller,
+            session,
+            parsed_body.as_ref(),
+            &parts.headers,
+        ).await;
     }
     if matches!(parts.method, Method::POST | Method::PUT | Method::DELETE)
         && let ["", "api", "agent-controller", controller, "sessions", session, "goal"] = segments.as_slice()

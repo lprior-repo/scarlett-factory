@@ -9,6 +9,11 @@ use tokio::{sync::{Notify, oneshot, watch}, time::timeout};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "factory-mounted-contracts/workspaceskills.rs"]
+mod workspaceskills;
+#[path = "factory-mounted-contracts/workspacesearch.rs"]
+mod workspacesearch;
+
 const PUBLIC: &str = "workspace-public-session";
 const ROW: &str = "7b000000-0000-4000-8000-000000000001";
 const LINK: &str = "7b000000-0000-4000-8000-000000000002";
