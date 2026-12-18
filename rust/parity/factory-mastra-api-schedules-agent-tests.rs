@@ -187,6 +187,52 @@ async fn scheduled_agent_due_and_manual_claims_survive_worker_restart_and_genera
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
+async fn take_claim(pool: &PgPool) -> TestResult<Option<Claim>> {
+    let (claim, _) = take(pool).await?;
+    Ok(claim)
+}
+
+#[tokio::test]
+async fn scheduled_agent_worker_recovers_stale_claim_before_dispatching_pending_work()
+-> TestResult {
+    let (db, _router) = mounted_router().await?;
+    let storage = storage_at(&db.url());
+    let pool = &storage.pool;
+    let stale = Claim {
+        id: "stale-running".to_owned(),
+        target: Some(sqlx::types::Json(json!({"type":"agent","agentId":AGENT,"prompt":PROMPT}))),
+    };
+    let schedule_id = "agent_recovery-fixture";
+    let age = 130_000_i64;
+    let outcome = "native-agent-running";
+    let claim = &stale;
+        sqlx::query(r#"
+            INSERT INTO public.mastra_schedule_triggers
+                (id, schedule_id, scheduled_fire_at, actual_fire_at, outcome, trigger_kind, metadata)
+            VALUES ($1,$2,0,(extract(epoch FROM transaction_timestamp()) * 1000)::bigint - $3,$4,'manual',$5)
+        "#)
+        .bind(&claim.id)
+        .bind(schedule_id)
+        .bind(age)
+        .bind(outcome)
+        .bind(&claim.target)
+        .execute(pool)
+        .await?;
+
+    assert!(settle_one(&storage, None).await?, "recovery was not reported as work");
+    let recovered: (String, String, Option<String>, Option<Value>) = sqlx::query_as(
+        "SELECT outcome, error, run_id, metadata FROM public.mastra_schedule_triggers WHERE id=$1",
+    )
+    .bind(&stale.id)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(recovered.0, "failed");
+    assert_eq!(recovered.1, "Scheduled agent worker stopped; provider outcome is unknown");
+    assert_eq!(recovered.2, None);
+    assert_eq!(recovered.3, None);
+    Ok(())
+}
+
 async fn outstanding(pool: &PgPool) -> sqlx::Result<(i64, i64, i64)> {
     sqlx::query_as(r#"
         SELECT count(*) FILTER (WHERE outcome='native-agent-pending'),
@@ -262,7 +308,7 @@ async fn scheduled_agent_admission_serializes_across_schedules_and_recovers() ->
     for _ in 0..31 {
         assert_eq!(request(&router, Method::POST, FILLER_RUN, None).await?.0, StatusCode::OK);
     }
-    let running = take(pool).await?.ok_or("worker did not reserve a claim")?;
+    let running = take_claim(pool).await?.ok_or("worker did not reserve a claim")?;
     assert_eq!(outstanding(pool).await?, (30, 1, 0));
     let due_pool = PgPoolOptions::new()
         .after_connect(|conn, _| Box::pin(async move {
@@ -337,13 +383,13 @@ async fn scheduled_agent_pause_keeps_claims_and_delete_releases_only_cancelled_o
     assert_eq!(status, StatusCode::OK);
     assert_eq!(paused["status"], "paused");
     assert!(!schedule_worker::tick(pool, slot).await?);
-    let finished = take(pool).await?.ok_or("pause discarded admitted work")?;
-    let abandoned = take(pool).await?.ok_or("second admitted claim missing")?;
+    let finished = take_claim(pool).await?.ok_or("pause discarded admitted work")?;
+    let abandoned = take_claim(pool).await?.ok_or("second admitted claim missing")?;
     assert_eq!(outstanding(pool).await?, (1, 2, 0));
     assert_eq!(request(&router, Method::DELETE, PATH, None).await?.0, StatusCode::OK);
     assert_eq!(request(&router, Method::POST, RUN, None).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(outstanding(pool).await?, (0, 0, 2));
-    assert!(take(pool).await?.is_none(), "deleted pending work was dispatched");
+    assert!(take_claim(pool).await?.is_none(), "deleted pending work was dispatched");
 
     create_once(&router, Utc::now().timestamp_millis() + 60_000).await?;
     for _ in 0..30 {
@@ -355,7 +401,7 @@ async fn scheduled_agent_pause_keeps_claims_and_delete_releases_only_cancelled_o
     assert_eq!(request(&router, Method::POST, RUN, None).await?.0, StatusCode::OK);
     sqlx::query("UPDATE public.mastra_schedule_triggers SET actual_fire_at=actual_fire_at-130000 WHERE id=$1")
         .bind(&abandoned.id).execute(pool).await?;
-    let replacement = take(pool).await?.ok_or("new pending work was not claimed")?;
+    let replacement = take_claim(pool).await?.ok_or("new pending work was not claimed")?;
     assert_ne!(replacement.id, abandoned.id, "deleted running work was replayed");
     assert_eq!(outstanding(pool).await?, (30, 1, 0));
     assert_eq!(request(&router, Method::POST, RUN, None).await?.0, StatusCode::OK);
@@ -551,12 +597,13 @@ async fn scheduled_agent_worker_does_not_replay_an_abandoned_execution() -> Resu
     create_once(&router, Utc::now().timestamp_millis() + 60_000).await?;
     let (status, manual) = request(&router, Method::POST, RUN, None).await?;
     assert_eq!(status, StatusCode::OK, "{manual}");
-    let claimed = take(&storage.pool).await?.ok_or("worker did not take claim")?;
+    let claimed = take_claim(&storage.pool).await?.ok_or("worker did not take claim")?;
     assert_eq!(manual["claimId"], claimed.id);
-    assert!(take(&storage.pool).await?.is_none());
+    assert!(take_claim(&storage.pool).await?.is_none());
     assert!(read_triggers(&router).await?.is_empty());
     sqlx::query("UPDATE public.mastra_schedule_triggers SET actual_fire_at=actual_fire_at-130000 WHERE id=$1")
         .bind(claimed.id).execute(&storage.pool).await?;
+    assert!(settle_one(&storage, wake.endpoint.as_ref()).await?);
     assert!(!settle_one(&storage, wake.endpoint.as_ref()).await?);
     let triggers = read_triggers(&router).await?;
     assert_eq!(triggers.len(), 1);

@@ -325,6 +325,37 @@ async fn null_and_empty_dimensions_map_to_null_and_value_number_renders_js_numbe
 }
 
 #[tokio::test]
+async fn grouped_feedback_id_uses_the_storage_record_identity() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    let mut first = feedback(json!(2.0));
+    first["feedbackId"] = json!("payload-id");
+    f.event("feedback", "db-id-1", "2026-02-10T12:00:00Z", first)
+        .await?;
+    let mut second = feedback(json!(3.0));
+    second["feedbackId"] = json!("payload-id");
+    f.event("feedback", "db-id-2", "2026-02-10T12:00:01Z", second)
+        .await?;
+
+    let result = breakdown(
+        &router,
+        json!({
+            "feedbackType":"rating",
+            "groupBy":["feedbackId"],
+            "aggregation":"sum"
+        }),
+    )
+    .await?;
+    assert_eq!(result["groups"].as_array().map(Vec::len), Some(2));
+    assert_eq!(group(&result, 0)["dimensions"]["feedbackId"], json!("db-id-2"));
+    assert_eq!(group(&result, 0)["value"], json!(3));
+    assert_eq!(group(&result, 1)["dimensions"]["feedbackId"], json!("db-id-1"));
+    assert_eq!(group(&result, 1)["value"], json!(2));
+    Ok(())
+}
+
+#[tokio::test]
 async fn filters_combine_timestamp_range_execution_source_and_tags() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;

@@ -320,8 +320,9 @@ async fn settle_one(
     #[cfg(test)] endpoint: Option<&generate::ProviderEndpointOverride>,
 ) -> Result<bool, WorkError> {
     let pool = &projects.pool;
-    let Some(claim) = tokio::time::timeout(STORE_DEADLINE, take(pool)).await?? else {
-        return Ok(false);
+    let (claim, recovered) = tokio::time::timeout(STORE_DEADLINE, take(pool)).await??;
+    let Some(claim) = claim else {
+        return Ok(recovered);
     };
     let result = execute(
         projects,
@@ -337,10 +338,10 @@ async fn settle_one(
     Ok(true)
 }
 
-async fn take(pool: &PgPool) -> sqlx::Result<Option<Claim>> {
+async fn take(pool: &PgPool) -> sqlx::Result<(Option<Claim>, bool)> {
     let mut tx = pool.begin_with(BEGIN_READ_COMMITTED).await?;
     sqlx::query(STORE_PG_DEADLINE).execute(&mut *tx).await?;
-    reap_abandoned(&mut tx).await?;
+    let recovered = reap_abandoned(&mut tx).await?;
     let claim = sqlx::query_as(r#"
         WITH pending AS (
             SELECT id FROM public.mastra_schedule_triggers WHERE outcome='native-agent-pending'
@@ -352,10 +353,10 @@ async fn take(pool: &PgPool) -> sqlx::Result<Option<Claim>> {
     "#)
     .fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    Ok(claim)
+    Ok((claim, recovered))
 }
 
-async fn reap_abandoned(tx: &mut PgTransaction<'_>) -> sqlx::Result<()> {
+async fn reap_abandoned(tx: &mut PgTransaction<'_>) -> sqlx::Result<bool> {
     let stale: Option<(String, bool)> = sqlx::query_as(r#"
         SELECT id, outcome='native-agent-running' FROM public.mastra_schedule_triggers
         WHERE outcome IN ('native-agent-running', 'native-agent-detached-running')
@@ -373,8 +374,9 @@ async fn reap_abandoned(tx: &mut PgTransaction<'_>) -> sqlx::Result<()> {
             Err("Scheduled agent worker stopped; provider outcome is unknown"),
         )
         .await?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 async fn finish(

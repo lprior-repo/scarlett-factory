@@ -46,8 +46,8 @@ const DATE_LABEL_UNAVAILABLE: &str = "Feedback time series date label is not ava
 #[derive(Clone)]
 pub(super) struct FeedbackTimeSeriesZone(pub &'static str);
 
-const FEEDBACK_MEASURE: &str = "(payload->>'value')::double precision";
-const FEEDBACK_MEASURE_GATE: &str = "jsonb_typeof(payload->'value')='number'";
+const FEEDBACK_MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308 THEN (payload->>'value')::double precision END";
+const FEEDBACK_MEASURE_GATE: &str = "jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308";
 const FEEDBACK_SOURCE_PROJECTION: &str = "COALESCE(payload->>'feedbackSource', payload->>'source')";
 const FEEDBACK_SOURCE_EQ_PROJECTION: &str =
     "COALESCE(payload->>'feedbackSource', payload->>'source', '')";

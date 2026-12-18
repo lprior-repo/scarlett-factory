@@ -585,6 +585,7 @@ fn aggregation_expression(aggregation: &str) -> &'static str {
 
 fn dimension_expression(key: &str) -> String {
     match key {
+        "feedbackId" => "id".to_owned(),
         "valueNumber" => "(payload->>'value')::double precision".to_owned(),
         "timestamp" => "\"timestamp\"::text".to_owned(),
         "feedbackSource" => FEEDBACK_SOURCE.to_owned(),
