@@ -93,11 +93,20 @@ impl From<OnceError> for FactoryError {
 
 /// Bounded receipt of one Responses POST: status, response headers, and at
 /// most [`MAX_ONCE_BODY_BYTES`] of terminal payload, whatever the status was.
-#[derive(Debug)]
 pub struct OnceResponse {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Bytes,
+}
+
+impl fmt::Debug for OnceResponse {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OnceResponse")
+            .field("status", &self.status)
+            .field("body_bytes", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Reusable single-request Responses transport: no redirect following, no

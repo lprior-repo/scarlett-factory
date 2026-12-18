@@ -158,6 +158,40 @@ fn success_receipt_preserves_status_headers_and_body() -> TestResult {
 }
 
 #[test]
+fn terminal_classifier_distinguishes_completed_from_accepted_receipts() -> TestResult {
+    use crate::responses_terminal::{Indeterminate, TerminalOutcome};
+
+    for status in ["200 OK", "202 Accepted"] {
+        let body = json!({
+            "id": "resp_1", "status": "completed",
+            "output": [{"type":"message", "role":"assistant",
+                "content":[{"type":"output_text","text":"hello"}]}]
+        })
+        .to_string()
+        .into_bytes();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let once = ResponsesOnce::new(&format!("http://{}", listener.local_addr()?))?;
+        let peer = thread::spawn(move || {
+            status_reply_peer(listener, status, "application/json", body, false)
+        });
+        let receipt = current_thread_runtime()?
+            .block_on(once.send_json("test-key", &json!({"model":"test","input":"hello"})))?;
+        peer.join().map_err(|_| "peer thread panicked")??;
+        let outcome = receipt.classify_terminal();
+        if status == "200 OK" {
+            assert!(matches!(outcome, TerminalOutcome::Completed(done)
+                if done.response_id == "resp_1" && done.assembled_text == "hello"));
+        } else {
+            assert_eq!(
+                outcome,
+                TerminalOutcome::Indeterminate(Indeterminate::SuccessUnconfirmed { status: 202 })
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn malformed_base_url_fails_as_pre_io_build() -> TestResult {
     let error = match ResponsesOnce::new("not a url") {
         Err(error) => error,
