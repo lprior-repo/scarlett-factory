@@ -13,6 +13,10 @@ use uuid::Uuid;
 mod workspaceskills;
 #[path = "factory-mounted-contracts/workspacesearch.rs"]
 mod workspacesearch;
+#[path = "factory-mounted-contracts/directworkspacereads.rs"]
+mod directworkspacereads;
+#[path = "factory-mounted-contracts/directworkspacesearch.rs"]
+mod directworkspacesearch;
 #[path = "factory-mounted-contracts/agentplans.rs"]
 mod agentplans;
 

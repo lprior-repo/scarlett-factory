@@ -12,6 +12,9 @@ use super::factory_mastra_api_stored_extra;
 mod save_workflow;
 #[path = "factory-agent-workflow-management.rs"]
 mod workflow_management;
+#[cfg(target_os = "linux")]
+#[path = "factory-agent-workspace-reads.rs"]
+mod workspace_reads;
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
 use super::{Original, ProjectReads, native_json};
@@ -992,6 +995,13 @@ pub(super) async fn execute_tool(
     }
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(
+        tool_id.as_str(),
+        "view" | "file_stat" | "find_files" | "search_content"
+    ) {
+        return workspace_reads::execute(&storage, &tool_id, request).await;
     }
     let (data, headers) = match read_tool_call(request).await {
         Ok(call) => call,

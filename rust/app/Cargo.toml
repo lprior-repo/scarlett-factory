@@ -51,6 +51,8 @@ mastra-settings-core = { path = "../mastra-settings-core" }
 regex = "1"
 flate2 = "1"
 form_urlencoded = "1"
+globset = "0.4"
+ignore = "0.4"
 multer = "3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
