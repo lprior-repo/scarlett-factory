@@ -141,7 +141,7 @@ pub(super) async fn invoke_tool(
     Ok(value)
 }
 
-fn request_with_body(
+pub(super) fn request_with_body(
     method: Method,
     uri: &str,
     body: Value,
@@ -172,7 +172,7 @@ fn request_with_body(
     Ok(request)
 }
 
-async fn response_json(
+pub(super) async fn response_json(
     response: axum::response::Response,
 ) -> Result<(StatusCode, Value), InvokeError> {
     let status = response.status();

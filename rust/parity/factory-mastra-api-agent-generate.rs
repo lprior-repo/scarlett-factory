@@ -41,6 +41,8 @@ mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
 mod openai_diagnostic;
 use factory_turn::provider_endpoint as provider;
+#[path = "factory-mastra-api-agent-generate/network.rs"]
+pub(super) mod network;
 #[path = "factory-mastra-api-agent-generate/queue.rs"]
 mod queue;
 #[path = "factory-mastra-api-agent-generate/request.rs"]

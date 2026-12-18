@@ -667,7 +667,6 @@ fn validate_agent_execution_value(
     Ok(())
 }
 
-#[allow(dead_code)]
 pub(super) async fn validate_agent_execution_body(
     request: Request,
 ) -> Result<(Request, Value), Response> {

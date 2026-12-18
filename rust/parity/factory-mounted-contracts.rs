@@ -69,6 +69,8 @@ mod agentclone;
 mod agentlifecycle;
 #[path = "factory-mounted-contracts/agentmodels.rs"]
 mod agentmodels;
+#[path = "factory-mounted-contracts/agentnetwork.rs"]
+mod agentnetwork;
 #[path = "factory-mounted-contracts/agentobjective.rs"]
 mod agentobjective;
 #[path = "factory-mounted-contracts/agentstreamformats.rs"]

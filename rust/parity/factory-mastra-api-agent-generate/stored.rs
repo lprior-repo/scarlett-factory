@@ -66,6 +66,7 @@ pub(super) fn error_response(
 }
 
 pub(super) struct Options<'a> {
+    network: bool,
     model: Option<&'a str>,
     versions: Option<&'a Value>,
     selections: Option<&'a Selections>,
@@ -75,13 +76,14 @@ pub(super) struct Options<'a> {
 impl<'a> Options<'a> {
     pub(super) fn new(input: &'a Value, parts: &'a Parts, action: &str) -> Self {
         Self {
+            network: action == "network",
             model: input.get("model").and_then(Value::as_str),
             versions: input.get("versions"),
             selections: parts
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref),
-            prompt: (action == "generate").then(|| compose::Inputs {
+            prompt: matches!(action, "generate" | "network").then(|| compose::Inputs {
                 scope: compose::scope(&parts.extensions),
                 body: input.get("requestContext"),
                 query: parts.uri.query(),
@@ -125,9 +127,24 @@ pub(super) async fn resolve(
         .as_str()
         .filter(|version| !version.is_empty())
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
+    if options.network {
+        for field in ["agents", "workflows", "tools"] {
+            let entries = &config[field];
+            if !entries.is_null() && !entries.is_object() {
+                return Err(StoredAgentError::Unsupported("primitive definitions"));
+            }
+            if entries
+                .as_object()
+                .is_some_and(|entries| !entries.is_empty())
+                && config["authorId"].as_str() != Some(caller)
+            {
+                return Err(StoredAgentError::NotFound);
+            }
+        }
+    }
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
-    check_config(&config, options.prompt.is_some())?;
+    check_config(&config, options.prompt.is_some(), options.network)?;
     let model = Selections::generation(options.selections, agent_id, &config, pinned)
         .await
         .ok_or(StoredAgentError::Unsupported("configured model"))?;
@@ -168,8 +185,15 @@ pub(in crate::units) fn visible(
     author == Some(caller) || visibility == Some("public")
 }
 
-fn check_config(config: &Value, compose_blocks: bool) -> Result<(), StoredAgentError> {
+fn check_config(
+    config: &Value,
+    compose_blocks: bool,
+    network: bool,
+) -> Result<(), StoredAgentError> {
     for field in UNSUPPORTED_FIELDS {
+        if network && matches!(field, "agents" | "workflows") {
+            continue;
+        }
         if !matches!(config.get(field), None | Some(Value::Null))
             && !empty_container(&config[field])
             && !(matches!(field, "browser" | "durable") && config[field] == false)

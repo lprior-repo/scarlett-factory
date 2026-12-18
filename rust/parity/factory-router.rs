@@ -1223,6 +1223,10 @@ pub(super) fn router_with_provider_registry(
             any(factory_mastra_api_tool_approval::handle),
         )
         .route(
+            "/api/agents/{agent_id}/network",
+            any(factory_mastra_api_agent_generate::network::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/approve-network-tool-call",
             any(factory_mastra_api_tool_approval::handle),
         )
