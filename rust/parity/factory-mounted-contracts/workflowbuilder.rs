@@ -111,3 +111,81 @@ async fn generated_saves_are_visible_to_the_next_tool_call_on_both_transports() 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn code_agent_creation_requires_a_real_successful_builder_save() -> TestResult {
+    let fx = fixture().await?;
+    let path = "/api/agents/code-agent/tools/create-workflow/execute";
+    for (id, skip_save) in [
+        ("delegated-wait", false),
+        ("hallucinated", true),
+        ("", false),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}/v1", listener.local_addr()?);
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let requests = captured.clone();
+        let provider = Router::new().route(
+            "/v1/responses",
+            post(move |Json(input): Json<Value>| {
+                let requests = requests.clone();
+                async move {
+                    let mut calls = requests.lock().unwrap();
+                    calls.push(input);
+                    answer(true, id, skip_save || calls.len() > 1)
+                }
+            }),
+        );
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, provider).await;
+        });
+        let router = router_for(&fx)
+            .await?
+            .layer(axum::Extension(ProviderEndpointOverride {
+                base,
+                key: "local-test-key".to_owned(),
+            }));
+        let prompt = "Make a workflow:  wait one second.";
+        let (status, body) = send(&router, Method::POST, path, Some(json!({
+            "data":{"request":prompt},
+            "requestContext":{"controller":{"session":{"modelId":"openai/gpt-4o-mini"}},
+            "mastra__threadId":"private-parent-thread", "mastra__resourceId":"private-parent-resource"}
+        }))).await?;
+        task.abort();
+        {
+            let calls = captured.lock().unwrap();
+            let first = calls
+                .first()
+                .ok_or_else(|| format!("No builder request: {body}"))?;
+            assert_eq!(first["model"], "gpt-4o-mini");
+            assert!(first["input"].to_string().contains(prompt), "{first}");
+            assert!(!first.to_string().contains("private-parent-"));
+        }
+        if skip_save || id.is_empty() {
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+            let error = body["error"].as_str().ok_or("no failure reason")?;
+            assert!(
+                error.contains(if skip_save {
+                    "never called save-workflow"
+                } else {
+                    "save-workflow:"
+                }),
+                "{body}"
+            );
+            assert!(body.get("workflowId").is_none());
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body, json!({"summary":"Saved.","workflowId":id}));
+            let (status, detail) = send(
+                &router,
+                Method::GET,
+                "/api/stored/workflows/delegated-wait",
+                None,
+            )
+            .await?;
+            assert_eq!(status, StatusCode::OK, "{detail}");
+            assert_eq!(detail["graph"][0]["duration"], 1);
+        }
+    }
+    Ok(())
+}

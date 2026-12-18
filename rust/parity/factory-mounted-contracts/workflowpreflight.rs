@@ -103,3 +103,31 @@ async fn builder_rejects_unresolved_mapping_without_overwriting_a_valid_graph() 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn stored_workflow_preflight_rejects_unregistered_classifier_before_insert() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let id = "mounted-workflow-preflight-missing-classifier";
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": id,
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object"},
+            "graph": [{"type": "classifier", "id": "route", "classifierId": "not-registered"}]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(body["error"].as_str().is_some_and(|error| error.contains("classifierId") && error.contains("not-registered")), "{body}");
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM mastra_workflow_definitions WHERE id=$1")
+            .bind(id)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}

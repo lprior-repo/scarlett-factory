@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 
 use super::factory_mastra_api_stored_extra;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
+#[path = "factory-agent-create-workflow.rs"]
+mod create_workflow;
 #[path = "factory-agent-direct-inbox.rs"]
 mod direct_inbox;
 #[path = "factory-agent-save-workflow.rs"]
@@ -1419,6 +1421,10 @@ pub(super) async fn execute_agent_tool(
     };
     if assigned_tool(agent, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
+    }
+    if tool_id == "create-workflow" {
+        return create_workflow::execute(storage, request, data, object.remove("requestContext"))
+            .await;
     }
     if matches!(
         tool_id.as_str(),
