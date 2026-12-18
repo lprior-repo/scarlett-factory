@@ -228,6 +228,40 @@ async fn bulk_restart_restarts_waiting_run_from_its_checkpoint() -> TestResult {
 }
 
 #[tokio::test]
+async fn bulk_restart_reaches_eligible_run_past_full_pages_of_held_runs() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    // Two full pages of held runs: the cursor must advance across two page boundaries to reach the tail.
+    let held = 2 * super::execution::BULK_RESTART_BATCH_SIZE as usize;
+    for index in 0..held {
+        let run_id = format!("a-page-held-{index:05}");
+        seed_running_run(&pool, &run_id, true).await?;
+        let claim = claim_run_ownership(&pool, &run_id, "bulk-restart-page-owner", 60_000, false, None).await?;
+        assert!(claim.acquired, "{run_id}");
+    }
+    // run_id is TEXT compared in byte order, so this sorts after every held run: a sweep that
+    // examines only its first page never reaches it.
+    seed_running_run(&pool, "z-page-eligible", true).await?;
+
+    assert_eq!(post(&router, ROUTE_ASYNC).await?, message());
+
+    let header = stored_header(&pool, "z-page-eligible").await?;
+    assert_eq!(
+        header["status"],
+        json!("success"),
+        "an eligible run behind a full page of lease-held runs must still be restarted: {header}"
+    );
+    assert!(header.get("result").is_some(), "{header}");
+    let still_held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id LIKE 'a-page-held-%' AND status = 'running'",
+    )
+    .bind(WORKFLOW)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(still_held, held as i64, "held runs must be skipped, not stolen");
+    Ok(())
+}
+
+#[tokio::test]
 async fn bulk_restart_skips_run_held_by_live_owner() -> TestResult {
     let (_db, pool, router) = mounted().await?;
     seed_running_run(&pool, "bulk-restart-held", true).await?;

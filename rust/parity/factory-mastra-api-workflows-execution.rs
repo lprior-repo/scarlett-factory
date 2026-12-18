@@ -25,7 +25,7 @@ use super::{
 
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
-const BULK_RESTART_CANDIDATE_LIMIT: i64 = 256;
+pub(super) const BULK_RESTART_BATCH_SIZE: i64 = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum StartError {
@@ -465,31 +465,67 @@ pub(super) async fn bulk_restart_sweep(
     workflow_id: &str,
     workflow: &Value,
 ) {
-    let run_ids = match sqlx::query_scalar::<_, String>(
-        "SELECT run_id FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND status IN ('running','waiting') ORDER BY run_id LIMIT $2",
+    // A fixed high-water mark bounds the sweep to the active set as it stood when it began:
+    // runs created with later ids while it runs belong to the next sweep instead of extending this one.
+    let watermark = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT MAX(run_id) FROM public.mastra_workflow_runs \
+         WHERE workflow_name = $1 AND status IN ('running','waiting')",
     )
     .bind(workflow_id)
-    .bind(BULK_RESTART_CANDIDATE_LIMIT)
-    .fetch_all(pool)
+    .fetch_one(pool)
     .await
     {
-        Ok(run_ids) => run_ids,
+        Ok(watermark) => watermark,
         Err(cause) => {
             tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
             return;
         }
     };
+    let Some(watermark) = watermark else {
+        tracing::info!(workflow_id, restarted = 0, skipped = 0, "Bulk restart sweep finished");
+        return;
+    };
     let headers = HeaderMap::new();
     let mut restarted = 0_usize;
     let mut skipped = 0_usize;
-    for run_id in run_ids {
-        let run = MountedRun { pool, workflow_id, workflow, run_id: &run_id };
-        match replay_execution(run, "restart", None, &headers).await {
-            Ok(_) => restarted += 1,
+    let mut cursor = String::new();
+    loop {
+        let run_ids = match sqlx::query_scalar::<_, String>(
+            "SELECT run_id FROM public.mastra_workflow_runs \
+             WHERE workflow_name = $1 AND status IN ('running','waiting') AND run_id > $2 AND run_id <= $3 \
+             ORDER BY run_id LIMIT $4",
+        )
+        .bind(workflow_id)
+        .bind(&cursor)
+        .bind(&watermark)
+        .bind(BULK_RESTART_BATCH_SIZE)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(run_ids) => run_ids,
             Err(cause) => {
-                tracing::warn!(%cause, workflow_id, %run_id, "Skipped workflow run during bulk restart");
-                skipped += 1;
+                tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+                return;
             }
+        };
+        let Some(last) = run_ids.last() else { break };
+        // Keyset, not OFFSET: restarted rows leave the active set mid-sweep, so an offset would skip rows.
+        // The cursor advances past skipped runs too; a lease-held run must not hide the eligible ones after it.
+        // Termination needs no visit cap: the cursor strictly increases over the unique (workflow_name, run_id)
+        // key and pages cannot pass the watermark, so the finite key range below it is exhausted.
+        cursor = last.clone();
+        for run_id in &run_ids {
+            let run = MountedRun { pool, workflow_id, workflow, run_id };
+            match replay_execution(run, "restart", None, &headers).await {
+                Ok(_) => restarted += 1,
+                Err(cause) => {
+                    tracing::warn!(%cause, workflow_id, %run_id, "Skipped workflow run during bulk restart");
+                    skipped += 1;
+                }
+            }
+        }
+        if run_ids.len() < BULK_RESTART_BATCH_SIZE as usize {
+            break;
         }
     }
     tracing::info!(workflow_id, restarted, skipped, "Bulk restart sweep finished");
