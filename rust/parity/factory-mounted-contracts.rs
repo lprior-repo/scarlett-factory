@@ -149,3 +149,5 @@ mod storedworkflows;
 mod storedworkspaces;
 #[path = "factory-mounted-contracts/workflowcatalog.rs"]
 mod workflowcatalog;
+#[path = "factory-mounted-contracts/workflowpreflight.rs"]
+mod workflowpreflight;

@@ -370,6 +370,8 @@ mod factory_mastra_api_workflow_stream;
 mod factory_mastra_api_workflows;
 #[path = "factory-workflow-live-catalog.rs"]
 mod factory_workflow_live_catalog;
+#[path = "factory-workflow-preflight.rs"]
+mod factory_workflow_preflight;
 #[path = "factory-mastra-api-workspaces.rs"]
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]

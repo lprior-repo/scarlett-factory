@@ -44,7 +44,18 @@ pub(in crate::units) async fn save_workflow_definition(
             );
         }
     }
-    if let Err(error) = persist(pool, readiness, definitions).await {
+    if let Err(error) = ensure_tables(pool, readiness).await {
+        tracing::error!(%error, "Workflow storage unavailable");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    if let Err(error) = super::super::factory_workflow_preflight::validate(pool, config).await {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error, headers);
+    }
+    if let Err(error) = persist(pool, definitions).await {
         tracing::error!(%error, "Workflow definition transaction failed");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -66,10 +77,8 @@ pub(in crate::units) async fn save_workflow_definition(
 
 async fn persist<'a>(
     pool: &PgPool,
-    readiness: &Readiness,
     definitions: impl Iterator<Item = &'a Value>,
 ) -> Result<(), sqlx::Error> {
-    ensure_tables(pool, readiness).await?;
     let mut tx = pool.begin().await?;
     for definition in definitions {
         sqlx::query(SAVE)
