@@ -15,12 +15,43 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
         json!({"success":true})
     );
 
+    assert_dispatcher_inactive(&router).await?;
+
+    let mut storage =
+        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    storage.dispatch_enabled = true;
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown.clone());
+    let feed = std::sync::Arc::new(crate::units::Feed::default());
+    let worker = tokio::spawn(runtime.clone().run(storage.clone(), feed.clone(), shutdown));
+    let router = crate::units::router(
+        storage,
+        feed,
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    )
+    .layer(axum::Extension(worker.abort_handle()));
     let (status, headers, ready) = raw(&router, Method::GET, "/ready", None).await?;
     assert_eq!(status, StatusCode::OK, "{ready:?}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         serde_json::from_slice::<Value>(&ready)?,
         json!({"status":"ready"})
+    );
+    stop.send(true)?;
+    timeout(Duration::from_secs(5), worker).await??;
+    assert_dispatcher_inactive(&router).await
+}
+
+async fn assert_dispatcher_inactive(router: &Router) -> TestResult {
+    let (status, headers, body) = raw(router, Method::GET, "/ready", None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body)?,
+        json!({"status":"unavailable","reason":"dispatcher_inactive"})
     );
     Ok(())
 }
