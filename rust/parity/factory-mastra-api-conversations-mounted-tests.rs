@@ -589,3 +589,81 @@ async fn mounted_conversations_agent_gates() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn conversation_path_parameter_round_trips_encoded_slash_and_percent()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::start().await?;
+    let id = "ticket/50%";
+    let created = fixture
+        .create_conversation(
+            json!({"agent_id":AGENT,"conversation_id":id,"resource_id":RESOURCE_A}),
+            Some(RESOURCE_A),
+        )
+        .await?;
+    assert_eq!(created["id"], id);
+    let (status, found) = fixture
+        .send(
+            Method::GET,
+            "/api/v1/conversations/ticket%2F50%25",
+            Some(RESOURCE_A),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["id"], id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_delete_waits_for_parent_locked_append() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::start().await?;
+    let id = "conversation-append-delete-race";
+    fixture
+        .create_conversation(
+            json!({"agent_id":AGENT,"conversation_id":id,"resource_id":RESOURCE_A}),
+            Some(RESOURCE_A),
+        )
+        .await?;
+    let mut writer = fixture.pool.begin().await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *writer)
+        .await?;
+    let content = json!({"format":2,"parts":[{"type":"text","text":"last write"}]}).to_string();
+    let message = mastra_pg::mastra_memory::NewMessage {
+        id: "race-message",
+        thread_id: id,
+        resource_id: RESOURCE_A,
+        content: &content,
+        role: "assistant",
+        created_at: None,
+    };
+    mastra_pg::mastra_memory::append_turn_in(&mut writer, &[message], None).await?;
+    let path = format!("/api/v1/conversations/{id}");
+    let mut delete = std::pin::pin!(fixture.send(Method::DELETE, &path, Some(RESOURCE_A), None));
+    let blocked = async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE pid <> $1 AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(&fixture.pool)
+            .await?;
+            if blocked {
+                break Ok::<(), sqlx::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        result = &mut delete => return Err(format!("delete bypassed writer: {:?}", result?).into()),
+        observed = timeout(REQUEST_LIMIT, blocked) => observed??,
+    }
+    writer.commit().await?;
+    let (status, body) = delete.await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fixture.message_count(id).await?, 0);
+    assert_eq!(fixture.thread_resource(id).await?, None);
+    Ok(())
+}
