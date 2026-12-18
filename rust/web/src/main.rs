@@ -11,6 +11,7 @@ mod card_timeline;
 mod command_palette;
 mod create_board;
 mod dates;
+mod datasets;
 mod factory_switcher;
 mod feed;
 mod flow_count;
@@ -137,6 +138,8 @@ enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/datasets?:dataset_id")]
+    Datasets { project_id: String, dataset_id: Option<String> },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
     #[route("/factories/:project_id/settings")]
@@ -587,6 +590,11 @@ fn Attention(project_id: String) -> Element {
 }
 
 #[component]
+fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
+    rsx! { datasets::DatasetsPage { project_id, dataset_id } }
+}
+
+#[component]
 fn Knowledge(project_id: String) -> Element {
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let child = match &*features.read() {
@@ -898,6 +906,7 @@ fn Sidebar(active: String) -> Element {
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }
+                Link { to: Route::Datasets { project_id: project.id.clone(), dataset_id: None }, "Datasets" }
                 Link { to: Route::Workflows {}, "Workflow runs" }
                 Link { to: Route::StoredAgents {}, "Stored agents" }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
