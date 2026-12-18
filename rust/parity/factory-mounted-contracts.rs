@@ -105,6 +105,8 @@ mod agentbrowser;
 mod agentcards;
 #[path = "factory-mounted-contracts/agentclone.rs"]
 mod agentclone;
+#[path = "factory-mounted-contracts/enhanceprompt.rs"]
+mod enhanceprompt;
 #[path = "factory-mounted-contracts/agentidle.rs"]
 mod agentidle;
 #[path = "factory-mounted-contracts/agentlifecycle.rs"]

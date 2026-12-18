@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ mod workflow_management;
 mod workspace_reads;
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
-use super::{Original, ProjectReads, native_json};
+use super::{ProjectReads, native_json};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -923,8 +923,14 @@ pub(super) fn root_not_expected(received: &str, headers: &axum::http::HeaderMap)
 }
 
 pub(super) async fn enhance_instructions(
-    State(_original): State<Original>,
-    Path(_agent_id): Path<String>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(models): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::models::Selections>,
+    >,
+    Extension(readiness): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
+    >,
+    Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
     if !factory_request_gate::local_request(&request) {
@@ -970,11 +976,31 @@ pub(super) async fn enhance_instructions(
             request.headers(),
         );
     }
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
+    let agent = match agent_detail(&storage, &readiness, &agent_id, &serde_json::Map::new()).await {
+        Ok(Some(agent)) => agent,
+        Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
+        Err(_) => return snapshot_unavailable(&request),
+    };
+    use super::factory_mastra_api_agent_generate::{NO_MODEL_ERROR, enhance};
+    use super::factory_mastra_api_stored_agents::models::Selections;
+    let Some(model) = Selections::generation(Some(&models), &agent_id, &agent, false).await else {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":NO_MODEL_ERROR}),
+            request.headers(),
+        );
+    };
+    match enhance::execute(
+        &model,
+        object["instructions"].as_str().unwrap_or_default(),
+        object["comment"].as_str().unwrap_or_default(),
         request.headers(),
     )
+    .await
+    {
+        Ok(body) => native_json(StatusCode::OK, body, request.headers()),
+        Err(response) => response,
+    }
 }
 
 pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {

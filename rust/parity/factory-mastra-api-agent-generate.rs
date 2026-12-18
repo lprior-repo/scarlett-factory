@@ -28,6 +28,8 @@ mod data_stream;
 mod deprecated;
 #[path = "factory-mastra-api-agent-generate/idle.rs"]
 mod idle;
+#[path = "factory-mastra-api-agent-generate/enhance.rs"]
+pub(super) mod enhance;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
 #[path = "factory-mastra-api-agent-generate/observer_commit.rs"]
@@ -131,7 +133,7 @@ fn request_run_id(input: &Value) -> Result<String, String> {
     }
 }
 
-const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
+pub(super) const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
 
