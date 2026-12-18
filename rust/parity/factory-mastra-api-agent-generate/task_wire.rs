@@ -78,7 +78,7 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
         }
         Some("result") | None
             if (task_name(name).is_some()
-                || super::super::factory_mastra_api_agents::listing_name(name).is_some())
+                || super::super::factory_mastra_api_agents::builder_name(name).is_some())
                 && invocation.get("result").is_some() =>
         {
             sorted(&invocation["result"])
@@ -230,7 +230,10 @@ mod tests {
             None,
         );
         assert_eq!(messages[1]["content"][0]["tool_use_id"], "toolu_error");
-        assert_eq!(messages[1]["content"][0]["content"], "task storage unavailable");
+        assert_eq!(
+            messages[1]["content"][0]["content"],
+            "task storage unavailable"
+        );
         assert_eq!(messages[1]["content"][0]["is_error"], true);
     }
 

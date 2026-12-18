@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
+use super::factory_mastra_api_agents::BuilderStore;
 use super::factory_mastra_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
@@ -253,6 +254,11 @@ pub(super) async fn handle(
     };
     let job = queue::Generation {
         storage,
+        readiness: parts
+            .extensions
+            .get::<std::sync::Arc<super::factory_mastra_api_stored_extra::Readiness>>()
+            .cloned()
+            .unwrap_or_default(),
         auth,
         judge,
         #[cfg(test)]
@@ -280,6 +286,7 @@ pub(super) async fn handle(
 async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) -> Response {
     let queue::Generation {
         storage,
+        readiness,
         auth,
         judge,
         #[cfg(test)]
@@ -437,7 +444,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 .and_then(task_wire::task_name)
                 .is_some()
         });
-    let listing_stream = is_stream
+    let builder_stream = is_stream
         && agent_id == "workflow-builder"
         && input.get("memory").is_none()
         && (provider == AgentProvider::Native(WireKind::OpenAi)
@@ -445,11 +452,11 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         && tools.iter().all(|tool| {
             tool["name"]
                 .as_str()
-                .and_then(super::factory_mastra_api_agents::listing_name)
+                .and_then(super::factory_mastra_api_agents::builder_name)
                 .is_some()
         });
     if !task_stream
-        && !listing_stream
+        && !builder_stream
         && !tools.is_empty()
         && (is_stream
             || input.get("memory").is_some()
@@ -612,7 +619,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             };
             if let AgentProvider::Native(kind) = provider {
                 request::apply_cache(kind, &system, &mut wire.body);
-                if task_stream || (listing_stream && matches!(kind, WireKind::Anthropic)) {
+                if task_stream || (builder_stream && matches!(kind, WireKind::Anthropic)) {
                     task_wire::attach(&mut wire, &tools, kind);
                 }
             }
@@ -630,11 +637,15 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 turns: &turns,
                 headers: &headers,
                 retry: (task_stream
-                    || listing_stream
+                    || builder_stream
                     || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
                 .then_some((http, wire)),
                 memory,
                 subscription: Some(thread_guard),
+                builder: (builder_stream && !tools.is_empty()).then(|| BuilderStore {
+                    pool: storage.pool.clone(),
+                    readiness,
+                }),
                 framing,
                 run_id: &run_id,
             })
@@ -679,6 +690,10 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &turns,
                 &active,
                 &registered,
+                &BuilderStore {
+                    pool: storage.pool.clone(),
+                    readiness,
+                },
                 stored.map(|run| (&storage.pool, run)),
                 &headers,
                 &run_id,
@@ -801,6 +816,7 @@ async fn tool_run_result(
     turns: &[request::Turn<'_>],
     active: &[&str],
     registered: &[&str],
+    builder: &BuilderStore,
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
     run_id: &str,
@@ -821,15 +837,9 @@ async fn tool_run_result(
         },
         wire,
         (first, completion::provider_headers(response_headers)),
-        &|name| {
-            if !registered.contains(&name) {
-                return Ok(None);
-            }
-            super::factory_mastra_api_agents::listing(name)
-                .map(Some)
-                .ok_or_else(|| {
-                    factory_turn::FactoryError::new("No recorded handler for this registered tool")
-                })
+        &super::factory_mastra_api_agents::BuilderResolver {
+            registered,
+            builder,
         },
         active,
     )

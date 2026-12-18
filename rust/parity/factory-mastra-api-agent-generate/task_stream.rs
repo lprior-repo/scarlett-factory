@@ -1,5 +1,5 @@
 use super::super::super::{
-    factory_mastra_api_agents::{listing, listing_name},
+    factory_mastra_api_agents::builder_name,
     factory_mastra_task_state::{Snapshot, to_llm_message},
     factory_mastra_task_store::answer,
     factory_mastra_task_tools::TaskTool,
@@ -54,7 +54,7 @@ impl Turn {
                 if memory.is_some() {
                     task_wire::task_name(name).map(|t| t.as_str())
                 } else {
-                    listing_name(name)
+                    builder_name(name)
                 }
             })
             .collect::<Option<Vec<_>>>()?;
@@ -89,7 +89,7 @@ fn anthropic_frame<'a>(
             let requested = content["name"].as_str().ok_or(invalid)?;
             let name = task_wire::task_name(requested)
                 .map(|name| name.as_str())
-                .or_else(|| listing_name(requested))
+                .or_else(|| builder_name(requested))
                 .filter(|name| active.contains(name))
                 .ok_or(invalid)?;
             let id = content["id"]
@@ -185,10 +185,10 @@ enum TaskToolResult {
 }
 
 impl TaskToolResult {
-    fn from_listing(value: Option<Value>) -> Self {
+    fn from_builder(value: Result<Value, String>) -> Self {
         match value {
-            Some(value) => Self::from_value(value),
-            None => Self::ErrorText("Listing snapshot is missing this tool".to_owned()),
+            Ok(value) => Self::from_value(value),
+            Err(message) => Self::ErrorText(message),
         }
     }
 
@@ -357,7 +357,8 @@ impl Relay {
                 };
                 TaskToolResult::from_value(result)
             } else {
-                TaskToolResult::from_listing(listing(call.name()))
+                let builder = self.builder.as_ref().ok_or(invalid)?;
+                TaskToolResult::from_builder(builder.call(call.name(), call.args()).await)
             };
             result.apply(&mut invocation);
             emit(&self.projection.run_id, out, "tool-result", &invocation);
@@ -440,14 +441,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stateless_turns_only_accept_read_only_listings() {
+    fn stateless_turns_accept_builder_tools_but_not_memory_tasks() {
         let mut wire = WireRequest {
             path: "/v1/responses".into(),
             headers: Default::default(),
             body: json!({"tools":[{"name":"list-available-agents"}]}),
         };
         assert!(Turn::new(&wire, None).is_some());
-        for name in ["task_write", "save-workflow", "unknown"] {
+        wire.body["tools"] = json!([{"name":"save-workflow"}]);
+        assert!(Turn::new(&wire, None).is_some());
+        for name in ["task_write", "unknown"] {
             wire.body["tools"] = json!([{"name":"list-available-agents"},{"name":name}]);
             assert!(Turn::new(&wire, None).is_none());
         }
@@ -503,7 +506,10 @@ mod tests {
         }))
         .apply(&mut invocation);
         assert_eq!(invocation["state"], "output-error");
-        assert_eq!(invocation["errorText"], "Tool input validation failed for task_write");
+        assert_eq!(
+            invocation["errorText"],
+            "Tool input validation failed for task_write"
+        );
     }
 
     #[test]
@@ -513,15 +519,24 @@ mod tests {
             "toolName":"list-available-workflows",
             "args":{}
         });
-        TaskToolResult::from_listing(None).apply(&mut invocation);
+        TaskToolResult::from_builder(Err("Listing snapshot is missing this tool".to_owned()))
+            .apply(&mut invocation);
         assert_eq!(invocation["state"], "output-error");
-        assert_eq!(invocation["errorText"], "Listing snapshot is missing this tool");
+        assert_eq!(
+            invocation["errorText"],
+            "Listing snapshot is missing this tool"
+        );
     }
 
     #[test]
     fn task_storage_errors_are_mapped_to_error_text() {
         let mut invocation = payload(
-            &ToolCall::new("call_failed".into(), "task_check", "call_failed".into(), json!({})),
+            &ToolCall::new(
+                "call_failed".into(),
+                "task_check",
+                "call_failed".into(),
+                json!({}),
+            ),
             WireKind::OpenAi,
         );
         TaskToolResult::from_value(json!({
@@ -532,7 +547,10 @@ mod tests {
         }))
         .apply(&mut invocation);
         assert_eq!(invocation["state"], "output-error");
-        assert_eq!(invocation["errorText"], "Failed to check tasks: database unavailable");
+        assert_eq!(
+            invocation["errorText"],
+            "Failed to check tasks: database unavailable"
+        );
     }
 
     #[test]

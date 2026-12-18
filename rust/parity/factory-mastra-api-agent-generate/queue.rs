@@ -20,6 +20,7 @@ const TURN_LIMIT: Duration = Duration::from_secs(180);
 
 pub(super) struct Generation {
     pub storage: ProjectReads,
+    pub readiness: std::sync::Arc<super::super::factory_mastra_api_stored_extra::Readiness>,
     pub auth: RequestAuth,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]

@@ -1,7 +1,8 @@
-use super::{
-    HeaderMap, PgPool, Readiness, Response, StatusCode, Value, ensure_tables, err, json,
-    native_json,
-};
+use super::{PgPool, Readiness, StatusCode, Value, ensure_tables, json};
+
+fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
+    (status, json!({"error":message.into()}))
+}
 
 const SAVE: &str = r#"INSERT INTO mastra_workflow_definitions
     (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"createdAt","updatedAt")
@@ -15,24 +16,23 @@ pub(in crate::units) async fn save_workflow_definition(
     pool: &PgPool,
     readiness: &Readiness,
     config: &Value,
-    headers: &HeaderMap,
-) -> Response {
+) -> (StatusCode, Value) {
     let dependencies = match config.get("dependencies") {
         None => &[][..],
         Some(Value::Array(values)) => values.as_slice(),
-        Some(_) => return err(StatusCode::BAD_REQUEST, "Invalid request body", headers),
+        Some(_) => return err(StatusCode::BAD_REQUEST, "Invalid request body"),
     };
     let definitions = dependencies.iter().chain(std::iter::once(config));
     for definition in definitions.clone() {
         let (Some(id), Some(graph)) = (definition["id"].as_str(), definition["graph"].as_array())
         else {
-            return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+            return err(StatusCode::BAD_REQUEST, "Invalid request body");
         };
         if id.is_empty()
             || !definition["inputSchema"].is_object()
             || !definition["outputSchema"].is_object()
         {
-            return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+            return err(StatusCode::BAD_REQUEST, "Invalid request body");
         }
         if graph.is_empty() {
             return err(
@@ -40,28 +40,19 @@ pub(in crate::units) async fn save_workflow_definition(
                 format!(
                     "Dynamic workflow \"{id}\" failed validation with 1 issue(s):\n- [empty-graph] graph: Workflow graph must contain at least one step."
                 ),
-                headers,
             );
         }
     }
     if let Err(error) = ensure_tables(pool, readiness).await {
         tracing::error!(%error, "Workflow storage unavailable");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
     }
     if let Err(error) = super::super::factory_workflow_preflight::validate(pool, config).await {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error, headers);
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error);
     }
     if let Err(error) = persist(pool, definitions).await {
         tracing::error!(%error, "Workflow definition transaction failed");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
     }
     let mut response = json!({"ok":true,"id":config["id"]});
     if !dependencies.is_empty() {
@@ -72,7 +63,7 @@ pub(in crate::units) async fn save_workflow_definition(
                 .collect(),
         );
     }
-    native_json(StatusCode::OK, response, headers)
+    (StatusCode::OK, response)
 }
 
 async fn persist<'a>(

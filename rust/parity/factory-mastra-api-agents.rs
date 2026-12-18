@@ -1083,41 +1083,12 @@ async fn dispatch_tool(
     if tool_id == "notification-inbox" {
         return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
     }
-    let pool = &storage.pool;
-    if tool_id == "save-workflow" {
-        return save_workflow::execute(data, pool, readiness, headers).await;
-    }
-    if tool_id == "list-available-workflows" {
-        let result = async {
-            factory_mastra_api_stored_extra::ensure_tables(pool, readiness).await?;
-            super::factory_workflow_live_catalog::builder_listing(pool, &LISTING_SNAPSHOT[tool_id])
-                .await
-        }
-        .await;
-        return match result {
-            Ok(value) => native_json(StatusCode::OK, value, headers),
-            Err(cause) => {
-                tracing::error!(%cause,"workflow tool discovery failed");
-                native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Error getting workflows"}),
-                    headers,
-                )
-            }
-        };
+    if builder_name(tool_id).is_some() {
+        let (status, body) = builder_call(tool_id, data, &storage.pool, readiness).await;
+        return native_json(status, body, headers);
     }
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(tool_id) {
         return super::native_raw_json(StatusCode::OK, task_tool.http_answer(data), headers);
-    }
-    if listing_name(tool_id).is_some() {
-        return match listing(tool_id) {
-            Some(value) => native_json(StatusCode::OK, value, headers),
-            None => native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "Listing snapshot is missing this tool"}),
-                headers,
-            ),
-        };
     }
     if REGISTRY_SNAPSHOT["toolDetails"].get(tool_id).is_none() {
         return native_json(
@@ -1133,9 +1104,95 @@ async fn dispatch_tool(
     )
 }
 
+pub(super) fn builder_name(tool_id: &str) -> Option<&'static str> {
+    match tool_id {
+        "save-workflow" => Some("save-workflow"),
+        _ => listing_name(tool_id),
+    }
+}
+
+async fn builder_call(
+    name: &str,
+    data: &Value,
+    pool: &sqlx::PgPool,
+    readiness: &factory_mastra_api_stored_extra::Readiness,
+) -> (StatusCode, Value) {
+    match name {
+        "save-workflow" => save_workflow::execute(data, pool, readiness).await,
+        "list-available-workflows" => {
+            let result = async {
+                factory_mastra_api_stored_extra::ensure_tables(pool, readiness).await?;
+                super::factory_workflow_live_catalog::builder_listing(pool, &LISTING_SNAPSHOT[name])
+                    .await
+            }
+            .await;
+            match result {
+                Ok(value) => (StatusCode::OK, value),
+                Err(cause) => {
+                    tracing::error!(%cause, "workflow tool discovery failed");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error getting workflows"}),
+                    )
+                }
+            }
+        }
+        _ => match listing(name) {
+            Some(value) => (StatusCode::OK, value),
+            None => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Listing snapshot is missing this tool"}),
+            ),
+        },
+    }
+}
+
+pub(super) struct BuilderStore {
+    pub pool: sqlx::PgPool,
+    pub readiness: std::sync::Arc<factory_mastra_api_stored_extra::Readiness>,
+}
+
+pub(super) struct BuilderResolver<'a> {
+    pub registered: &'a [&'a str],
+    pub builder: &'a BuilderStore,
+}
+
+impl factory_turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
+    async fn resolve(
+        &self,
+        name: &str,
+        arguments: &str,
+    ) -> factory_turn::responses_tool_loop::Resolution {
+        if !self.registered.contains(&name) {
+            return Ok(None);
+        }
+        if builder_name(name).is_none() {
+            return Err(factory_turn::FactoryError::new(
+                "No handler for this registered tool",
+            ));
+        }
+        let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+            return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
+        };
+        Ok(Some(self.builder.call(name, &args).await))
+    }
+}
+
+impl BuilderStore {
+    pub(super) async fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let (status, body) = builder_call(name, args, &self.pool, &self.readiness).await;
+        if status.is_success() {
+            Ok(body)
+        } else {
+            Err(body.to_string())
+        }
+    }
+}
+
 pub(super) fn listing(tool_id: &str) -> Option<Value> {
     match tool_id {
         "list-available-agents" => Some(json!({"agents":available_agents()})),
+        "list-available-workflows" => None,
         _ => LISTING_SNAPSHOT.get(tool_id).cloned(),
     }
 }

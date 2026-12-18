@@ -132,6 +132,7 @@ async fn test_relay(
             retry: None,
             memory: None,
             subscription: None,
+            builder: None,
             framing: Framing::Sse,
             run_id: STABLE_UUID,
         }),

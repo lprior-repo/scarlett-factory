@@ -50,6 +50,7 @@ pub(super) fn active_tool_definitions(
         let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
         let mut parameters = schema.get_mut("json")?.take();
         if super::task_wire::task_name(id).is_none()
+            && id != "save-workflow"
             && !(parameters["type"] == "object"
                 && parameters["properties"]
                     .as_object()
@@ -373,10 +374,14 @@ pub(super) fn provider_request(
     key_override: Option<&str>,
 ) -> Result<WireRequest, FactoryError> {
     let provider = provider.into();
-    let api_key = key_override.map(str::to_owned).unwrap_or_else(|| match provider {
-        AgentProvider::Native(kind) => kind.api_key(),
-        AgentProvider::Chat(chat) => factory_turn::models_dev::api_key(chat.name()).unwrap_or_default(),
-    });
+    let api_key = key_override
+        .map(str::to_owned)
+        .unwrap_or_else(|| match provider {
+            AgentProvider::Native(kind) => kind.api_key(),
+            AgentProvider::Chat(chat) => {
+                factory_turn::models_dev::api_key(chat.name()).unwrap_or_default()
+            }
+        });
     provider_request_with_key(
         provider,
         model_id,

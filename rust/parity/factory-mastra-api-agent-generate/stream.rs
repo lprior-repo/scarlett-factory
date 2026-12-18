@@ -560,6 +560,7 @@ struct Relay {
     retry: Option<Retry>,
     memory: Option<StreamTurn>,
     subscription: Option<ThreadRunGuard>,
+    builder: Option<super::BuilderStore>,
 }
 
 impl Relay {
@@ -824,6 +825,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) retry: Option<(RigHttp, WireRequest)>,
     pub(super) memory: Option<StreamTurn>,
     pub(super) subscription: Option<ThreadRunGuard>,
+    pub(super) builder: Option<super::BuilderStore>,
     pub(super) framing: Framing,
     pub(super) run_id: &'a str,
 }
@@ -895,6 +897,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             pending: false,
         }),
         subscription,
+        builder: input.builder,
         memory,
     }
 }

@@ -4,6 +4,16 @@ use tokio::sync::oneshot;
 
 use super::{HeaderMap, RigHttp, STABLE_UUID, WireRequest, tool_run_result};
 
+fn builder() -> super::BuilderStore {
+    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        "postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity",
+    );
+    super::BuilderStore {
+        pool: storage.pool,
+        readiness: Default::default(),
+    }
+}
+
 fn call(name: &str) -> Value {
     json!({"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":name,"arguments":"{}"}]})
 }
@@ -46,6 +56,7 @@ async fn continuation_provider_failure_is_not_reported_as_an_unported_route() {
             &[],
             &["list-available-tools"],
             &["list-available-tools"],
+            &builder(),
             None,
             &HeaderMap::new(),
             STABLE_UUID,
@@ -101,6 +112,7 @@ async fn rig_loopback_continuation_preserves_call_result_pairs() {
         &[],
         &["list-available-agents", "list-available-tools"],
         &["list-available-agents", "list-available-tools"],
+        &builder(),
         None,
         &HeaderMap::new(),
         STABLE_UUID,
@@ -136,6 +148,7 @@ async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
         &[],
         &["unimplemented-tool"],
         &["unimplemented-tool"],
+        &builder(),
         None,
         &HeaderMap::new(),
         STABLE_UUID,

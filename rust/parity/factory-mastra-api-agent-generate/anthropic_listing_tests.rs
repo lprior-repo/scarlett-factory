@@ -83,8 +83,7 @@ async fn child() -> TestResult {
     if std::env::var_os("SCARLETT_OPENAI_LISTING_CHILD").is_some() {
         return openai_child().await;
     }
-    let storage =
-        test_support::storage_at("postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity");
+    let storage = test_support::storage_at(&std::env::var("SCARLETT_LISTING_DB")?);
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
     let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown);
     let app = router(
@@ -135,14 +134,11 @@ async fn child() -> TestResult {
     );
     assert!(events.iter().any(|event| event["type"] == "finish"));
     assert!(text.ends_with("data: [DONE]\n\n"));
-    let disallowed = json!({"messages":[{"role":"user","content":"Save a workflow."}],"model":"anthropic/claude-sonnet-4-5","activeTools":["save-workflow"]});
-    let response = client
-        .post(&url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(disallowed.to_string())
-        .send()
-        .await?;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let saved=client.post(format!("http://{addr}/api/stored/workflows"))
+        .header(header::CONTENT_TYPE,"application/json")
+        .body(json!({"id":"discovered-at-runtime","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":[{"type":"sleep","id":"wait","duration":1}]}).to_string())
+        .send().await?;
+    assert_eq!(saved.status(), StatusCode::OK);
     let response = timeout(
         WAIT,
         client
@@ -372,6 +368,8 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
         "{}::anthropic_listing_front_door_stream_and_failure",
         module_path!().split_once("::").unwrap().1
     );
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let database_url = db.url().to_string();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = Command::new(executable)
             .arg("--exact")
@@ -379,6 +377,7 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
             .arg("--nocapture")
             .env_clear()
             .env("SCARLETT_ANTHROPIC_LISTING_CHILD", "yes")
+            .env("SCARLETT_LISTING_DB", database_url)
             .env("ANTHROPIC_BASE_URL", format!("http://{addr}/v1"))
             .env("ANTHROPIC_API_KEY", "synthetic")
             .stdout(Stdio::piped())
@@ -460,6 +459,17 @@ async fn anthropic_listing_front_door_stream_and_failure() -> TestResult {
     assert_eq!(results.len(), 2);
     assert_eq!(results[0]["tool_use_id"], "toolu_a");
     assert_eq!(results[1]["tool_use_id"], "toolu_b");
+    let live: Value = serde_json::from_str(
+        results[1]["content"]
+            .as_str()
+            .ok_or("missing workflow listing")?,
+    )?;
+    assert!(
+        live["workflows"]
+            .as_array()
+            .is_some_and(|flows| flows.iter().any(|w| w["id"] == "discovered-at-runtime")),
+        "{live}"
+    );
     let messages = requests[10]["messages"].as_array().unwrap();
     let assistant = &messages[messages.len() - 2];
     assert_eq!(

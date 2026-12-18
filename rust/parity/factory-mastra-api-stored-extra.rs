@@ -310,7 +310,8 @@ async fn workflows(
                     Ok(_) => return invalid_body(headers),
                     Err(response) => return response,
                 };
-                save_workflow_definition(pool, readiness, &config, headers).await
+                let (status, body) = save_workflow_definition(pool, readiness, &config).await;
+                native_json(status, body, headers)
             }
             _ => err(
                 StatusCode::METHOD_NOT_ALLOWED,

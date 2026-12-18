@@ -86,28 +86,20 @@ impl Steps {
     }
 }
 
-type Resolve<'a> = dyn Fn(&str) -> Result<Option<Value>, FactoryError> + Sync + 'a;
+pub type Resolution = Result<Option<Result<Value, String>>, FactoryError>;
 
-pub async fn run<F: Future<Output = Result<(Value, Value), FactoryError>> + Send>(
-    send: impl Fn(WireRequest) -> F + Send,
-    wire: &WireRequest,
-    first: (Value, Value),
-    resolve: &Resolve<'_>,
-    available: &[&str],
-) -> Result<Steps, FactoryError> {
-    run_classified(send, wire, first, resolve, available)
-        .await
-        .map_err(Into::into)
+pub trait Resolver: Sync {
+    fn resolve(&self, name: &str, arguments: &str) -> impl Future<Output = Resolution> + Send;
 }
 
 pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryError>> + Send>(
     send: impl Fn(WireRequest) -> F + Send,
     wire: &WireRequest,
     first: (Value, Value),
-    resolve: &Resolve<'_>,
+    resolve: &impl Resolver,
     available: &[&str],
 ) -> Result<Steps, Error> {
-    let (head, mut next) = advance(wire.body.clone(), first, resolve, available, 1)?;
+    let (head, mut next) = advance(wire.body.clone(), first, resolve, available, 1).await?;
     let mut rest = Vec::new();
     while let Some(body) = next {
         let response = send(WireRequest {
@@ -116,21 +108,21 @@ pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryErr
             body: body.clone(),
         })
         .await?;
-        let (step, following) = advance(body, response, resolve, available, 2 + rest.len())?;
+        let (step, following) = advance(body, response, resolve, available, 2 + rest.len()).await?;
         rest.push(step);
         next = following;
     }
     Ok(Steps::new(head, rest))
 }
 
-fn advance(
+async fn advance(
     body: Value,
     (response, headers): (Value, Value),
-    resolve: &Resolve<'_>,
+    resolve: &impl Resolver,
     available: &[&str],
     count: usize,
 ) -> Result<(Step, Option<Value>), Error> {
-    let calls = answer_calls(&response, resolve, available)?;
+    let calls = answer_calls(&response, resolve, available).await?;
     let next = if calls.is_empty() || count == MAX_STEPS {
         None
     } else {
@@ -147,9 +139,9 @@ fn advance(
     ))
 }
 
-fn answer_calls(
+async fn answer_calls(
     response: &Value,
-    resolve: &Resolve<'_>,
+    resolve: &impl Resolver,
     available: &[&str],
 ) -> Result<Vec<ToolCall>, Error> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {
@@ -167,13 +159,18 @@ fn answer_calls(
                 .ok_or_else(|| FactoryError::new(format!("function_call without {key}")))
         };
         let name = field("name")?;
-        let result = resolve(&name)
+        let item_id = field("id")?;
+        let call_id = field("call_id")?;
+        let arguments = field("arguments")?;
+        let result = resolve
+            .resolve(&name, &arguments)
+            .await
             .map_err(Error::Resolve)?
-            .ok_or_else(|| unknown_tool_message(&name, available));
+            .unwrap_or_else(|| Err(unknown_tool_message(&name, available)));
         calls.push(ToolCall {
-            item_id: field("id")?,
-            call_id: field("call_id")?,
-            arguments: field("arguments")?,
+            item_id,
+            call_id,
+            arguments,
             result,
             name,
         });
@@ -217,6 +214,12 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    impl<F: Fn(&str, &str) -> Resolution + Sync> Resolver for F {
+        async fn resolve(&self, name: &str, arguments: &str) -> Resolution {
+            self(name, arguments)
+        }
+    }
 
     struct Scripted {
         replies: Mutex<VecDeque<(Value, Value)>>,
@@ -272,11 +275,11 @@ mod tests {
             replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
             sent: Mutex::new(Vec::new()),
         };
-        let steps = run(
+        let steps = run_classified(
             |wire| provider.send(wire),
             &wire(),
             ok(call_reply("c1")),
-            &|_| Ok(None),
+            &|_: &str, _: &str| Ok(None),
             &["ghost_tool"],
         )
         .await?;
@@ -343,11 +346,11 @@ mod tests {
             replies: Mutex::new(VecDeque::from([ok(json!({"id":"r2","output":[]}))])),
             sent: Mutex::new(Vec::new()),
         };
-        run(
+        run_classified(
             |wire| provider.send(wire),
             &wire(),
             ok(json!({"output":calls})),
-            &|_| Ok(Some(output.clone())),
+            &|_: &str, _: &str| Ok(Some(Ok(output.clone()))),
             &["task_write"],
         )
         .await?;
@@ -379,11 +382,11 @@ mod tests {
             ),
             sent: Mutex::new(Vec::new()),
         };
-        let steps = run(
+        let steps = run_classified(
             |wire| provider.send(wire),
             &wire(),
             ok(call_reply("c0")),
-            &|_| Ok(None),
+            &|_: &str, _: &str| Ok(None),
             &["ghost_tool"],
         )
         .await?;
@@ -407,11 +410,13 @@ mod tests {
         let mut first = call_reply("c1");
         first["output"][0]["name"] = json!("list-available-workflows");
         let expected = json!({"workflows":[{"id":"code-agent-input-processor"},{"id":"code-agent-output-processor"}]});
-        let steps = run(
+        let steps = run_classified(
             |wire| provider.send(wire),
             &wire(),
             ok(first),
-            &|name| Ok((name == "list-available-workflows").then(|| expected.clone())),
+            &|name: &str, _: &str| {
+                Ok((name == "list-available-workflows").then(|| Ok(expected.clone())))
+            },
             &["list-available-workflows"],
         )
         .await?;
@@ -432,11 +437,11 @@ mod tests {
             replies: Mutex::new(VecDeque::new()),
             sent: Mutex::new(Vec::new()),
         };
-        let result = run(
+        let result = run_classified(
             |wire| provider.send(wire),
             &wire(),
             ok(call_reply("c0")),
-            &|_| Err(FactoryError::new("unavailable registered tool")),
+            &|_: &str, _: &str| Err(FactoryError::new("unavailable registered tool")),
             &["ghost_tool"],
         )
         .await;
