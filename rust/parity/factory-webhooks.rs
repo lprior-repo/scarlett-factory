@@ -264,7 +264,9 @@ async fn github_ingress(
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
         return Ok(GithubIngress::Proxy);
     };
-    if record_linked(pool, &linked, &ingest).await? {
+    if github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?
+        || record_linked(pool, &linked, &ingest).await?
+    {
         Ok(GithubIngress::Acknowledged(ignored))
     } else {
         Ok(GithubIngress::Proxy)
@@ -368,6 +370,8 @@ fn linked_ingest(
 
 #[path = "factory-github-issue-intake.rs"]
 mod github_issues;
+#[path = "factory-github-pull-request.rs"]
+mod github_pull_request;
 
 fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {

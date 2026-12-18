@@ -313,3 +313,87 @@ async fn unmatched_github_issue_waits_for_routing_and_an_unbound_repository_is_i
     assert_eq!(rows, (1, 0));
     Ok(())
 }
+
+#[tokio::test]
+async fn github_pull_request_own_card_closes_replays_and_reopens() -> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    sqlx::query(
+        "INSERT INTO factory_work_items (id,org_id,factory_project_id,title,revision,created_at,updated_at) \
+         VALUES ('7b200000-0000-4000-8000-000000000001','local',$1,'PR 812',1,now(),now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at) \
+         VALUES ('7b300000-0000-4000-8000-000000000001','local',$1,'7b200000-0000-4000-8000-000000000001','work','[\"intake\"]'::jsonb,'[]'::jsonb,'{}'::jsonb,'{}'::jsonb,1,'local',now(),now(),now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,source_key,url,key,state,labels,author,metadata,role,revision,created_at,updated_at) \
+         VALUES ('7b400000-0000-4000-8000-000000000001','local',$1,'7b200000-0000-4000-8000-000000000001','github','github','pull-request','pull-request:github:9901:pull-request:812','github:pull-request:github:9901:pull-request:812','https://github.com/octo/repo/pull/812','#812','open','[]'::jsonb,'alice','{\"githubRepositoryId\":9901,\"githubPullRequestNumber\":812,\"state\":\"open\",\"merged\":false,\"draft\":false}'::jsonb,'origin',1,now(),now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let closed = serde_json::to_vec(&json!({
+        "action":"closed","installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":812,"merged":true,"draft":false}
+    }))?;
+    let (status, body) = deliver_event(&router, "pull_request", "close-812", &closed, signature(&closed)).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let source: (String, Value, i32) = sqlx::query_as(
+        "SELECT state,metadata,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source.0, "merged");
+    assert_eq!(source.1["state"], "closed");
+    assert_eq!(source.1["merged"], true);
+    assert_eq!(source.2, 2);
+    let (status, replay) = deliver_event(&router, "pull_request", "close-812", &closed, signature(&closed)).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
+    let replay_revision: i32 = sqlx::query_scalar(
+        "SELECT revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(replay_revision, source.2);
+
+    let reopened = serde_json::to_vec(&json!({
+        "action":"reopened","installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":812,"merged":false,"draft":true}
+    }))?;
+    let (status, body) = deliver_event(&router, "pull_request", "reopen-812", &reopened, signature(&reopened)).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let source: (String, Value, i32) = sqlx::query_as(
+        "SELECT state,metadata,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source.0, "open");
+    assert_eq!(source.1["state"], "open");
+    assert_eq!(source.1["merged"], false);
+    assert_eq!(source.1["draft"], true);
+    assert_eq!(source.2, 3);
+    let replay = deliver_event(&router, "pull_request", "close-812", &closed, signature(&closed)).await?;
+    assert_eq!(replay.0, StatusCode::ACCEPTED);
+    let mut other: Value = serde_json::from_slice(&closed)?;
+    other["repository"]["id"] = json!(9902);
+    other["repository"]["full_name"] = json!("octo/other");
+    let other = serde_json::to_vec(&other)?;
+    let unrelated = deliver_event(&router, "pull_request", "other-812", &other, signature(&other)).await?;
+    assert_eq!(unrelated.0, StatusCode::ACCEPTED);
+    let persisted: (String, i32) = sqlx::query_as(
+        "SELECT state,revision FROM factory_work_item_sources WHERE id='7b400000-0000-4000-8000-000000000001'",
+    ).fetch_one(&fx.pool).await?;
+    assert_eq!(persisted, ("open".to_owned(), 3));
+    Ok(())
+}
