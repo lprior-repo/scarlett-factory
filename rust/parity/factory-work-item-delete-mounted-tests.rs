@@ -191,3 +191,37 @@ async fn mounted_delete_uses_only_normalized_cards_and_cleans_normalized_state()
     drop(db);
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_delete_removes_a_card_whose_work_row_is_missing() -> TestResult {
+    let (db, router, pool) = fixture().await?;
+    let orphan: &str = "74000000-0000-4000-8000-000000000006";
+    db.apply(
+        "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, \
+             stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at) \
+         VALUES ('74000000-0000-4000-8000-000000000006', 'local', '74000000-0000-4000-8000-000000000001', \
+             '74000000-0000-4000-8000-000000000016', 'work', '[\"intake\"]', '[]', '{}', NULL, 4, 'local', \
+             now(), now(), now())",
+    )
+    .await?;
+    let (status, payload) = delete(&router, orphan).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["ok"], true);
+    let card_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE id = $1::uuid)",
+    )
+    .bind(orphan)
+    .fetch_one(&pool)
+    .await?;
+    assert!(!card_exists);
+    let tombstone_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_item_tombstones WHERE id = $1::uuid AND org_id = 'local' AND factory_project_id = $2)",
+    )
+    .bind(orphan)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert!(tombstone_exists);
+    drop(db);
+    Ok(())
+}
