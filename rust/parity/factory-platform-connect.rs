@@ -18,6 +18,9 @@ use super::native_json;
 use crate::launch_environment;
 use crate::original::Original;
 
+#[path = "factory-platform-connect-tools.rs"]
+mod tools;
+
 const NO_CREDENTIALS_MESSAGE: &str = "This Factory has no Mastra Platform credentials. Set MASTRA_PLATFORM_SECRET_KEY or MASTRA_PLATFORM_ACCESS_TOKEN.";
 const NO_PROJECT_ID_MESSAGE: &str =
     "This Factory has Mastra Platform credentials but no MASTRA_PROJECT_ID.";
@@ -60,7 +63,13 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let native = if path == CONNECT_TOOLS_PATH {
         native_connect_tools(request.headers()).await
     } else if path == CONNECT_TOOLS_TOOLS_PATH {
-        native_tools(request.headers()).await
+        match tokio::time::timeout(PLATFORM_TIMEOUT, native_tools(request.headers())).await {
+            Ok(result) => result,
+            Err(_) => Some(tools_unavailable(
+                request.headers(),
+                "the tools didn't resolve within 15s",
+            )),
+        }
     } else {
         None
     };
@@ -194,15 +203,29 @@ pub(super) async fn platform_get(
             .get(config.endpoint(path))
             .header(ACCEPT, "application/json"),
     );
-    let response = match builder.send().await {
+    let mut response = match builder.send().await {
         Ok(response) => response,
         Err(error) => return Fetched::Failed(transport_error(&error, path)),
     };
     let status = response.status();
-    let body = match response.bytes().await {
-        Ok(body) => body,
-        Err(error) => return Fetched::Failed(transport_error(&error, path)),
-    };
+    let mut body = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(None) => break,
+            Ok(Some(chunk)) if body.len() + chunk.len() <= 8 * 1024 * 1024 => {
+                body.extend_from_slice(&chunk)
+            }
+            Ok(Some(_)) => {
+                return Fetched::Failed(PlatformError {
+                    status: None,
+                    message: format!("Platform response too large while {context}."),
+                    detail: None,
+                    timed_out: false,
+                });
+            }
+            Err(error) => return Fetched::Failed(transport_error(&error, path)),
+        }
+    }
     if status.is_success() {
         return match serde_json::from_slice(&body) {
             Ok(value) => Fetched::Json(value),
@@ -369,37 +392,12 @@ fn platform_error_response(error: &PlatformError, headers: &HeaderMap) -> Respon
     }
 }
 
-fn listed_connections_drop_all_tools(
-    listed: &Value,
-    catalog: &HashMap<&str, &Map<String, Value>>,
-) -> Option<bool> {
-    for connection in listed.get("connections")?.as_array()? {
-        let integration_id = connection.get("integrationId")?.as_str()?;
-        if !matches!(integration_id, "github" | "gitlab") {
-            return Some(false);
-        }
-        let mcp = catalog
-            .get(integration_id)
-            .and_then(|entry| entry.get("capabilities"))
-            .and_then(|capabilities| capabilities.get("mcp"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if mcp {
-            return Some(false);
-        }
-    }
-    Some(true)
-}
-
-fn catalog_is_usable(catalog: &Fetched) -> bool {
-    match catalog {
-        Fetched::Failed(_) => true,
-        Fetched::Json(value) => value
-            .as_object()
-            .and_then(|object| object.get("integrations"))
-            .and_then(Value::as_array)
-            .is_some_and(|entries| entries.iter().all(|entry| !entry.is_null())),
-    }
+fn tools_unavailable(headers: &HeaderMap, reason: &str) -> Response {
+    native_json(
+        StatusCode::BAD_GATEWAY,
+        json!({"error":"tools_unavailable","message":format!("Couldn't resolve the tools: {reason}")}),
+        headers,
+    )
 }
 
 async fn fetch_listing_and_catalog(
@@ -423,7 +421,9 @@ fn connection_rows(
     for connection in listed.get("connections")?.as_array()? {
         let connection = connection.as_object()?;
         let integration_id = connection.get("integrationId")?.as_str()?;
-        if matches!(integration_id, "github" | "gitlab" | "gitlab-self-hosted") {
+        if connection.get("resourceId").is_some_and(|id| !id.is_null())
+            || matches!(integration_id, "github" | "gitlab" | "gitlab-self-hosted")
+        {
             continue;
         }
         let entry = entries.get(integration_id).copied();
@@ -516,36 +516,28 @@ async fn native_tools(request_headers: &HeaderMap) -> Option<Response> {
     let (listed, catalog) = fetch_listing_and_catalog(&config, &context).await?;
     let listed = match listed {
         Fetched::Failed(error) => {
-            return Some(native_json(
-                StatusCode::BAD_GATEWAY,
-                json!({
-                    "error": "tools_unavailable",
-                    "message": if error.timed_out {
-                        "Couldn't resolve the tools: the tools didn't resolve within 15s".to_owned()
-                    } else {
-                        format!("Couldn't resolve the tools: {}", error.message)
-                    },
-                }),
-                request_headers,
-            ));
+            let message = if error.timed_out {
+                "the tools didn't resolve within 15s"
+            } else {
+                &error.message
+            };
+            return Some(tools_unavailable(request_headers, message));
         }
         Fetched::Json(value) => value,
     };
-    if !catalog_is_usable(&catalog) {
-        return None;
-    }
-    if !listed_connections_drop_all_tools(&listed, &catalog_entries(&catalog)?)? {
-        return None;
-    }
     if let Fetched::Failed(error) = &catalog {
         eprintln!(
             "[@mastra/connect] Platform catalog unavailable ({}); resolving checked-in providers only.",
             error.message
         );
     }
-    Some(native_json(
-        StatusCode::OK,
-        json!({ "toolsSource": "default", "tools": [] }),
-        request_headers,
-    ))
+    let entries = catalog_entries(&catalog).unwrap_or_default();
+    match tools::list(&config, &listed, &entries).await {
+        Ok(tools) => Some(native_json(
+            StatusCode::OK,
+            json!({"toolsSource":"default","tools":tools}),
+            request_headers,
+        )),
+        Err(message) => Some(tools_unavailable(request_headers, message)),
+    }
 }

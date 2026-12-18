@@ -1,6 +1,9 @@
 use super::*;
 use tower::ServiceExt;
 
+#[path = "platformtools.rs"]
+mod platformtools;
+
 fn platform_credentials_configured() -> bool {
     ["MASTRA_PLATFORM_ACCESS_TOKEN", "MASTRA_PLATFORM_SECRET_KEY"]
         .into_iter()
