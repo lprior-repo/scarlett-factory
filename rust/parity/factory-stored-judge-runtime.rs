@@ -11,7 +11,7 @@ use tokio::{
     sync::Semaphore,
     time::{Instant, timeout_at},
 };
-use uuid::Builder;
+use uuid::{Builder, Uuid};
 
 use super::factory_mastra_api_agent_generate::scoring::ScoringInput;
 use super::factory_request_auth::RequestAuth;
@@ -115,16 +115,52 @@ fn completion_endpoint(base: &str) -> Option<Url> {
     Some(url)
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 struct Definition {
     id: String,
     version_id: String,
     name: String,
     description: Option<String>,
+    scorer_type: String,
     model: Value,
     instructions: String,
     score_range: Option<Value>,
     default_sampling: Option<Value>,
+}
+
+#[derive(Clone)]
+pub(super) struct TraceScorer {
+    definition: Definition,
+    gateway: Arc<Gateway>,
+    model: String,
+    range: (f64, f64),
+}
+
+#[derive(Clone)]
+pub(super) struct TraceScoreTarget {
+    pub trace_id: String,
+    pub span_id: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TraceSpan {
+    trace_id: String,
+    span_id: String,
+    span_type: String,
+    entity_type: Option<String>,
+    entity_id: Option<String>,
+    entity_name: Option<String>,
+    resource_id: Option<String>,
+    input: Value,
+    output: Value,
+}
+
+struct TraceScoreWrite<'a> {
+    auth: &'a RequestAuth,
+    span: &'a TraceSpan,
+    definition: &'a Definition,
+    judged: &'a JudgeOutput,
+    usage: Option<Value>,
 }
 
 impl Definition {
@@ -228,7 +264,7 @@ async fn resolve(
         VersionSelection::Exact(version) => (None, Some(version)),
     };
     let mut matches = sqlx::query_as::<_, Definition>(
-        r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.model, v.instructions, v."scoreRange" AS score_range,
+        r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type, v.model, v.instructions, v."scoreRange" AS score_range,
                   v."defaultSampling" AS default_sampling
            FROM public.mastra_scorer_definitions d
            JOIN public.mastra_scorer_definition_versions v
@@ -254,6 +290,241 @@ async fn resolve(
     .into_iter();
     let first = matches.next();
     Ok(first.filter(|first| first.id == reference || matches.next().is_none()))
+}
+
+pub(super) async fn resolve_trace_scorer(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    org: &str,
+    reference: &str,
+) -> Result<TraceScorer, TraceScorerError> {
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let database = Database { pool, deadline };
+    let resolved = timeout_at(deadline, database.run(async |connection| {
+        sqlx::query_as::<_, Definition>(
+            r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type,
+                      v.model, v.instructions, v."scoreRange" AS score_range,
+                      v."defaultSampling" AS default_sampling
+               FROM public.mastra_scorer_definitions d
+               JOIN public.mastra_scorer_definition_versions v
+                 ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
+               WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
+                 AND d.id = $2
+                 AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
+                 AND coalesce(octet_length(v.description), 0) <= 4096
+                 AND coalesce(octet_length(v.instructions), 0) <= 8192
+                 AND coalesce(octet_length(v.model::text), 0) <= 2048
+                 AND coalesce(octet_length(v."scoreRange"::text), 0) <= 1024
+               LIMIT 1"#,
+        )
+        .bind(org)
+        .bind(reference)
+        .fetch_optional(connection)
+        .await
+    }))
+    .await
+    .map_err(|_| TraceScorerError::Unavailable)?
+    .map_err(|_| TraceScorerError::Storage)?;
+    let definition = resolved.ok_or(TraceScorerError::NotFound)?;
+    if !config.enabled() {
+        return Err(TraceScorerError::Unavailable);
+    }
+    if definition.scorer_type != "llm-judge" {
+        return Err(TraceScorerError::Unsupported);
+    }
+    let model = definition.model().ok_or(TraceScorerError::Unsupported)?.to_owned();
+    let range = definition.range().ok_or(TraceScorerError::Unsupported)?;
+    if definition.instructions.trim().is_empty() {
+        return Err(TraceScorerError::Unsupported);
+    }
+    let gateway = config.0.clone().ok_or(TraceScorerError::Unavailable)?;
+    Ok(TraceScorer { definition, gateway, model, range })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TraceScorerError {
+    Unavailable,
+    NotFound,
+    Unsupported,
+    Storage,
+}
+
+pub(super) fn try_trace_scoring_admission() -> Result<tokio::sync::SemaphorePermit<'static>, ()> {
+    ADMISSION.try_acquire().map_err(|_| ())
+}
+
+pub(super) async fn execute_trace_scoring(
+    pool: PgPool,
+    scorer: TraceScorer,
+    auth: RequestAuth,
+    targets: Vec<TraceScoreTarget>,
+    _permit: tokio::sync::SemaphorePermit<'static>,
+) {
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let run = score_trace_targets(&pool, &scorer, &auth, targets.into_iter().take(100).collect(), deadline);
+    if timeout_at(deadline, run).await.is_err() {
+        tracing::warn!("trace scoring budget expired; an in-flight score may have committed");
+    }
+}
+
+async fn score_trace_targets(
+    pool: &PgPool,
+    scorer: &TraceScorer,
+    auth: &RequestAuth,
+    targets: Vec<TraceScoreTarget>,
+    deadline: Instant,
+) {
+    let mut pending = targets.into_iter().take(100);
+    let mut active = tokio::task::JoinSet::new();
+    for target in pending.by_ref().take(3) {
+        let pool = pool.clone();
+        let scorer = scorer.clone();
+        let auth = auth.clone();
+        active.spawn(async move { score_one_trace(&pool, &scorer, &auth, target, deadline).await });
+    }
+    while let Some(result) = active.join_next().await {
+        match result {
+            Ok(Ok(())) => (),
+            Ok(Err(reason)) => tracing::warn!(reason, "trace scoring target failed"),
+            Err(error) => tracing::warn!(%error, "trace scoring target task failed"),
+        }
+        if let Some(target) = pending.next() {
+            let pool = pool.clone();
+            let scorer = scorer.clone();
+            let auth = auth.clone();
+            active.spawn(async move { score_one_trace(&pool, &scorer, &auth, target, deadline).await });
+        }
+    }
+}
+
+async fn score_one_trace(
+    pool: &PgPool,
+    scorer: &TraceScorer,
+    auth: &RequestAuth,
+    target: TraceScoreTarget,
+    deadline: Instant,
+) -> Result<(), &'static str> {
+    let database = Database { pool, deadline };
+    let span = database.run(async |connection| {
+        sqlx::query_as::<_, TraceSpan>(
+            r#"SELECT s."traceId" AS trace_id, s."spanId" AS span_id,
+                      s."spanType" AS span_type, s."entityType" AS entity_type,
+                      s."entityId" AS entity_id, s."entityName" AS entity_name,
+                      s."resourceId" AS resource_id,
+                      COALESCE(s.input, 'null'::jsonb) AS input,
+                      COALESCE(s.output, 'null'::jsonb) AS output
+               FROM public.mastra_ai_spans s
+               WHERE s."traceId" = $1
+                 AND (s."organizationId" IS NULL OR s."organizationId" = $3)
+                 AND (s."userId" IS NULL OR s."userId" = $4)
+                 AND (($2::text IS NOT NULL AND s."spanId" = $2)
+                      OR ($2::text IS NULL AND s."parentSpanId" IS NULL))
+               ORDER BY s."startedAt", s."spanId"
+               LIMIT 1"#,
+        )
+        .bind(&target.trace_id)
+        .bind(target.span_id.as_deref())
+        .bind(&auth.org_id)
+        .bind(&auth.user_id)
+        .fetch_optional(connection)
+        .await
+    }).await.map_err(|_| "Trace lookup failed")?.ok_or("Trace or target span not found")?;
+    let prompt = scoring_prompt(&span.input, &span.output).map_err(|_| "Scoring prompt exceeds runtime limits")?;
+    let (judged, usage) = timeout_at(
+        deadline,
+        evaluate(&scorer.gateway, &scorer.model, scorer.definition.instructions.trim(), &prompt, scorer.range),
+    )
+    .await
+    .map_err(|_| "Trace scoring deadline expired")??;
+    let id = Uuid::new_v4().to_string();
+    let run_id = Uuid::new_v4().to_string();
+    let database = Database { pool, deadline };
+    database.run(async |connection| {
+        persist_trace_score(connection, &id, &run_id, TraceScoreWrite {
+            auth, span: &span, definition: &scorer.definition, judged: &judged, usage,
+        }).await
+    }).await.map_err(|_| "Trace score persistence failed")?;
+    Ok(())
+}
+
+fn span_entity_type(span_type: &str) -> Option<&'static str> {
+    match span_type {
+        "agent_run" => Some("agent"),
+        "workflow_run" => Some("workflow_run"),
+        "workflow_step" => Some("workflow_step"),
+        "scorer_run" | "scorer_step" => Some("scorer"),
+        "tool_call" | "mcp_tool_call" | "provider_tool_call" => Some("tool"),
+        "rag_ingestion" => Some("rag_ingestion"),
+        "processor_run" => Some("output_processor"),
+        "classifier_evaluation" => Some("classifier"),
+        "mcp_server_request" => Some("mcp_server"),
+        _ => None,
+    }
+}
+
+async fn persist_trace_score(
+    connection: &mut PgConnection,
+    id: &str,
+    run_id: &str,
+    write: TraceScoreWrite<'_>,
+) -> Result<(), sqlx::Error> {
+    let now = chrono::Utc::now();
+    let mut metadata = serde_json::Map::new();
+    if let Some(usage) = write.usage {
+        metadata.insert("judgeUsage".into(), usage);
+    }
+    let evidence = json!({"score":write.judged.score,"reason":write.judged.reason.trim()});
+    sqlx::query(
+        r#"INSERT INTO public.mastra_scorers
+           (id,"userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",
+            scorer,score,reason,input,output,entity,source,"projectId", "analyzeStepResult",metadata,
+            "createdAt","updatedAt","createdAtZ","updatedAtZ")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'TEST',$16,$17,$18,$19,$19,$20,$20)"#,
+    )
+    .bind(id)
+    .bind(&write.auth.user_id)
+    .bind(&write.auth.org_id)
+    .bind(&write.definition.id)
+    .bind(write.span.entity_id.as_deref().or(write.span.entity_name.as_deref()).unwrap_or("unknown"))
+    .bind(write.span.entity_type.as_deref().or_else(|| span_entity_type(&write.span.span_type)))
+    .bind(run_id)
+    .bind(&write.span.trace_id)
+    .bind(&write.span.span_id)
+    .bind(write.definition.score_metadata())
+    .bind(write.judged.score)
+    .bind(write.judged.reason.trim())
+    .bind(Json(&write.span.input))
+    .bind(Json(&write.span.output))
+    .bind(json!({"traceId":write.span.trace_id,"spanId":write.span.span_id}))
+    .bind(write.span.resource_id.as_deref())
+    .bind(evidence)
+    .bind((!metadata.is_empty()).then_some(Value::Object(metadata)))
+    .bind(now.naive_utc())
+    .bind(now)
+    .execute(connection)
+    .await?;
+    let attached = sqlx::query(
+        r#"UPDATE public.mastra_ai_spans
+           SET links = COALESCE(links, '[]'::jsonb) || jsonb_build_array(
+               jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
+           WHERE "traceId"=$1 AND "spanId"=$2
+             AND ("organizationId" IS NULL OR "organizationId"=$7)
+             AND ("userId" IS NULL OR "userId"=$8)"#,
+    )
+    .bind(&write.span.trace_id)
+    .bind(&write.span.span_id)
+    .bind(id)
+    .bind(&write.definition.id)
+    .bind(write.judged.score)
+    .bind(now)
+    .bind(&write.auth.org_id)
+    .bind(&write.auth.user_id)
+    .execute(connection)
+    .await?;
+    if attached.rows_affected() != 1 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(())
 }
 
 pub(super) struct CompletedRun<'a> {
