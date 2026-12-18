@@ -942,3 +942,98 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn network_thread_and_message_lifecycle_persists_through_mounted_routes()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    let threads = "/api/memory/network/threads";
+    let id = "memory-lifecycle-thread";
+    let agent = "?agentId=code-agent";
+    let (status, created) = join_bounded(
+        post(
+            &fx.router,
+            &format!("{threads}{agent}"),
+            json!({
+                "resourceId":"local", "threadId":id, "title":"Gamma", "metadata":{"rank":3}
+            }),
+        )
+        .await,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["id"], id);
+    let thread = format!("{threads}/{id}");
+    let (status, read) =
+        join_bounded(request(&fx.router, Method::GET, &thread, Body::empty())).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["metadata"]["rank"], 3);
+    let (status, patched) = join_bounded(request(
+        &fx.router,
+        Method::PATCH,
+        &format!("{thread}{agent}"),
+        Body::from(json!({"title":"Gamma renamed","metadata":{"rank":4}}).to_string()),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(patched["title"], "Gamma renamed");
+    assert_eq!(patched["metadata"]["rank"], 4);
+    let (status, reread) =
+        join_bounded(request(&fx.router, Method::GET, &thread, Body::empty())).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reread["title"], "Gamma renamed");
+    assert_eq!(reread["metadata"]["rank"], 4);
+    let message = "memory-lifecycle-message";
+    let (status, saved) = join_bounded(post(&fx.router, &format!("/api/memory/network/save-messages{agent}"), json!({"messages":[{"id":message,"threadId":id,"resourceId":"local","role":"user","content":{"format":2,"parts":[{"type":"text","text":"third"}]}}]})).await).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["messages"][0]["id"], message);
+    let (status, listed) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("{thread}/messages"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["total"], 1);
+    assert_eq!(
+        listed["messages"][0]["content"]["parts"][0]["text"],
+        "third"
+    );
+    let (status, deleted) = join_bounded(
+        post(
+            &fx.router,
+            &format!("/api/memory/network/messages/delete{agent}"),
+            json!({"messageIds":[message]}),
+        )
+        .await,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deleted["success"], true);
+    let (status, empty) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &format!("{thread}/messages"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["messages"], json!([]));
+    let (status, gone) = join_bounded(request(
+        &fx.router,
+        Method::DELETE,
+        &format!("{thread}{agent}"),
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gone["result"], "Thread deleted");
+    assert_eq!(
+        join_bounded(request(&fx.router, Method::GET, &thread, Body::empty()))
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    Ok(())
+}
