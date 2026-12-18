@@ -179,7 +179,7 @@ async fn mounted_workspace_bytes_and_retirement() -> TestResult {
     assert_eq!(stat["path"], "/proof/bytes.bin");
     assert_eq!(stat["type"], "file");
     assert_eq!(stat["size"], 4);
-    let unsupported = (StatusCode::NOT_FOUND, json!({"error":"No workspace filesystem configured"}));
+    let unsupported = (StatusCode::FORBIDDEN, json!({"error":"Workspace is in read-only mode"}));
     assert_eq!(fixture.fs(Method::POST, "write", Some(json!({"path":path, "content":"overwrite"}))).await?, unsupported);
     assert_eq!(fixture.fs(Method::POST, "write", Some(json!({"path":"new-file", "content":"create"}))).await?, unsupported);
     assert_eq!(fixture.fs(Method::POST, "mkdir", Some(json!({"path":"new-dir"}))).await?, unsupported);

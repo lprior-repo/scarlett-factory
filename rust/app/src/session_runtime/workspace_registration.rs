@@ -8,7 +8,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-use super::workspace_fs::{Checkout, FsError};
+use super::workspace_fs::{Checkout, FsError, WorkspaceWriter};
 use super::workspace_fs::publishing::SessionGit;
 use super::workspace_snapshot_disk::OwnedSnapshot;
 use super::{LiveSession, SessionRegistry};
@@ -45,6 +45,12 @@ const SNAPSHOT_SUPPORTED: &str = "SELECT true FROM factory_projects p \
         ) \
         AND NOT EXISTS (SELECT FROM source_control_session_repositories sr \
             WHERE sr.session_id = $3 AND sr.project_repository_id <> l.id::text)";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotPolicy {
+    Pinned([u8; 32]),
+    Editable([u8; 32]),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceBinding {
@@ -98,6 +104,28 @@ pub struct WorkspaceRegistration {
 impl WorkspaceRegistration {
     pub fn binding(&self) -> &WorkspaceBinding {
         &self.binding
+    }
+
+    pub fn can_write(&self, user_id: &str) -> bool {
+        self.binding.owner_id == user_id && self.snapshot.lock().unwrap_or_else(PoisonError::into_inner)
+            .as_ref().is_some_and(|snapshot| matches!(snapshot.policy, SnapshotPolicy::Editable(_)))
+    }
+
+    pub async fn run_mutation<T: Send + 'static>(
+        self: Arc<Self>,
+        pool: &PgPool,
+        integrations: &'static [&'static str],
+        org_id: &str,
+        user_id: &str,
+        operation: impl FnOnce(WorkspaceWriter<'_>) -> T + Send + 'static,
+    ) -> Result<Option<T>, ReadError> {
+        if !self.can_write(user_id) {
+            return Ok(None);
+        }
+        let Some(escrow) = self.acquire(pool, integrations, org_id, user_id, READS_PER_CHECKOUT)? else {
+            return Ok(None);
+        };
+        escrow.run(|checkout| operation(WorkspaceWriter(checkout))).await
     }
 
     pub fn try_read(
@@ -267,14 +295,14 @@ impl SessionRegistry {
         Ok(slot)
     }
 
-    pub(super) fn existing_checkout(&self, binding: &WorkspaceBinding, session: &Arc<LiveSession>) -> Result<bool, PublishError> {
+    pub(super) fn existing_checkout(&self, binding: &WorkspaceBinding, session: &Arc<LiveSession>, policy: SnapshotPolicy) -> Result<bool, PublishError> {
         if session.checkout_retired() || !session.workspace_running() {
             return Err(PublishError::Unavailable);
         }
         let entries = self.workspace_registrations.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = entries.values().find(|entry| Arc::ptr_eq(&entry.session, session)) {
             if &entry.binding == binding && entry.is_live()
-                && entry.snapshot.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+                && entry.snapshot.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|snapshot| snapshot.policy == policy)
             {
                 let checkout = entry.checkout.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 drop(entries);

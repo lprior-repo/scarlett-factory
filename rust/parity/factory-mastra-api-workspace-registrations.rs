@@ -44,7 +44,7 @@ pub(in crate::units) fn unavailable(headers: &HeaderMap, cause: ReadError) -> ax
     native_json(status, json!({"error": message}), headers)
 }
 
-pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool) -> Value {
+pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool, read_only: bool) -> Value {
     let mut info = json!({
         "id": id,
         "name": "Mastra Code Factory Session Workspace",
@@ -58,7 +58,7 @@ pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool) -> Value {
             "canHybrid": false,
             "hasSkills": skills
         },
-        "safety": {"readOnly": true}
+        "safety": {"readOnly": read_only}
     });
     if detail {
         info["isWorkspaceConfigured"] = json!(true);
@@ -67,7 +67,7 @@ pub(super) fn info(id: &str, detail: bool, bm25: bool, skills: bool) -> Value {
             "name": "SandboxFilesystem",
             "provider": "sandbox",
             "status": "ready",
-            "readOnly": true
+            "readOnly": read_only
         });
     } else {
         info["source"] = json!("mastra");
@@ -85,8 +85,9 @@ pub(super) async fn discovery(
     let mut visible = Vec::with_capacity(entries.len());
     for entry in entries {
         let id = entry.binding().key();
+        let read_only = !entry.can_write(&auth.user_id);
         match read_entry(storage, auth, entry, super::workspace_skills::configured).await {
-            Ok(Some(skills)) => visible.push(info(&id, false, storage.bm25_search, skills)),
+            Ok(Some(skills)) => visible.push(info(&id, false, storage.bm25_search, skills, read_only)),
             Ok(None) => {},
             Err(cause) => return unavailable(headers, cause),
         }

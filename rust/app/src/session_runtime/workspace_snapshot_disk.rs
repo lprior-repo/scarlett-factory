@@ -12,9 +12,10 @@ use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
 use super::workspace_fs::{FsError, materializer_directory};
-use super::workspace_registration::PublishError;
+use super::workspace_registration::{PublishError, SnapshotPolicy};
 
 const MARKER: &str = "user.scarlett.workspace-snapshot-v1";
+const READY: &str = "user.scarlett.workspace-editable-ready-v1";
 const DIRECTORY: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 const CONTAINED: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
@@ -24,6 +25,7 @@ const CLEANUP_MAX_DEPTH: usize = 64;
 
 #[derive(Debug)]
 pub(super) struct OwnedSnapshot {
+    pub(super) policy: SnapshotPolicy,
     session_dir: File,
     basename: String,
     fd: File,
@@ -31,25 +33,53 @@ pub(super) struct OwnedSnapshot {
 }
 
 impl OwnedSnapshot {
-    pub(super) fn acquire(parent: &str, session: &str, basename: String, scope: [u8; 32]) -> Result<Self, PublishError> {
+    pub(super) fn acquire(parent: &str, session: &str, basename: String, policy: SnapshotPolicy) -> Result<(Self, bool), PublishError> {
+        let scope = match policy {
+            SnapshotPolicy::Pinned(scope) => scope,
+            SnapshotPolicy::Editable(scope) => {
+                let mut digest = Sha256::new();
+                digest.update(b"scarlett-editable-workspace-v1\0");
+                digest.update(scope);
+                digest.finalize().into()
+            }
+        };
         let session_dir = materializer_directory(parent, session)?.ok_or(PublishError::Unavailable)?;
         match fs::flock(&session_dir, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => (),
             Err(Errno::AGAIN) => return Err(PublishError::Busy),
             Err(error) => return Err(FsError::from(error).into()),
         }
-        let (fd, marker) = match open_directory(&session_dir, basename.as_str()) {
+        let (fd, marker, restored) = match open_directory(&session_dir, basename.as_str()) {
             Ok(fd) => {
                 let marker = marker_for(&fd, scope)?;
                 require_marker(&fd, &marker)?;
-                clear_tree(&fd)?;
-                require_empty(&fd)?;
-                (fd, marker)
+                if matches!(policy, SnapshotPolicy::Editable(_)) {
+                    let mut ready = [0_u8; 32];
+                    if !matches!(fs::fgetxattr(&fd, READY, ready.as_mut_slice()), Ok(32)) || ready != marker {
+                        return Err(PublishError::Unavailable);
+                    }
+                    (fd, marker, true)
+                } else {
+                    clear_tree(&fd)?;
+                    require_empty(&fd)?;
+                    (fd, marker, false)
+                }
             }
-            Err(Errno::NOENT) => create_owned_root(&session_dir, &basename, scope)?,
+            Err(Errno::NOENT) => {
+                let (fd, marker) = create_owned_root(&session_dir, &basename, scope)?;
+                (fd, marker, false)
+            }
             Err(error) => return Err(FsError::from(error).into()),
         };
-        Ok(Self { session_dir: session_dir.into(), basename, fd: fd.into(), marker })
+        Ok((Self { policy, session_dir: session_dir.into(), basename, fd: fd.into(), marker }, restored))
+    }
+
+    pub(super) fn mark_ready(&self) -> Result<(), PublishError> {
+        if matches!(self.policy, SnapshotPolicy::Editable(_)) {
+            fs::fsetxattr(&self.fd, READY, &self.marker, XattrFlags::CREATE).map_err(FsError::from)?;
+            fs::fsync(&self.fd).map_err(FsError::from)?;
+        }
+        Ok(())
     }
 
     pub(super) fn file(&self) -> &File {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use dev::session_runtime::workspace_registration::{PublishError, WorkspaceBinding};
+use dev::session_runtime::workspace_registration::{PublishError, SnapshotPolicy, WorkspaceBinding};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -35,6 +35,8 @@ pub(crate) struct Mapping {
     repository_slug: String,
     mirror_path: PathBuf,
     revision: String,
+    #[serde(default)]
+    writable: bool,
 }
 
 fn uuid_field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
@@ -46,6 +48,11 @@ pub(crate) struct Mappings(Vec<Mapping>);
 
 impl Mappings {
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
+        Self::load_with_policy(path, crate::launch_root::native_only(),
+            crate::launch_environment::var("SCARLETT_PARITY_WORKSPACE_WRITES").as_deref())
+    }
+
+    pub(crate) fn load_with_policy(path: &Path, native: bool, writes: Option<&str>) -> Result<Self, String> {
         if !path.is_absolute() {
             return Err(format!("{MAP_NAME} must name an absolute operator-controlled file"));
         }
@@ -61,13 +68,14 @@ impl Mappings {
         if u32::try_from(bytes.len()).map_or(true, |len| len > MAP_LIMIT) {
             return Err(format!("{MAP_NAME} exceeds 256 KiB"));
         }
-        let rows: Vec<Mapping> = serde_json::from_slice(&bytes)
+        let mut rows: Vec<Mapping> = serde_json::from_slice(&bytes)
             .map_err(|err| format!("Invalid {MAP_NAME}: {err}"))?;
         if rows.len() > MAX_ENTRIES {
             return Err(format!("{MAP_NAME} exceeds {MAX_ENTRIES} entries"));
         }
         let mut seen = HashSet::new();
-        for row in &rows {
+        for row in &mut rows {
+            row.writable &= native && writes == Some("yes");
             if !row.mirror_path.is_absolute() {
                 return Err(format!("{MAP_NAME} requires absolute local mirror paths"));
             }
@@ -131,8 +139,10 @@ impl Mapping {
         };
         let mirror = self.mirror_path.clone();
         let revision = self.revision.clone();
+        let scope = self.snapshot_scope();
+        let policy = if self.writable { SnapshotPolicy::Editable(scope) } else { SnapshotPolicy::Pinned(scope) };
         storage.sessions.materialize_checkout(
-            &storage.pool, storage.integrations, session, binding, self.snapshot_scope(),
+            &storage.pool, storage.integrations, session, binding, policy,
             move |target, lock| materialize_local_snapshot(target, &mirror, &revision, lock),
         ).await
     }

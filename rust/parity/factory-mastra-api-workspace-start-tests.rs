@@ -8,6 +8,8 @@ use crate::units::{ProjectReads, factory_session_workspace::Mappings};
 mod workspacesession;
 #[path = "factory-mounted-contracts/githubpublish.rs"]
 mod githubpublish;
+#[path = "factory-mounted-contracts/workspacewrites.rs"]
+mod workspacewrites;
 
 struct Native {
     storage: ProjectReads,
@@ -135,7 +137,7 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
             (StatusCode::OK, json!({"path":path,"type":"file","content":content})));
     }
     assert_eq!(request(&router, Method::POST, &format!("{detail}/fs/write"),
-        Some(json!({"path":"proof/bytes.bin","content":"replacement"}))).await?.0, StatusCode::NOT_FOUND);
+        Some(json!({"path":"proof/bytes.bin","content":"replacement"}))).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(fs::read(native.checkout().join("proof/bytes.bin"))?, [0, 255, 65, 128]);
     assert_eq!(start(&router).await?, (StatusCode::OK, json!({"started":true})));
     assert_eq!(request(&router, Method::DELETE, &format!("/web/user-sessions/{PUBLIC}"), None).await?,

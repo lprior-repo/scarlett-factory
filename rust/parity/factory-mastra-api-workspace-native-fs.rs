@@ -1,32 +1,58 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, SecondsFormat, Utc};
-use dev::session_runtime::workspace_fs::{Checkout, FsError, WorkspacePath};
+use dev::session_runtime::workspace_fs::{Checkout, FsError, WorkspacePath, WorkspaceWriter};
 use rustix::io::Errno;
 
 use super::super::registrations;
 use super::{
-    Command, Encoding, HeaderMap, Operation, ProjectReads, ReadOperation, RequestAuth, StatusCode,
+    Command, Encoding, HeaderMap, Mutation, Operation, ProjectReads, ReadOperation, RequestAuth, StatusCode,
     Value, json, missing, native_json, not_configured,
 };
 
 pub(in super::super) async fn detail(storage: &ProjectReads, auth: &RequestAuth, id: &str, headers: &HeaderMap) -> axum::response::Response {
-    match registrations::read(storage, auth, id, super::super::workspace_skills::configured).await {
-        Ok(Some(skills)) => native_json(StatusCode::OK, registrations::info(id, true, storage.bm25_search, skills), headers),
+    let Some(entry) = storage.sessions.registered_workspace(id) else { return not_configured(headers) };
+    let read_only = !entry.can_write(&auth.user_id);
+    match registrations::read_entry(storage, auth, entry, super::super::workspace_skills::configured).await {
+        Ok(Some(skills)) => native_json(StatusCode::OK, registrations::info(id, true, storage.bm25_search, skills, read_only), headers),
         Ok(None) => not_configured(headers),
         Err(cause) => registrations::unavailable(headers, cause),
     }
 }
 
 pub(super) async fn execute(storage: &ProjectReads, auth: &RequestAuth, id: &str, command: Command, headers: &HeaderMap) -> axum::response::Response {
-    let Operation::Read(operation) = command.operation else { return missing(&command, headers) };
+    let list = matches!(command.operation, Operation::Read(ReadOperation::List(_)));
+    let Some(entry) = storage.sessions.registered_workspace(id) else { return missing(&command.path, list, headers) };
     let worker_path = command.path.clone();
-    match registrations::read(storage, auth, id, move |checkout| perform(checkout, &worker_path, operation)).await {
+    let result = match command.operation {
+        Operation::Read(operation) => registrations::read_entry(storage, auth, entry,
+            move |checkout| perform(checkout, &worker_path, operation)).await,
+        Operation::Mutation(_) if !entry.can_write(&auth.user_id) =>
+            registrations::read_entry(storage, auth, entry, |_| Err(FsError::System(Errno::ROFS))).await,
+        Operation::Mutation(mutation) => entry.run_mutation(&storage.pool, storage.integrations, &auth.org_id, &auth.user_id,
+            move |writer| mutate(writer, &worker_path, mutation)).await,
+    };
+    match result {
         Ok(Some(Ok(value))) => native_json(StatusCode::OK, value, headers),
         Ok(Some(Err(cause))) => failure(cause, &command.path, headers),
-        Ok(None) => missing(&command, headers),
+        Ok(None) => missing(&command.path, list, headers),
         Err(cause) => registrations::unavailable(headers, cause),
     }
+}
+
+fn mutate(writer: WorkspaceWriter<'_>, path: &str, mutation: Mutation) -> Result<Value, FsError> {
+    match mutation {
+        Mutation::Write { content, encoding, recursive } => {
+            let bytes = match encoding {
+                Encoding::Utf8 => content.into_bytes(),
+                Encoding::Base64 => STANDARD.decode(content).map_err(|_| FsError::System(Errno::ILSEQ))?,
+            };
+            writer.write_file(path, &bytes, recursive)?;
+        }
+        Mutation::Mkdir { recursive } => writer.mkdir(path, recursive)?,
+        Mutation::Delete { recursive, force } => writer.delete(path, recursive, force)?,
+    }
+    Ok(json!({"success":true, "path":path}))
 }
 
 fn perform(checkout: &Checkout, raw_path: &str, operation: ReadOperation) -> Result<Value, FsError> {
@@ -64,7 +90,9 @@ pub(in super::super) fn failure(cause: FsError, path: &str, headers: &HeaderMap)
         FsError::Limit => (StatusCode::PAYLOAD_TOO_LARGE, cause.to_string()),
         FsError::System(Errno::NOENT) => (StatusCode::NOT_FOUND, format!("Path \"{path}\" not found")),
         FsError::Changed | FsError::System(Errno::EXIST | Errno::NOTEMPTY | Errno::NOTDIR | Errno::ISDIR | Errno::AGAIN) => (StatusCode::CONFLICT, "Workspace path conflicts with existing contents".to_owned()),
-        FsError::System(Errno::ACCESS | Errno::PERM | Errno::ROFS) => (StatusCode::FORBIDDEN, "Workspace path is not accessible".to_owned()),
+        FsError::System(Errno::ILSEQ) => (StatusCode::BAD_REQUEST, "Invalid base64 content".to_owned()),
+        FsError::System(Errno::ROFS) => (StatusCode::FORBIDDEN, "Workspace is in read-only mode".to_owned()),
+        FsError::System(Errno::ACCESS | Errno::PERM) => (StatusCode::FORBIDDEN, "Workspace path is not accessible".to_owned()),
         other => {
             tracing::warn!(error = %other, "workspace filesystem operation failed");
             (StatusCode::INTERNAL_SERVER_ERROR, "Workspace filesystem operation failed".to_owned())

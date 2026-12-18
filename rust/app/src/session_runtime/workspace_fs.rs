@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod inspection;
+mod mutations;
 pub mod publishing;
 
 use std::fs::File;
@@ -94,6 +95,8 @@ pub struct FileStat {
     pub size: i64,
     pub modified_seconds: i64,
 }
+
+pub struct WorkspaceWriter<'a>(pub(super) &'a Checkout);
 
 #[derive(Debug)]
 pub struct Checkout {
