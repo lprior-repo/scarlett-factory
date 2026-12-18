@@ -255,6 +255,47 @@ async fn managed_prepare_persists_pinned_jobs_and_worker_settles_real_processor_
 }
 
 #[tokio::test]
+async fn pending_managed_job_blocks_deleting_its_pinned_current_revision() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = setup(&db).await?;
+    let item = add_item(&router, supported_output(7)).await?;
+    let (status, admitted) = create_managed(&router, managed_body()).await?;
+    assert_eq!(status, StatusCode::OK, "{admitted}");
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mastra_dataset_run_jobs WHERE \"experimentId\"='managed' AND status='pending'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(pending, 1);
+
+    let (status, refused) = request(&router, Method::DELETE, &format!("/{item}"), Value::Null).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        refused["error"], "Dataset item is pinned by an active managed experiment"
+    );
+    let still_live: bool = sqlx::query_scalar(
+        "SELECT NOT \"isDeleted\" FROM mastra_dataset_items WHERE id=$1 AND \"validTo\" IS NULL",
+    )
+    .bind(&item)
+    .fetch_one(&pool)
+    .await?;
+    assert!(still_live, "refused delete must not mark the revision deleted");
+
+    let worker = Worker::start(&pool);
+    wait_for_settlement(&pool, "managed", 1).await?;
+    let settled = experiment(&router).await?;
+    assert_eq!(settled["status"], "completed");
+    assert_eq!(settled["succeededCount"], 1);
+    assert_eq!(settled["failedCount"], 0);
+    worker.stop().await?;
+
+    let (status, deleted) = request(&router, Method::DELETE, &format!("/{item}"), Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["success"], true);
+    Ok(())
+}
+
+#[tokio::test]
 async fn unsupported_managed_input_rejects_admission_atomically() -> TestResult {
     for (id, invalid_input) in [
         (

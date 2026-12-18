@@ -687,10 +687,16 @@ async fn delete_item(
     let active_run = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(
         SELECT 1 FROM mastra_dataset_run_jobs j
-        JOIN mastra_experiments e ON e.id=j."experimentId"
         WHERE j."datasetId"=$1 AND j."itemId"=$2 AND j.status IN ('pending','running')
-        AND (e."datasetVersion" IS NULL OR e."datasetVersion" > (
-            SELECT COALESCE(MAX(version),0) FROM mastra_datasets WHERE id=$1
+        AND (j."itemDatasetVersion" = (
+            SELECT i."datasetVersion" FROM mastra_dataset_items i
+            WHERE i.id=$2 AND i."datasetId"=$1 AND i."validTo" IS NULL
+        ) OR EXISTS (
+            SELECT 1 FROM mastra_experiments e
+            WHERE e.id=j."experimentId" AND e."datasetId"=$1
+              AND (e."datasetVersion" IS NULL OR e."datasetVersion" > (
+                  SELECT COALESCE(MAX(version),0) FROM mastra_datasets WHERE id=$1
+              ))
         ))
     )"#,
     )
