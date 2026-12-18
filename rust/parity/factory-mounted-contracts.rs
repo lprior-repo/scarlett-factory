@@ -65,6 +65,8 @@ mod agentclone;
 mod agentmodels;
 #[path = "factory-mounted-contracts/agentobjective.rs"]
 mod agentobjective;
+#[path = "factory-mounted-contracts/agentstreamformats.rs"]
+mod agentstreamformats;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
 #[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]

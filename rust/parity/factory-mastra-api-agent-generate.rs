@@ -19,6 +19,8 @@ mod attachment;
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
 mod completion;
+#[path = "factory-mastra-api-agent-generate/data_stream.rs"]
+mod data_stream;
 #[path = "factory-mastra-api-agent-generate/deprecated.rs"]
 mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
@@ -189,7 +191,7 @@ pub(super) async fn handle(
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
     let rendered = super::factory_mastra_api_agents::rendered_agent("agents", agent_id);
-    let input = match serde_json::from_slice::<Value>(&bytes) {
+    let mut input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
         Err(error) => {
             let text = String::from_utf8_lossy(&bytes);
@@ -197,6 +199,12 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
+    let format = path.ends_with("/stream-legacy").then(|| data_stream::Format::from_input(&input));
+    if (format.is_some() || path.ends_with("/generate-legacy"))
+        && let Err(error) = data_stream::normalize(&mut input, &headers)
+    {
+        return error;
+    }
     let (input, pending) = match queue::decode(action, input, &headers) {
         Ok(result) => result,
         Err(response) => return response,
@@ -254,9 +262,13 @@ pub(super) async fn handle(
         is_stream: action == "stream",
         framing,
     };
-    match pending {
+    let response = match pending {
         Some(pending) => queue::submit(job, pending).await,
         None => execute(job, None).await,
+    };
+    match format {
+        Some(format) => format.response(response),
+        None => response,
     }
 }
 
@@ -853,7 +865,8 @@ fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
     }
     match action {
         "threads/signals/cancel" => Some((agent_id, action, stream::Framing::Sse)),
-        "generate/vnext" => Some((agent_id, "generate", stream::Framing::Sse)),
+        "generate/vnext" | "generate-legacy" => Some((agent_id, "generate", stream::Framing::Sse)),
+        "stream-legacy" => Some((agent_id, "stream", stream::Framing::Sse)),
         "stream/vnext" => Some((agent_id, "stream", stream::Framing::RecordSeparator)),
         _ => (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse)),
     }
