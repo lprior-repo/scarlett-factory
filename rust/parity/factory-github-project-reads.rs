@@ -8,7 +8,13 @@ use serde_json::{Value, json};
 use super::super::{ProjectReads, factory_request_auth, factory_request_gate};
 use super::{internal_error, native_json};
 
-const PROJECT_REPOSITORY_SQL: &str = "SELECT ci.external_id AS installation_id, r.slug \
+#[cfg(target_os = "linux")]
+#[path = "factory-github-project-git.rs"]
+pub(super) mod git;
+
+const PROJECT_REPOSITORY_SQL: &str = "SELECT ci.external_id AS installation_id, r.slug, \
+    r.external_id, r.id::text AS repository_id, c.factory_project_id AS project_id, \
+    COALESCE(pr.branch, r.default_branch) AS default_branch \
     FROM factory_project_repositories pr \
     JOIN factory_project_source_control_connections c \
       ON c.id::text = pr.connection_id AND c.integration_id = 'github' \
@@ -24,6 +30,10 @@ const PROJECT_REPOSITORY_SQL: &str = "SELECT ci.external_id AS installation_id, 
 struct ProjectRepository {
     installation_id: String,
     slug: String,
+    repository_id: String,
+    project_id: String,
+    external_id: String,
+    default_branch: String,
 }
 
 pub(in crate::units) async fn handle(

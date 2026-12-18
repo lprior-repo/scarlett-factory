@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod inspection;
+pub mod publishing;
 
 use std::fs::File;
 use std::io::{self, Read};

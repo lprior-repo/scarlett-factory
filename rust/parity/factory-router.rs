@@ -966,7 +966,13 @@ pub(super) fn router_with_provider_registry(
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
-    Router::new()
+    let routes = Router::new();
+    #[cfg(target_os = "linux")]
+    let routes = routes
+        .route("/web/github/projects/{id}/commit", integration_readiness.guard("github", post(github_project_reads::git::handle)))
+        .route("/web/github/projects/{id}/push", integration_readiness.guard("github", post(github_project_reads::git::handle)))
+        .route("/web/github/projects/{id}/pr", integration_readiness.guard("github", post(github_project_reads::git::handle)));
+    routes
         .merge(verification::routes())
         .route("/api", any(factory_api_root::handle))
         .route(

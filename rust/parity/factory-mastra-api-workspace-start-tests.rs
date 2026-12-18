@@ -6,6 +6,8 @@ use crate::units::{ProjectReads, factory_session_workspace::Mappings};
 
 #[path = "factory-mounted-contracts/workspacesession.rs"]
 mod workspacesession;
+#[path = "factory-mounted-contracts/githubpublish.rs"]
+mod githubpublish;
 
 struct Native {
     storage: ProjectReads,
@@ -52,11 +54,15 @@ impl Native {
     }
 
     fn mapping(&mut self, mirror: &Path, revision: &str, row: &str) -> TestResult {
+        self.mapping_repo(mirror, revision, row, "example/replay repo")
+    }
+
+    fn mapping_repo(&mut self, mirror: &Path, revision: &str, row: &str, slug: &str) -> TestResult {
         let path = self.temp.path().join("operator-map.json");
         fs::write(&path, json!([{
             "session_id": PUBLIC, "session_row_id": row, "org_id": "local", "owner_id": "local",
             "factory_project_id": PROJECT, "project_repository_id": LINK, "repository_id": REPOSITORY,
-            "repository_slug": "example/replay repo", "mirror_path": mirror, "revision": revision,
+            "repository_slug": slug, "mirror_path": mirror, "revision": revision,
         }]).to_string())?;
         self.storage.session_workspace_map = Some(Arc::new(Mappings::load(&path)?));
         Ok(())

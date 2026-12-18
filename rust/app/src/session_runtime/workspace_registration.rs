@@ -9,6 +9,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use super::workspace_fs::{Checkout, FsError};
+use super::workspace_fs::publishing::SessionGit;
 use super::workspace_snapshot_disk::OwnedSnapshot;
 use super::{LiveSession, SessionRegistry};
 
@@ -106,6 +107,46 @@ impl WorkspaceRegistration {
         org_id: &str,
         user_id: &str,
     ) -> Result<Option<ReadEscrow>, ReadError> {
+        self.acquire(pool, integrations, org_id, user_id, 1)
+    }
+
+    pub async fn run_git<T: Send + 'static>(
+        self: Arc<Self>,
+        pool: &PgPool,
+        org_id: &str,
+        user_id: &str,
+        operation: impl FnOnce(SessionGit<'_>, &str, &str, &str) -> T + Send + 'static,
+    ) -> Result<Option<T>, ReadError> {
+        if self.binding.owner_id != user_id || self.snapshot.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
+            return Ok(None);
+        }
+        let row = self.binding.row_id;
+        let Some(escrow) = self.acquire(pool, &["github"], org_id, user_id, READS_PER_CHECKOUT)? else {
+            return Ok(None);
+        };
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            escrow.run_owned(&runtime, |checkout, lease| {
+                let (branch, installation, repository) = runtime.block_on(sqlx::query_as::<_, (String, String, String)>(
+                    "SELECT s.branch, i.external_id, r.external_id FROM source_control_sessions s \
+                     JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
+                     JOIN source_control_repositories r ON r.id::text = l.repository_id \
+                     JOIN source_control_installations i ON i.id::text = r.installation_id \
+                     WHERE s.id = $1::uuid"
+                ).bind(row.to_string()).fetch_one(&mut **lease))?;
+                Ok(operation(SessionGit(checkout), &branch, &installation, &repository))
+            })
+        }).await?
+    }
+
+    fn acquire(
+        self: Arc<Self>,
+        pool: &PgPool,
+        integrations: &'static [&'static str],
+        org_id: &str,
+        user_id: &str,
+        permits: u32,
+    ) -> Result<Option<ReadEscrow>, ReadError> {
         if org_id != self.binding.org_id || integrations.is_empty() || !self.is_live() {
             return Ok(None);
         }
@@ -114,7 +155,7 @@ impl WorkspaceRegistration {
             return Ok(None);
         };
         let denied = || if user_id == self.binding.owner_id { Err(ReadError::Busy) } else { Ok(None) };
-        let Ok(reader) = self.readers.clone().try_acquire_owned() else { return denied() };
+        let Ok(reader) = self.readers.clone().try_acquire_many_owned(permits) else { return denied() };
         let Some(slot) = self.pool_slots.try_acquire(pool) else { return denied() };
         Ok(Some(ReadEscrow {
             checkout: checkout.clone(),
@@ -159,13 +200,13 @@ impl ReadEscrow {
         read: impl FnOnce(&Checkout) -> T + Send + 'static,
     ) -> Result<Option<T>, ReadError> {
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || self.run_owned(&runtime, read)).await?
+        tokio::task::spawn_blocking(move || self.run_owned(&runtime, |checkout, _| Ok(read(checkout)))).await?
     }
 
     fn run_owned<T>(
         self,
         runtime: &tokio::runtime::Handle,
-        read: impl FnOnce(&Checkout) -> T,
+        read: impl FnOnce(&Checkout, &mut Transaction<'static, Postgres>) -> Result<T, ReadError>,
     ) -> Result<Option<T>, ReadError> {
         let entry = &self.registration;
         if !entry.is_live() {
@@ -179,11 +220,12 @@ impl ReadEscrow {
         };
         let mut lease = lease;
         let supported = runtime.block_on(snapshot_supported(&mut lease, entry.session.id(), &entry.binding));
-        let value = (matches!(supported, Ok(true)) && entry.is_live() && self.checkout.is_current()).then(|| read(&self.checkout));
+        let value = (matches!(supported, Ok(true)) && entry.is_live() && self.checkout.is_current())
+            .then(|| read(&self.checkout, &mut lease)).transpose();
         let released = runtime.block_on(lease.rollback());
         supported?;
         released?;
-        Ok(value)
+        value
     }
 }
 

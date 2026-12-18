@@ -1,0 +1,212 @@
+use super::*;
+use axum::{
+    Json,
+    extract::State,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
+
+async fn receive(
+    State(root): State<PathBuf>,
+    request: Request<Body>,
+) -> Result<Response, StatusCode> {
+    if !request
+        .headers()
+        .get("authorization")
+        .is_some_and(|v| v.as_bytes().starts_with(b"Basic "))
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let advertise = request.method() == Method::GET;
+    if advertise && request.uri().query() != Some("service=git-receive-pack") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let body = to_bytes(request.into_body(), 1024 * 1024)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let mut command = tokio::process::Command::new("/usr/bin/git");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["receive-pack", "--stateless-rpc"]);
+    if advertise {
+        command.arg("--advertise-refs");
+    }
+    let mut child = command
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    stdin
+        .write_all(&body)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !output.status.success() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let (content_type, body) = if advertise {
+        let mut bytes = b"001f# service=git-receive-pack\n0000".to_vec();
+        bytes.extend(output.stdout);
+        ("application/x-git-receive-pack-advertisement", bytes)
+    } else {
+        ("application/x-git-receive-pack-result", output.stdout)
+    };
+    Ok(([("content-type", content_type)], body).into_response())
+}
+
+async fn create(headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer fixture-token") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if body != json!({"head":"work","base":"main","title":"Review changes","body":"Please review"})
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(Json(
+        json!({"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
+    ))
+}
+
+#[tokio::test]
+async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    sqlx::query(
+        "UPDATE source_control_repositories SET slug='example/replay-repo' WHERE id=$1::uuid",
+    )
+    .bind(REPOSITORY)
+    .execute(&native.storage.pool)
+    .await?;
+    native.mapping_repo(&mirror, &pin, ROW, "example/replay-repo")?;
+    let remote = native.temp.path().join("remote.git");
+    git(
+        native.temp.path(),
+        &["init", "--bare", "--template=", "remote.git"],
+    )?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    native.storage.github_token = Some(Arc::new(
+        crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(
+            listener.local_addr()?,
+        )?,
+    ));
+    let upstream = Router::new()
+        .route("/example/replay-repo.git/info/refs", get(receive))
+        .route("/example/replay-repo.git/git-receive-pack", post(receive))
+        .route("/repos/example/replay-repo/pulls", post(create))
+        .with_state(remote.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let router = native.router();
+    let post = async |op: &str, body: Value| {
+        request(
+            &router,
+            Method::POST,
+            &format!("/web/github/projects/{LINK}/{op}"),
+            Some(body),
+        )
+        .await
+    };
+    let commit = json!({"sessionId":PUBLIC,"message":"Commit session files"});
+    let push = json!({"sessionId":PUBLIC,"branch":"work"});
+    let pr =
+        json!({"sessionId":PUBLIC,"branch":"work","title":"Review changes","body":"Please review"});
+    for (op, body) in [("commit", &commit), ("push", &push), ("pr", &pr)] {
+        assert_eq!(
+            post(op, body.clone()).await?,
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid sessionId"})
+            )
+        );
+    }
+    assert_eq!(
+        start(&router).await?,
+        (StatusCode::OK, json!({"started":true}))
+    );
+    let root = native.checkout();
+    assert_eq!(
+        post("commit", commit.clone()).await?,
+        (StatusCode::OK, json!({"committed":false}))
+    );
+    assert_eq!(
+        post("commit", json!({"sessionId":PUBLIC,"message":"  "})).await?,
+        (StatusCode::BAD_REQUEST, json!({"error":"Invalid message"}))
+    );
+    fs::write(root.join("proof/text.txt"), "session changed\n")?;
+    fs::write(root.join("proof/new.txt"), "also included\n")?;
+    assert_eq!(
+        post("commit", commit).await?,
+        (StatusCode::OK, json!({"committed":true}))
+    );
+    assert_eq!(git(&root, &["rev-parse", "HEAD^"])?, pin);
+    assert_eq!(
+        git(&root, &["log", "-1", "--format=%s"])?,
+        "Commit session files"
+    );
+    for branch in ["main", "../x", "-wrong"] {
+        assert_eq!(
+            post("push", json!({"sessionId":PUBLIC,"branch":branch})).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid branch"}))
+        );
+    }
+    assert_eq!(
+        post("push", push).await?,
+        (StatusCode::OK, json!({"pushed":true,"branch":"work"}))
+    );
+    assert_eq!(
+        git(&remote, &["show", "work:proof/new.txt"])?,
+        "also included"
+    );
+    assert_eq!(
+        git(&remote, &["show", "work:proof/text.txt"])?,
+        "session changed"
+    );
+    assert_eq!(git(&root, &["remote"])?, "");
+    assert_eq!(
+        post("pr", pr.clone()).await?,
+        (
+            StatusCode::OK,
+            json!({"url":"https://github.com/example/replay-repo/pull/43"})
+        )
+    );
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND status='open' AND data->>'changeRequestId'='43' AND data->>'source'='factory-pr-create'").bind(PUBLIC).bind(PROJECT).fetch_one(&native.storage.pool).await?;
+    assert_eq!(count, 1);
+    let actions:Vec<String>=sqlx::query_scalar("SELECT action FROM audit_events WHERE factory_project_id=$1 AND project_repository_id=$2 AND action LIKE 'factory.git.%' ORDER BY action").bind(PROJECT).bind(LINK).fetch_all(&native.storage.pool).await?;
+    assert_eq!(
+        actions,
+        [
+            "factory.git.commit",
+            "factory.git.pr_opened",
+            "factory.git.push"
+        ]
+    );
+    sqlx::query(
+        "UPDATE source_control_sessions SET user_id='peer',visibility='org' WHERE session_id=$1",
+    )
+    .bind(PUBLIC)
+    .execute(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        post("pr", pr).await?,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid sessionId"})
+        )
+    );
+    server.abort();
+    Ok(())
+}

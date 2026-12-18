@@ -16,6 +16,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+#[cfg(target_os = "linux")]
+#[path = "github-publish.rs"]
+mod publish;
+
 const API_BASE: &str = "https://api.github.com";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const JWT_CLOCK_SKEW_SECS: u64 = 60;

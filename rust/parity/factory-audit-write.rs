@@ -36,7 +36,7 @@ pub(super) async fn record<T: Serialize>(
     event: Event<'_, T>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, None, headers).await
+    record_human(pool, event, None, None, headers).await
 }
 
 pub(super) async fn record_org<T: Serialize>(
@@ -44,7 +44,7 @@ pub(super) async fn record_org<T: Serialize>(
     event: Event<'_, T, Option<&str>>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, None, headers).await
+    record_human(pool, event, None, None, headers).await
 }
 
 pub(super) async fn record_human_once<T: Serialize>(
@@ -54,13 +54,23 @@ pub(super) async fn record_human_once<T: Serialize>(
     headers: &HeaderMap,
 ) -> Result<(), Error> {
     let id = idempotent_id(&event, key)?;
-    record_human(pool, event, Some(id), headers).await
+    record_human(pool, event, Some(id), None, headers).await
+}
+
+pub(super) async fn record_repository<T: Serialize>(
+    pool: &PgPool,
+    event: Event<'_, T>,
+    repository: &str,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
+    record_human(pool, event, None, Some(repository), headers).await
 }
 
 async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
     pool: &PgPool,
     event: Event<'a, T, P>,
     id: Option<String>,
+    repository: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
     let metadata = serde_json::to_string(&Metadata {
@@ -69,9 +79,9 @@ async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
     })?;
     sqlx::query(
         "INSERT INTO audit_events \
-            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
+            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, project_repository_id, occurred_at) \
          VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, 'human', $4, $5, $6::text::jsonb, \
-                 NULLIF($7, ''), $8, date_trunc('milliseconds', statement_timestamp())) \
+                 NULLIF($7, ''), $8, $9, date_trunc('milliseconds', statement_timestamp())) \
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
@@ -82,6 +92,7 @@ async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
     .bind(metadata)
     .bind(event.project.into())
     .bind(request_context(headers))
+    .bind(repository)
     .execute(pool)
     .await?;
     Ok(())
