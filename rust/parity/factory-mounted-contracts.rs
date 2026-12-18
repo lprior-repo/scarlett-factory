@@ -57,6 +57,8 @@ async fn send(
     Ok((status, body))
 }
 
+#[path = "factory-mounted-contracts/agentabort.rs"]
+mod agentabort;
 #[path = "factory-mounted-contracts/agentbrowser.rs"]
 mod agentbrowser;
 #[path = "factory-mounted-contracts/agentclone.rs"]

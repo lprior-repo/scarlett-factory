@@ -1162,6 +1162,14 @@ pub(super) fn router_with_provider_registry(
             post(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/threads/abort",
+            post(factory_agent_abort::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/runs/{run_id}/abort",
+            post(factory_agent_abort::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/threads/subscribe",
             any(factory_mastra_api_agent_subscribe::handle),
         )

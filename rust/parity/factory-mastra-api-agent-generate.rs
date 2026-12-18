@@ -199,7 +199,9 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
-    let format = path.ends_with("/stream-legacy").then(|| data_stream::Format::from_input(&input));
+    let format = path
+        .ends_with("/stream-legacy")
+        .then(|| data_stream::Format::from_input(&input));
     if (format.is_some() || path.ends_with("/generate-legacy"))
         && let Err(error) = data_stream::normalize(&mut input, &headers)
     {
@@ -223,7 +225,10 @@ pub(super) async fn handle(
     let (agent, stored_model, tool_policy) = match rendered {
         Some(agent) => {
             use super::factory_mastra_api_stored_agents::models::Selections;
-            let selections = parts.extensions.get::<std::sync::Arc<Selections>>().map(AsRef::as_ref);
+            let selections = parts
+                .extensions
+                .get::<std::sync::Arc<Selections>>()
+                .map(AsRef::as_ref);
             let model = Selections::generation(selections, agent_id, &agent, false).await;
             (agent, model, ToolPolicy::Unspecified)
         }
@@ -457,7 +462,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
     }
     let (thread_guard, queued_signal) = match scheduled {
         Some(work) => match work.start(&headers, &run_id).await {
-            Ok((guard, signal)) => (Some(guard), Some(signal)),
+            Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
         None => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
@@ -465,292 +470,305 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             Err(response) => return response,
         },
     };
-    let memory = if input.get("memory").is_some() {
-        let AgentProvider::Native(provider) = provider else {
-            return unavailable(&headers);
-        };
-        let call = memory::Call {
-            provider,
-            agent_id,
-            model_id,
-            instructions: &instructions,
-            stream: is_stream,
-        };
-        match memory::prepare(
-            &storage.pool,
-            &auth,
-            &input,
-            thread_target,
-            &call,
-            &turns,
-            &headers,
-        )
-        .await
-        {
-            Ok(Some(memory)) => Some((memory, call)),
-            Ok(None) => return unavailable(&headers),
-            Err(response) => return response,
-        }
-    } else {
-        None
-    };
-    if agent_id == "code-agent" && memory.is_none() {
-        if is_stream {
-            return code_agent_stream_error(&turns, &run_id, &headers);
-        }
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
-            &headers,
-        );
-    }
-    let request_wire = || {
-        provider_request(
-            provider,
-            model_id,
-            &instructions,
-            &turns,
-            is_stream,
-            &tools,
-            key_override,
-        )
-    };
-    let (wire, stored, ephemeral) = match memory {
-        Some((Memory::Stored { mut run, wire }, call)) => {
-            if let Some(signal) = queued_signal {
-                run.attach_signal(signal);
+    let cancelled = thread_guard.cancelled();
+    let work = async {
+        let memory = if input.get("memory").is_some() {
+            let AgentProvider::Native(provider) = provider else {
+                return unavailable(&headers);
+            };
+            let call = memory::Call {
+                provider,
+                agent_id,
+                model_id,
+                instructions: &instructions,
+                stream: is_stream,
+            };
+            match memory::prepare(
+                &storage.pool,
+                &auth,
+                &input,
+                thread_target,
+                &call,
+                &turns,
+                &headers,
+            )
+            .await
+            {
+                Ok(Some(memory)) => Some((memory, call)),
+                Ok(None) => return unavailable(&headers),
+                Err(response) => return response,
             }
-            (Ok(wire), Some((*run, call)), None)
-        }
-        Some((Memory::Ephemeral { thread, resource }, _)) => {
-            (request_wire(), None, Some((thread, resource)))
-        }
-        None => (request_wire(), None, None),
-    };
-    let mut wire = match wire {
-        Ok(wire) => wire,
-        Err(error) => {
-            tracing::warn!(%error, "native model provider body failed");
+        } else {
+            None
+        };
+        if agent_id == "code-agent" && memory.is_none() {
+            if is_stream {
+                return code_agent_stream_error(&turns, &run_id, &headers);
+            }
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":error.to_string()}),
+                json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
                 &headers,
             );
         }
-    };
-    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
-        response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
-    }
-    let endpoint = |wire: &mut WireRequest| match provider {
-        AgentProvider::Native(kind) => provider_http(kind, wire),
-        AgentProvider::Chat(chat) => Some(provider::chat_http(chat, wire)),
-    };
-    #[cfg(not(test))]
-    let endpoint = endpoint(&mut wire);
-    #[cfg(test)]
-    let endpoint = match endpoint_override {
-        Some(fixture) => {
-            match provider {
-                AgentProvider::Native(WireKind::OpenAi) => {
-                    wire.headers
-                        .insert("authorization".into(), format!("Bearer {}", fixture.key));
-                }
-                AgentProvider::Native(WireKind::Anthropic) => {
-                    wire.headers.insert("x-api-key".into(), fixture.key.clone());
-                }
-                AgentProvider::Chat(_) => {}
-            }
-            Some(provider::loopback_http(&fixture.base, &mut wire))
-        }
-        None => endpoint(&mut wire),
-    };
-    let http = match endpoint {
-        None => {
-            return missing_key_response(
-                provider_name,
-                model,
-                agent_id,
+        let request_wire = || {
+            provider_request(
+                provider,
                 model_id,
-                is_stream,
+                &instructions,
                 &turns,
-                &run_id,
-                &headers,
+                is_stream,
+                &tools,
+                key_override,
             )
-            .unwrap_or_else(|| unavailable(&headers));
+        };
+        let (wire, stored, ephemeral) = match memory {
+            Some((Memory::Stored { mut run, wire }, call)) => {
+                if let Some(signal) = queued_signal {
+                    run.attach_signal(signal);
+                }
+                (Ok(wire), Some((*run, call)), None)
+            }
+            Some((Memory::Ephemeral { thread, resource }, _)) => {
+                (request_wire(), None, Some((thread, resource)))
+            }
+            None => (request_wire(), None, None),
+        };
+        let mut wire = match wire {
+            Ok(wire) => wire,
+            Err(error) => {
+                tracing::warn!(%error, "native model provider body failed");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":error.to_string()}),
+                    &headers,
+                );
+            }
+        };
+        if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
+            response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
         }
-        Some(Ok(http)) => http,
-        Some(Err(error)) => return provider_transport_error(&error, &headers),
-    };
-    if is_stream {
-        let memory = match stored {
-            Some((run, call)) => {
-                match memory::StreamTurn::start(&storage.pool, run, &http, &call, &turns, &mut wire)
+        let endpoint = |wire: &mut WireRequest| match provider {
+            AgentProvider::Native(kind) => provider_http(kind, wire),
+            AgentProvider::Chat(chat) => Some(provider::chat_http(chat, wire)),
+        };
+        #[cfg(not(test))]
+        let endpoint = endpoint(&mut wire);
+        #[cfg(test)]
+        let endpoint = match endpoint_override {
+            Some(fixture) => {
+                match provider {
+                    AgentProvider::Native(WireKind::OpenAi) => {
+                        wire.headers
+                            .insert("authorization".into(), format!("Bearer {}", fixture.key));
+                    }
+                    AgentProvider::Native(WireKind::Anthropic) => {
+                        wire.headers.insert("x-api-key".into(), fixture.key.clone());
+                    }
+                    AgentProvider::Chat(_) => {}
+                }
+                Some(provider::loopback_http(&fixture.base, &mut wire))
+            }
+            None => endpoint(&mut wire),
+        };
+        let http = match endpoint {
+            None => {
+                return missing_key_response(
+                    provider_name,
+                    model,
+                    agent_id,
+                    model_id,
+                    is_stream,
+                    &turns,
+                    &run_id,
+                    &headers,
+                )
+                .unwrap_or_else(|| unavailable(&headers));
+            }
+            Some(Ok(http)) => http,
+            Some(Err(error)) => return provider_transport_error(&error, &headers),
+        };
+        if is_stream {
+            let memory = match stored {
+                Some((run, call)) => {
+                    match memory::StreamTurn::start(
+                        &storage.pool,
+                        run,
+                        &http,
+                        &call,
+                        &turns,
+                        &mut wire,
+                    )
                     .await
-                {
-                    Ok(turn) => Some(turn),
-                    Err(error) => {
-                        tracing::warn!(%error, "native agent stream memory preparation failed");
-                        return memory::storage_failure(&headers);
+                    {
+                        Ok(turn) => Some(turn),
+                        Err(error) => {
+                            tracing::warn!(%error, "native agent stream memory preparation failed");
+                            return memory::storage_failure(&headers);
+                        }
                     }
                 }
-            }
-            None => None,
-        };
-        if let AgentProvider::Native(kind) = provider {
-            request::apply_cache(kind, &system, &mut wire.body);
-            if task_stream || (listing_stream && matches!(kind, WireKind::Anthropic)) {
-                task_wire::attach(&mut wire, &tools, kind);
-            }
-        }
-        tool_policy.apply(&mut wire.body);
-        let response = match http.send_stream(&wire).await {
-            Ok(response) if (200..300).contains(&response.status) => response,
-            Ok(response) => return provider_status_error(response.status, &headers),
-            Err(error) => return provider_transport_error(&error, &headers),
-        };
-        return stream::relay(stream::RelayInput {
-            provider,
-            upstream: response,
-            agent_id,
-            model_id,
-            turns: &turns,
-            headers: &headers,
-            retry: (task_stream
-                || listing_stream
-                || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
-            .then_some((http, wire)),
-            memory,
-            subscription: thread_guard,
-            framing,
-            run_id: &run_id,
-        })
-        .await;
-    }
-    let warnings = match provider {
-        AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
-        AgentProvider::Chat(_) => Vec::new(),
-    };
-    tool_policy.apply(&mut wire.body);
-    let stored = stored.map(|(run, _)| run);
-    let thread_scope = stored.as_ref().map(memory::Run::thread_scope).or_else(|| {
-        ephemeral
-            .as_ref()
-            .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
-    });
-    let scoring = scoring::Selection::new(&input, &judge, thread_scope);
-    let (provider_headers, provider_response) =
-        match response_text::send(&http, &wire, &headers).await {
-            Ok(response) => response,
-            Err(response) => {
-                if let Some(guard) = thread_guard {
-                    guard.finish("failed");
+                None => None,
+            };
+            if let AgentProvider::Native(kind) = provider {
+                request::apply_cache(kind, &system, &mut wire.body);
+                if task_stream || (listing_stream && matches!(kind, WireKind::Anthropic)) {
+                    task_wire::attach(&mut wire, &tools, kind);
                 }
-                return response;
             }
-        };
-    let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))
-        && responses_tool_loop::has_tool_calls(&provider_response);
-    let result = if has_tool_calls && tool_policy == ToolPolicy::Disabled {
-        Err(response_text::invalid_response(&headers))
-    } else if has_tool_calls {
-        let active = request::active_tool_names(&input);
-        let registered: Vec<&str> = tools
-            .iter()
-            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
-            .collect();
-        tool_run_result(
-            &http,
-            &wire,
-            provider_response,
-            &provider_headers,
-            model_id,
-            &turns,
-            &active,
-            &registered,
-            stored.map(|run| (&storage.pool, run)),
-            &headers,
-            &run_id,
-        )
-        .await
-    } else if let Some(run) = stored {
-        memory::complete(
-            &storage.pool,
-            run,
-            &wire.body,
-            &provider_response,
-            &provider_headers,
-            &headers,
-            warnings,
-            &run_id,
-        )
-        .await
-    } else {
-        match provider {
-            AgentProvider::Native(WireKind::OpenAi) => Ok(openai::generate_body(
+            tool_policy.apply(&mut wire.body);
+            let response = match http.send_stream(&wire).await {
+                Ok(response) if (200..300).contains(&response.status) => response,
+                Ok(response) => return provider_status_error(response.status, &headers),
+                Err(error) => return provider_transport_error(&error, &headers),
+            };
+            return stream::relay(stream::RelayInput {
+                provider,
+                upstream: response,
+                agent_id,
                 model_id,
-                &wire.body,
+                turns: &turns,
+                headers: &headers,
+                retry: (task_stream
+                    || listing_stream
+                    || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
+                .then_some((http, wire)),
+                memory,
+                subscription: Some(thread_guard),
+                framing,
+                run_id: &run_id,
+            })
+            .await;
+        }
+        let warnings = match provider {
+            AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
+            AgentProvider::Chat(_) => Vec::new(),
+        };
+        tool_policy.apply(&mut wire.body);
+        let stored = stored.map(|(run, _)| run);
+        let thread_scope = stored.as_ref().map(memory::Run::thread_scope).or_else(|| {
+            ephemeral
+                .as_ref()
+                .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
+        });
+        let scoring = scoring::Selection::new(&input, &judge, thread_scope);
+        let (provider_headers, provider_response) =
+            match response_text::send(&http, &wire, &headers).await {
+                Ok(response) => response,
+                Err(response) => {
+                    thread_guard.finish("failed");
+                    return response;
+                }
+            };
+        let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))
+            && responses_tool_loop::has_tool_calls(&provider_response);
+        let result = if has_tool_calls && tool_policy == ToolPolicy::Disabled {
+            Err(response_text::invalid_response(&headers))
+        } else if has_tool_calls {
+            let active = request::active_tool_names(&input);
+            let registered: Vec<&str> = tools
+                .iter()
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                .collect();
+            tool_run_result(
+                &http,
+                &wire,
+                provider_response,
+                &provider_headers,
+                model_id,
                 &turns,
+                &active,
+                &registered,
+                stored.map(|run| (&storage.pool, run)),
+                &headers,
+                &run_id,
+            )
+            .await
+        } else if let Some(run) = stored {
+            memory::complete(
+                &storage.pool,
+                run,
+                &wire.body,
                 &provider_response,
                 &provider_headers,
+                &headers,
+                warnings,
                 &run_id,
-            )),
-            AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
-                match text_completion::generate_body(
-                    provider,
+            )
+            .await
+        } else {
+            match provider {
+                AgentProvider::Native(WireKind::OpenAi) => Ok(openai::generate_body(
                     model_id,
                     &wire.body,
                     &turns,
                     &provider_response,
                     &provider_headers,
-                    warnings,
                     &run_id,
-                ) {
-                    Ok(body) => Ok(match ephemeral {
-                        Some((thread, resource)) => memory::attach_ids(body, &thread, &resource),
-                        None => body,
-                    }),
-                    Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
-                        Err(response_text::invalid_response(&headers))
+                )),
+                AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
+                    match text_completion::generate_body(
+                        provider,
+                        model_id,
+                        &wire.body,
+                        &turns,
+                        &provider_response,
+                        &provider_headers,
+                        warnings,
+                        &run_id,
+                    ) {
+                        Ok(body) => Ok(match ephemeral {
+                            Some((thread, resource)) => {
+                                memory::attach_ids(body, &thread, &resource)
+                            }
+                            None => body,
+                        }),
+                        Err(_) if provider == AgentProvider::Chat(ChatProvider::Mistral) => {
+                            Err(response_text::invalid_response(&headers))
+                        }
+                        Err(error) => Err(native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error":error}),
+                            &headers,
+                        )),
                     }
-                    Err(error) => Err(native_json(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":error}),
-                        &headers,
-                    )),
                 }
             }
-        }
-    };
-    if let Some(guard) = thread_guard {
-        guard.finish(if result.is_ok() {
+        };
+        thread_guard.finish(if result.is_ok() {
             "completed"
         } else {
             "failed"
         });
-    }
-    let mut body = match result {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Some(scoring) = scoring {
-        let identity = scoring::Identity {
-            agent_id,
-            agent_name: agent["name"].as_str().unwrap_or(agent_id),
-            run_id: &run_id,
-            provider,
+        let mut body = match result {
+            Ok(body) => body,
+            Err(response) => return response,
         };
-        scoring
-            .complete(
-                &storage.pool,
-                &auth,
-                identity,
-                &turns,
-                &instructions,
-                &mut body,
-            )
-            .await;
+        if let Some(scoring) = scoring {
+            let identity = scoring::Identity {
+                agent_id,
+                agent_name: agent["name"].as_str().unwrap_or(agent_id),
+                run_id: &run_id,
+                provider,
+            };
+            scoring
+                .complete(
+                    &storage.pool,
+                    &auth,
+                    identity,
+                    &turns,
+                    &instructions,
+                    &mut body,
+                )
+                .await;
+        }
+        native_json(StatusCode::OK, body, &headers)
+    };
+    tokio::select! {
+        biased;
+        _ = cancelled => native_json(StatusCode::CONFLICT, json!({"error":"Run aborted","runId":run_id}), &headers),
+        response = work => response,
     }
-    native_json(StatusCode::OK, body, &headers)
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

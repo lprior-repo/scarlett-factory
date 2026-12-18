@@ -85,24 +85,15 @@ pub(super) fn direct(
     run_id: &str,
     model: &str,
     headers: &HeaderMap,
-) -> Result<Option<ThreadRunGuard>, Response> {
+) -> Result<ThreadRunGuard, Response> {
     let memory = &input["memory"];
-    let (Some(resource), Some(thread)) = (memory["resource"].as_str(), memory["thread"].as_str())
-    else {
-        return Ok(None);
-    };
-    if resource.is_empty() || thread.is_empty() {
-        return Ok(None);
+    let instance = runs::storage_instance_id(storage);
+    match (memory["resource"].as_str(), memory["thread"].as_str()) {
+        (Some(resource), Some(thread)) if !resource.is_empty() && !thread.is_empty() => {
+            runs::begin_thread_run(instance, agent, Some(resource), thread, run_id, model)
+        }
+        _ => runs::begin_standalone_run(instance, agent, run_id, model),
     }
-    runs::begin_thread_run(
-        runs::storage_instance_id(storage),
-        agent,
-        Some(resource),
-        thread,
-        run_id,
-        model,
-    )
-    .map(Some)
     .map_err(|error| rejected(error, headers))
 }
 

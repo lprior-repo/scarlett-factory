@@ -578,12 +578,32 @@ impl Relay {
     }
 
     async fn next(mut self) -> (Result<String, StreamFailure>, Option<Self>) {
+        let (result, more) = if let Some(guard) = self.subscription.as_ref() {
+            let cancelled = guard.cancelled();
+            tokio::select! {
+                biased;
+                _=cancelled=>{
+                    let mut out=String::new();
+                    event(&mut out,json!({"type":"abort","runId":self.projection.run_id,"from":"AGENT","payload":{}}));
+                    out.push_str("data: [DONE]\n\n");
+                    let result=Ok(out);self.publish_chunk(&result);self.finish_subscription("aborted");
+                    (result,false)
+                }
+                result=self.advance()=>result,
+            }
+        } else {
+            self.advance().await
+        };
+        (result, more.then_some(self))
+    }
+
+    async fn advance(&mut self) -> (Result<String, StreamFailure>, bool) {
         let mut out = String::new();
         if let Err(error) = self.restart_pending().await {
             let result = self.projection.failure(out, error);
             self.publish_chunk(&result);
             self.finish_subscription("failed");
-            return (result, None);
+            return (result, false);
         }
         let progress = match self.upstream.next().await {
             Some(Ok(bytes)) => self.feed(&bytes, &mut out),
@@ -603,7 +623,7 @@ impl Relay {
             ControlFlow::Continue(()) => {
                 let result = Ok(out);
                 self.publish_chunk(&result);
-                (result, Some(self))
+                (result, true)
             }
             ControlFlow::Break(End::Complete(completion))
                 if self
@@ -619,13 +639,13 @@ impl Relay {
                         if !more {
                             self.finish_subscription("completed");
                         }
-                        (result, more.then_some(self))
+                        (result, more)
                     }
                     Err(error) => {
                         let result = self.projection.failure(out, error);
                         self.publish_chunk(&result);
                         self.finish_subscription("failed");
-                        (result, None)
+                        (result, false)
                     }
                 }
             }
@@ -636,37 +656,37 @@ impl Relay {
                         let result = self.projection.failure(out, error);
                         self.publish_chunk(&result);
                         self.finish_subscription("failed");
-                        return (result, None);
+                        return (result, false);
                     }
                 };
                 completion.project(&mut self.projection, &mut out, memory);
                 let result = Ok(out);
                 self.publish_chunk(&result);
                 self.finish_subscription("completed");
-                (result, None)
+                (result, false)
             }
             ControlFlow::Break(End::OpenAiFailed(failure)) => {
                 if self.schedule_retry(failure.as_ref()) {
                     let result = Ok(out);
                     self.publish_chunk(&result);
-                    return (result, Some(self));
+                    return (result, true);
                 }
                 if self.finish_openai_failure(&mut out, failure).await.is_err() {
                     let result = self.projection.failure(out, StreamFailure::Storage);
                     self.publish_chunk(&result);
                     self.finish_subscription("failed");
-                    return (result, None);
+                    return (result, false);
                 }
                 let result = Ok(out);
                 self.publish_chunk(&result);
                 self.finish_subscription("failed");
-                (result, None)
+                (result, false)
             }
             ControlFlow::Break(End::Failure(error)) => {
                 let result = self.projection.failure(out, error);
                 self.publish_chunk(&result);
                 self.finish_subscription("failed");
-                (result, None)
+                (result, false)
             }
         }
     }

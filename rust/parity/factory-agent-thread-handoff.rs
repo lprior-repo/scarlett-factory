@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::{ActiveRun, ThreadChannel, ThreadEvent, ThreadKey, ThreadRunGuard, hub, prune_if_idle};
 
@@ -93,6 +93,8 @@ pub(super) struct RunPermit {
     key: ThreadKey,
     run_id: String,
     epoch: u64,
+    cancellation: watch::Receiver<bool>,
+    acknowledged: watch::Sender<bool>,
 }
 
 impl RunPermit {
@@ -101,6 +103,8 @@ impl RunPermit {
             key: self.key,
             run_id: self.run_id,
             epoch: self.epoch,
+            cancellation: self.cancellation,
+            acknowledged: self.acknowledged,
             finished: false,
         }
     }
@@ -113,14 +117,19 @@ pub(super) fn begin_thread_run(
     thread_id: &str,
     run_id: &str,
     model: &str,
+    standalone: bool,
 ) -> Result<ThreadRunGuard, ThreadRunError> {
-    if run_id.is_empty() {
+    if run_id.is_empty() && !standalone {
         return Err(ThreadRunError::RunIdRequired);
     }
     if model.is_empty() {
         return Err(ThreadRunError::ModelRequired);
     }
-    let key = ThreadKey::new(storage_instance, agent_id, resource_id, thread_id);
+    let key = if standalone {
+        ThreadKey::standalone_run(storage_instance, agent_id, thread_id)
+    } else {
+        ThreadKey::new(storage_instance, agent_id, resource_id, thread_id)
+    };
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -142,16 +151,22 @@ pub(super) fn begin_thread_run(
         });
     }
     let epoch = next_epoch()?;
+    let (cancel, cancellation) = watch::channel(false);
+    let (acknowledged, ack_receiver) = watch::channel(false);
     channel.active_run = Some(ActiveRun {
         run_id: run_id.to_owned(),
         model: model.to_owned(),
         epoch,
         ticket: None,
+        cancel,
+        acknowledged: ack_receiver,
     });
     Ok(ThreadRunGuard {
         key,
         run_id: run_id.to_owned(),
         epoch,
+        cancellation,
+        acknowledged,
         finished: false,
     })
 }
@@ -244,16 +259,22 @@ pub(super) fn reserve_thread_work(
         return Err(ThreadRunError::ModelRequired);
     };
     let epoch = next_epoch()?;
+    let (cancel, cancellation) = watch::channel(false);
+    let (acknowledged, ack_receiver) = watch::channel(false);
     channel.active_run = Some(ActiveRun {
         run_id: new_run_id.to_owned(),
         model: model.to_owned(),
         epoch,
         ticket: None,
+        cancel,
+        acknowledged: ack_receiver,
     });
     Ok(ThreadWorkAdmission::Immediate(ThreadRunGuard {
         key,
         run_id: new_run_id.to_owned(),
         epoch,
+        cancellation,
+        acknowledged,
         finished: false,
     }))
 }
@@ -270,7 +291,8 @@ pub(super) fn resolve_active_thread_run(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut found = None;
     for (key, channel) in channels.iter() {
-        if key.storage_instance != storage_instance
+        if key.standalone
+            || key.storage_instance != storage_instance
             || key.agent_id != agent_id
             || resource_filter.is_some_and(|resource| key.resource_id.as_deref() != Some(resource))
             || thread_filter.is_some_and(|thread| key.thread_id != thread)
@@ -334,16 +356,22 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
             }
             return;
         };
+        let (cancel, cancellation) = watch::channel(false);
+        let (acknowledged, ack_receiver) = watch::channel(false);
         channel.active_run = Some(ActiveRun {
             run_id: work.new_run_id.clone(),
             model: work.model,
             epoch,
             ticket: Some(work.ticket),
+            cancel,
+            acknowledged: ack_receiver,
         });
         let permit = RunPermit {
             key: key.clone(),
             run_id: work.new_run_id.clone(),
             epoch,
+            cancellation,
+            acknowledged,
         };
         if work.sender.send(Ok(permit)).is_err() {
             channel.active_run = None;
@@ -392,6 +420,93 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
         }
         prune_if_idle(&mut channels, key);
     }
+}
+
+pub(super) async fn abort_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+) -> Result<bool, ThreadRunError> {
+    let active = {
+        let channels = hub()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut found = None;
+        for (key, channel) in channels.iter() {
+            if key.storage_instance != storage_instance || key.agent_id != agent_id {
+                continue;
+            }
+            let Some(active) = channel
+                .active_run
+                .as_ref()
+                .filter(|active| active.run_id == run_id)
+            else {
+                continue;
+            };
+            if found.is_some() {
+                return Err(ThreadRunError::AmbiguousRunTarget);
+            }
+            found = Some((active.cancel.clone(), active.acknowledged.clone()));
+        }
+        found
+    };
+    if active.is_none() {
+        return Err(ThreadRunError::NoActiveRun);
+    }
+    abort_active(active).await
+}
+
+pub(super) async fn abort_thread(
+    storage_instance: usize,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    expected_run_id: Option<&str>,
+    clear_pending: bool,
+) -> Result<bool, ThreadRunError> {
+    let key = ThreadKey::new(storage_instance, agent_id, resource_id, thread_id);
+    let active = {
+        let mut channels = hub()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(channel) = channels.get_mut(&key) else {
+            return Ok(false);
+        };
+        let Some(active) = channel.active_run.as_ref() else {
+            return Ok(false);
+        };
+        if let Some(expected) = expected_run_id.filter(|expected| *expected != active.run_id) {
+            return Err(ThreadRunError::TargetRunMismatch {
+                active_run_id: active.run_id.clone(),
+                requested_run_id: expected.to_owned(),
+            });
+        }
+        let active = Some((active.cancel.clone(), active.acknowledged.clone()));
+        if clear_pending {
+            while let Some(work) = channel.deferred.pop_front() {
+                let _ = work.sender.send(Err(ThreadRunError::ReservationCanceled));
+            }
+        }
+        active
+    };
+    abort_active(active).await
+}
+
+async fn abort_active(
+    active: Option<(watch::Sender<bool>, watch::Receiver<bool>)>,
+) -> Result<bool, ThreadRunError> {
+    let Some((cancel, mut acknowledged)) = active else {
+        return Ok(false);
+    };
+    if *acknowledged.borrow() {
+        return Ok(false);
+    }
+    cancel.send_replace(true);
+    tokio::time::timeout(std::time::Duration::from_secs(5), acknowledged.changed())
+        .await
+        .map_or(Ok(false), |result| {
+            Ok(result.is_ok() && *acknowledged.borrow())
+        })
 }
 
 pub(super) fn cancel_queued(

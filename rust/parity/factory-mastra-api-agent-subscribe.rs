@@ -36,6 +36,7 @@ struct ThreadKey {
     agent_id: String,
     resource_id: Option<String>,
     thread_id: String,
+    standalone: bool,
 }
 
 impl ThreadKey {
@@ -52,6 +53,17 @@ impl ThreadKey {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             thread_id: thread_id.to_owned(),
+            standalone: false,
+        }
+    }
+
+    fn standalone_run(storage_instance: usize, agent_id: &str, run_id: &str) -> Self {
+        Self {
+            storage_instance,
+            agent_id: agent_id.to_owned(),
+            resource_id: None,
+            thread_id: run_id.to_owned(),
+            standalone: true,
         }
     }
 }
@@ -77,6 +89,8 @@ pub(super) struct ActiveRun {
     pub(super) model: String,
     pub(super) epoch: u64,
     pub(super) ticket: Option<u64>,
+    pub(super) cancel: tokio::sync::watch::Sender<bool>,
+    pub(super) acknowledged: tokio::sync::watch::Receiver<bool>,
 }
 
 impl ThreadChannel {
@@ -138,6 +152,8 @@ pub(super) struct ThreadRunGuard {
     key: ThreadKey,
     run_id: String,
     epoch: u64,
+    cancellation: tokio::sync::watch::Receiver<bool>,
+    acknowledged: tokio::sync::watch::Sender<bool>,
     finished: bool,
 }
 
@@ -182,6 +198,18 @@ impl ThreadRunGuard {
         }
         self.finished = true;
         handoff::complete(&self.key, &self.run_id, self.epoch, status);
+        if status == "aborted" && *self.cancellation.borrow() {
+            self.acknowledged.send_replace(true);
+        }
+    }
+
+    pub(super) fn cancelled(&self) -> impl std::future::Future<Output = ()> + use<> {
+        let mut rx = self.cancellation.clone();
+        async move {
+            if rx.wait_for(|cancelled| *cancelled).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 }
 
@@ -193,6 +221,49 @@ impl Drop for ThreadRunGuard {
 
 pub(super) fn storage_instance_id(storage: &ProjectReads) -> usize {
     std::sync::Arc::as_ptr(&storage.sessions) as usize
+}
+
+pub(super) async fn abort_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+) -> Result<bool, ThreadRunError> {
+    handoff::abort_run(storage_instance, agent_id, run_id).await
+}
+
+pub(super) async fn abort_thread(
+    storage_instance: usize,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    expected_run_id: Option<&str>,
+    clear_pending: bool,
+) -> Result<bool, ThreadRunError> {
+    handoff::abort_thread(
+        storage_instance,
+        agent_id,
+        resource_id,
+        thread_id,
+        expected_run_id,
+        clear_pending,
+    )
+    .await
+}
+pub(super) fn begin_standalone_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+    model: &str,
+) -> Result<ThreadRunGuard, ThreadRunError> {
+    handoff::begin_thread_run(
+        storage_instance,
+        agent_id,
+        None,
+        run_id,
+        run_id,
+        model,
+        true,
+    )
 }
 
 pub(super) fn begin_thread_run(
@@ -210,6 +281,7 @@ pub(super) fn begin_thread_run(
         thread_id,
         run_id,
         model,
+        false,
     )
 }
 

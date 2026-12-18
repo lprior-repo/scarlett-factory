@@ -506,3 +506,82 @@ async fn mounted_queue_rejects_a_missing_agent() -> TestResult {
     assert!(provider.requests().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn abort_interrupts_standalone_stream_and_generate_before_provider_headers() -> TestResult {
+    let fixture = fixture().await?;
+    for action in ["stream", "generate"] {
+        let mut provider = Loopback::start(true).await?;
+        let router = provider.router(fixture.router.clone());
+        let route = if action == "stream" {
+            "/api/agents/workflow-builder/stream"
+        } else {
+            "/api/agents/workflow-builder/generate"
+        };
+        let request = send_task(
+            &router,
+            route,
+            json!({"runId":"held/run","messages":"Hold this run","model":MODEL,"activeTools":[]}),
+        );
+        provider.next_request().await?;
+        let (status, body) = send(
+            &router,
+            "/api/agents/workflow-builder/runs/held%2Frun/abort",
+            json!({}),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"aborted":true}));
+        let (status, body) = request.join().await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["runId"], "held/run");
+        assert_eq!(body["error"], "Run aborted");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_abort_rejects_stale_targets_and_clears_queued_followups() -> TestResult {
+    let fixture = fixture().await?;
+    let thread = "abort-owned";
+    seed_thread(&fixture.pool, thread, "local").await?;
+    let mut provider = Loopback::start(true).await?;
+    let router = provider.router(fixture.router.clone());
+    let request = send_task(
+        &router,
+        MODEL_PATH,
+        json!({"runId":"target","model":MODEL,"messages":[{"role":"user","content":"hold"}],"activeTools":[],"memory":{"thread":thread,"resource":"local"}}),
+    );
+    provider.next_request().await?;
+    let path = "/api/agents/code-agent/threads/abort";
+    let (status, body) = send(
+        &router,
+        path,
+        json!({"threadId":thread,"resourceId":"wrong"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = send(
+        &router,
+        path,
+        json!({"threadId":thread,"expectedRunId":"stale"}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status,receipt)=send(&router,MESSAGE_PATH,json!({"threadId":thread,"resourceId":"local","message":"must not run","ifIdle":idle_options()})).await?;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let (status, body) = send(
+        &router,
+        path,
+        json!({"threadId":thread,"expectedRunId":"target","clearPendingSignals":true}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"aborted":true}));
+    assert_eq!(request.join().await?.0, StatusCode::CONFLICT);
+    let (status, body) = send(&router, path, json!({"threadId":thread})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"aborted":false}));
+    assert_eq!(provider.requests().len(), 1);
+    Ok(())
+}

@@ -217,6 +217,8 @@ mod factory_agent_queue_mounted_tests;
 mod factory_mastra_api_agent_generate;
 #[path = "factory-mastra-api-agent-subscribe.rs"]
 mod factory_mastra_api_agent_subscribe;
+#[path = "factory-agent-abort.rs"]
+mod factory_agent_abort;
 #[path = "factory-mastra-api-agent-voice.rs"]
 mod factory_mastra_api_agent_voice;
 #[path = "factory-mastra-api-agents.rs"]
