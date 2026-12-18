@@ -27,8 +27,17 @@ const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
 const INSTALLATION_TOKEN_CACHE_MAX_ENTRIES: usize = 1000;
 
 fn github_get(client: &reqwest::Client, token: &str, path: &str) -> reqwest::RequestBuilder {
+    github_get_at(client, token, API_BASE, path)
+}
+
+fn github_get_at(
+    client: &reqwest::Client,
+    token: &str,
+    api_base: &str,
+    path: &str,
+) -> reqwest::RequestBuilder {
     client
-        .get(format!("{API_BASE}{path}"))
+        .get(format!("{api_base}{path}"))
         .bearer_auth(token)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header(reqwest::header::USER_AGENT, "scarlett-factory")
@@ -46,6 +55,8 @@ pub(crate) struct GithubAppAuth {
 pub(crate) struct GithubTokenAuth {
     token: String,
     client: reqwest::Client,
+    #[cfg(test)]
+    api_base: String,
 }
 
 impl super::ProjectReads {
@@ -55,10 +66,7 @@ impl super::ProjectReads {
         path: &str,
     ) -> Option<reqwest::Response> {
         if let Some(token) = &self.github_token {
-            return github_get(&token.client, &token.token, path)
-                .send()
-                .await
-                .ok();
+            return token.get(path).send().await.ok();
         }
         self.github_app
             .as_ref()?
@@ -81,12 +89,34 @@ impl GithubTokenAuth {
         Ok(Self {
             token,
             client: builder.build()?,
+            #[cfg(test)]
+            api_base: API_BASE.to_owned(),
+        })
+    }
+
+    fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        #[cfg(not(test))]
+        let api_base = API_BASE;
+        #[cfg(test)]
+        let api_base = self.api_base.as_str();
+        github_get_at(&self.client, &self.token, api_base, path)
+    }
+
+    #[cfg(test)]
+    pub(super) fn loopback_fixture(address: std::net::SocketAddr) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            token: "fixture-token".to_owned(),
+            client: reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .build()?,
+            api_base: format!("http://{address}"),
         })
     }
 
     pub(super) async fn owner(&self) -> Option<(String, String)> {
-        let user: serde_json::Value =
-            send_json(github_get(&self.client, &self.token, "/user")).await?;
+        let user: serde_json::Value = send_json(self.get("/user")).await?;
         let id = user["id"].as_u64()?;
         let login = user["login"].as_str()?.trim();
         (!login.is_empty()).then(|| (id.to_string(), login.to_owned()))

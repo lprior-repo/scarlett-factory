@@ -26,6 +26,10 @@ mod agent_reads;
 mod channel_accounts_tests;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
+#[path = "factory-github-project-reads.rs"]
+mod github_project_reads;
+#[path = "factory-github-subscriptions-read.rs"]
+mod github_subscriptions;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
 #[path = "factory-verification.rs"]
@@ -1642,6 +1646,26 @@ pub(super) fn router_with_provider_registry(
         .route(
             "/web/github/pat",
             integration_readiness.guard("github", any(factory_github_pat::handle)),
+        )
+        .route(
+            "/web/github/subscriptions",
+            integration_readiness.guard("github", get(github_subscriptions::handle)),
+        )
+        .route(
+            "/web/github/projects/{id}/issues/{number}",
+            integration_readiness.guard("github", get(github_project_reads::handle)),
+        )
+        .route(
+            "/web/github/projects/{id}/prs/{number}",
+            integration_readiness.guard("github", get(github_project_reads::handle)),
+        )
+        .route(
+            "/web/github/projects/{id}/sessions",
+            integration_readiness.guard(
+                "github",
+                get(factory_source_control_sessions::source_control_sessions)
+                    .post(factory_source_control_sessions::create_source_control_session),
+            ),
         )
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))

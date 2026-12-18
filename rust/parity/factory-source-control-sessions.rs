@@ -203,6 +203,13 @@ pub(super) fn wire(session: &Session) -> Value {
     body
 }
 
+fn session_integrations(storage: &ProjectReads, request: &Request) -> &'static [&'static str] {
+    if !request.uri().path().starts_with("/web/github/") {
+        return storage.integrations;
+    }
+    if storage.integrations.contains(&"github") { &["github"] } else { &[] }
+}
+
 pub(super) async fn source_control_sessions(
     Extension(storage): Extension<ProjectReads>,
     Path(project_repository_id): Path<String>,
@@ -217,7 +224,7 @@ pub(super) async fn source_control_sessions(
     }
     match sessions(
         &storage.pool,
-        storage.integrations,
+        session_integrations(&storage, &request),
         &LOCAL_TENANT,
         &project_repository_id,
     )
@@ -253,7 +260,7 @@ pub(super) async fn create_source_control_session(
     }
     let repository = match project_repository(
         &storage.pool,
-        storage.integrations,
+        session_integrations(&storage, &request),
         &LOCAL_TENANT,
         &project_repository_id,
     )
