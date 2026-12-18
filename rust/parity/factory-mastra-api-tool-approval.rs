@@ -1,11 +1,13 @@
-use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::body::{Body, to_bytes};
+use axum::extract::{Extension, Request};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 
+use super::factory_mastra_api_agent_generate::{self as generate, approval};
 use super::factory_mastra_api_agents::{malformed_json, root_not_object};
-use super::{Original, factory_request_gate, local_mutation_request, native_json};
+use super::factory_request_auth::resolve_request_auth;
+use super::{ProjectReads, factory_request_gate, local_mutation_request, native_json};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -24,7 +26,10 @@ enum Kind {
     Bool,
 }
 
-pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -37,17 +42,17 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
     let Some((agent_id, action)) = parse_route(&path) else {
         return factory_request_gate::not_found(&request);
     };
-    let registry = super::factory_mastra_api_agents::registry();
-    let Some(agent) = registry
-        .get("agents")
-        .and_then(|agents| agents.get(agent_id))
-    else {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {agent_id} not found")}),
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
             &headers,
         );
     };
+    let decoded = super::factory_mastra_api_workflows::run_detail::decode_segment(agent_id);
+    let agent_id = decoded.as_ref();
+    let registry = super::factory_mastra_api_agents::registry();
+    let agent = &registry["agents"][agent_id];
     if request.method() != Method::POST {
         return factory_request_gate::not_found(&request);
     }
@@ -55,7 +60,8 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let Ok(bytes) = to_bytes(request.into_body(), BODY_LIMIT).await else {
+    let (parts, request_body) = request.into_parts();
+    let Ok(bytes) = to_bytes(request_body, BODY_LIMIT).await else {
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
             json!({"error":"Request body too large"}),
@@ -68,6 +74,7 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
         Err(error) => return malformed_json(&bytes, &error, &headers),
     };
     let fields: &[(&str, Kind)] = match action {
+        Action::Resume(_) if path.contains("/resume-stream") => &[("runId", Kind::Str)],
         Action::Resume(_) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
         Action::Network => &[("runId", Kind::Str)],
         Action::Send => &[
@@ -85,13 +92,123 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
             &headers,
         );
     }
+    let body = Value::Object(body);
     let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default();
-    match action {
-        Action::Resume(_) | Action::Network if field("runId").is_empty() => native_json(
+    if !matches!(action, Action::Send) && field("runId").is_empty() {
+        return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Run id is required"}),
             &headers,
-        ),
+        );
+    }
+    if !matches!(action, Action::Network) {
+        let approved = if path.contains("/resume-stream") {
+            body["resumeData"].as_bool().or_else(|| {
+                body.pointer("/resumeData/approved")
+                    .and_then(Value::as_bool)
+            })
+        } else if matches!(action, Action::Send) {
+            body["approved"].as_bool()
+        } else {
+            Some(path.contains("/approve-tool-call"))
+        };
+        let Some(approved) = approved else {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"An approval decision is required"}),
+                &headers,
+            );
+        };
+        if ["toolCallId", "model", "reason"]
+            .iter()
+            .any(|key| body.get(*key).is_some_and(|v| !v.is_string()))
+            || body.get("requestContext").is_some_and(|v| !v.is_object())
+        {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body"}),
+                &headers,
+            );
+        }
+        let stream = !path.ends_with("-generate");
+        match approval::claim(
+            &storage.pool,
+            &auth.user_id,
+            agent_id,
+            &body,
+            approved,
+            stream,
+        )
+        .await
+        {
+            Ok(mut state) => {
+                let run_id = state.run_id.clone();
+                let response = if let Some(token) = state.claim.clone() {
+                    if path.ends_with("-until-idle")
+                        && let Some(limit) = body.get("maxIdleMs")
+                    {
+                        state.input["maxIdleMs"] = limit.clone();
+                    }
+                    let judge = parts.extensions.get().cloned().map(Extension);
+                    #[cfg(test)]
+                    let endpoint = parts.extensions.get().cloned().map(Extension);
+                    let response = generate::dispatch(
+                        storage.clone(),
+                        judge,
+                        #[cfg(test)]
+                        endpoint,
+                        Request::from_parts(parts, Body::empty()),
+                        Some(state),
+                    )
+                    .await;
+                    if let Err(error) = approval::release(&storage.pool, &run_id, &token).await {
+                        return approval::storage_error(error, &headers);
+                    }
+                    response
+                } else if stream {
+                    let mut reply = super::native_raw_json(
+                        StatusCode::OK,
+                        Body::from(state.stream_output()),
+                        &headers,
+                    );
+                    reply.headers_mut().insert(
+                        axum::http::header::CONTENT_TYPE,
+                        axum::http::HeaderValue::from_static("text/event-stream"),
+                    );
+                    reply
+                } else {
+                    native_json(StatusCode::OK, state.output(), &headers)
+                };
+                if matches!(action, Action::Send) && response.status().is_success() {
+                    return native_json(
+                        StatusCode::OK,
+                        json!({"accepted":true,"runId":run_id,"toolCallId":field("toolCallId")}),
+                        &headers,
+                    );
+                }
+                return response;
+            }
+            Err(approval::ClaimError::Missing) => {}
+            Err(approval::ClaimError::Database(error)) => {
+                return approval::storage_error(error, &headers);
+            }
+            Err(approval::ClaimError::Conflict) => {
+                return native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":"Tool call is not pending approval"}),
+                    &headers,
+                );
+            }
+        }
+    }
+    if agent.is_null() {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Agent with id {agent_id} not found")}),
+            &headers,
+        );
+    }
+    match action {
         Action::Resume(method) => {
             let run_id = field("runId");
             native_json(
@@ -128,7 +245,10 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
 fn parse_route(path: &str) -> Option<(&str, Action)> {
     let (agent_id, action) = path.strip_prefix("/api/agents/")?.split_once('/')?;
     let action = match action {
-        "approve-tool-call" | "decline-tool-call" => Action::Resume("resumeStream"),
+        "approve-tool-call"
+        | "decline-tool-call"
+        | "resume-stream"
+        | "resume-stream-until-idle" => Action::Resume("resumeStream"),
         "approve-tool-call-generate" | "decline-tool-call-generate" => {
             Action::Resume("resumeGenerate")
         }

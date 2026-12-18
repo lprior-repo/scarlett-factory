@@ -7,7 +7,7 @@ use axum::{
 };
 use std::sync::{Arc, Mutex};
 
-fn answer(stream: bool, id: &str, continued: bool) -> Response {
+pub(super) fn answer(stream: bool, id: &str, continued: bool) -> Response {
     let definition = json!({"id":id,"inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":[{"type":"sleep","id":"pause","duration":1}]});
     let output = if continued {
         json!([{"id":"message","type":"message","role":"assistant","content":[{"type":"output_text","text":"Saved."}]}])

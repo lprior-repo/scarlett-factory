@@ -305,6 +305,7 @@ impl Network {
             run_id: format!("{}:routing:{iteration}", self.run_id),
             is_stream: false,
             framing: stream::Framing::Sse,
+            resume: None,
         };
         let (status, body) = invoke::response_json(super::execute(job, None).await)
             .await

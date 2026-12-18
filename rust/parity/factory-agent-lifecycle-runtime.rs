@@ -26,7 +26,8 @@ pub(super) struct Journal {
 }
 
 impl Journal {
-    pub(super) async fn start(
+    pub(super) async fn open(
+        resume: bool,
         pool: &PgPool,
         agent_id: &str,
         run_id: &str,
@@ -35,6 +36,35 @@ impl Journal {
         headers: &HeaderMap,
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
+        if resume {
+            let row = sqlx::query_as::<_,(i32,i64)>(r#"UPDATE public.mastra_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
+                WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4
+                AND snapshot->>'status'='suspended' AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
+                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint"#)
+                .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
+            return match row {
+                Ok(Some((index, bytes))) => Ok(Self {
+                    pool: pool.clone(),
+                    run_id: run_id.to_owned(),
+                    index,
+                    bytes: bytes as usize,
+                    closed: false,
+                }),
+                Ok(None) => Err(native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":"Stream is not suspended"}),
+                    headers,
+                )),
+                Err(error) => {
+                    tracing::error!(%error,"Could not resume stream journal");
+                    Err(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error resuming agent stream"}),
+                        headers,
+                    ))
+                }
+            };
+        }
         let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"count":0});
         let result = sqlx::query(
             r#"INSERT INTO public.mastra_workflow_snapshot
@@ -107,7 +137,7 @@ impl Journal {
         let next = self.index + events.len() as i32;
         let inserted: i32 = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.mastra_workflow_snapshot SET
-                snapshot=snapshot || jsonb_build_object('count',$4::int,'status',$5::text),
+                snapshot=snapshot || jsonb_build_object('count',$4::int,'status',$5::text,'bytes',$7::bigint),
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='running'
               AND (snapshot->>'count')::int=$3 RETURNING run_id
@@ -117,7 +147,7 @@ impl Journal {
             FROM advanced CROSS JOIN jsonb_array_elements($6::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $4::int FROM advanced"#)
             .bind(WORKFLOW).bind(&self.run_id).bind(self.index).bind(next).bind(status)
-            .bind(sqlx::types::Json(events)).fetch_one(&self.pool).await?;
+            .bind(sqlx::types::Json(events)).bind((self.bytes+indexed.len()) as i64).fetch_one(&self.pool).await?;
         self.index = inserted;
         self.bytes += indexed.len();
         self.closed = status != "running";

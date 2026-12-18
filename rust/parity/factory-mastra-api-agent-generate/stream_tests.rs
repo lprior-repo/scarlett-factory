@@ -124,7 +124,9 @@ async fn test_relay(
         WAIT,
         relay(RelayInput {
             provider,
-            upstream,
+            upstream: Some(upstream),
+            approval: None,
+            resume: None,
             agent_id: "agent",
             model_id: "model",
             turns: &[],

@@ -176,8 +176,16 @@ pub(super) async fn suspended_runs(
             Ok(Some(_)) => (),
         }
     }
+    let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
+    };
     let result = read_suspended(
         &storage.pool,
+        &auth.user_id,
         &agent_id,
         thread_id,
         resource_id,
@@ -200,6 +208,7 @@ pub(super) async fn suspended_runs(
 
 async fn read_suspended(
     pool: &PgPool,
+    owner: &str,
     agent_id: &str,
     thread_id: Option<&str>,
     resource_id: Option<&str>,
@@ -227,6 +236,39 @@ async fn read_suspended(
     });
     let mut matches = Vec::new();
     let mut total = 0;
+    let approvals=sqlx::query_as::<_,(String,Option<String>,Option<String>,DateTime<Utc>,Option<Value>)>(r#"WITH candidates AS MATERIALIZED (
+      SELECT run_id,"resourceId",COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}') AS thread,
+        COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC') AS updated,
+        jsonb_path_query_array(snapshot,'$.calls[*] ? (@.requiresApproval == true && !exists(@.approved))') AS calls
+      FROM public.mastra_workflow_snapshot
+      WHERE workflow_name=$1 AND snapshot->>'status'='suspended' AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
+        AND ($4::text IS NULL OR "resourceId"=$4)
+        AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
+        AND ($6::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'>=$6)
+        AND ($7::timestamptz IS NULL OR "createdAt" AT TIME ZONE 'UTC'<=$7)
+      ORDER BY "createdAt" DESC,run_id LIMIT 501)
+      SELECT run_id,"resourceId",thread,updated,CASE WHEN sum(octet_length(calls::text)) OVER()<=8388608 THEN calls END
+      FROM candidates ORDER BY updated DESC,run_id"#)
+      .bind(super::factory_mastra_api_agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).fetch_all(pool).await?;
+    if approvals.len() + rows.len() > 500 {
+        return Err(SuspendedWorkflowReadError::Budget);
+    }
+    for (run_id, resource, thread, updated, calls) in approvals {
+        let calls = calls.ok_or(SuspendedWorkflowReadError::Budget)?;
+        let index = total;
+        total += 1;
+        if range.as_ref().is_some_and(|page| !page.contains(&index)) {
+            continue;
+        }
+        let mut run = json!({"runId":run_id,"status":"suspended","suspendedAt":updated.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"toolCalls":calls});
+        if let Some(id) = resource {
+            run["resourceId"] = id.into();
+        }
+        if let Some(id) = thread {
+            run["threadId"] = id.into();
+        }
+        matches.push(run);
+    }
     for row in rows {
         let snapshot = row.snapshot;
         if snapshot_agent_id(&snapshot) != Some(agent_id) {

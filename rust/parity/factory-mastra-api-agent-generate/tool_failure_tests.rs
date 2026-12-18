@@ -58,6 +58,7 @@ async fn continuation_provider_failure_is_not_reported_as_an_unported_route() {
             &["list-available-tools"],
             &builder(),
             None,
+            None,
             &HeaderMap::new(),
             STABLE_UUID,
         ),
@@ -114,6 +115,7 @@ async fn rig_loopback_continuation_preserves_call_result_pairs() {
         &["list-available-agents", "list-available-tools"],
         &builder(),
         None,
+        None,
         &HeaderMap::new(),
         STABLE_UUID,
     )
@@ -149,6 +151,7 @@ async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
         &["unimplemented-tool"],
         &["unimplemented-tool"],
         &builder(),
+        None,
         None,
         &HeaderMap::new(),
         STABLE_UUID,

@@ -1156,9 +1156,26 @@ pub(super) struct BuilderStore {
 pub(super) struct BuilderResolver<'a> {
     pub registered: &'a [&'a str],
     pub builder: &'a BuilderStore,
+    pub approval: Option<&'a super::factory_mastra_api_agent_generate::approval::Gate>,
 }
 
 impl factory_turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
+    fn first_round(&self) -> usize {
+        self.approval.map_or(1, |gate| gate.round)
+    }
+
+    fn decision(
+        &self,
+        round: usize,
+        id: &str,
+        name: &str,
+    ) -> factory_turn::responses_tool_loop::Decision<'_> {
+        self.approval.map_or(
+            factory_turn::responses_tool_loop::Decision::Execute,
+            |gate| gate.decision(round, id, name),
+        )
+    }
+
     async fn resolve(
         &self,
         name: &str,

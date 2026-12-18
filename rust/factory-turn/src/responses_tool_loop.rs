@@ -10,6 +10,7 @@ pub const MAX_STEPS: usize = 5;
 pub enum Error {
     Resolve(FactoryError),
     Step(FactoryError),
+    Suspended { step: Box<Step>, round: usize },
 }
 
 impl From<FactoryError> for Error {
@@ -22,6 +23,7 @@ impl From<Error> for FactoryError {
     fn from(error: Error) -> Self {
         match error {
             Error::Resolve(error) | Error::Step(error) => error,
+            Error::Suspended { .. } => FactoryError::new("Tool approval required"),
         }
     }
 }
@@ -88,8 +90,22 @@ impl Steps {
 
 pub type Resolution = Result<Option<Result<Value, String>>, FactoryError>;
 
+pub enum Decision<'a> {
+    Execute,
+    Deny(&'a str),
+    Suspend,
+}
+
 pub trait Resolver: Sync {
     fn resolve(&self, name: &str, arguments: &str) -> impl Future<Output = Resolution> + Send;
+
+    fn first_round(&self) -> usize {
+        1
+    }
+
+    fn decision(&self, _round: usize, _id: &str, _name: &str) -> Decision<'_> {
+        Decision::Execute
+    }
 }
 
 pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryError>> + Send>(
@@ -99,7 +115,8 @@ pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryErr
     resolve: &impl Resolver,
     available: &[&str],
 ) -> Result<Steps, Error> {
-    let (head, mut next) = advance(wire.body.clone(), first, resolve, available, 1).await?;
+    let round = resolve.first_round();
+    let (head, mut next) = advance(wire.body.clone(), first, resolve, available, round).await?;
     let mut rest = Vec::new();
     while let Some(body) = next {
         let response = send(WireRequest {
@@ -108,7 +125,8 @@ pub async fn run_classified<F: Future<Output = Result<(Value, Value), FactoryErr
             body: body.clone(),
         })
         .await?;
-        let (step, following) = advance(body, response, resolve, available, 2 + rest.len()).await?;
+        let (step, following) =
+            advance(body, response, resolve, available, round + 1 + rest.len()).await?;
         rest.push(step);
         next = following;
     }
@@ -122,8 +140,31 @@ async fn advance(
     available: &[&str],
     count: usize,
 ) -> Result<(Step, Option<Value>), Error> {
-    let calls = answer_calls(&response, resolve, available).await?;
-    let next = if calls.is_empty() || count == MAX_STEPS {
+    if response["output"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item["type"] == "function_call"
+                && matches!(
+                    resolve.decision(
+                        count,
+                        item["call_id"].as_str().unwrap_or_default(),
+                        item["name"].as_str().unwrap_or_default()
+                    ),
+                    Decision::Suspend
+                )
+        })
+    }) {
+        return Err(Error::Suspended {
+            step: Box::new(Step {
+                request_body: body,
+                response,
+                headers,
+                calls: Vec::new(),
+            }),
+            round: count,
+        });
+    }
+    let calls = answer_calls(&response, resolve, available, count).await?;
+    let next = if calls.is_empty() || count >= MAX_STEPS {
         None
     } else {
         Some(append_turn(&body, &calls)?)
@@ -143,6 +184,7 @@ async fn answer_calls(
     response: &Value,
     resolve: &impl Resolver,
     available: &[&str],
+    round: usize,
 ) -> Result<Vec<ToolCall>, Error> {
     let Some(items) = response.get("output").and_then(Value::as_array) else {
         return Ok(Vec::new());
@@ -162,11 +204,17 @@ async fn answer_calls(
         let item_id = field("id")?;
         let call_id = field("call_id")?;
         let arguments = field("arguments")?;
-        let result = resolve
-            .resolve(&name, &arguments)
-            .await
-            .map_err(Error::Resolve)?
-            .unwrap_or_else(|| Err(unknown_tool_message(&name, available)));
+        let result = match resolve.decision(round, &call_id, &name) {
+            Decision::Deny(reason) => Err(reason.to_owned()),
+            Decision::Execute => resolve
+                .resolve(&name, &arguments)
+                .await
+                .map_err(Error::Resolve)?
+                .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
+            Decision::Suspend => {
+                return Err(FactoryError::new("Tool decision changed during dispatch").into());
+            }
+        };
         calls.push(ToolCall {
             item_id,
             call_id,

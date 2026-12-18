@@ -24,7 +24,11 @@ impl ToolPolicy {
         }) {
             return Ok(Self::Disabled);
         }
-        if !absent(defaults) {
+        let approvals = matches!(support, ToolSupport::NativeListings)
+            && defaults.as_object().is_some_and(|options| {
+                options.len() == 1 && defaults["requireToolApproval"].is_boolean()
+            });
+        if !absent(defaults) && !approvals {
             return Err("defaultOptions");
         }
         let tools = &config["tools"];

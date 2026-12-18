@@ -294,6 +294,51 @@ impl Projection {
 }
 
 impl Relay {
+    pub(super) fn restore(
+        &mut self,
+        state: super::super::approval::Cursor,
+    ) -> Result<Completion, StreamFailure> {
+        let turn = self
+            .projection
+            .tasks
+            .as_mut()
+            .ok_or(StreamFailure::Invalid)?;
+        turn.remaining = u8::try_from(
+            6usize
+                .checked_sub(state.round)
+                .ok_or(StreamFailure::Invalid)?,
+        )
+        .map_err(|_| StreamFailure::Invalid)?;
+        turn.tool_positions = state.positions;
+        for mut call in state.calls {
+            let name = turn
+                .active
+                .iter()
+                .find(|name| call["toolName"] == **name)
+                .copied()
+                .ok_or(StreamFailure::Invalid)?;
+            let id = call["toolCallId"]
+                .as_str()
+                .ok_or(StreamFailure::Invalid)?
+                .to_owned();
+            let trigger = call
+                .pointer("/providerMetadata/openai/itemId")
+                .and_then(Value::as_str)
+                .unwrap_or(&id)
+                .to_owned();
+            turn.calls
+                .push(ToolCall::new(id, name, trigger, call["args"].take()));
+        }
+        match self.projection.provider {
+            AgentProvider::Native(WireKind::OpenAi) => Ok(Completion::Responses(state.response)),
+            AgentProvider::Native(WireKind::Anthropic) => Ok(Completion::Messages {
+                response: state.response,
+                text: state.text,
+            }),
+            _ => Err(StreamFailure::Invalid),
+        }
+    }
+
     pub(super) async fn run_tasks(
         &mut self,
         completion: Completion,
@@ -339,6 +384,37 @@ impl Relay {
             return Err(invalid);
         }
         let retry = self.retry.as_mut().ok_or(invalid)?;
+        let round = 6 - usize::from(turn.remaining);
+        if let Some(gate) = &self.approval
+            && turn.calls.iter().any(|call| {
+                matches!(
+                    gate.decision(round, call.call_id(), call.name()),
+                    factory_turn::responses_tool_loop::Decision::Suspend
+                )
+            })
+        {
+            let calls = turn
+                .calls
+                .iter()
+                .map(|call| payload(call, provider))
+                .collect();
+            let state = gate
+                .save(
+                    round,
+                    retry.wire.body.take(),
+                    response,
+                    calls,
+                    Some((text, positions)),
+                )
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error,"Could not persist stream approval");
+                    StreamFailure::Storage
+                })?;
+            out.push_str(&state.stream_output());
+            self.suspended = true;
+            return Ok(false);
+        }
         let key = match provider {
             WireKind::OpenAi => "input",
             WireKind::Anthropic => "messages",
@@ -348,7 +424,12 @@ impl Relay {
         let mut results = Vec::with_capacity(turn.calls.len());
         for call in turn.calls.drain(..) {
             let mut invocation = payload(&call, provider);
-            let result = if let Some(memory) = &self.memory {
+            let result = if let Some(gate) = &self.approval
+                && let factory_turn::responses_tool_loop::Decision::Deny(reason) =
+                    gate.decision(round, call.call_id(), call.name())
+            {
+                TaskToolResult::ErrorText(reason.to_owned())
+            } else if let Some(memory) = &self.memory {
                 let (pool, thread) = memory.task_scope();
                 let tool = TaskTool::parse(call.name()).ok_or(invalid)?;
                 let result = match tool.validation_error(call.args()) {

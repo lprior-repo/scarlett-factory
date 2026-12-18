@@ -263,7 +263,7 @@ impl Projection {
     }
 }
 
-fn event(out: &mut String, data: Value) {
+pub(super) fn event(out: &mut String, data: Value) {
     event_ref(out, &data);
 }
 
@@ -563,11 +563,15 @@ struct Relay {
     subscription: Option<ThreadRunGuard>,
     journal: Option<Journal>,
     builder: Option<super::BuilderStore>,
+    approval: Option<super::approval::Gate>,
+    resume: Option<super::approval::Cursor>,
+    suspended: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Delivery {
     More,
+    Suspended,
     Complete,
     Failed,
     Aborted,
@@ -592,6 +596,7 @@ impl Relay {
         };
         let status = match delivery {
             Delivery::More => "running",
+            Delivery::Suspended => "suspended",
             Delivery::Complete => "success",
             Delivery::Failed => "failed",
             Delivery::Aborted => "aborted",
@@ -632,18 +637,26 @@ impl Relay {
         if let Err(error) = self.restart_pending().await {
             return (self.projection.failure(out, error), Delivery::Failed);
         }
-        let progress = match self.upstream.next().await {
-            Some(Ok(bytes)) => self.feed(&bytes, &mut out),
-            None if self.legacy_anthropic_json => {
-                ControlFlow::Break(End::Complete(Completion::LegacyMessages))
+        let progress = if let Some(state) = self.resume.take() {
+            self.projection.start(&mut out);
+            match self.restore(state) {
+                Ok(completion) => ControlFlow::Break(End::Complete(completion)),
+                Err(error) => return (self.projection.failure(out, error), Delivery::Failed),
             }
-            None => match &mut self.decoder {
-                ProviderDecoder::Chat(state) => state.finish(),
-                _ => invalid(),
-            },
-            Some(Err(error)) => {
-                tracing::warn!(%error, "native model provider stream read failed");
-                ControlFlow::Break(End::Failure(StreamFailure::Transport))
+        } else {
+            match self.upstream.next().await {
+                Some(Ok(bytes)) => self.feed(&bytes, &mut out),
+                None if self.legacy_anthropic_json => {
+                    ControlFlow::Break(End::Complete(Completion::LegacyMessages))
+                }
+                None => match &mut self.decoder {
+                    ProviderDecoder::Chat(state) => state.finish(),
+                    _ => invalid(),
+                },
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "native model provider stream read failed");
+                    ControlFlow::Break(End::Failure(StreamFailure::Transport))
+                }
             }
         };
         match progress {
@@ -660,6 +673,8 @@ impl Relay {
                         Ok(out),
                         if more {
                             Delivery::More
+                        } else if self.suspended {
+                            Delivery::Suspended
                         } else {
                             Delivery::Complete
                         },
@@ -818,7 +833,9 @@ impl Framing {
 
 pub(super) struct RelayInput<'a> {
     pub(super) provider: AgentProvider,
-    pub(super) upstream: StreamReply,
+    pub(super) upstream: Option<StreamReply>,
+    pub(super) approval: Option<super::approval::Gate>,
+    pub(super) resume: Option<super::approval::Cursor>,
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
     pub(super) turns: &'a [Turn<'a>],
@@ -835,7 +852,7 @@ pub(super) struct RelayInput<'a> {
 fn start_relay(input: RelayInput<'_>) -> Relay {
     let RelayInput {
         provider,
-        upstream: StreamReply { headers, body, .. },
+        upstream,
         agent_id,
         model_id,
         turns,
@@ -855,6 +872,10 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             turn_messages(turns, now.timestamp_millis()),
             None,
         ),
+    };
+    let (headers, body): (_, BodyStream) = match upstream {
+        Some(reply) => (reply.headers, reply.body),
+        None => (HeaderMap::new(), Box::pin(stream::empty())),
     };
     let provider_headers = provider_headers(&headers);
     let legacy_anthropic_json =
@@ -901,6 +922,9 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         subscription,
         journal: input.journal,
         builder: input.builder,
+        approval: input.approval,
+        resume: input.resume,
+        suspended: false,
         memory,
     }
 }

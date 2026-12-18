@@ -14,6 +14,8 @@ use super::factory_mastra_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
 
+#[path = "factory-mastra-api-agent-generate/approval.rs"]
+pub(super) mod approval;
 #[path = "factory-mastra-api-agent-generate/attachment.rs"]
 mod attachment;
 #[path = "factory-mastra-api-agent-generate/code_agent.rs"]
@@ -155,6 +157,24 @@ pub(super) async fn handle(
     #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
 ) -> Response {
+    dispatch(
+        storage,
+        judge,
+        #[cfg(test)]
+        endpoint_override,
+        request,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn dispatch(
+    storage: ProjectReads,
+    judge: Option<Extension<super::factory_stored_judge_runtime::StoredJudgeConfig>>,
+    #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
+    request: Request,
+    mut resume: Option<approval::Cursor>,
+) -> Response {
     let path = request.uri().path().to_owned();
     let judge = judge.map_or_else(Default::default, |Extension(config)| config);
     let headers = request.headers().clone();
@@ -167,6 +187,11 @@ pub(super) async fn handle(
     };
     let Some((agent_id, action, framing)) = parse_path(&path) else {
         return plain_not_found(&headers);
+    };
+    let action = match &resume {
+        Some(state) if state.stream => "stream",
+        Some(_) => "generate",
+        None => action,
     };
     if !matches!(
         action,
@@ -194,13 +219,17 @@ pub(super) async fn handle(
         Ok(bytes) => bytes,
         Err(_) => return invalid_body(),
     };
-    if bytes.is_empty() {
+    if bytes.is_empty() && resume.is_none() {
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
     let decoded = super::factory_mastra_api_workflows::run_detail::decode_segment(agent_id);
     let agent_id = decoded.as_ref();
     let rendered = super::factory_mastra_api_agents::rendered_agent("agents", agent_id);
-    let mut input = match serde_json::from_slice::<Value>(&bytes) {
+    let mut input = match resume
+        .as_mut()
+        .map(|state| Ok(state.input.take()))
+        .unwrap_or_else(|| serde_json::from_slice::<Value>(&bytes))
+    {
         Ok(input) => input,
         Err(error) => {
             let text = String::from_utf8_lossy(&bytes);
@@ -217,6 +246,7 @@ pub(super) async fn handle(
         return error;
     }
     let until_idle = path.ends_with("/stream-until-idle")
+        || path.ends_with("/resume-stream-until-idle")
         || (path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false));
     let (input, pending) = match queue::decode(action, input, &headers) {
         Ok(result) => result,
@@ -282,6 +312,7 @@ pub(super) async fn handle(
         run_id,
         is_stream: action == "stream",
         framing,
+        resume,
     };
     if until_idle {
         return idle::handle(job).await;
@@ -313,6 +344,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         run_id,
         is_stream,
         framing,
+        mut resume,
     } = job;
     let agent_id = agent_id.as_str();
     let thread_target = input
@@ -436,6 +468,35 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             }
         }
     };
+    if input
+        .get("requireToolApproval")
+        .is_some_and(|v| !v.is_boolean())
+    {
+        return invalid_request(&headers, "requireToolApproval", "Expected a boolean");
+    }
+    if let Some(state) = &resume
+        && state
+            .calls
+            .iter()
+            .any(|call| !tools.iter().any(|tool| tool["name"] == call["toolName"]))
+    {
+        return native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"Tool no longer available"}),
+            &headers,
+        );
+    }
+    let approval = approval::Gate::new(
+        &storage.pool,
+        &auth.user_id,
+        agent_id,
+        &run_id,
+        model,
+        &input,
+        &agent,
+        &tools,
+        resume.as_ref(),
+    );
     let system = match request::instructions(&input, &agent) {
         Ok(texts) => texts,
         Err(error) => {
@@ -637,12 +698,18 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 }
             }
             tool_policy.apply(&mut wire.body);
-            let response = match http.send_stream(&wire).await {
-                Ok(response) if (200..300).contains(&response.status) => response,
-                Ok(response) => return provider_status_error(response.status, &headers),
-                Err(error) => return provider_transport_error(&error, &headers),
+            let response = if let Some(state) = resume.as_mut() {
+                wire.body = state.wire.take();
+                None
+            } else {
+                match http.send_stream(&wire).await {
+                    Ok(response) if (200..300).contains(&response.status) => Some(response),
+                    Ok(response) => return provider_status_error(response.status, &headers),
+                    Err(error) => return provider_transport_error(&error, &headers),
+                }
             };
-            let journal = match super::factory_agent_lifecycle_runtime::Journal::start(
+            let journal = match super::factory_agent_lifecycle_runtime::Journal::open(
+                resume.is_some(),
                 &storage.pool,
                 agent_id,
                 &run_id,
@@ -658,6 +725,8 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             return stream::relay(stream::RelayInput {
                 provider,
                 upstream: response,
+                approval,
+                resume,
                 agent_id,
                 model_id,
                 turns: &turns,
@@ -690,14 +759,18 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
         });
         let scoring = scoring::Selection::new(&input, &judge, thread_scope);
-        let (provider_headers, provider_response) =
+        let (provider_headers, provider_response) = if let Some(state) = resume.as_mut() {
+            wire.body = state.wire.take();
+            (HeaderMap::new(), state.response.take())
+        } else {
             match response_text::send(&http, &wire, &headers).await {
                 Ok(response) => response,
                 Err(response) => {
                     thread_guard.finish("failed");
                     return response;
                 }
-            };
+            }
+        };
         let has_tool_calls = matches!(provider, AgentProvider::Native(WireKind::OpenAi))
             && responses_tool_loop::has_tool_calls(&provider_response);
         let result = if has_tool_calls && tool_policy == ToolPolicy::Disabled {
@@ -721,6 +794,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     pool: storage.pool.clone(),
                     readiness,
                 },
+                approval.as_ref(),
                 stored.map(|run| (&storage.pool, run)),
                 &headers,
                 &run_id,
@@ -777,6 +851,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 }
             }
         };
+        if result
+            .as_ref()
+            .is_ok_and(|body| body["finishReason"] == "suspended")
+        {
+            thread_guard.finish("suspended");
+            return native_json(StatusCode::OK, result.unwrap_or_default(), &headers);
+        }
         thread_guard.finish(if result.is_ok() {
             "completed"
         } else {
@@ -844,6 +925,7 @@ async fn tool_run_result(
     active: &[&str],
     registered: &[&str],
     builder: &BuilderStore,
+    approval: Option<&approval::Gate>,
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
     run_id: &str,
@@ -867,12 +949,19 @@ async fn tool_run_result(
         &super::factory_mastra_api_agents::BuilderResolver {
             registered,
             builder,
+            approval,
         },
         active,
     )
     .await
     {
         Ok(steps) => steps,
+        Err(responses_tool_loop::Error::Suspended { step, round }) => {
+            return approval
+                .ok_or_else(|| unavailable(headers))?
+                .suspend_generate(*step, round, headers)
+                .await;
+        }
         Err(responses_tool_loop::Error::Resolve(_)) => return Err(unavailable(headers)),
         Err(responses_tool_loop::Error::Step(error)) => {
             return Err(provider_transport_error(&error, headers));

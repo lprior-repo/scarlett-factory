@@ -59,6 +59,8 @@ async fn send(
 
 #[path = "factory-mounted-contracts/agentabort.rs"]
 mod agentabort;
+#[path = "factory-mounted-contracts/agentapproval.rs"]
+mod agentapproval;
 #[path = "factory-mounted-contracts/agentbrowser.rs"]
 mod agentbrowser;
 #[path = "factory-mounted-contracts/agentcards.rs"]

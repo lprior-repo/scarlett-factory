@@ -34,6 +34,7 @@ pub(super) struct Generation {
     pub run_id: String,
     pub is_stream: bool,
     pub framing: stream::Framing,
+    pub resume: Option<super::approval::Cursor>,
 }
 
 pub(super) struct Pending {
