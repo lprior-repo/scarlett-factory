@@ -9,7 +9,6 @@ use axum::response::Response;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
-use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -30,7 +29,7 @@ where
     S: Service<Request<Incoming>, Response = Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send + 'static,
 {
-    let graceful = GracefulShutdown::new();
+    let (drain, _) = tokio::sync::watch::channel(());
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
@@ -39,7 +38,7 @@ where
                     if let Err(error) = stream.set_nodelay(true) {
                         eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
                     }
-                    let watcher = graceful.watcher();
+                    let mut watcher = drain.subscribe();
                     let service = service.clone();
                     tokio::spawn(async move {
                         let mut stream = stream;
@@ -62,8 +61,15 @@ where
                         let connection = http1::Builder::new().serve_connection(
                             TokioIo::new(PrefixedIo::new(head, stream)),
                             TowerToHyperService::new(service),
-                        );
-                        drop(watcher.watch(connection).await);
+                        ).with_upgrades();
+                        tokio::pin!(connection);
+                        tokio::select! {
+                            _ = &mut connection => {}
+                            _ = watcher.changed() => {
+                                connection.as_mut().graceful_shutdown();
+                                drop(connection.await);
+                            }
+                        }
                     });
                 }
                 Err(error) => {
@@ -74,7 +80,8 @@ where
             () = &mut shutdown => break,
         }
     }
-    graceful.shutdown().await;
+    drain.send_replace(());
+    drain.closed().await;
     Ok(())
 }
 

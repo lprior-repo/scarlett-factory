@@ -101,6 +101,8 @@ mod agentabort;
 mod agentapproval;
 #[path = "factory-mounted-contracts/agentbrowser.rs"]
 mod agentbrowser;
+#[path = "factory-mounted-contracts/browserstream.rs"]
+mod browserstream;
 #[path = "factory-mounted-contracts/agentcards.rs"]
 mod agentcards;
 #[path = "factory-mounted-contracts/agentclone.rs"]

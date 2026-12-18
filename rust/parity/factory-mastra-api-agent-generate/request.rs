@@ -50,6 +50,7 @@ pub(super) fn active_tool_definitions(
         let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
         let mut parameters = schema.get_mut("json")?.take();
         if super::task_wire::task_name(id).is_none()
+            && crate::units::browser::tool_name(id).is_none()
             && id != "save-workflow"
             && !(parameters["type"] == "object"
                 && parameters["properties"]

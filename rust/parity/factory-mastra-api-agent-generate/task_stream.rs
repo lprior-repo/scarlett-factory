@@ -52,7 +52,9 @@ impl Turn {
             .map(|tool| {
                 let name = tool["name"].as_str()?;
                 if memory.is_some() {
-                    task_wire::task_name(name).map(|t| t.as_str())
+                    task_wire::task_name(name)
+                        .map(|t| t.as_str())
+                        .or_else(|| crate::units::browser::tool_name(name))
                 } else {
                     builder_name(name)
                 }
@@ -90,6 +92,7 @@ fn anthropic_frame<'a>(
             let name = task_wire::task_name(requested)
                 .map(|name| name.as_str())
                 .or_else(|| builder_name(requested))
+                .or_else(|| crate::units::browser::tool_name(requested))
                 .filter(|name| active.contains(name))
                 .ok_or(invalid)?;
             let id = content["id"]
@@ -429,7 +432,9 @@ impl Relay {
                     gate.decision(round, call.call_id(), call.name())
             {
                 TaskToolResult::ErrorText(reason.to_owned())
-            } else if let Some(memory) = &self.memory {
+            } else if let Some(memory) = &self.memory
+                && crate::units::browser::tool_name(call.name()).is_none()
+            {
                 let (pool, thread) = memory.task_scope();
                 let tool = TaskTool::parse(call.name()).ok_or(invalid)?;
                 let result = match tool.validation_error(call.args()) {

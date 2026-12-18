@@ -78,6 +78,7 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
         }
         Some("result") | None
             if (task_name(name).is_some()
+                || crate::units::browser::tool_name(name).is_some()
                 || super::super::factory_mastra_api_agents::builder_name(name).is_some())
                 && invocation.get("result").is_some() =>
         {

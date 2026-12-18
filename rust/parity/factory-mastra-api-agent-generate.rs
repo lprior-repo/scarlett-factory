@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
+use super::browser;
 use super::factory_mastra_api_agents::BuilderStore;
 use super::factory_mastra_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_request_auth::resolve_request_auth;
@@ -26,10 +27,10 @@ mod completion;
 mod data_stream;
 #[path = "factory-mastra-api-agent-generate/deprecated.rs"]
 mod deprecated;
-#[path = "factory-mastra-api-agent-generate/idle.rs"]
-mod idle;
 #[path = "factory-mastra-api-agent-generate/enhance.rs"]
 pub(super) mod enhance;
+#[path = "factory-mastra-api-agent-generate/idle.rs"]
+mod idle;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
 #[path = "factory-mastra-api-agent-generate/observer_commit.rs"]
@@ -47,12 +48,12 @@ mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
 mod openai_diagnostic;
 use factory_turn::provider_endpoint as provider;
+#[path = "factory-mastra-api-agent-generate/follow_up.rs"]
+mod follow_up;
 #[path = "factory-mastra-api-agent-generate/network.rs"]
 pub(super) mod network;
 #[path = "factory-mastra-api-agent-generate/queue.rs"]
 mod queue;
-#[path = "factory-mastra-api-agent-generate/follow_up.rs"]
-mod follow_up;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
 #[path = "factory-mastra-api-agent-generate/scoring.rs"]
@@ -199,7 +200,12 @@ pub(super) async fn dispatch(
     };
     if !matches!(
         action,
-        "generate" | "stream" | "queue-message" | "queue-signal" | "send-message" | "signals"
+        "generate"
+            | "stream"
+            | "queue-message"
+            | "queue-signal"
+            | "send-message"
+            | "signals"
             | "threads/signals/cancel"
     ) || request.method() != Method::POST
     {
@@ -269,7 +275,8 @@ pub(super) async fn dispatch(
         }
     }
     let (agent, stored_model, tool_policy) = match rendered {
-        Some(agent) => {
+        Some(mut agent) => {
+            browser::add_tools(&parts.extensions, agent_id, &mut agent);
             use super::factory_mastra_api_stored_agents::models::Selections;
             let selections = parts
                 .extensions
@@ -299,6 +306,7 @@ pub(super) async fn dispatch(
     };
     let job = queue::Generation {
         storage,
+        browser: browser::runtime(&parts.extensions, agent_id).cloned(),
         readiness: parts
             .extensions
             .get::<std::sync::Arc<super::factory_mastra_api_stored_extra::Readiness>>()
@@ -335,6 +343,7 @@ pub(super) async fn dispatch(
 async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) -> Response {
     let queue::Generation {
         storage,
+        browser,
         readiness,
         auth,
         judge,
@@ -513,15 +522,27 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         }
     };
     let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
+    let browser = browser
+        .filter(|_| {
+            tools
+                .iter()
+                .any(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
+        })
+        .map(|runtime| runtime.tools(&auth, thread_target.and_then(Value::as_str)));
+    let browser_only = browser.is_some()
+        && tools
+            .iter()
+            .all(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
+        && provider == AgentProvider::Native(WireKind::OpenAi);
     let task_stream = is_stream
         && agent_id == "code-agent"
         && input.get("memory").is_some()
         && !tools.is_empty()
         && tools.iter().all(|tool| {
-            tool["name"]
-                .as_str()
-                .and_then(task_wire::task_name)
-                .is_some()
+            tool["name"].as_str().is_some_and(|name| {
+                task_wire::task_name(name).is_some()
+                    || (browser.is_some() && browser::tool_name(name).is_some())
+            })
         });
     let builder_stream = is_stream
         && agent_id == "workflow-builder"
@@ -536,6 +557,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         });
     if !task_stream
         && !builder_stream
+        && !browser_only
         && !tools.is_empty()
         && (is_stream
             || input.get("memory").is_some()
@@ -744,14 +766,20 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 memory,
                 subscription: Some(thread_guard),
                 journal: Some(journal),
-                builder: (builder_stream && !tools.is_empty()).then(|| BuilderStore {
-                    pool: storage.pool.clone(),
-                    readiness,
+                builder: ((builder_stream && !tools.is_empty()) || browser.is_some()).then(|| {
+                    BuilderStore {
+                        browser,
+                        pool: storage.pool.clone(),
+                        readiness,
+                    }
                 }),
                 framing,
                 run_id: &run_id,
             })
             .await;
+        }
+        if browser_only {
+            task_wire::attach(&mut wire, &tools, WireKind::OpenAi);
         }
         let warnings = match provider {
             AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
@@ -778,9 +806,16 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             }
         };
         let (provider_headers, provider_response) = match follow_up::complete(
-            &thread_guard, provider, &mut wire, &http, stored.as_mut(), &headers,
+            &thread_guard,
+            provider,
+            &mut wire,
+            &http,
+            stored.as_mut(),
+            &headers,
             (provider_headers, provider_response),
-        ).await {
+        )
+        .await
+        {
             Ok(reply) => reply,
             Err(error) => {
                 thread_guard.finish("failed");
@@ -808,6 +843,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &registered,
                 &BuilderStore {
                     pool: storage.pool.clone(),
+                    browser,
                     readiness,
                 },
                 approval.as_ref(),

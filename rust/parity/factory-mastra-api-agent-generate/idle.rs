@@ -636,6 +636,7 @@ fn frame(event: &Value) -> Bytes {
 fn clone_generation(job: &Generation) -> Generation {
     Generation {
         storage: job.storage.clone(),
+        browser: job.browser.clone(),
         readiness: job.readiness.clone(),
         auth: job.auth.clone(),
         judge: job.judge.clone(),

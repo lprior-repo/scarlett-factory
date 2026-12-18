@@ -20,6 +20,7 @@ mod workflow_management;
 #[cfg(target_os = "linux")]
 #[path = "factory-agent-workspace-reads.rs"]
 mod workspace_reads;
+use super::browser;
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
 use super::{ProjectReads, native_json};
@@ -803,6 +804,11 @@ pub(super) async fn list_agents(
             super::factory_mastra_api_stored_agents::mark_editor_capabilities(&mut agent);
             agents.entry(id).or_insert(agent);
         }
+        if key == "agents"
+            && let Some(agent) = agents.get_mut("code-agent")
+        {
+            browser::add_tools(request.extensions(), "code-agent", agent);
+        }
         models.project_all(agents).await;
     }
     native_json(StatusCode::OK, agents, request.headers())
@@ -1176,6 +1182,7 @@ async fn builder_call(
 
 pub(super) struct BuilderStore {
     pub pool: sqlx::PgPool,
+    pub browser: Option<browser::Tools>,
     pub readiness: std::sync::Arc<factory_mastra_api_stored_extra::Readiness>,
 }
 
@@ -1210,7 +1217,7 @@ impl factory_turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
         if !self.registered.contains(&name) {
             return Ok(None);
         }
-        if builder_name(name).is_none() {
+        if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(factory_turn::FactoryError::new(
                 "No handler for this registered tool",
             ));
@@ -1224,6 +1231,11 @@ impl factory_turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
 
 impl BuilderStore {
     pub(super) async fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        if let Some(tools) = &self.browser
+            && browser::tool_name(name).is_some()
+        {
+            return tools.call(name, args).await;
+        }
         let (status, body) = builder_call(name, args, &self.pool, &self.readiness).await;
         if status.is_success() {
             Ok(body)
@@ -1256,21 +1268,6 @@ fn available_agents() -> Vec<Value> {
             })
         })
         .collect()
-}
-
-pub(super) async fn browser_session(request: Request) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    native_json(
-        StatusCode::OK,
-        json!({"hasSession": false, "screencastAvailable": false}),
-        request.headers(),
-    )
-}
-
-pub(super) async fn browser_unconfigured(request: Request) -> Response {
-    super::factory_route_registry::not_found(request.headers())
 }
 
 async fn agent_detail(
@@ -1333,6 +1330,7 @@ pub(super) async fn get_agent(
     match agent_detail(&storage, &readiness, &agent_id, &query).await {
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
+            browser::add_tools(request.extensions(), &agent_id, &mut agent);
             models.project(&agent_id, &mut agent, pinned).await;
             native_json(StatusCode::OK, agent, request.headers())
         }
@@ -1380,6 +1378,9 @@ pub(super) async fn get_agent_tool(
     else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
+    if let Some(tool) = browser::definition(request.extensions(), &agent_id, &tool_id) {
+        return native_json(StatusCode::OK, tool, request.headers());
+    }
     let Some(tool) = assigned_tool(agent, &tool_id) else {
         return not_found("Tool not found".to_owned(), &request);
     };
@@ -1461,6 +1462,20 @@ pub(super) async fn execute_agent_tool(
     else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
+    if browser::tool_name(&tool_id).is_some()
+        && let Some(runtime) = browser::runtime(request.extensions(), &agent_id)
+    {
+        let thread = object
+            .get("requestContext")
+            .and_then(|ctx| ctx.get("threadId").or_else(|| ctx.get("mastra__threadId")))
+            .and_then(Value::as_str);
+        let tools = runtime.tools(&auth, thread);
+        let (status, result) = match tools.call(&tool_id, &data).await {
+            Ok(result) => (StatusCode::OK, result),
+            Err(error) => (StatusCode::BAD_REQUEST, json!({"error":error})),
+        };
+        return native_json(status, result, request.headers());
+    }
     if assigned_tool(agent, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
     }

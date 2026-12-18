@@ -1014,16 +1014,20 @@ pub(super) fn router_with_provider_registry(
             get(agent_reads::suspended_runs),
         )
         .route(
+            "/browser/{agent_id}/stream",
+            get(browser::stream),
+        )
+        .route(
             "/api/agents/{agent_id}/browser/session",
-            get(factory_mastra_api_agents::browser_session),
+            get(browser::session),
         )
         .route(
             "/api/agents/{agent_id}/browser/close",
-            post(factory_mastra_api_agents::browser_unconfigured),
+            post(browser::close),
         )
         .route(
             "/api/agents/{agent_id}/browser/stream-ticket",
-            post(factory_mastra_api_agents::browser_unconfigured),
+            post(browser::ticket),
         )
         .route(
             "/api/agents/providers",

@@ -98,18 +98,18 @@ impl Settings {
     }
 }
 
-pub(crate) fn discover() -> Option<Settings> {
+pub(crate) fn discover(port: u16) -> Option<Settings> {
     let setting = launch_environment::var("MASTRA_BUILTIN_MCP_ENABLED");
     let token = launch_environment::var("SCARLETT_MCP_BEARER_TOKEN");
     let dev = launch_environment::var("MASTRA_DEV").is_some_and(|value| flag(&value));
     if !setting.as_deref().map_or(dev || token.is_some(), flag) {
         return None;
     }
+    let origin = launch_environment::var("MASTRACODE_PUBLIC_URL")
+        .unwrap_or_else(|| format!("http://localhost:{port}"));
     Settings::new(
         token.as_deref(),
-        launch_environment::var("MASTRACODE_PUBLIC_URL")
-            .as_deref()
-            .unwrap_or("http://localhost:4111"),
+        &origin,
         launch_environment::var("MASTRA_BUILTIN_MCP_AUTHORIZATION_SERVER").as_deref(),
         launch_environment::var("MASTRA_BUILTIN_MCP_READ_ONLY").is_some_and(|value| flag(&value)),
         setting.is_none(),

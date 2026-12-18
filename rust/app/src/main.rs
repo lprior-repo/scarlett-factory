@@ -158,7 +158,9 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
-    if units::builtin_mcp::discovery_path(request.uri().path()) {
+    if units::builtin_mcp::discovery_path(request.uri().path())
+        || request.uri().path().starts_with("/browser/")
+    {
         return next.run(request).await;
     }
     if let Some(response) =
@@ -382,7 +384,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(port) => port.parse()?,
         None => 8080,
     };
-    if let Some(app_dir) = catalog_environment::app_data_dir() {
+    let browser = if let Some(app_dir) = catalog_environment::app_data_dir() {
         let settings_path = app_dir.join("settings.json");
         let settings = match mastra_settings_core::load_settings(&app_dir, &settings_path) {
             Ok(settings) => settings,
@@ -395,7 +397,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
             std::process::exit(1);
         }
-    }
+        settings.doc.get("browser").and_then(units::browser::Runtime::configured)
+    } else {
+        None
+    };
     let source_control_config = build_source_control_config()?;
     let gitlab = source_control_config
         .gitlab
@@ -694,7 +699,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
-    let app = units::builtin_mcp::mount(app, units::builtin_mcp::discover());
+    let app = match browser {
+        Some(runtime) => app.layer(axum::Extension(runtime)),
+        None => app,
+    };
+    let app = units::builtin_mcp::mount(app, units::builtin_mcp::discover(listener.local_addr()?.port()));
     let app = if ui_routes.studio.is_some() || ui_routes.dioxus.is_some() {
         app.layer(middleware::from_fn_with_state(
             (ui_routes, mcp_discovery_mounted, mcp_enabled),
