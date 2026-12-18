@@ -10,6 +10,7 @@ use super::{Checkout, FsError};
 pub enum Query<'a> {
     Files,
     Ignored(&'a [u8]),
+    Head,
     Base(&'a str),
     Status,
     Changed(&'a str),
@@ -88,6 +89,7 @@ impl Inspection<'_> {
                     .stdin(Stdio::piped())
                     .args(["check-ignore", "--stdin", "-z"])
             }
+            Query::Head => command.args(["rev-parse", "--verify", "HEAD^{commit}"]),
             Query::Base(branch) => {
                 command.args(["merge-base", "HEAD", &format!("origin/{branch}")])
             }

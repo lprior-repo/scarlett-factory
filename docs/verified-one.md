@@ -1,0 +1,65 @@
+# Scarlett • End-to-end acceptance
+
+Run only with an unprivileged Linux account, a disposable database and the trusted addition fixture. The local model must serve qwen3-1.7b on 127.0.0.1 port 11001. The kit includes the build instructions in START-HERE.md. Keep each extraction private. No external Git write is part of acceptance.
+
+## Final step
+
+From the extracted kit after the build, run the following command.
+
+```bash
+bash scarlett.sh final
+```
+
+This starts the evaluation service and its database if needed. The first check asks the real model for a Cargo tool call through the Rust controller. The operator driver permits only the expected call and package, checks a passing case, and requires a completed turn with the expected persisted model ID. Failure stops the command.
+
+The second check runs an independent lab. On a source checkout with the same dependencies and binaries already built, use these commands to run just this part.
+
+```bash
+export CARGO_TARGET_DIR=/absolute/path/to/your/target
+export PATH="/usr/lib/postgresql/17/bin:$PATH"
+bash scripts/with-compiler.sh bash scripts/verified-one.sh
+```
+
+1. Inspect the local review certificate. Require complete deterministic evidence and zero model reviews. Force the strict reviewer offline and require a rejected certificate. This separately tests reviewer availability handling. The board reviews its configured Verified Factory source files.
+2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.
+3. Submit the failing Rust source to Qwen through Scarlett and Rig. Require a persisted answer from that model. Accept a narrow expression or matching function, derive a diff and record the expected tree. An invalid answer stops the run.
+4. Restart with a scripted Rust provider for the four tool requests. Submit automation, approve intake, and check the exact tool name, arguments and call ID before each approval. The read, patch, sandboxed Cargo test, Git operations and persistence execute for real.
+5. Before publication, clone the pinned parent again, apply the proposed diff, check the tree and protected test, run the unfiltered package test with a clean build directory, and check the index and tracked worktree again. Issue the short-lived receipt atomically. Only this fixed, trusted fixture may execute in that host-side verifier.
+6. Publish to the disposable branch. Require a completed run, identical canonical messages after restart, replay of the original request with one decision and one pending start, the expected parent and tree, and green tests from a new clone. Look for PASS with base, tree and commit, and require exit code zero.
+
+The printed witness directory contains result.json with the model, execution mode, tree, commit and elapsed milliseconds. It also contains private database state and keys. Never distribute the directory. The service started by final stays available until `bash scarlett.sh down`. The lab processes stop on exit.
+
+## Negative control
+
+Run `bash scarlett.sh reject` to deliberately put the wrong tree inside the receipt. The same model and package checks must reach the publication step. The driver requires a terminal error and no branch. This test has a separate witness. It cannot produce a passing publication record.
+
+## Operator policy
+
+Automated factory_publish requires successful, unfiltered run_cargo_test from the repository root, a positive test count and zero ignored or failed cases. Every new patch clears the previous result. A check-only build cannot authorize publication. A separate verifier controls an absolute directory named by SCARLETT_VERIFIED_RECEIPTS outside the checkout. Only that verifier should be able to write files there. Set SCARLETT_VERIFIED_TOOLCHAIN to its expected rustc version string. The file name is the staged Git tree ID followed by .json. Use the following schema, replacing all example values.
+
+```json
+{
+  "policy": "scarlett-cargo-v1",
+  "repository": "<mapped URL>",
+  "base": "<pinned commit>",
+  "tree": "<verified tree>",
+  "branch": "<approved destination>",
+  "package": "approved_tool_fixture",
+  "toolchain": "<rustc -V>",
+  "passed": 1,
+  "failed": 0,
+  "ignored": 0,
+  "approved": true,
+  "expires": 0
+}
+```
+
+Use Unix seconds for expires, strictly in the future and at most one hour ahead. The fixture uses ten minutes. This is a local filesystem trust boundary. A distributed deployment still needs authenticated receipts, isolated verifiers, a protected test manifest and a policy for artifacts and retention. Interactive Git commit, push and PR actions have a separate human approval boundary. Reconcile audit-pending against Git before retrying. Retry an unresolved PR with the same session, branch, base and HEAD. If the first create failed before a remote PR existed, inspect the intent and remote manually before issuing a new operation.
+
+## Runtime and review limits
+
+- Each controller turn admits at most its configured rounds, including approved calls, and 131,072 estimated input tokens across requests. The estimate uses serialized bytes divided by three, rounded up. It resets for a new turn and is separate from provider usage. History reads take the latest 128 persisted rows and project up to 64 KiB beginning at an exchange boundary. Full transcripts remain available for replay.
+- SCARLETT_DB_CONNECTIONS defaults to 4 and accepts 4–256. SCARLETT_RUN_SLOTS and SCARLETT_INTERACTIVE_SLOTS default to 8 and 2 and accept 1–256. Checkout admission leaves a pool slot free and caps concurrent leases at 32. Size all worker pools against the database limit and measure queue age and lease waits before scaling.
+- /ready covers schema access and dispatcher availability. Check model inference and sandbox execution separately using final. Missing comparison refs now require fetching the base or explicitly selecting scope=uncommitted.
+- CLI gates use GNU timeout with a 900-second deadline, a five-second kill grace and a bounded 4 KiB tail per stream. Missing scheduled gates block acceptance. The final iteration cannot write a repair without a later verification pass.
+- The HTTP review runs local deterministic checks. Strict CLI review requires all model responses and distinct configured reviewer and builder model names. Model names are configuration claims. The CLI scope digest covers selected files. Neither the board nor this fixture certifies the whole product, external GitHub, formal refinement or fleet throughput.

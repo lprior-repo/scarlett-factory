@@ -20,7 +20,7 @@ pub(super) struct Repository {
     checkout: Checkout,
     pool: PgPool,
     run: String,
-    verified: bool,
+    verified: Option<(String, String, u64)>,
     published: bool,
     cancel: Arc<AtomicBool>,
 }
@@ -45,7 +45,7 @@ impl Repository {
             checkout,
             pool,
             run: run.into(),
-            verified: false,
+            verified: None,
             published: false,
             cancel,
         }
@@ -94,7 +94,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply one unified diff to tracked files. Run a Cargo check or test on the returned tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply one unified diff to tracked files. Run unfiltered run_cargo_test at the root and obtain independent verification for the returned tree before publishing.",json!({"patch":{"type":"string"}})));
             tools.push(tool(PUBLISH,"Publish the exact approved and verified tree as a new branch.",json!({
                 "repository":{"type":"string","enum":[self.checkout.remote_url()]},
                 "branch":{"type":"string","enum":[self.checkout.publish_branch()]},
@@ -105,11 +105,16 @@ impl Repository {
         Ok(())
     }
 
-    pub(super) fn record_build(&mut self, result: &Result<Value, FactoryError>) {
-        self.verified = self.checkout.applied_tree().is_some()
-            && result
-                .as_ref()
-                .is_ok_and(|value| value["status"] == "succeeded" && value["exit_code"] == 0);
+    pub(super) fn record_build(
+        &mut self,
+        name: &str,
+        args: &Value,
+        result: &Result<Value, FactoryError>,
+    ) {
+        self.verified = self.checkout.applied_tree().and_then(|tree| {
+            let count = test_count(name, args, result.as_ref().ok()?)?;
+            Some((tree.to_owned(), args["package"].as_str()?.to_owned(), count))
+        });
     }
 
     pub(super) fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
@@ -130,14 +135,21 @@ impl Repository {
                 .checkout
                 .apply_patch(argument("patch")?)
                 .map_err(FactoryError::new)?;
-            self.verified = false;
+            self.verified = None;
             return Ok(
                 json!({"status":"applied","tree":tree,"repository":self.checkout.remote_url(),"branch":self.checkout.publish_branch()}),
             );
         }
         let input =
             Publish::deserialize(args).map_err(|error| FactoryError::new(error.to_string()))?;
-        if name != PUBLISH || !self.verified || self.checkout.remote_url() != Some(input.repository)
+        let Some((tree, package, passed)) = &self.verified else {
+            return Err(FactoryError::new(
+                "Publishing requires a successful unfiltered test run with positive test evidence",
+            ));
+        };
+        if name != PUBLISH
+            || tree != input.tree
+            || self.checkout.remote_url() != Some(input.repository)
         {
             return Err(FactoryError::new(
                 "Only the verified tree and configured destination may be published",
@@ -148,6 +160,9 @@ impl Repository {
                 "this checkout has already published its approved branch",
             ));
         }
+        self.checkout
+            .require_receipt(tree, input.branch, package, *passed)
+            .map_err(FactoryError::new)?;
         let commit = self
             .checkout
             .publish(input.tree, input.branch, input.message, || {
@@ -158,8 +173,49 @@ impl Repository {
             })
             .map_err(FactoryError::new)?;
         self.published = true;
-        self.verified = false;
+        self.verified = None;
         Ok(json!({"status":"published","branch":input.branch,"commit":commit,"tree":input.tree}))
+    }
+}
+
+// Tool output is an additional signal. An independent operator receipt is mandatory.
+fn test_count(name: &str, args: &Value, result: &Value) -> Option<u64> {
+    if name != "run_cargo_test"
+        || !args["filter"].is_null()
+        || !args["directory"].is_null()
+        || result["status"] != "succeeded"
+        || result["exit_code"] != 0
+    {
+        return None;
+    }
+    let mut count = 0u64;
+    for line in result["stdout"].as_str()?.lines() {
+        if let Some(summary) = line.strip_prefix("test result: ") {
+            let (passed, _) = summary
+                .strip_prefix("ok. ")?
+                .split_once(" passed; 0 failed; 0 ignored;")?;
+            count = count.checked_add(passed.parse::<u64>().ok()?)?;
+        }
+    }
+    (count > 0).then_some(count)
+}
+
+#[test]
+fn publication_requires_real_test_counts() {
+    let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured"});
+    assert_eq!(test_count("run_cargo_test", &json!({}), &ok), Some(1));
+    assert_eq!(test_count("run_cargo_check", &json!({}), &ok), None);
+    assert_eq!(
+        test_count("run_cargo_test", &json!({"filter":"x"}), &ok),
+        None
+    );
+    for n in [
+        "0 passed; 0 failed; 0 ignored;",
+        "1 passed; 0 failed; 1 ignored;",
+    ] {
+        let mut result = ok.clone();
+        result["stdout"] = json!(format!("test result: ok. {n}"));
+        assert_eq!(test_count("run_cargo_test", &json!({}), &result), None);
     }
 }
 

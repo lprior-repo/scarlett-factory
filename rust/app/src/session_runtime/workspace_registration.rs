@@ -15,7 +15,7 @@ use super::{LiveSession, SessionRegistry};
 
 const MAX_REGISTRATIONS: usize = 256;
 const READS_PER_CHECKOUT: u32 = 2;
-const MAX_POOL_LEASES: u32 = 3;
+const MAX_POOL_LEASES: u32 = 32;
 const SCOPED: &str = "SELECT true FROM source_control_sessions s \
     JOIN factory_projects p ON p.id::text = s.factory_project_id AND p.org_id = s.org_id \
     JOIN factory_project_repositories l ON l.id::text = s.project_repository_id \
@@ -256,14 +256,15 @@ impl Drop for PoolSlot {
 pub(super) struct Registrations {
     entries: Mutex<HashMap<String, Arc<WorkspaceRegistration>>>,
     pool_slots: Arc<PoolSlots>,
-    materializer: Arc<tokio::sync::Mutex<()>>,
+
 }
 
 impl SessionRegistry {
     pub(super) fn admit_materializer(&self, pool: &PgPool) -> Result<impl Send + 'static, PublishError> {
-        let permit = self.workspace_registrations.materializer.clone().try_lock_owned().map_err(|_| PublishError::Busy)?;
+        // The per-session checkout gate serializes writers. Independent checkouts
+        // share the bounded database admission pool, leaving one connection free.
         let slot = self.workspace_registrations.pool_slots.try_acquire(pool).ok_or(PublishError::Busy)?;
-        Ok((permit, slot))
+        Ok(slot)
     }
 
     pub(super) fn existing_checkout(&self, binding: &WorkspaceBinding, session: &Arc<LiveSession>) -> Result<bool, PublishError> {

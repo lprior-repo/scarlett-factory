@@ -69,7 +69,11 @@ async fn receive(
     Ok(([("content-type", content_type)], body).into_response())
 }
 
-async fn create(headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+async fn create(
+    State(root): State<PathBuf>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
     if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer fixture-token") {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -77,8 +81,10 @@ async fn create(headers: HeaderMap, Json(body): Json<Value>) -> Result<Json<Valu
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let oid = git(&root, &["rev-parse", "work"]).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    fs::File::create_new(root.join("one-post")).map_err(|_| StatusCode::CONFLICT)?;
     Ok(Json(
-        json!({"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
+        json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
     ))
 }
 
@@ -176,6 +182,14 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
         "session changed"
     );
     assert_eq!(git(&root, &["remote"])?, "");
+    // Interrupt local recording after GitHub accepts the POST, then repair by retry.
+    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
+        .execute(&native.storage.pool).await?;
+    assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
+    assert!(remote.join("one-post").exists());
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
+        .execute(&native.storage.pool)
+        .await?;
     assert_eq!(
         post("pr", pr.clone()).await?,
         (
@@ -183,6 +197,8 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
             json!({"url":"https://github.com/example/replay-repo/pull/43"})
         )
     );
+    // Replaying after a local response loss reuses the same PR and audit id.
+    assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::OK);
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND status='open' AND data->>'changeRequestId'='43' AND data->>'source'='factory-pr-create'").bind(PUBLIC).bind(PROJECT).fetch_one(&native.storage.pool).await?;
     assert_eq!(count, 1);
     let actions:Vec<String>=sqlx::query_scalar("SELECT action FROM audit_events WHERE factory_project_id=$1 AND project_repository_id=$2 AND action LIKE 'factory.git.%' ORDER BY action").bind(PROJECT).bind(LINK).fetch_all(&native.storage.pool).await?;

@@ -103,10 +103,7 @@ impl SessionGit<'_> {
         }
     }
 
-    pub fn with_push_source<T>(
-        &self,
-        publish: impl FnOnce(&Path, &str) -> T,
-    ) -> Result<T, FsError> {
+    pub fn head_oid(&self) -> Result<String, FsError> {
         let head = self
             .local(&["rev-parse", "--verify", "HEAD^{commit}"])?
             .stdout(Stdio::piped())
@@ -120,6 +117,14 @@ impl SessionGit<'_> {
         {
             return Err(FsError::Changed);
         }
+        Ok(oid.to_owned())
+    }
+
+    pub fn with_push_source<T>(
+        &self,
+        publish: impl FnOnce(&Path, &str) -> T,
+    ) -> Result<T, FsError> {
+        let oid = self.head_oid()?;
         let format = if oid.len() == 64 { "sha256" } else { "sha1" };
         let scratch = tempfile::tempdir()?;
         if !git(scratch.path())
@@ -144,6 +149,6 @@ impl SessionGit<'_> {
         if !self.0.is_current() {
             return Err(FsError::Changed);
         }
-        Ok(publish(scratch.path(), oid))
+        Ok(publish(scratch.path(), &oid))
     }
 }

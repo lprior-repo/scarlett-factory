@@ -208,11 +208,17 @@ impl Context {
             Action::Commit(message) => match git.commit(&message) {
                 Ok(committed) => {
                     if committed {
-                        runtime.block_on(self.audit(
+                        if !runtime.block_on(self.audit(
+                            None,
                             "factory.git.commit",
                             json!({"type":"session","id":self.session}),
                             json!({"sessionId":self.session}),
-                        ));
+                        )) {
+                            return failure(
+                                "audit-pending",
+                                "Commit succeeded but its audit write failed. Reconcile before retrying.",
+                            );
+                        }
                     }
                     ok(json!({"committed":committed}))
                 }
@@ -241,11 +247,17 @@ impl Context {
                 ) {
                     return failure("push-failed", "Could not push the session branch.");
                 }
-                runtime.block_on(self.audit(
+                if !runtime.block_on(self.audit(
+                    None,
                     "factory.git.push",
                     json!({"type":"branch","id":branch}),
                     json!({"sessionId":self.session,"branch":branch}),
-                ));
+                )) {
+                    return failure(
+                        "audit-pending",
+                        "Push succeeded but its audit write failed. Reconcile before retrying.",
+                    );
+                }
                 ok(json!({"pushed":true,"branch":branch}))
             }
             Action::Pull {
@@ -265,29 +277,121 @@ impl Context {
                 if let Some(body) = body {
                     payload["body"] = Value::String(body)
                 }
-                let result = runtime.block_on(async {
-                    self.storage
-                        .github_write_access(installation)
-                        .await?
-                        .create_pull(&self.project.slug, &payload)
-                        .await
-                });
-                let Some((url, number)) = result else {
+                let Ok(oid) = git.head_oid() else {
+                    return failure("head_unavailable", "Session HEAD unavailable");
+                };
+                let result = runtime.block_on(self.publish_pull(
+                    installation,
+                    &oid,
+                    &branch,
+                    &base,
+                    &title,
+                    payload,
+                ));
+                let Some(url) = result else {
                     return failure(
-                        "github_pr_create_failed",
-                        "GitHub could not open the pull request.",
+                        "github_pr_reconciliation_pending",
+                        "PR state unresolved. Retry the same session, branch and base to reconcile.",
                     );
                 };
-                runtime.block_on(async {
-                    self.audit("factory.git.pr_opened",json!({"type":"pull_request","id":url,"name":title}),json!({"branch":branch,"base":base,"url":url})).await;
-                    if let Err(error)=self.subscribe(number).await {tracing::warn!(%error,"Pull request created but subscription could not be recorded");}
-                });
                 ok(json!({"url":url}))
             }
         }
     }
 
-    async fn audit(&self, action: &str, target: Value, metadata: Value) {
+    // Reserve before the remote effect. Only the INSERT winner may issue POST.
+    // A retry after a lost response uses GET, then repairs both local records.
+    async fn publish_pull(
+        &self,
+        installation: Option<u64>,
+        oid: &str,
+        branch: &str,
+        base: &str,
+        title: &str,
+        payload: Value,
+    ) -> Option<String> {
+        let pool = &self.storage.pool;
+        let access = self.storage.github_write_access(installation).await?;
+        let key = json!([
+            self.auth.org_id,
+            self.auth.user_id,
+            self.link,
+            self.session,
+            self.project.slug,
+            branch,
+            base,
+            oid
+        ]);
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS scarlett_session_pull_receipts (
+            identity_key jsonb PRIMARY KEY, audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
+            result jsonb, completed boolean NOT NULL DEFAULT false)",
+        )
+        .execute(pool)
+        .await
+        .ok()?;
+        let won = sqlx::query(
+            "INSERT INTO scarlett_session_pull_receipts(identity_key) VALUES($1)
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(&key)
+        .execute(pool)
+        .await
+        .ok()?
+        .rows_affected()
+            == 1;
+        let (id, saved, completed): (String, Option<Value>, bool) = sqlx::query_as(
+            "SELECT audit_id::text,result,completed FROM scarlett_session_pull_receipts WHERE identity_key=$1")
+            .bind(&key).fetch_one(pool).await.ok()?;
+        let (url, number) = if let Some(saved) = saved {
+            (saved["url"].as_str()?.to_owned(), saved["number"].as_u64()?)
+        } else {
+            let (url, number) = if won {
+                access
+                    .create_pull(&self.project.slug, &payload, oid)
+                    .await?
+            } else {
+                access
+                    .existing_pull(&self.project.slug, branch, base, oid)
+                    .await?
+            };
+            sqlx::query("UPDATE scarlett_session_pull_receipts SET result=$2 WHERE identity_key=$1 AND (result IS NULL OR result=$2)")
+                .bind(&key).bind(json!({"url":url,"number":number})).execute(pool).await.ok()
+                .filter(|r| r.rows_affected()==1)?;
+            (url, number)
+        };
+        if completed {
+            return Some(url);
+        }
+        if !self
+            .audit(
+                Some(id),
+                "factory.git.pr_opened",
+                json!({"type":"pull_request","id":url,"name":title}),
+                json!({"sessionId":self.session,"branch":branch,"base":base,"head":oid,"url":url}),
+            )
+            .await
+        {
+            return None;
+        }
+        self.subscribe(number).await.ok()?;
+        sqlx::query(
+            "UPDATE scarlett_session_pull_receipts SET completed=true WHERE identity_key=$1",
+        )
+        .bind(&key)
+        .execute(pool)
+        .await
+        .ok()?;
+        Some(url)
+    }
+
+    async fn audit(
+        &self,
+        id: Option<String>,
+        action: &str,
+        target: Value,
+        metadata: Value,
+    ) -> bool {
         let event = factory_audit_write::Event {
             org: &self.auth.org_id,
             actor: &self.auth.user_id,
@@ -300,12 +404,15 @@ impl Context {
             &self.storage.pool,
             event,
             &self.link,
+            id,
             &self.headers,
         )
         .await
         {
             tracing::warn!(%error,"Session Git audit could not be recorded");
+            return false;
         }
+        true
     }
 
     async fn subscribe(&self, number: u64) -> Result<(), sqlx::Error> {

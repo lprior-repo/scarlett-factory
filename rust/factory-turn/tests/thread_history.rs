@@ -146,3 +146,22 @@ fn step_start_separates_steps_and_keeps_each_call_with_its_own_step()
     );
     Ok(())
 }
+
+#[test]
+fn prompt_window_never_starts_with_an_orphan_tool_result() -> Result<(), factory_turn::FactoryError> {
+    use factory_turn::thread_history::recent_chat;
+
+    let rows = [
+        user_row("1", &"old".repeat(1024)),
+        json!({"role":"assistant","createdAt":"2","content":{"parts":[{
+            "type":"tool-invocation","toolInvocation":{
+                "state":"result","toolCallId":"c1","toolName":"echo","args":{},"result":"ok"
+            }
+        }]}}),
+        user_row("3", "new"),
+    ];
+    assert_eq!(recent_chat(&rows, 4096)?, chat_history(&rows)?);
+    assert_eq!(recent_chat(&rows, 512)?, chat_history(&rows[2..])?);
+    assert!(recent_chat(&rows, 1)?.is_empty());
+    Ok(())
+}

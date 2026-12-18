@@ -4,9 +4,50 @@ use crate::FactoryError;
 
 pub trait ThreadHistory {
     fn stored_rows(&self) -> Result<Vec<Value>, FactoryError>;
+    fn prompt_messages(&self) -> Result<Vec<Value>, FactoryError> {
+        chat_history(&self.stored_rows()?)
+    }
 }
 
 const DEFAULT_DENIAL: &str = "Tool call was not approved by the user";
+
+// Count serialized bytes without allocating a second request buffer.
+pub(crate) fn serialized_size(request: &Value) -> Result<usize, FactoryError> {
+    struct Bytes(usize);
+    impl std::io::Write for Bytes {
+        fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(part.len());
+            Ok(part.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut bytes = Bytes(0);
+    serde_json::to_writer(&mut bytes, request).map_err(|e| FactoryError::new(e.to_string()))?;
+    Ok(bytes.0)
+}
+
+/// SQL rows already have a stable time/id order. Drop only whole older exchanges.
+pub fn recent_chat(rows: &[Value], bytes: usize) -> Result<Vec<Value>, FactoryError> {
+    let mut start = rows.len();
+    let mut remaining = bytes;
+    for (i, row) in rows.iter().enumerate().rev() {
+        let size = serialized_size(row)?;
+        let Some(left) = remaining.checked_sub(size) else {
+            break;
+        };
+        remaining = left;
+        if row["role"] == "user" || row["role"] == "signal" {
+            start = i;
+        }
+    }
+    let mut chat = Vec::new();
+    for row in &rows[start..] {
+        chat.extend(row_messages(row)?);
+    }
+    Ok(chat)
+}
 
 pub fn chat_history(rows: &[Value]) -> Result<Vec<Value>, FactoryError> {
     let mut keyed = rows

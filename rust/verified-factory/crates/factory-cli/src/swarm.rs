@@ -44,16 +44,36 @@ impl SubagentRole {
 
     pub fn system_prompt(self) -> &'static str {
         match self {
-            Self::SpecArchitect => "You are Subagent 1 (SpecArchitect). Edit ONLY specs/*.qnt to formalize requirements into typed Quint state machines with inductive safety invariants.",
-            Self::VeilLeanProver => "You are Subagent 2 (VeilLeanProver). Given a failing Veil/Lean 4 obligation or counterexample trace, strengthen inductive invariants or close Lean proofs without sorry/admit.",
-            Self::BuilderCore => "You are Subagent 3 (BuilderCore). Edit ONLY crates/engine/src/*.rs. Write strict #![no_std], #![forbid(unsafe_code)], zero-allocation Rust without touching Zone 1.",
-            Self::FluxRefiner => "You are Subagent 4 (FluxRefiner). Fix Flux refinement signatures in verify/flux-check/src/*.rs without weakening postconditions.",
-            Self::KaniHarnessAgent => "You are Subagent 5 (KaniHarnessAgent). Use Kani concrete playback to fix UB, overflow, or invariant violations in crates/engine/src/*.rs.",
-            Self::VerusProver => "You are Subagent 6 (VerusProver). Staged repair for verify/verus-check/src/lib.rs: fix wf invariants, loop invariants, and proof blocks without assume(false) or admit().",
-            Self::MutantHunter => "You are Subagent 7 (MutantHunter). Surviving cargo-mutants detected. Strengthen proptest/conformance assertions in crates/conformance/tests/ to kill every surviving mutant.",
-            Self::ShellBuilder => "You are Subagent 8 (ShellBuilder). Fix checksummed binary framing, connection limits, timeouts, or shard loops in crates/shell/src/.",
-            Self::RedTeamChaos => "You are Subagent 9 (RedTeamChaos). Synthesize deterministic turmoil partition, bounce/crash, stale-fence, IDOR, and fuzzing attacks in crates/shell/tests/.",
-            Self::GatekeeperAuditor => "You are Subagent 10 (GatekeeperAuditor). Audit diffs for reward hacking (assume(false), admit(), sorry, #[ignore], weakened asserts, Zone 1 violations).",
+            Self::SpecArchitect => {
+                "You are Subagent 1 (SpecArchitect). Edit ONLY specs/*.qnt to formalize requirements into typed Quint state machines with inductive safety invariants."
+            }
+            Self::VeilLeanProver => {
+                "You are Subagent 2 (VeilLeanProver). Given a failing Veil/Lean 4 obligation or counterexample trace, strengthen inductive invariants or close Lean proofs without sorry/admit."
+            }
+            Self::BuilderCore => {
+                "You are Subagent 3 (BuilderCore). Edit ONLY crates/engine/src/*.rs. Write strict #![no_std], #![forbid(unsafe_code)], zero-allocation Rust without touching Zone 1."
+            }
+            Self::FluxRefiner => {
+                "You are Subagent 4 (FluxRefiner). Fix Flux refinement signatures in verify/flux-check/src/*.rs without weakening postconditions."
+            }
+            Self::KaniHarnessAgent => {
+                "You are Subagent 5 (KaniHarnessAgent). Use Kani concrete playback to fix UB, overflow, or invariant violations in crates/engine/src/*.rs."
+            }
+            Self::VerusProver => {
+                "You are Subagent 6 (VerusProver). Staged repair for verify/verus-check/src/lib.rs: fix wf invariants, loop invariants, and proof blocks without assume(false) or admit()."
+            }
+            Self::MutantHunter => {
+                "You are Subagent 7 (MutantHunter). Surviving cargo-mutants detected. Strengthen proptest/conformance assertions in crates/conformance/tests/ to kill every surviving mutant."
+            }
+            Self::ShellBuilder => {
+                "You are Subagent 8 (ShellBuilder). Fix checksummed binary framing, connection limits, timeouts, or shard loops in crates/shell/src/."
+            }
+            Self::RedTeamChaos => {
+                "You are Subagent 9 (RedTeamChaos). Synthesize deterministic turmoil partition, bounce/crash, stale-fence, IDOR, and fuzzing attacks in crates/shell/tests/."
+            }
+            Self::GatekeeperAuditor => {
+                "You are Subagent 10 (GatekeeperAuditor). Audit diffs for reward hacking (assume(false), admit(), sorry, #[ignore], weakened asserts, Zone 1 violations)."
+            }
         }
     }
 
@@ -151,6 +171,9 @@ impl LlmClient {
                 .or_else(|_| env::var("FACTORY_LLM_URL"))
                 .unwrap_or_else(|_| "https://api.openai.com/v1/chat/completions".into());
             let model = env::var("FACTORY_REVIEWER_MODEL").unwrap_or_else(|_| "o3".into());
+            let builder = env::var("FACTORY_LLM_MODEL").unwrap_or_else(|_| "gpt-4.1".into());
+            let isolated =
+                !model.trim().is_empty() && !model.trim().eq_ignore_ascii_case(builder.trim());
             return Some((
                 Self {
                     http: reqwest::Client::new(),
@@ -158,7 +181,7 @@ impl LlmClient {
                     api_key,
                     model,
                 },
-                true, // cross-model isolated
+                isolated,
             ));
         }
         Self::from_env().map(|c| (c, false))
@@ -182,6 +205,7 @@ impl LlmClient {
         let resp = self
             .http
             .post(&self.endpoint)
+            .timeout(std::time::Duration::from_secs(90))
             .bearer_auth(&self.api_key)
             .json(&payload)
             .send()

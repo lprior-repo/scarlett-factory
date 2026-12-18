@@ -19,9 +19,25 @@ impl OwnedThreadHistory {
 }
 
 impl ThreadHistory for OwnedThreadHistory {
+    fn prompt_messages(&self) -> Result<Vec<serde_json::Value>, FactoryError> {
+        factory_turn::thread_history::recent_chat(&self.rows, 64 * 1024)
+    }
     fn stored_rows(&self) -> Result<Vec<serde_json::Value>, FactoryError> {
         Ok(self.rows.clone())
     }
+}
+
+/// Bounded prompt projection. Full transcript reads keep using load_thread_history.
+pub async fn load_prompt_history(
+    pool: &PgPool,
+    scope: TurnScope<'_>,
+) -> Result<OwnedThreadHistory, MemoryThreadError> {
+    let messages =
+        mastra_pg::controller_turn_messages::load_recent_turn_messages(pool, scope, Some(128))
+            .await?;
+    Ok(OwnedThreadHistory {
+        rows: messages.iter().map(stored_row).collect(),
+    })
 }
 
 pub async fn load_thread_history(

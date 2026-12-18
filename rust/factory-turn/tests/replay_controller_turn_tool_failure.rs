@@ -488,3 +488,28 @@ fn second_tool_failure_after_success_keeps_prior_live_state_and_redacts() -> Tes
     assert_live_closed_once(&outcome.events, &ids[0])?;
     Ok(())
 }
+
+#[test]
+fn approved_tools_share_the_same_round_limit() -> TestResult {
+    let mut tools = ScriptedTools {
+        runs: 0,
+        failures: vec![],
+    };
+    let outcome = send_case(
+        vec![tool_call_chunk(0, "call_0", "echo", "{}"), finish_chunk()],
+        &mut tools,
+        &mut ApproveAll,
+        &mut SavedRows::default(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    outcome.result?;
+    assert_eq!(outcome.provider_calls, 5);
+    assert_eq!(tools.runs, 5);
+    assert!(
+        outcome
+            .events
+            .iter()
+            .any(|event| event["type"] == "agent_end" && event["reason"] == "budget_exhausted")
+    );
+    Ok(())
+}
