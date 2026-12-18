@@ -274,6 +274,64 @@ pub(super) async fn handle(
     native_json(status, body, headers)
 }
 
+impl Registry {
+    #[cfg(test)]
+    pub(in crate::units) async fn live_gate(&self, id: &str) -> Option<Arc<ApprovalHub>> {
+        self.shard(id)
+            .lock()
+            .await
+            .get(id)
+            .map(|session| Arc::clone(&session.hub))
+    }
+
+    pub(in crate::units) async fn answer_parked(
+        &self,
+        id: &str,
+        requested: Option<&str>,
+        decline: Option<&str>,
+    ) -> Result<Option<(String, String)>, (StatusCode, String)> {
+        let sessions = self.shard(id).lock().await;
+        let Some(session) = sessions.get(id).filter(|s| !s.thread.is_empty()) else {
+            return Ok(None);
+        };
+        let answered = session.hub.with_state(|state| {
+            let mut waiting = state.parked();
+            waiting.retain(|(call, _, thread, _, _)| {
+                thread.as_deref() == Some(session.thread.as_str())
+                    && requested.is_none_or(|target| target == call)
+            });
+            if waiting.is_empty() {
+                return Ok(None);
+            }
+            if waiting.len() != 1 {
+                let calls = waiting.iter().map(|(call, tool, ..)| format!("{tool}: {call}"))
+                    .collect::<Vec<_>>().join(", ");
+                return Err((StatusCode::CONFLICT, format!(
+                    "This session waits on {} approvals ({calls}). Name the toolCallId to answer.", waiting.len()
+                )));
+            }
+            let Some((call, tool, _, run, _)) = waiting.pop() else { return Ok(None); };
+            let result = state.respond(ApprovalResponse {
+                call: Some(&call),
+                thread: Some(&session.thread),
+                run: run.as_deref(),
+                decision: Some(if decline.is_some() { "decline" } else { "approve" }),
+                decline_reason: decline,
+            });
+            Ok((result["accepted"] == true).then_some((call, tool)))
+        }).map_err(|cause| {
+            tracing::error!(%cause, "Reading parked controller approvals failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error".to_owned())
+        })??;
+        if let Some((call, _)) = &answered
+            && let Some(events) = &session.stream
+        {
+            super::stream::clear_approval(events, call);
+        }
+        Ok(answered)
+    }
+}
+
 fn approval_response(hub: &ApprovalHub, parsed: &Parsed) -> (StatusCode, Value) {
     let decision = if !parsed.approved {
         "decline"
@@ -407,9 +465,11 @@ async fn restore_suspension(
     if sessions.get(session_id).is_some_and(|session| {
         Arc::ptr_eq(&session.hub, hub) && session.thread == thread && session.resource == resource
     }) && let Err(error) = hub.with_state(|state| {
-        if !state.resumes().iter().any(|resume| {
-            resume.call == parsed.tool_call_id && resume.run == run_id
-        }) {
+        if !state
+            .resumes()
+            .iter()
+            .any(|resume| resume.call == parsed.tool_call_id && resume.run == run_id)
+        {
             state.register_suspension_named(&parsed.tool_call_id, &thread, run_id, &tool_name);
         }
     }) {
@@ -424,9 +484,7 @@ fn unique_suspended_call<'a>(
 ) -> Option<(&'a str, String)> {
     let mut matched = None;
     for row in rows {
-        if row.thread_id != thread
-            || !matches_suspended_agent_thread(&row.snapshot, thread)
-        {
+        if row.thread_id != thread || !matches_suspended_agent_thread(&row.snapshot, thread) {
             continue;
         }
         let mut ambiguous = false;
@@ -679,7 +737,9 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
-        Ok(serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?)
+        Ok(serde_json::from_slice(
+            &to_bytes(response.into_body(), 4096).await?,
+        )?)
     }
 
     async fn seed_native_suspension(
@@ -717,8 +777,10 @@ mod tests {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let storage = storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply(include_str!("sql/factory-controller-tool-suspension-glm-fixtures.sql"))
-            .await?;
+        db.apply(include_str!(
+            "sql/factory-controller-tool-suspension-glm-fixtures.sql"
+        ))
+        .await?;
         let missing = json!({"ok":false,"reason":"no_pending_suspension"});
         let hub_registry = registry();
         let stored_only = json!({"status":"suspended","context":{
@@ -746,23 +808,32 @@ mod tests {
             missing
         );
 
-        sqlx::query(r#"DELETE FROM public.mastra_workflow_runs
-            WHERE workflow_name = 'agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#)
-            .execute(&storage.pool)
-            .await?;
-        sqlx::query(r#"UPDATE public.mastra_workflow_runs SET "threadId" = 'other-thread'
-            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#)
-            .execute(&storage.pool)
-            .await?;
+        sqlx::query(
+            r#"DELETE FROM public.mastra_workflow_runs
+            WHERE workflow_name = 'agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        sqlx::query(
+            r#"UPDATE public.mastra_workflow_runs SET "threadId" = 'other-thread'
+            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
         assert_eq!(
             submit_stored_response(&hub_registry, &storage).await?,
             missing
         );
-        sqlx::query(r#"UPDATE public.mastra_workflow_runs SET "threadId" = 'ts-glm-r1'
-            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#)
-            .execute(&storage.pool)
-            .await?;
-        assert_eq!(submit_stored_response(&hub_registry, &storage).await?, json!({"ok":true}));
+        sqlx::query(
+            r#"UPDATE public.mastra_workflow_runs SET "threadId" = 'ts-glm-r1'
+            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        assert_eq!(
+            submit_stored_response(&hub_registry, &storage).await?,
+            json!({"ok":true})
+        );
         Ok(())
     }
 

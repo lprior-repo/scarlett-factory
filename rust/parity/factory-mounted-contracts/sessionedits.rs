@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "sessiontitle.rs"]
 mod sessiontitle;
+#[path = "parked.rs"]
+mod parked;
 
 const PROJECT: &str = "8b000000-0000-4000-8000-000000000001";
 const CONNECTION: &str = "8b000000-0000-4000-8000-000000000002";
