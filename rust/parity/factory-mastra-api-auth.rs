@@ -227,7 +227,7 @@ pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
 pub(super) async fn capabilities(request: Request) -> Response {
     native_json(
         StatusCode::OK,
-        json!({"enabled": true, "login": null}),
+        json!({"enabled": false, "login": null}),
         request.headers(),
     )
 }

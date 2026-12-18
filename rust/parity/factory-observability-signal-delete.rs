@@ -5,14 +5,14 @@ use sqlx::{Connection as _, PgPool};
 use super::factory_js_text::json_type as received;
 use super::factory_mastra_api_observability::DOMAIN_UNAVAILABLE;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Score,
     Feedback,
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Score => "score",
             Self::Feedback => "feedback",

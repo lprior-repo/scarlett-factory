@@ -2,6 +2,9 @@
 use rig_reqwest::reqwest;
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
+#[cfg(test)]
+#[path = "factory-mounted-contracts.rs"]
+mod factory_mounted_contracts;
 #[path = "factory-mastra-api-conversations.rs"]
 mod factory_mastra_api_conversations;
 #[cfg(test)]
@@ -205,6 +208,11 @@ mod factory_manual_run_preflight;
 mod factory_manual_run_start;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
+#[path = "factory-agent-queue-input.rs"]
+mod factory_agent_queue_input;
+#[cfg(test)]
+#[path = "factory-agent-queue-mounted-tests.rs"]
+mod factory_agent_queue_mounted_tests;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
 #[path = "factory-mastra-api-agent-subscribe.rs"]
@@ -312,6 +320,14 @@ mod observability_score_timeseries;
 mod observability_score_timeseries_tests;
 #[path = "factory-observability-signal-delete.rs"]
 mod observability_signal_delete;
+#[path = "factory-observability-signal-write.rs"]
+mod observability_signal_write;
+#[path = "factory-observability-span-aggregate.rs"]
+mod observability_span_aggregate;
+#[path = "factory-observability-thread-query.rs"]
+mod observability_thread_query;
+#[path = "factory-observability-trace-score.rs"]
+mod observability_trace_score;
 #[path = "factory-observability-signal-delta.rs"]
 mod observability_signal_delta;
 #[path = "factory-observability-store.rs"]

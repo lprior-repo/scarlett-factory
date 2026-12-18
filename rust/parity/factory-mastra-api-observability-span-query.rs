@@ -1,11 +1,11 @@
 #[path = "factory-mastra-api-observability-span-query/cursor.rs"]
 mod cursor;
 #[path = "factory-mastra-api-observability-span-query/planner.rs"]
-mod planner;
+pub(super) mod planner;
 #[path = "factory-mastra-api-observability-span-query/projection.rs"]
 mod projection;
 #[path = "factory-mastra-api-observability-span-query/sql.rs"]
-mod sql;
+pub(super) mod sql;
 
 use axum::http::HeaderMap;
 use serde_json::{Value, json};

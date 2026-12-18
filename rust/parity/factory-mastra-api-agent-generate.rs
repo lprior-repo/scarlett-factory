@@ -36,6 +36,8 @@ mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
 mod openai_diagnostic;
 use factory_turn::provider_endpoint as provider;
+#[path = "factory-mastra-api-agent-generate/queue.rs"]
+mod queue;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
 #[path = "factory-mastra-api-agent-generate/scoring.rs"]
@@ -157,7 +159,11 @@ pub(super) async fn handle(
     let Some((agent_id, action, framing)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
-    if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
+    if !matches!(
+        action,
+        "generate" | "stream" | "queue-message" | "queue-signal" | "threads/signals/cancel"
+    ) || request.method() != Method::POST
+    {
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
@@ -191,6 +197,15 @@ pub(super) async fn handle(
             return invalid_request(&headers, "body", &message);
         }
     };
+    let (input, pending) = match queue::decode(action, input, &headers) {
+        Ok(result) => result,
+        Err(response) => return response,
+    };
+    let action = if pending.is_some() {
+        "generate"
+    } else {
+        action
+    };
     let (agent, stored_model, tool_policy) = match rendered {
         Some(agent) => (agent, None, ToolPolicy::Unspecified),
         None => match stored::resolve(
@@ -208,7 +223,53 @@ pub(super) async fn handle(
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
-    // Reserve the whole namespace, including malformed incarnation IDs, before any direct start.
+    if action == "threads/signals/cancel" {
+        return queue::cancel(&storage, agent_id, input, &headers).await;
+    }
+    let run_id = match request_run_id(&input) {
+        Ok(run_id) => run_id,
+        Err(message) => return invalid_request(&headers, "runId", &message),
+    };
+    let job = queue::Generation {
+        storage,
+        auth,
+        judge,
+        #[cfg(test)]
+        endpoint_override,
+        headers,
+        agent_id: agent_id.to_owned(),
+        agent,
+        stored_model,
+        tool_policy,
+        input,
+        run_id,
+        is_stream: action == "stream",
+        framing,
+    };
+    match pending {
+        Some(pending) => queue::submit(job, pending).await,
+        None => execute(job, None).await,
+    }
+}
+
+async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) -> Response {
+    let queue::Generation {
+        storage,
+        auth,
+        judge,
+        #[cfg(test)]
+        endpoint_override,
+        headers,
+        agent_id,
+        agent,
+        stored_model,
+        tool_policy,
+        input,
+        run_id,
+        is_stream,
+        framing,
+    } = job;
+    let agent_id = agent_id.as_str();
     let thread_target = input
         .get("memory")
         .and_then(Value::as_object)
@@ -241,10 +302,6 @@ pub(super) async fn handle(
             );
         }
         Turns::Unsupported => return unavailable(&headers),
-    };
-    let run_id = match request_run_id(&input) {
-        Ok(run_id) => run_id,
-        Err(message) => return invalid_request(&headers, "runId", &message),
     };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
@@ -309,21 +366,13 @@ pub(super) async fn handle(
             }
             if key_override.is_none()
                 && let Some(response) = missing_key_response(
-                    provider,
-                    model,
-                    agent_id,
-                    model_id,
-                    action == "stream",
-                    &turns,
-                    &run_id,
-                    &headers,
+                    provider, model, agent_id, model_id, is_stream, &turns, &run_id, &headers,
                 )
             {
                 return response;
             }
             if let Some(chat) = ChatProvider::from_id(provider)
-                && (key_override.is_some()
-                    || factory_turn::models_dev::api_key(provider).is_some())
+                && (key_override.is_some() || factory_turn::models_dev::api_key(provider).is_some())
             {
                 if turns
                     .iter()
@@ -353,7 +402,6 @@ pub(super) async fn handle(
         }
     };
     let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
-    let is_stream = action == "stream";
     let task_stream = is_stream
         && agent_id == "code-agent"
         && input.get("memory").is_some()
@@ -384,6 +432,19 @@ pub(super) async fn handle(
     {
         return unavailable(&headers);
     }
+    if input.get("memory").is_some() && !matches!(provider, AgentProvider::Native(_)) {
+        return unavailable(&headers);
+    }
+    let (thread_guard, queued_signal) = match scheduled {
+        Some(work) => match work.start(&headers, &run_id).await {
+            Ok((guard, signal)) => (Some(guard), Some(signal)),
+            Err(response) => return response,
+        },
+        None => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
+            Ok(guard) => (guard, None),
+            Err(response) => return response,
+        },
+    };
     let memory = if input.get("memory").is_some() {
         let AgentProvider::Native(provider) = provider else {
             return unavailable(&headers);
@@ -414,7 +475,7 @@ pub(super) async fn handle(
         None
     };
     if agent_id == "code-agent" && memory.is_none() {
-        if action == "stream" {
+        if is_stream {
             return code_agent_stream_error(&turns, &run_id, &headers);
         }
         return native_json(
@@ -435,7 +496,12 @@ pub(super) async fn handle(
         )
     };
     let (wire, stored, ephemeral) = match memory {
-        Some((Memory::Stored { run, wire }, call)) => (Ok(wire), Some((*run, call)), None),
+        Some((Memory::Stored { mut run, wire }, call)) => {
+            if let Some(signal) = queued_signal {
+                run.attach_signal(signal);
+            }
+            (Ok(wire), Some((*run, call)), None)
+        }
         Some((Memory::Ephemeral { thread, resource }, _)) => {
             (request_wire(), None, Some((thread, resource)))
         }
@@ -463,7 +529,19 @@ pub(super) async fn handle(
     let endpoint = endpoint(&mut wire);
     #[cfg(test)]
     let endpoint = match endpoint_override {
-        Some(fixture) => Some(provider::loopback_http(&fixture.base, &mut wire)),
+        Some(fixture) => {
+            match provider {
+                AgentProvider::Native(WireKind::OpenAi) => {
+                    wire.headers
+                        .insert("authorization".into(), format!("Bearer {}", fixture.key));
+                }
+                AgentProvider::Native(WireKind::Anthropic) => {
+                    wire.headers.insert("x-api-key".into(), fixture.key.clone());
+                }
+                AgentProvider::Chat(_) => {}
+            }
+            Some(provider::loopback_http(&fixture.base, &mut wire))
+        }
         None => endpoint(&mut wire),
     };
     let http = match endpoint {
@@ -510,17 +588,6 @@ pub(super) async fn handle(
             Ok(response) => return provider_status_error(response.status, &headers),
             Err(error) => return provider_transport_error(&error, &headers),
         };
-        let thread_scope = memory
-            .as_ref()
-            .map(|turn| {
-                let (resource, thread) = turn.thread_scope();
-                (resource.to_owned(), thread.to_owned())
-            })
-            .or_else(|| {
-                ephemeral
-                    .as_ref()
-                    .map(|(thread, resource)| (resource.clone(), thread.clone()))
-            });
         return stream::relay(stream::RelayInput {
             provider,
             upstream: response,
@@ -533,7 +600,7 @@ pub(super) async fn handle(
                 || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
             .then_some((http, wire)),
             memory,
-            thread_scope,
+            subscription: thread_guard,
             framing,
             run_id: &run_id,
         })
@@ -545,18 +612,12 @@ pub(super) async fn handle(
     };
     tool_policy.apply(&mut wire.body);
     let stored = stored.map(|(run, _)| run);
-    let thread_scope = stored
-        .as_ref()
-        .map(memory::Run::thread_scope)
-        .or_else(|| {
-            ephemeral
-                .as_ref()
-                .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
-        });
-    let scoring = scoring::Selection::new(&input, &judge, thread_scope);
-    let thread_guard = thread_scope.map(|(resource, thread)| {
-        super::factory_mastra_api_agent_subscribe::begin_thread_run(Some(resource), thread, &run_id)
+    let thread_scope = stored.as_ref().map(memory::Run::thread_scope).or_else(|| {
+        ephemeral
+            .as_ref()
+            .map(|(thread, resource)| (resource.as_str(), thread.as_str()))
     });
+    let scoring = scoring::Selection::new(&input, &judge, thread_scope);
     let (provider_headers, provider_response) =
         match response_text::send(&http, &wire, &headers).await {
             Ok(response) => response,
@@ -641,7 +702,11 @@ pub(super) async fn handle(
         }
     };
     if let Some(guard) = thread_guard {
-        guard.finish(if result.is_ok() { "completed" } else { "failed" });
+        guard.finish(if result.is_ok() {
+            "completed"
+        } else {
+            "failed"
+        });
     }
     let mut body = match result {
         Ok(body) => body,
@@ -655,7 +720,14 @@ pub(super) async fn handle(
             provider,
         };
         scoring
-            .complete(&storage.pool, &auth, identity, &turns, &instructions, &mut body)
+            .complete(
+                &storage.pool,
+                &auth,
+                identity,
+                &turns,
+                &instructions,
+                &mut body,
+            )
             .await;
     }
     native_json(StatusCode::OK, body, &headers)
@@ -772,6 +844,7 @@ fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
         return None;
     }
     match action {
+        "threads/signals/cancel" => Some((agent_id, action, stream::Framing::Sse)),
         "generate/vnext" => Some((agent_id, "generate", stream::Framing::Sse)),
         "stream/vnext" => Some((agent_id, "stream", stream::Framing::RecordSeparator)),
         _ => (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse)),
@@ -825,159 +898,8 @@ fn native_unavailable(headers: &HeaderMap) -> Response {
 }
 
 #[cfg(test)]
-mod tool_failure_tests {
-    use axum::{Json, Router, body::to_bytes, http::StatusCode, routing::post};
-    use serde_json::{Value, json};
-    use tokio::sync::oneshot;
-
-    use super::{HeaderMap, RigHttp, STABLE_UUID, WireRequest, tool_run_result};
-
-    fn call(name: &str) -> Value {
-        json!({"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":name,"arguments":"{}"}]})
-    }
-
-    fn wire() -> WireRequest {
-        WireRequest {
-            path: "/v1/responses".into(),
-            headers: [("content-type".into(), "application/json".into())].into(),
-            body: json!({"model":"gpt-4o-mini","input":[{"role":"user","content":"hi"}]}),
-        }
-    }
-
-    #[tokio::test]
-    async fn continuation_provider_failure_is_not_reported_as_an_unported_route() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (sent, received) = oneshot::channel();
-        let sent = std::sync::Arc::new(std::sync::Mutex::new(Some(sent)));
-        let app = Router::new().route(
-            "/v1/responses",
-            post(move |Json(body): Json<Value>| {
-                let sent = sent.clone();
-                async move {
-                    if let Some(sent) = sent.lock().unwrap().take() {
-                        let _ = sent.send(body);
-                    }
-                    (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
-                }
-            }),
-        );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tool_run_result(
-                &RigHttp::new(format!("http://{addr}")).unwrap(),
-                &wire(),
-                call("list-available-tools"),
-                &HeaderMap::new(),
-                "openai/gpt-4o-mini",
-                &[],
-                &["list-available-tools"],
-                &["list-available-tools"],
-                None,
-                &HeaderMap::new(),
-                STABLE_UUID,
-            ),
-        )
-        .await
-        .expect("provider continuation completes")
-        .expect_err("provider continuation fails");
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        let body = to_bytes(response.into_body(), 1024).await.unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"error":"Model provider request failed"})
-        );
-        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), received)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(sent["input"][2]["type"], "function_call_output");
-        assert_eq!(sent["input"][2]["call_id"], "call_1");
-        server.abort();
-        let _ = server.await;
-    }
-
-    #[tokio::test]
-    async fn rig_loopback_continuation_preserves_call_result_pairs() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (sent, received) = oneshot::channel();
-        let sent = std::sync::Arc::new(std::sync::Mutex::new(Some(sent)));
-        let app = Router::new().route(
-            "/v1/responses",
-            post(move |Json(body): Json<Value>| {
-                let sent = sent.clone();
-                async move {
-                    if let Some(sent) = sent.lock().unwrap().take() {
-                        let _ = sent.send(body);
-                    }
-                    Json(json!({"id":"resp_final","output":[]}))
-                }
-            }),
-        );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let response = tool_run_result(
-            &RigHttp::new(format!("http://{addr}")).unwrap(),
-            &wire(),
-            json!({"output":[
-                {"type":"function_call","id":"fc_1","call_id":"call_1","name":"list-available-agents","arguments":"{}"},
-                {"type":"function_call","id":"fc_2","call_id":"call_2","name":"list-available-tools","arguments":"{}"}
-            ]}),
-            &HeaderMap::new(),
-            "gpt-4o-mini",
-            &[],
-            &["list-available-agents", "list-available-tools"],
-            &["list-available-agents", "list-available-tools"],
-            None,
-            &HeaderMap::new(),
-            STABLE_UUID,
-        )
-        .await;
-        assert!(response.is_ok(), "{response:?}");
-        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), received)
-            .await
-            .unwrap()
-            .unwrap();
-        let input = sent["input"].as_array().unwrap();
-        assert_eq!(input.len(), 5);
-        assert_eq!(input[1]["type"], "function_call");
-        assert_eq!(input[1]["call_id"], "call_1");
-        assert_eq!(input[2]["type"], "function_call_output");
-        assert_eq!(input[2]["call_id"], "call_1");
-        assert_eq!(input[3]["type"], "function_call");
-        assert_eq!(input[3]["call_id"], "call_2");
-        assert_eq!(input[4]["type"], "function_call_output");
-        assert_eq!(input[4]["call_id"], "call_2");
-        server.abort();
-        let _ = server.await;
-    }
-
-    #[tokio::test]
-    async fn missing_registered_tool_handler_remains_an_explicit_fallback() {
-        let response = tool_run_result(
-            &RigHttp::new("http://127.0.0.1:1").unwrap(),
-            &wire(),
-            call("unimplemented-tool"),
-            &HeaderMap::new(),
-            "openai/gpt-4o-mini",
-            &[],
-            &["unimplemented-tool"],
-            &["unimplemented-tool"],
-            None,
-            &HeaderMap::new(),
-            STABLE_UUID,
-        )
-        .await
-        .expect_err("missing handler is unavailable");
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = to_bytes(response.into_body(), 1024).await.unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"error":"native_route_unavailable"})
-        );
-    }
-}
+#[path = "factory-mastra-api-agent-generate/tool_failure_tests.rs"]
+mod tool_failure_tests;
 
 #[cfg(test)]
 #[path = "factory-mastra-api-agent-generate/anthropic_listing_tests.rs"]

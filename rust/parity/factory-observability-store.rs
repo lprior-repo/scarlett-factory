@@ -91,7 +91,12 @@ pub(super) async fn record_review(
         ),
         (
             "log",
-            json!({"level":"info","message": if approved {"Verification approved"} else {"Verification rejected"}}),
+            json!({
+                "level":"info",
+                "message": if approved {"Verification approved"} else {"Verification rejected"},
+                "pid":std::process::id(),
+                "hostname":crate::launch_environment::var("HOSTNAME").unwrap_or_else(|| "localhost".to_owned())
+            }),
         ),
         (
             "score",

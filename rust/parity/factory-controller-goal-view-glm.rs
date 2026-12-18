@@ -19,6 +19,10 @@ const OWN_THREAD_SQL: &str = "SELECT id FROM mastra_threads WHERE id = $1";
 const GOAL_SQL: &str =
     "SELECT value FROM mastra_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
+#[path = "factory-controller-goal-view-glm-mutations.rs"]
+mod mutations;
+
+pub(super) use mutations::handle as handle_mutation;
 pub(super) async fn handle(
     storage: ProjectReads,
     registry: &Registry,

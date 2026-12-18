@@ -728,13 +728,11 @@ async fn mounted_metric_discovery_local_capabilities_declare_pg_storage_and_full
     let names = discovery(&router, NAMES_PATH, "").await?;
     assert_eq!(names.0, StatusCode::OK);
 
-    // Then local storage is declared, logs/discovery advertise true, and the
-    // unsupported analytics families stay false.
     assert_eq!(caps["observabilityStorageType"], json!("pg"));
     assert_eq!(caps["capabilities"]["logs"], json!(true));
     assert_eq!(caps["capabilities"]["traceQueryDiscovery"], json!(true));
     assert_eq!(caps["capabilities"]["metrics"], json!(false));
-    assert_eq!(caps["capabilities"]["feedback"], json!(false));
+    assert_eq!(caps["capabilities"]["feedback"], json!(true));
     assert_eq!(caps["capabilities"]["deltaPolling"], json!(true));
     assert_eq!(
         caps["capabilities"]["discovery"],

@@ -20,7 +20,7 @@ mod offset_tests;
 #[path = "factory-observability-trace-query/predicate.rs"]
 mod predicate;
 #[path = "factory-observability-trace-query/preview.rs"]
-mod preview;
+pub(super) mod preview;
 #[path = "factory-observability-trace-query/read.rs"]
 mod read;
 #[path = "factory-observability-trace-query/render.rs"]

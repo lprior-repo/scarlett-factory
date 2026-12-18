@@ -142,6 +142,7 @@ fn body_limit(method: &Method, path: &str) -> Option<usize> {
     let limited_observability_route = matches!(
         path,
         "/api/observability/traces/delete"
+            | "/api/observability/traces/score"
             | "/api/observability/traces/query"
             | "/api/observability/traces/aggregate"
             | "/api/observability/spans/aggregate"

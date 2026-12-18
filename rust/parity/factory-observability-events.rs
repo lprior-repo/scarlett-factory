@@ -157,12 +157,47 @@ pub(super) async fn read(
         Err(issue) => return Ok((StatusCode::BAD_REQUEST, issue)),
     }
 
+    read_page(client, kind, id, &parsed, offset).await
+}
+
+pub(super) async fn transport_logs(
+    client: &PgPool,
+    page: i64,
+    per_page: i64,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    filters: serde_json::Map<String, Value>,
+) -> Result<(StatusCode, Value), String> {
+    let parsed = ParsedQuery {
+        order_dir: "DESC",
+        page,
+        per_page,
+        from,
+        to,
+        filters,
+        time_range: None,
+        scope: Vec::new(),
+        tags: None,
+        labels: None,
+        names: None,
+        levels: None,
+    };
+    read_page(client, "log", None, &parsed, (page - 1) * per_page).await
+}
+
+async fn read_page(
+    client: &PgPool,
+    kind: &str,
+    id: Option<&str>,
+    parsed: &ParsedQuery,
+    offset: i64,
+) -> Result<(StatusCode, Value), String> {
     let mut transaction = client.begin().await.map_err(db_error)?;
     sqlx::query(SIGNAL_STATEMENT_TIMEOUT)
         .execute(&mut *transaction)
         .await
         .map_err(db_error)?;
-    let result = fetch(&mut transaction, kind, id, &parsed, offset).await;
+    let result = fetch(&mut transaction, kind, id, parsed, offset).await;
     let finalized = transaction.rollback().await.map_err(db_error);
     match result {
         Ok(response) => {

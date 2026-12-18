@@ -1,0 +1,264 @@
+use std::{error::Error, time::Duration};
+
+use axum::{
+    Json, Router,
+    body::{Body, to_bytes},
+    extract::State,
+    http::{Method, Request, StatusCode, header},
+    response::IntoResponse,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+use tower::ServiceExt as _;
+
+use crate::units::{
+    factory_stored_judge_runtime::StoredJudgeConfig,
+    observability_store::LocalObservabilityForTest,
+    observability_traces::delta_tests::{fixture, router_for},
+};
+
+const TRACE: &str = "trace-score-mounted";
+const SPAN: &str = "trace-score-root";
+const SCORER: &str = "trace-score-judge";
+const SCORER_NAME: &str = "Trace score judge";
+const REASON: &str = "The trace output is supported by the input.";
+const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+
+type TestResult<T = (), E = Box<dyn Error>> = Result<T, E>;
+
+struct ModelCall {
+    body: Value,
+    reply: oneshot::Sender<Value>,
+}
+
+struct Gateway {
+    config: StoredJudgeConfig,
+    calls: mpsc::Receiver<ModelCall>,
+    task: JoinHandle<()>,
+}
+
+impl Gateway {
+    async fn start() -> TestResult<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let config = StoredJudgeConfig::gateway(
+            &format!("http://{}/v1", listener.local_addr()?),
+            "fixture-key",
+        )?;
+        let (send, calls) = mpsc::channel(2);
+        let app = Router::new()
+            .route("/v1/chat/completions", axum::routing::post(model))
+            .with_state(send);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Ok(Self {
+            config,
+            calls,
+            task,
+        })
+    }
+
+    async fn next(&mut self) -> TestResult<ModelCall> {
+        Ok(timeout(REQUEST_LIMIT, self.calls.recv())
+            .await?
+            .ok_or("trace judge gateway stopped")?)
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn model(
+    State(send): State<mpsc::Sender<ModelCall>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-key");
+    let (reply, wait) = oneshot::channel();
+    if send.send(ModelCall { body, reply }).await.is_err() {
+        return axum::response::Response::new(Body::empty());
+    }
+    axum::Json(wait.await.unwrap_or(Value::Null)).into_response()
+}
+
+fn answer(call: ModelCall) {
+    let _ = call.reply.send(json!({
+        "choices":[{"finish_reason":"stop","message":{"content":json!({
+            "score":0.75,"reason":REASON
+        }).to_string()}}],
+        "usage":{"total_tokens":12}
+    }));
+}
+
+async fn insert_fixture(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        r#"INSERT INTO public.mastra_ai_spans
+           ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",input,output)
+           VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4)"#,
+    )
+    .bind(TRACE)
+    .bind(SPAN)
+    .bind(json!({"messages":[{"role":"user","content":"Was this answer grounded?"}]}))
+    .bind(json!({"text":"The answer cites the supplied evidence."}))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_scorer_definitions
+           (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+    )
+    .bind(SCORER)
+    .bind(format!("{SCORER}-v1"))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.mastra_scorer_definition_versions
+           (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"scoreRange","createdAt")
+           VALUES ($1,$2,1,$3,'llm-judge',$4,$5,$6,now())"#,
+    )
+    .bind(format!("{SCORER}-v1"))
+    .bind(SCORER)
+    .bind(SCORER_NAME)
+    .bind(json!({"provider":"mastra","name":"openai/fixture-judge"}))
+    .bind("Judge the trace output against its recorded input.")
+    .bind(json!({"min":0.0,"max":1.0}))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn post(router: &Router, body: Value) -> TestResult<(StatusCode, Value)> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/observability/traces/score")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body)?))?;
+    let response = timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let body = timeout(REQUEST_LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+fn request(scorer_name: &str) -> Value {
+    json!({"scorerName":scorer_name,"targets":[{"traceId":TRACE}]})
+}
+
+#[tokio::test]
+async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_scorers() -> TestResult
+{
+    let fixture = fixture().await?;
+    insert_fixture(&fixture.pool).await?;
+    let mut gateway = Gateway::start().await?;
+    let router = router_for(&fixture)
+        .await?
+        .layer(axum::Extension(LocalObservabilityForTest))
+        .layer(axum::Extension(gateway.config.clone()));
+
+    let (status, body) = post(&router, request(SCORER)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"status":"success","message":"Scoring started for 1 trace","traceCount":1})
+    );
+    let call = gateway.next().await?;
+    assert_eq!(call.body["model"], "openai/fixture-judge");
+    assert!(
+        call.body["messages"][1]["content"]
+            .as_str()
+            .is_some_and(|prompt| {
+                prompt.contains("Was this answer grounded?")
+                    && prompt.contains("The answer cites the supplied evidence.")
+            })
+    );
+    answer(call);
+
+    let persisted = timeout(REQUEST_LIMIT, async {
+        loop {
+            let row = sqlx::query_as::<_, (f64, String, String, String, String)>(
+                r#"SELECT score, "scorerId", "traceId", "spanId", source
+                   FROM public.mastra_scorers WHERE "traceId"=$1"#,
+            )
+            .bind(TRACE)
+            .fetch_optional(&fixture.pool)
+            .await?;
+            if let Some(row) = row {
+                break Ok::<_, sqlx::Error>(row);
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert_eq!(
+        persisted,
+        (
+            0.75,
+            SCORER.to_owned(),
+            TRACE.to_owned(),
+            SPAN.to_owned(),
+            "TEST".to_owned()
+        )
+    );
+    let links: Value = sqlx::query_scalar(
+        r#"SELECT links FROM public.mastra_ai_spans WHERE "traceId"=$1 AND "spanId"=$2"#,
+    )
+    .bind(TRACE)
+    .bind(SPAN)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(links[0]["type"], "score");
+    assert_eq!(links[0]["scorerId"], SCORER);
+
+    let (status, body) = post(&router, request("missing-trace-scorer")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Scorer 'missing-trace-scorer' not found");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_trace_scoring_never_accepts_unconfigured_scorers() -> TestResult {
+    let fixture = fixture().await?;
+    insert_fixture(&fixture.pool).await?;
+    let router = router_for(&fixture)
+        .await?
+        .layer(axum::Extension(LocalObservabilityForTest));
+    let (status, body) = post(&router, request(SCORER)).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "Trace scorer runtime is unavailable");
+    let (status, body) = post(&router, request("unknown-trace-scorer")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Scorer 'unknown-trace-scorer' not found");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_trace_scoring_rejects_invalid_requests_before_runtime_lookup() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture)
+        .await?
+        .layer(axum::Extension(LocalObservabilityForTest));
+    let (status, body) = post(&router, json!({"scorerName":"x","targets":[]})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Invalid request body");
+    let too_many = json!({"scorerName":"x","targets":(0..=super::MAX_TARGETS).map(|_| json!({"traceId":"t"})).collect::<Vec<_>>()});
+    let (status, body) = post(&router, too_many).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Invalid request body");
+    let (status, body) = post(&router, json!({"scorerName":"x","targets":[{"traceId":1}]})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Invalid request body");
+    let (status, body) = post(
+        &router,
+        json!({"scorerName":"x","targets":[{"traceId":" "}]}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "Scorer 'x' not found");
+    Ok(())
+}

@@ -1,0 +1,85 @@
+use super::observability_traces::delta_tests::{fixture, router_for};
+use axum::{
+    Router,
+    body::{Body, Bytes, to_bytes},
+    http::{HeaderMap, Method, Request, StatusCode, header},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::timeout;
+use tower::ServiceExt as _;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+async fn raw(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, HeaderMap, Bytes)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost");
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let request = builder.body(body)?;
+    let (parts, bytes) = timeout(Duration::from_secs(10), async {
+        let (parts, body) = router.clone().oneshot(request).await?.into_parts();
+        Ok::<_, Box<dyn std::error::Error>>((parts, to_bytes(body, 16 * 1024 * 1024).await?))
+    })
+    .await??;
+    Ok((parts.status, parts.headers, bytes))
+}
+
+async fn send(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let (status, _, bytes) = raw(router, method, path, body).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).map_err(|error| {
+            format!(
+                "{path} ({status}): {error}; {}",
+                String::from_utf8_lossy(&bytes[..bytes.len().min(512)])
+            )
+        })?
+    };
+    Ok((status, body))
+}
+
+#[path = "factory-mounted-contracts/agentvoice.rs"]
+mod agentvoice;
+#[path = "factory-mounted-contracts/apidiscovery.rs"]
+mod apidiscovery;
+#[path = "factory-mounted-contracts/authpolicies.rs"]
+mod authpolicies;
+#[path = "factory-mounted-contracts/authsurface.rs"]
+mod authsurface;
+#[path = "factory-mounted-contracts/channelplatforms.rs"]
+mod channelplatforms;
+#[path = "factory-mounted-contracts/controllergoals.rs"]
+mod controllergoals;
+#[path = "factory-mounted-contracts/editorregistries.rs"]
+mod editorregistries;
+#[path = "factory-mounted-contracts/editorsettings.rs"]
+mod editorsettings;
+#[path = "factory-mounted-contracts/globaltools.rs"]
+mod globaltools;
+#[path = "factory-mounted-contracts/logs.rs"]
+mod logs;
+#[path = "factory-mounted-contracts/memoryobservation.rs"]
+mod memoryobservation;
+#[path = "factory-mounted-contracts/modeldiscovery.rs"]
+mod modeldiscovery;
+#[path = "factory-mounted-contracts/processors.rs"]
+mod processors;

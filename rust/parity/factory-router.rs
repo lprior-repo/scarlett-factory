@@ -1104,6 +1104,18 @@ pub(super) fn router_with_provider_registry(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/queue-message",
+            post(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/queue-signal",
+            post(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/threads/signals/cancel",
+            post(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/threads/subscribe",
             any(factory_mastra_api_agent_subscribe::handle),
         )

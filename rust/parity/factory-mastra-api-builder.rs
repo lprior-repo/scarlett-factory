@@ -4,7 +4,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use mastra_pg::{
-    workflow_lifecycle::{CancelV2WorkflowRunOutcome, WorkflowRunResourceScope, cancel_v2_workflow_run},
+    workflow_lifecycle::{
+        CancelV2WorkflowRunOutcome, WorkflowRunResourceScope, cancel_v2_workflow_run,
+    },
     workflow_run_checkpoints::{
         WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
         write_workflow_run_checkpoint_in_tx,
@@ -97,6 +99,261 @@ fn action_error(path: &str) -> Option<Value> {
     }))
 }
 
+fn query_value(query: &str, name: &str) -> Option<Value> {
+    let mut values = form_urlencoded::parse(query.as_bytes())
+        .filter_map(|(key, value)| (key == name).then_some(value));
+    let first = values.next()?;
+    match values.next() {
+        Some(second) => {
+            let mut all = vec![
+                Value::String(first.into_owned()),
+                Value::String(second.into_owned()),
+            ];
+            all.extend(values.map(|value| Value::String(value.into_owned())));
+            Some(Value::Array(all))
+        }
+        None => Some(Value::String(first.into_owned())),
+    }
+}
+
+fn received_type(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+fn string_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+    if value.is_some_and(Value::is_string) {
+        return None;
+    }
+    Some(json!({
+        "field": field,
+        "message": format!("Invalid input: expected string, received {}", received_type(value))
+    }))
+}
+
+fn number_value(value: &Value) -> f64 {
+    match value {
+        Value::String(text) => super::factory_js_text::js_number(Some(text)),
+        Value::Array(values) => {
+            if values.is_empty() {
+                return 0.0;
+            }
+            if values.len() == 1 {
+                return match values.first() {
+                    Some(Value::String(text)) => super::factory_js_text::js_number(Some(text)),
+                    Some(Value::Null) => 0.0,
+                    Some(_) | None => f64::NAN,
+                };
+            }
+            f64::NAN
+        }
+        Value::Null => 0.0,
+        Value::Bool(false) => 0.0,
+        Value::Bool(true) => 1.0,
+        Value::Number(number) => number.as_f64().map_or(f64::NAN, |number| number),
+        Value::Object(_) => f64::NAN,
+    }
+}
+
+fn numeric_query_issues(
+    field: &str,
+    value: Option<&Value>,
+    min: f64,
+    max: Option<f64>,
+) -> Vec<Value> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let number = number_value(value);
+    let mut issues = Vec::new();
+    if number.is_nan() {
+        issues.push(json!({
+            "field": field,
+            "message": "Invalid input: expected number, received NaN"
+        }));
+        return issues;
+    }
+    if number.is_infinite() {
+        let received = if number.is_sign_negative() {
+            "-Infinity"
+        } else {
+            "Infinity"
+        };
+        issues.push(json!({
+            "field": field,
+            "message": format!("Invalid input: expected number, received {received}")
+        }));
+        return issues;
+    }
+    if number.fract() != 0.0 {
+        issues.push(json!({
+            "field": field,
+            "message": "Invalid input: expected int, received number"
+        }));
+    }
+    if number.is_finite() && number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0 {
+        let message = if number.is_sign_negative() {
+            "Too small: expected int to be >=-9007199254740991"
+        } else {
+            "Too big: expected int to be <=9007199254740991"
+        };
+        issues.push(json!({"field": field, "message": message}));
+    }
+    if number < min {
+        issues.push(json!({
+            "field": field,
+            "message": format!("Too small: expected number to be >={min}")
+        }));
+    }
+    if let Some(max) = max
+        && number > max
+    {
+        issues.push(json!({
+            "field": field,
+            "message": format!("Too big: expected number to be <={max}")
+        }));
+    }
+    issues
+}
+
+fn registry_query_issues(operation: &str, query: &str) -> Vec<Value> {
+    let mut issues = Vec::new();
+    match operation {
+        "search" => {
+            let q = query_value(query, "q");
+            if let Some(issue) = string_issue("q", q.as_ref()) {
+                issues.push(issue);
+            }
+            let limit = query_value(query, "limit");
+            issues.extend(numeric_query_issues(
+                "limit",
+                limit.as_ref(),
+                1.0,
+                Some(100.0),
+            ));
+        }
+        "popular" => {
+            let limit = query_value(query, "limit");
+            let offset = query_value(query, "offset");
+            issues.extend(numeric_query_issues(
+                "limit",
+                limit.as_ref(),
+                1.0,
+                Some(100.0),
+            ));
+            issues.extend(numeric_query_issues("offset", offset.as_ref(), 0.0, None));
+            if issues.is_empty() {
+                let limit = limit.as_ref().map_or(10.0, number_value);
+                let offset = offset.as_ref().map_or(0.0, number_value);
+                if offset % limit != 0.0 {
+                    issues.push(json!({
+                        "field": "offset",
+                        "message": "offset must be a multiple of limit (the upstream registry pages by `limit`)"
+                    }));
+                }
+            }
+        }
+        "preview" => {
+            for field in ["owner", "repo", "path"] {
+                let value = query_value(query, field);
+                if let Some(issue) = string_issue(field, value.as_ref()) {
+                    issues.push(issue);
+                }
+            }
+        }
+        _ => {}
+    }
+    issues
+}
+
+fn registry_body_issues(body: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Object(object)) = body else {
+        return vec![json!({
+            "field": "root",
+            "message": format!("Invalid input: expected object, received {}", received_type(body))
+        })];
+    };
+    let mut issues = Vec::new();
+    for field in ["owner", "repo", "skillName"] {
+        if let Some(issue) = string_issue(field, object.get(field)) {
+            issues.push(issue);
+        }
+    }
+    if let Some(visibility) = object.get("visibility")
+        && !matches!(visibility.as_str(), Some("private" | "public"))
+    {
+        issues.push(json!({
+            "field": "visibility",
+            "message": "Invalid option: expected one of \"private\"|\"public\""
+        }));
+    }
+    issues
+}
+
+fn editor_registry_response_for(
+    method: &str,
+    path: &str,
+    query: &str,
+    body_bytes: &[u8],
+    is_json: bool,
+) -> Option<(StatusCode, Value)> {
+    let segments = path.split('/').collect::<Vec<_>>();
+    let (operation, install) = match (method, segments.as_slice()) {
+        (
+            "GET",
+            [
+                "",
+                "api",
+                "editor",
+                "builder",
+                "registries",
+                _,
+                operation @ ("search" | "popular" | "preview"),
+            ],
+        ) => (*operation, false),
+        ("POST", ["", "api", "editor", "builder", "registries", _, "install"]) => ("install", true),
+        _ => return None,
+    };
+    let issues = if install {
+        let body = if body_bytes.is_empty() {
+            None
+        } else if !is_json {
+            Some(Value::String(
+                String::from_utf8_lossy(body_bytes).into_owned(),
+            ))
+        } else if body_bytes.trim_ascii().is_empty() {
+            None
+        } else {
+            serde_json::from_slice::<Value>(body_bytes).ok()
+        };
+        registry_body_issues(body.as_ref())
+    } else {
+        registry_query_issues(operation, query)
+    };
+    if !issues.is_empty() {
+        let (status, label) = if install {
+            (StatusCode::BAD_REQUEST, "request body")
+        } else {
+            (StatusCode::BAD_REQUEST, "query parameters")
+        };
+        return Some((
+            status,
+            json!({"error": format!("Invalid {label}"), "issues": issues}),
+        ));
+    }
+    Some((
+        StatusCode::NOT_FOUND,
+        json!({"error": "Registry not found"}),
+    ))
+}
+
 fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Value)> {
     let query_has_run_id = form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "runId");
     let action_id_path = path.starts_with("/api/agent-builder/");
@@ -148,46 +405,6 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         ("GET", "/api/editor/builder/registries") => Some((
             StatusCode::OK,
             json!({"registries": [{"id": "skills-sh", "enabled": false, "label": "skills.sh"}]}),
-        )),
-        ("GET", path)
-            if path.starts_with("/api/editor/builder/registries/") && path.ends_with("/search") =>
-        {
-            Some((StatusCode::BAD_REQUEST, invalid_query("q")))
-        }
-        ("GET", path)
-            if path.starts_with("/api/editor/builder/registries/")
-                && path.ends_with("/popular") =>
-        {
-            Some((
-                StatusCode::NOT_FOUND,
-                json!({"error": "Registry not found"}),
-            ))
-        }
-        ("GET", path)
-            if path.starts_with("/api/editor/builder/registries/")
-                && path.ends_with("/preview") =>
-        {
-            Some((
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid query parameters", "issues": [
-                    {"field": "owner", "message": "Invalid input: expected string, received undefined"},
-                    {"field": "repo", "message": "Invalid input: expected string, received undefined"},
-                    {"field": "path", "message": "Invalid input: expected string, received undefined"}
-                ]}),
-            ))
-        }
-        ("POST", path)
-            if path.starts_with("/api/editor/builder/registries/")
-                && path.ends_with("/install") =>
-        {
-            Some((
-                StatusCode::BAD_REQUEST,
-                invalid_body(&["owner", "repo", "skillName"]),
-            ))
-        }
-        ("POST", "/api/editor/workflow-builder/stream") => Some((
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
         )),
         ("POST", path) if path.starts_with("/api/agent-builder/") && path.ends_with("/stream") => {
             Some((StatusCode::BAD_REQUEST, invalid_query("runId")))
@@ -360,17 +577,26 @@ pub(crate) async fn handle(
     }
     let query = request.uri().query().unwrap_or_default();
     let segments = path.split('/').collect::<Vec<_>>();
-    if method == "POST"
-        && body_bytes.is_empty()
-        && matches!(
-            segments.as_slice(),
-            ["", "api", "editor", "builder", "registries", _, "install"]
-                | ["", "api", "editor", "workflow-builder", "stream"]
-        )
-    {
-        return super::factory_mastra_api_agents::root_not_expected("undefined", request.headers());
+    if method == "POST" && path == "/api/editor/workflow-builder/stream" {
+        if body_bytes.is_empty() {
+            return super::factory_mastra_api_agents::root_not_expected(
+                "undefined",
+                request.headers(),
+            );
+        }
+        return match super::factory_mastra_api_agents::validate_agent_execution_body(request).await
+        {
+            Ok((request, _)) => native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Workflow builder is not enabled"}),
+                request.headers(),
+            ),
+            Err(response) => response,
+        };
     }
-    if method == "GET" && let [_, "api", "agent-builder", action, "runs"] = segments.as_slice() {
+    if method == "GET"
+        && let [_, "api", "agent-builder", action, "runs"] = segments.as_slice()
+    {
         let headers = request.headers();
         let params = match run_list::parse(query, headers) {
             Ok(params) => params,
@@ -463,6 +689,11 @@ pub(crate) async fn handle(
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
         return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
+    }
+    if let Some((status, body)) =
+        editor_registry_response_for(method, path, query, &body_bytes, is_json)
+    {
+        return native_json(status, body, request.headers());
     }
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, request.headers()),

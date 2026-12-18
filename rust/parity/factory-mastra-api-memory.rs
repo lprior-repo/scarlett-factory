@@ -12,6 +12,9 @@ const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
 
+#[path = "factory-memory-observations.rs"]
+mod observations;
+
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
@@ -98,10 +101,10 @@ async fn handle_get(
         return memory_config(agent_id, headers);
     }
     if path == "/api/memory/observational-memory" {
-        return observational_memory(agent_id, headers);
+        return observations::get(pool, query, headers).await;
     }
     if path == "/api/memory/search" {
-        return memory_search(query, headers);
+        return observations::search(pool, query, headers).await;
     }
     if path.starts_with("/api/memory/threads/") {
         return thread_read(pool, path, agent_id, query, headers).await;
@@ -118,40 +121,6 @@ fn memory_config(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Res
         Some(_) => native_json(StatusCode::OK, json!({"config":null}), headers),
         None => invalid_agent_id(headers),
     }
-}
-
-fn observational_memory(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
-    match agent_id {
-        Some(_) => native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Observational Memory is not enabled for this agent"}),
-            headers,
-        ),
-        None => invalid_agent_id(headers),
-    }
-}
-
-fn memory_search(
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
-    headers: &axum::http::HeaderMap,
-) -> Response {
-    let Some(search_query) = value(query, "searchQuery") else {
-        return invalid_query_field(headers, "searchQuery");
-    };
-    if value(query, "resourceId").is_none() {
-        return invalid_query_field(headers, "resourceId");
-    }
-    native_json(
-        StatusCode::OK,
-        json!({
-            "results":[],
-            "count":0,
-            "query":search_query,
-            "searchScope":"resource",
-            "searchType":"text"
-        }),
-        headers,
-    )
 }
 
 fn invalid_query_field(headers: &axum::http::HeaderMap, field: &str) -> Response {
@@ -466,7 +435,7 @@ async fn handle_mutation(
 ) -> Response {
     let local_path = path.replacen("/api/memory/network/", "/api/memory/", 1);
     if local_path == "/api/memory/observational-memory/buffer-status" {
-        return native_json(StatusCode::OK, json!({"record":null}), headers);
+        return observations::buffer(pool, &body, headers).await;
     }
     if local_path.ends_with("/transfer") && value(query, "agentId").is_none() {
         return session_not_found(headers);

@@ -10,6 +10,8 @@ use super::{Original, native_json, observability_numeric_aggregate::Signal};
 
 #[path = "factory-observability-media.rs"]
 pub(super) mod media;
+#[path = "factory-observability-mutations.rs"]
+mod mutations;
 
 pub(super) const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 pub(super) const QUERY_BODY_LIMIT: usize = 262_144;
@@ -20,17 +22,8 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
-    if request.method() == Method::DELETE {
-        use super::observability_signal_delete::Kind;
-        let kind = match path.as_str() {
-            "/api/observability/scores" => Kind::Score,
-            "/api/observability/feedback" => Kind::Feedback,
-            _ => return not_found(),
-        };
-        return delete_signals(&storage.pool, request, kind).await;
-    }
-    if request.method() == Method::POST && path == "/api/observability/traces/delete" {
-        return delete_traces(&storage.pool, request).await;
+    if let Some(mutation) = mutations::Mutation::route(request.method(), &path) {
+        return mutation.execute(&storage.pool, request).await;
     }
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
@@ -501,8 +494,32 @@ pub(super) async fn handle(
                 }
             };
         }
-        let (status, payload) = query_error(&path, body.as_ref() == b"{}");
-        return native_json(status, payload, &headers);
+        let parsed = match media::parse(&headers, body).await {
+            Ok(parsed) => parsed,
+            Err(error) => return media::bad_request(&headers, error),
+        };
+        let (outcome, failure) = match path.as_str() {
+            "/api/observability/threads/query" => (
+                super::observability_thread_query::handle(&storage.pool, parsed, local).await,
+                "Thread query failed",
+            ),
+            "/api/observability/spans/aggregate" => (
+                super::observability_span_aggregate::handle(&storage.pool, parsed, local).await,
+                "Span aggregate failed",
+            ),
+            _ => return not_found(),
+        };
+        return match outcome {
+            Ok((status, payload)) => native_json(status, payload, &headers),
+            Err(error) => {
+                tracing::warn!(%error, "{failure}");
+                native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":failure}),
+                    &headers,
+                )
+            }
+        };
     }
     let local = local_enabled(&request);
     if request.method() == Method::PATCH
@@ -523,9 +540,12 @@ pub(super) async fn handle(
         if local {
             info["observabilityStorageType"] = json!("pg");
             let flags = &mut info["capabilities"];
-            // Metric and feedback flags advertise the full analytics families,
-            // not merely the presence of stored records and list endpoints.
             flags["logs"] = json!(true);
+            flags["feedback"] = json!(true);
+            flags["feedbackReplacement"] = json!(true);
+            flags["threadQuery"] = json!(true);
+            flags["threadQueryRows"] = json!(true);
+            flags["spanAggregate"] = json!(true);
             flags["deltaPolling"] = json!(true);
             flags["traceAggregate"] = json!(true);
             flags["aggregateTimeToFirstMeasures"] = json!(true);
@@ -619,7 +639,7 @@ pub(super) async fn handle(
     }
     not_found()
 }
-fn local_enabled(_request: &Request) -> bool {
+pub(super) fn local_enabled(_request: &Request) -> bool {
     let local = super::observability_store::enabled();
     #[cfg(test)]
     let local = local
@@ -650,66 +670,6 @@ async fn completed_trace_query(
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"Error querying traces"}),
-                headers,
-            )
-        }
-    }
-}
-
-async fn delete_signals(
-    pool: &sqlx::PgPool,
-    request: Request,
-    kind: super::observability_signal_delete::Kind,
-) -> Response {
-    let local = local_enabled(&request);
-    let (parts, body) = request.into_parts();
-    let headers = &parts.headers;
-    let Ok(bytes) = to_bytes(body, super::factory_mastra_api_gate::DEFAULT_BODY_LIMIT).await else {
-        return native_json(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"error":"Request body too large"}),
-            headers,
-        );
-    };
-    let parsed = match media::parse(headers, bytes).await {
-        Ok(parsed) => parsed,
-        Err(error) => return media::bad_request(headers, error),
-    };
-    match super::observability_signal_delete::handle(pool, parsed, local, kind).await {
-        Ok((status, payload)) => native_json(status, payload, headers),
-        Err(error) => {
-            tracing::warn!(%error, "Signal deletion failed");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error deleting signals"}),
-                headers,
-            )
-        }
-    }
-}
-
-async fn delete_traces(pool: &sqlx::PgPool, request: Request) -> Response {
-    let local = local_enabled(&request);
-    let (parts, body) = request.into_parts();
-    let headers = &parts.headers;
-    let Ok(bytes) = to_bytes(body, QUERY_BODY_LIMIT).await else {
-        return native_json(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({"error":"Request body too large"}),
-            headers,
-        );
-    };
-    let parsed = match media::parse(headers, bytes).await {
-        Ok(parsed) => parsed,
-        Err(error) => return media::bad_request(headers, error),
-    };
-    match super::observability_trace_delete::handle(pool, parsed, local).await {
-        Ok((status, payload)) => native_json(status, payload, headers),
-        Err(error) => {
-            tracing::warn!(%error, "Trace cascade failed");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error deleting traces"}),
                 headers,
             )
         }
@@ -791,49 +751,6 @@ fn is_query_only_path(path: &str) -> bool {
             | "/api/observability/metrics/breakdown"
             | "/api/observability/metrics/timeseries"
             | "/api/observability/metrics/percentiles"
-    )
-}
-
-fn query_error(path: &str, is_empty_object: bool) -> (StatusCode, Value) {
-    if !is_empty_object {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":DOMAIN_UNAVAILABLE}),
-        );
-    }
-    match path {
-        "/api/observability/threads/query" => {
-            trace_query_error("Invalid input", "The trace query is invalid")
-        }
-        "/api/observability/spans/query" => trace_query_error(
-            "Invalid input: expected object, received undefined",
-            "The span query is invalid",
-        ),
-        "/api/observability/traces/query/fields" | "/api/observability/traces/query/values" => {
-            trace_query_error(
-                "Invalid input: expected object, received undefined",
-                "The trace query is invalid",
-            )
-        }
-        "/api/observability/spans/aggregate" => trace_query_error(
-            "The value does not match the span-aggregate request contract",
-            "The span aggregate query is invalid",
-        ),
-        _ => (
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body","issues":[{"field":"root","message":"Invalid input: expected object, received undefined"}]}),
-        ),
-    }
-}
-
-fn trace_query_error(issue_message: &str, message: &str) -> (StatusCode, Value) {
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({
-            "code":"TRACE_QUERY_INVALID",
-            "issues":[{"code":"invalid_request","message":issue_message,"path":[]}],
-            "message":message
-        }),
     )
 }
 

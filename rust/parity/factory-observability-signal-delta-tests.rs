@@ -1009,17 +1009,10 @@ async fn signal_delta_is_get_head_only_with_pg_delta_polling_advertised()
     let query = "mode=delta&after=";
     let path = format!("/api/observability/scores?{query}{baseline}");
 
-    // POST never reaches the collection's GET/HEAD-only polling path.
     let (status, body) = raw_json(&router, Method::POST, &path).await?;
-    assert_eq!(
-        status,
-        StatusCode::NOT_IMPLEMENTED,
-        "signals delta is GET only"
-    );
-    assert_eq!(
-        body,
-        json!({"error":"Observability storage domain is not available"})
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "Invalid request body");
+    assert_eq!(body["issues"][0]["field"], "root");
 
     let get_response = request(&router, Method::GET, &path).await?;
     let head_response = request(&router, Method::HEAD, &path).await?;
@@ -1048,7 +1041,7 @@ async fn signal_delta_is_get_head_only_with_pg_delta_polling_advertised()
 }
 
 #[tokio::test]
-async fn local_observability_lists_records_without_advertising_unsupported_analytics()
+async fn local_observability_lists_records_and_advertises_feedback_and_query_support()
 -> Result<(), Box<dyn Error>> {
     // Given a local PostgreSQL store with records in both signal families.
     let fx = fixture().await?;
@@ -1071,13 +1064,13 @@ async fn local_observability_lists_records_without_advertising_unsupported_analy
     let (metric_status, metrics) = get_json(&router, "/api/observability/metrics").await?;
     let (feedback_status, reviews) = get_json(&router, "/api/observability/feedback").await?;
 
-    // Then PG and logs are advertised, but incomplete analytics are not, and
-    // clients that use the existing collections can still read real rows.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(caps["observabilityStorageType"], "pg");
     assert_eq!(caps["capabilities"]["logs"], true);
     assert_eq!(caps["capabilities"]["metrics"], false);
-    assert_eq!(caps["capabilities"]["feedback"], false);
+    for flag in ["feedback", "feedbackReplacement", "threadQuery", "threadQueryRows", "spanAggregate"] {
+        assert_eq!(caps["capabilities"][flag], true, "{flag}");
+    }
     assert_eq!(metric_status, StatusCode::OK);
     assert_eq!(metrics["metrics"], json!([metric]));
     assert_eq!(feedback_status, StatusCode::OK);

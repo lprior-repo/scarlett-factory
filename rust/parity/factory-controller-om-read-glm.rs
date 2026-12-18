@@ -16,7 +16,7 @@ use crate::units::{
     hono_decode_component, hono_query_pairs,
 };
 
-const RECORD_SQL: &str = r#"
+pub(in crate::units) const RECORD_COLUMNS: &str = r#"
     SELECT id, scope, "threadId", "resourceId", "originType", "generationCount",
            "activeObservations", "activeObservationsPendingUpdate",
            "bufferedObservationChunks", "bufferedObservationTokens",
@@ -30,9 +30,6 @@ const RECORD_SQL: &str = r#"
            to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
            to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
     FROM public.mastra_observational_memory
-    WHERE "lookupKey" = $1
-    ORDER BY "generationCount" DESC, "createdAt" ASC, id ASC
-    LIMIT 1
 "#;
 
 const LOCAL: &str = "local";
@@ -56,7 +53,7 @@ const TASK_STATE_SQL: &str =
     "SELECT value FROM mastra_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
 #[derive(Debug, thiserror::Error)]
-enum ReadError {
+pub(in crate::units) enum ReadError {
     #[error(transparent)]
     Storage(#[from] sqlx::Error),
     #[error("observational memory record stores invalid JSON in {0}")]
@@ -476,14 +473,15 @@ fn body(record: Option<Value>) -> Value {
 }
 
 async fn read(pool: &PgPool, lookup_key: &str) -> Result<Option<Value>, ReadError> {
-    let row = sqlx::query(RECORD_SQL)
+    let row = sqlx::query(&format!(r#"{RECORD_COLUMNS} WHERE "lookupKey" = $1
+        ORDER BY "generationCount" DESC, "createdAt" ASC, id ASC LIMIT 1"#))
         .bind(lookup_key)
         .fetch_optional(pool)
         .await?;
     row.map(|row| project(&row)).transpose()
 }
 
-fn project(row: &PgRow) -> Result<Value, ReadError> {
+pub(in crate::units) fn project(row: &PgRow) -> Result<Value, ReadError> {
     let text = |column: &'static str| row.try_get::<Option<String>, _>(column);
     let number = |column: &'static str| {
         row.try_get::<Option<i32>, _>(column)

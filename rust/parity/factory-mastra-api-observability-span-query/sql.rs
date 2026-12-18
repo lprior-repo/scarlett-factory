@@ -62,7 +62,7 @@ const READINESS_COLUMNS: [&str; 46] = [
 ];
 
 #[derive(Debug)]
-pub(super) enum Param {
+pub(in crate::units) enum Param {
     Text(String),
     Double(f64),
 }
@@ -130,7 +130,7 @@ fn push_escaped_cp(out: &mut String, cp: u32) {
     }
 }
 
-pub(super) fn compile_predicate(
+pub(in crate::units) fn compile_predicate(
     planned: &Planned,
     prefix: &str,
     params: &mut Vec<Param>,

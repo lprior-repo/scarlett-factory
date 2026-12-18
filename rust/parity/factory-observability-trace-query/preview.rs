@@ -172,7 +172,7 @@ pub(super) fn build_preview(payload: &Value) -> Option<String> {
 /// Pins Mastra `readPreview` supplied-then-fill semantics for trace rows
 /// (pg/dist/index.js:18857-18868): a stored preview is trimmed (empty to null, no cap);
 /// a missing preview is built from the payload column.
-pub(super) fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {
+pub(in crate::units) fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {
     if let Some(raw) = raw.and_then(Value::as_str) {
         let trimmed = js_trim(raw);
         return if trimmed.is_empty() {

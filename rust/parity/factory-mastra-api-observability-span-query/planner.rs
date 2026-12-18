@@ -105,7 +105,7 @@ fn field_rule(field: &str) -> Option<(&'static str, FieldKind, &'static [&'stati
         .map(|rule| (rule.0, rule.1, rule.2))
 }
 
-pub(super) struct Issue {
+pub(in crate::units) struct Issue {
     pub code: String,
     pub path: Vec<String>,
     pub message: String,
@@ -133,7 +133,7 @@ impl Issue {
     }
 }
 
-pub(super) enum PlannedValue {
+pub(in crate::units) enum PlannedValue {
     Text(String),
     Number(f64),
     Timestamp(String),
@@ -159,7 +159,7 @@ impl PlannedValue {
     }
 }
 
-pub(super) enum Planned {
+pub(in crate::units) enum Planned {
     Comparison {
         field: String,
         operator: String,
@@ -267,7 +267,7 @@ impl Planned {
     }
 }
 
-pub(super) struct Planner {
+pub(in crate::units) struct Planner {
     nodes: usize,
     literal_units: usize,
     related_clauses: usize,
@@ -275,7 +275,7 @@ pub(super) struct Planner {
 }
 
 impl Planner {
-    pub(super) fn new() -> Self {
+    pub(in crate::units) fn new() -> Self {
         Self {
             nodes: 0,
             literal_units: 0,
@@ -315,7 +315,7 @@ fn normalize_text(text: &str) -> String {
         .join(" ")
 }
 
-pub(super) fn parse_offset_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+pub(in crate::units) fn parse_offset_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|dt| dt.with_timezone(&chrono::Utc))
@@ -351,7 +351,7 @@ fn normalize_literal(value: &Value, kind: FieldKind) -> Option<PlannedValue> {
     }
 }
 
-pub(super) fn shape_failures(node: &Value, mut path: &mut Vec<String>, issues: &mut Vec<Issue>) -> bool {
+pub(in crate::units) fn shape_failures(node: &Value, mut path: &mut Vec<String>, issues: &mut Vec<Issue>) -> bool {
     let obj = match node.as_object() {
         Some(obj) => obj,
         None => {
@@ -523,7 +523,7 @@ pub(super) fn shape_failures(node: &Value, mut path: &mut Vec<String>, issues: &
     }
 }
 
-pub(super) fn preprocess_complexity(where_raw: &Value) -> Option<Vec<String>> {
+pub(in crate::units) fn preprocess_complexity(where_raw: &Value) -> Option<Vec<String>> {
     let mut stack: Vec<(Value, Vec<String>, usize)> = Vec::new();
     stack.push((where_raw.clone(), vec!["where".to_owned()], 1));
     let mut nodes = 0usize;
@@ -586,7 +586,7 @@ fn get_rule(field: &str, path: &[String], planner: &mut Planner) -> Option<(Fiel
     }
 }
 
-pub(super) fn plan_predicate(
+pub(in crate::units) fn plan_predicate(
     node: &Value,
     path: &[String],
     depth: usize,

@@ -75,12 +75,19 @@ impl Run {
     pub(super) fn thread_scope(&self) -> (&str, &str) {
         (&self.resource, &self.thread)
     }
+
+    pub(super) fn attach_signal(&mut self, signal: Value) {
+        if let Some(input) = self.inputs.first_mut() {
+            input.signal = Some(signal);
+        }
+    }
 }
 
 struct InputMessage {
     id: String,
     role: String,
     text: String,
+    signal: Option<Value>,
 }
 
 struct TaskStep {
@@ -243,6 +250,7 @@ pub(super) async fn prepare(
                         .map_or_else(|| Uuid::new_v4().to_string(), |input| input.id.clone()),
                     role: turn.role.to_owned(),
                     text: turn.text().into_owned(),
+                    signal: None,
                 })
                 .collect(),
             history,
@@ -741,7 +749,10 @@ impl Run {
         } else {
             0
         };
-        for (input, at, content) in self.input_rows(user_at).take(unsaved) {
+        for (input, at, mut content) in self.input_rows(user_at).take(unsaved) {
+            if let Some(signal) = &input.signal {
+                content["metadata"]["signal"] = signal.clone();
+            }
             rows.push(Row {
                 id: input.id.clone(),
                 role: input.role.clone(),
@@ -1035,10 +1046,6 @@ impl StreamTurn {
 
     pub(super) fn task_scope(&self) -> (&PgPool, &str) {
         (&self.pool, &self.run.thread)
-    }
-
-    pub(super) fn thread_scope(&self) -> (&str, &str) {
-        self.run.thread_scope()
     }
 
     pub(super) fn boundary(&self) -> Vec<Value> {

@@ -131,7 +131,7 @@ async fn test_relay(
             headers: &HeaderMap::new(),
             retry: None,
             memory: None,
-            thread_scope: None,
+            subscription: None,
             framing: Framing::Sse,
             run_id: STABLE_UUID,
         }),
@@ -484,8 +484,13 @@ async fn reserved_child() -> TestResult {
         r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,
         r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett-queue\u003aesc-colon"}}"#,
     ] {
-        let (status, text) =
-            reserved_post(&client, &base, "/api/agents/workflow-builder/generate", escaped).await?;
+        let (status, text) = reserved_post(
+            &client,
+            &base,
+            "/api/agents/workflow-builder/generate",
+            escaped,
+        )
+        .await?;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(serde_json::from_str::<Value>(&text)?, refused);
     }

@@ -17,7 +17,7 @@ use rig_core::providers::openai::responses_api::streaming::{
 use rig_core::wire::WireEvent;
 use serde_json::{Value, json};
 
-use super::super::factory_mastra_api_agent_subscribe::{ThreadRunGuard, begin_thread_run};
+use super::super::factory_mastra_api_agent_subscribe::ThreadRunGuard;
 use super::AgentProvider;
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
@@ -803,7 +803,7 @@ pub(super) struct RelayInput<'a> {
     pub(super) headers: &'a HeaderMap,
     pub(super) retry: Option<(RigHttp, WireRequest)>,
     pub(super) memory: Option<StreamTurn>,
-    pub(super) thread_scope: Option<(String, String)>,
+    pub(super) subscription: Option<ThreadRunGuard>,
     pub(super) framing: Framing,
     pub(super) run_id: &'a str,
 }
@@ -817,7 +817,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         turns,
         retry,
         mut memory,
-        thread_scope,
+        subscription,
         run_id,
         ..
     } = input;
@@ -874,8 +874,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             remaining: if memory.is_some() { 1 } else { 2 },
             pending: false,
         }),
-        subscription: thread_scope
-            .map(|(resource, thread)| begin_thread_run(Some(&resource), &thread, run_id)),
+        subscription,
         memory,
     }
 }

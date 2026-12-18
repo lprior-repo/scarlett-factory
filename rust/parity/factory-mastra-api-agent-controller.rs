@@ -25,7 +25,7 @@ mod workspace;
 #[path = "factory-controller-mode-glm.rs"]
 mod mode;
 #[path = "factory-controller-om-read-glm.rs"]
-mod om_read;
+pub(super) mod om_read;
 #[path = "factory-controller-state-write-glm.rs"]
 mod state_write;
 #[path = "factory-controller-thread-switch-glm.rs"]
@@ -823,6 +823,20 @@ pub(super) async fn handle(
         {
             return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
         }
+    }
+    if matches!(parts.method, Method::POST | Method::PUT | Method::DELETE)
+        && let ["", "api", "agent-controller", controller, "sessions", session, "goal"] = segments.as_slice()
+    {
+        return goal_view::handle_mutation(
+            &storage,
+            &registry,
+            controller,
+            session,
+            parts.method,
+            parsed_body.as_ref(),
+            &parts.headers,
+        )
+        .await;
     }
     if parts.method == Method::POST
         && let [
