@@ -137,6 +137,7 @@ async fn custom_detail(
             "board registry not ready".to_owned(),
         ));
     }
+    let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
         .stored
         .into_iter()
@@ -145,7 +146,6 @@ async fn custom_detail(
         if board_key == REVIEW_BOARD_KEY
             && let Some(hidden) = hidden_review_board(pool, org_id, project_id).await?
         {
-            let review_in_use = review_board_in_use(pool, org_id, project_id).await?;
             return hidden_review_detail(hidden, review_in_use);
         }
         return Ok(BoardRead::BoardNotFound(json!({
@@ -364,15 +364,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         ));
     }
     let mut problems = Vec::new();
-    let own_review = snapshot
-        .stored
-        .iter()
-        .any(|board| board.key == REVIEW_BOARD_KEY);
-    let review_in_use = if own_review {
-        false
-    } else {
-        review_board_in_use(pool, org, project).await?
-    };
+    let review_in_use = snapshot.retired_review_in_use;
     let work = match snapshot
         .work
         .as_ref()
