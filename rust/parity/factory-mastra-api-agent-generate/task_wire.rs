@@ -3,7 +3,7 @@ use factory_turn::turn_task_tools::TaskToolName;
 use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
-pub(super) fn task_name(name: &str) -> Option<TaskToolName> {
+pub(in crate::units) fn task_name(name: &str) -> Option<TaskToolName> {
     match name {
         "task_write" => Some(TaskToolName::Write),
         "task_update" => Some(TaskToolName::Update),

@@ -160,7 +160,11 @@ pub(super) async fn resolve(
     })
 }
 
-fn visible(author: Option<&str>, visibility: Option<&str>, caller: &str) -> bool {
+pub(in crate::units) fn visible(
+    author: Option<&str>,
+    visibility: Option<&str>,
+    caller: &str,
+) -> bool {
     author == Some(caller) || visibility == Some("public")
 }
 

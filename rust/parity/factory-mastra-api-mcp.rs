@@ -138,7 +138,11 @@ fn card_body(agent_id: &str, agent: &Value, execution_url: &str, version_one: bo
     }
 }
 
-fn a2a_response(status: StatusCode, body: Value, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn a2a_response(
+    status: StatusCode,
+    body: Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let mut response = native_json(status, body, headers);
     response.headers_mut().insert(
         header::VARY,
@@ -147,20 +151,36 @@ fn a2a_response(status: StatusCode, body: Value, headers: &axum::http::HeaderMap
     response
 }
 
-fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response {
-    let agent = super::factory_mastra_api_agents::rendered_agent("agents", id);
+async fn serve_agent_card(
+    id: &str,
+    storage: &super::ProjectReads,
+    origin: String,
+    headers: &axum::http::HeaderMap,
+    version_one: bool,
+) -> Response {
+    let decoded = super::factory_mastra_api_workflows::run_detail::decode_segment(id);
+    let agent = match super::factory_mastra_api_a2a::published(storage, &decoded).await {
+        Ok(agent) => agent,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                headers,
+            );
+        }
+    };
     let Some(agent) = agent else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {id} not found")}),
-            request.headers(),
+            headers,
         );
     };
-    let url = format!("{}{}/a2a/{id}", public_origin(request), "/api");
+    let url = format!("{origin}/api/a2a/{id}");
     a2a_response(
         StatusCode::OK,
-        card_body(id, &agent, &url, version_one),
-        request.headers(),
+        card_body(&decoded, &agent, &url, version_one),
+        headers,
     )
 }
 
@@ -573,8 +593,23 @@ pub(super) async fn handle(request: Request) -> Response {
             .map(str::trim)
             .map_or("0.3", |value| value);
         return match version {
-            "0.3" => serve_agent_card(id, &request, false),
-            "1.0" => serve_agent_card(id, &request, true),
+            "0.3" | "1.0" => {
+                let Some(storage) = request.extensions().get::<super::ProjectReads>() else {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Internal Server Error"}),
+                        request.headers(),
+                    );
+                };
+                serve_agent_card(
+                    id,
+                    storage,
+                    public_origin(&request),
+                    request.headers(),
+                    version == "1.0",
+                )
+                .await
+            }
             _ => a2a_response(
                 StatusCode::BAD_REQUEST,
                 json!({

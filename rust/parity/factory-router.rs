@@ -1036,6 +1036,7 @@ pub(super) fn router_with_provider_registry(
             "/api/.well-known/{agent_id}/agent-card.json",
             any(factory_mastra_api_mcp::handle),
         )
+        .route("/api/a2a/{agent_id}", any(factory_mastra_api_a2a::handle))
         .route("/api/agents", any(factory_mastra_api_agents::list_agents))
         .route(
             "/api/agents/{agent_id}/model",

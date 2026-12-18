@@ -34,6 +34,8 @@ mod observer_provider;
 mod text_completion;
 pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 pub(super) use memory::notification;
+pub(super) use stored::visible;
+pub(super) use task_wire::task_name;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
@@ -191,6 +193,8 @@ pub(super) async fn handle(
     if bytes.is_empty() {
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
+    let decoded = super::factory_mastra_api_workflows::run_detail::decode_segment(agent_id);
+    let agent_id = decoded.as_ref();
     let rendered = super::factory_mastra_api_agents::rendered_agent("agents", agent_id);
     let mut input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,

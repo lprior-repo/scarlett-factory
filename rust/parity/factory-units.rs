@@ -241,6 +241,8 @@ mod factory_mastra_api_gate;
 mod factory_mastra_api_knowledge;
 #[path = "factory-mastra-api-logs.rs"]
 mod factory_mastra_api_logs;
+#[path = "factory-mastra-api-a2a.rs"]
+mod factory_mastra_api_a2a;
 #[path = "factory-mastra-api-mcp.rs"]
 mod factory_mastra_api_mcp;
 #[path = "factory-mastra-api-memory.rs"]
