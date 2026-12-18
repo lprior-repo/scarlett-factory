@@ -14,7 +14,7 @@ pub(super) const CREATE_FAVORITES: &str = "CREATE TABLE IF NOT EXISTS mastra_fav
 #[derive(Default)]
 pub(super) struct Readiness(tokio::sync::OnceCell<()>);
 
-async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
+pub(super) async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
     readiness
         .0
         .get_or_try_init(|| async {
@@ -246,6 +246,19 @@ mod spaces;
 mod workflow_write;
 pub(super) use workflow_write::save_workflow_definition;
 
+pub(super) async fn delete_workflow_definition(
+    pool: &PgPool,
+    readiness: &Readiness,
+    id: &str,
+) -> Result<(), sqlx::Error> {
+    ensure_tables(pool, readiness).await?;
+    sqlx::query("DELETE FROM mastra_workflow_definitions WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 async fn workflows(
     pool: &PgPool,
     readiness: &Readiness,
@@ -344,9 +357,7 @@ async fn workflows(
             ),
         },
         Method::DELETE => {
-            if sqlx::query("DELETE FROM mastra_workflow_definitions WHERE id=$1")
-                .bind(id)
-                .execute(pool)
+            if delete_workflow_definition(pool, readiness, id)
                 .await
                 .is_err()
             {

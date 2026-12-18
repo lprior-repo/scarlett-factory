@@ -30,6 +30,7 @@ use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
 };
 
+use super::{factory_mastra_api_stored_extra, factory_workflow_live_catalog as catalog};
 const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
 
 #[path = "factory-mastra-api-workflows-execution.rs"]
@@ -473,6 +474,7 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
 pub(super) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<std::sync::Arc<factory_mastra_api_stored_extra::Readiness>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().strip_prefix("/api/workflows").map(str::to_owned);
@@ -493,7 +495,7 @@ pub(super) async fn handle(
     if !local_auth_host(&request) || !factory_catalog_routes::local_origin(headers) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
     }
-    let workflows = match workflow_map() {
+    let mut workflows = match workflow_map() {
         Ok(workflows) => workflows,
         Err(_) => {
             return error(
@@ -505,6 +507,16 @@ pub(super) async fn handle(
     };
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
+    }
+    if request.method() == Method::GET {
+        let result = catalog::resolve_read(&storage.pool, &readiness, workflows, &segments).await;
+        workflows = match result {
+            Ok(workflows) => workflows,
+            Err(cause) => {
+                tracing::error!(%cause, "workflow discovery failed");
+                return error(StatusCode::INTERNAL_SERVER_ERROR,"Error getting workflows",headers);
+            }
+        };
     }
     if is_list && let [workflow_id, "runs"] = segments.as_slice() {
         use super::factory_mastra_api_builder::run_list;
@@ -518,10 +530,11 @@ pub(super) async fn handle(
             Ok(page) => page,
             Err(response) => return response,
         };
-        if workflows.get(*workflow_id).is_none() {
+        let workflow_id = run_detail::decode_segment(workflow_id);
+        if workflows.get(workflow_id.as_ref()).is_none() {
             return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
         }
-        return run_list::read(&storage.pool, workflow_id, params, page, headers).await;
+        return run_list::read(&storage.pool, &workflow_id, params, page, headers).await;
     }
     if request.method() == Method::GET && segments.as_slice() == ["run-counts"] {
         let workflow_ids = workflows
@@ -705,7 +718,7 @@ pub(super) async fn handle(
                 native_json(StatusCode::OK, workflows, headers)
             }
         }
-        [workflow_id] => match workflows.get(*workflow_id) {
+        [workflow_id] => match workflows.get(run_detail::decode_segment(workflow_id).as_ref()) {
             Some(info) => native_json(StatusCode::OK, info.clone(), headers),
             None => error(StatusCode::NOT_FOUND, "Workflow not found", headers),
         },

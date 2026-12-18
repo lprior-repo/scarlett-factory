@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 use super::factory_mastra_api_stored_extra;
 #[path = "factory-agent-save-workflow.rs"]
 mod save_workflow;
+#[path = "factory-agent-workflow-management.rs"]
+mod workflow_management;
 use super::factory_mastra_task_tools;
 use super::factory_request_gate;
 use super::{Original, ProjectReads, native_json};
@@ -1062,6 +1064,25 @@ async fn dispatch_tool(
     if tool_id == "save-workflow" {
         return save_workflow::execute(data, pool, readiness, headers).await;
     }
+    if tool_id == "list-available-workflows" {
+        let result = async {
+            factory_mastra_api_stored_extra::ensure_tables(pool, readiness).await?;
+            super::factory_workflow_live_catalog::builder_listing(pool, &LISTING_SNAPSHOT[tool_id])
+                .await
+        }
+        .await;
+        return match result {
+            Ok(value) => native_json(StatusCode::OK, value, headers),
+            Err(cause) => {
+                tracing::error!(%cause,"workflow tool discovery failed");
+                native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error getting workflows"}),
+                    headers,
+                )
+            }
+        };
+    }
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(tool_id) {
         return super::native_raw_json(StatusCode::OK, task_tool.http_answer(data), headers);
     }
@@ -1311,6 +1332,19 @@ pub(super) async fn execute_agent_tool(
     };
     if assigned_tool(agent, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
+    }
+    if matches!(
+        tool_id.as_str(),
+        "list-workflows" | "get-workflow" | "delete-workflow"
+    ) {
+        return workflow_management::execute(
+            &storage,
+            &readiness,
+            &tool_id,
+            &data,
+            request.headers(),
+        )
+        .await;
     }
     dispatch_tool(
         &tool_id,

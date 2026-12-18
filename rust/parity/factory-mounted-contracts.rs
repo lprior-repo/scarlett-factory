@@ -65,6 +65,8 @@ mod agentclone;
 mod agentobjective;
 #[path = "factory-mounted-contracts/agentvoice.rs"]
 mod agentvoice;
+#[path = "factory-mounted-contracts/agentworkflowmanagement.rs"]
+mod agentworkflowmanagement;
 #[path = "factory-mounted-contracts/apidiscovery.rs"]
 mod apidiscovery;
 #[path = "factory-mounted-contracts/authpolicies.rs"]
@@ -129,3 +131,5 @@ mod storedskills;
 mod storedworkflows;
 #[path = "factory-mounted-contracts/storedworkspaces.rs"]
 mod storedworkspaces;
+#[path = "factory-mounted-contracts/workflowcatalog.rs"]
+mod workflowcatalog;

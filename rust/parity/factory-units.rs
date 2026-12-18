@@ -368,6 +368,8 @@ mod factory_mastra_api_workflow_resume;
 mod factory_mastra_api_workflow_stream;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
+#[path = "factory-workflow-live-catalog.rs"]
+mod factory_workflow_live_catalog;
 #[path = "factory-mastra-api-workspaces.rs"]
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]

@@ -72,30 +72,27 @@ fn workflows_listing() -> Value {
 }
 
 #[tokio::test]
-async fn workflow_builder_execute_lists_workflows() {
-    let response = send(
-        Method::POST,
-        WORKFLOW_BUILDER_EXECUTE,
-        Some(json!({"data": {}})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(body_json(response).await, workflows_listing());
-}
-
-#[tokio::test]
-async fn null_data_passes_pinned_refine_and_serves_snapshot() {
-    let response = send(
-        Method::POST,
-        WORKFLOW_BUILDER_EXECUTE,
-        Some(json!({"data": null})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        body_json(response).await,
-        super::LISTING_SNAPSHOT["list-available-workflows"].clone()
-    );
+async fn builder_lists_registered_workflows_with_supported_input_contexts()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::units::observability_traces::delta_tests::{fixture, router_for};
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for payload in [
+        json!({"data":{}}),
+        json!({"data":null}),
+        json!({"data":{},"requestContext":{"threadId":"t1"}}),
+    ] {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(WORKFLOW_BUILDER_EXECUTE)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(payload.to_string()))?;
+        let response = timeout(REQUEST_LIMIT, router.clone().oneshot(request)).await??;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_json(response).await, workflows_listing());
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -131,18 +128,6 @@ async fn request_context_must_be_a_record() {
         body_json(response).await,
         json!({"error": "Invalid request body", "issues": [{"field": "requestContext", "message": "Invalid input: expected record, received number"}]})
     );
-}
-
-#[tokio::test]
-async fn record_request_context_is_accepted() {
-    let response = send(
-        Method::POST,
-        WORKFLOW_BUILDER_EXECUTE,
-        Some(json!({"data": {}, "requestContext": {"threadId": "t1"}})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(body_json(response).await, workflows_listing());
 }
 
 #[tokio::test]
