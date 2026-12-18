@@ -223,6 +223,117 @@ fn cursor_xact(cursor: &str) -> u64 {
 }
 
 #[tokio::test]
+async fn mounted_branch_depth_rejects_invalid_values_before_anchor_lookup()
+-> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for (depth, messages) in [
+        ("abc", &["Invalid input: expected number, received NaN"][..]),
+        ("1.5", &["Invalid input: expected int, received number"][..]),
+        ("-1", &["Too small: expected number to be >=0"][..]),
+        (
+            "Infinity",
+            &["Invalid input: expected number, received Infinity"][..],
+        ),
+        (
+            "-Infinity",
+            &["Invalid input: expected number, received -Infinity"][..],
+        ),
+        (
+            "9007199254740992",
+            &["Too big: expected int to be <=9007199254740991"][..],
+        ),
+        (
+            "-9007199254740992",
+            &[
+                "Too small: expected int to be >=-9007199254740991",
+                "Too small: expected number to be >=0",
+            ][..],
+        ),
+    ] {
+        let (status, body) = get_json(
+            &router,
+            &format!("{TRACES}/missing/branches/absent?depth={depth}"),
+        )
+        .await?;
+        let issues: Vec<_> = messages
+            .iter()
+            .map(|message| json!({"field": "depth", "message": message}))
+            .collect();
+        assert_eq!(status, StatusCode::BAD_REQUEST, "depth={depth}: {body}");
+        assert_eq!(
+            body,
+            json!({"error": "Invalid query parameters", "issues": issues})
+        );
+    }
+    let (status, body) = get_json(
+        &router,
+        &format!("{TRACES}/missing/branches/absent?depth=1"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        body,
+        json!({"error": "Branch not found for span 'absent' in trace 'missing'"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_branch_depth_coerces_query_numbers_before_limiting_descendants()
+-> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    insert_root(
+        &fx.pool,
+        "depth-trace",
+        "anchor",
+        "2026-01-01T00:00:00",
+        None,
+    )
+    .await?;
+    insert_child(
+        &fx.pool,
+        "depth-trace",
+        "child",
+        "anchor",
+        "2026-01-01T00:00:01",
+    )
+    .await?;
+    insert_child(
+        &fx.pool,
+        "depth-trace",
+        "grandchild",
+        "child",
+        "2026-01-01T00:00:02",
+    )
+    .await?;
+
+    for (suffix, expected) in [
+        ("?depth=", &["anchor"][..]),
+        ("?depth=%201.0%20", &["anchor", "child"][..]),
+        ("?depth=0x2", &["anchor", "child", "grandchild"][..]),
+        ("", &["anchor", "child", "grandchild"][..]),
+    ] {
+        let (status, body) = get_json(
+            &router,
+            &format!("{TRACES}/depth-trace/branches/anchor{suffix}"),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{suffix}: {body}");
+        assert_eq!(body["traceId"], "depth-trace");
+        let spans = body["spans"].as_array().ok_or("missing branch spans")?;
+        let ids: Vec<_> = spans
+            .iter()
+            .filter_map(|span| span["spanId"].as_str())
+            .collect();
+        assert_eq!(ids.len(), spans.len(), "{body}");
+        assert_eq!(ids, expected, "{suffix}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn delta_bootstrap_returns_empty_page_zero_cursor_and_default_limit()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
@@ -600,8 +711,8 @@ async fn delta_hides_deleted_root() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised() -> Result<(), Box<dyn Error>>
-{
+async fn branches_delta_stays_501_while_pg_delta_polling_is_advertised()
+-> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 

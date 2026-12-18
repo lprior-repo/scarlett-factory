@@ -95,12 +95,59 @@ async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), S
         None => Ok((StatusCode::NOT_FOUND, json!({"error":"Span not found"}))),
     }
 }
+fn branch_depth(raw: Option<&str>) -> Result<Option<u64>, &'static [&'static str]> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    const NONNEGATIVE: &str = "Too small: expected number to be >=0";
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let number = super::factory_js_text::js_number(Some(raw));
+    if number.is_nan() {
+        return Err(&["Invalid input: expected number, received NaN"]);
+    }
+    if number == f64::INFINITY {
+        return Err(&["Invalid input: expected number, received Infinity"]);
+    }
+    if number == f64::NEG_INFINITY {
+        return Err(&["Invalid input: expected number, received -Infinity"]);
+    }
+    if number.fract() != 0.0 {
+        return Err(&["Invalid input: expected int, received number"]);
+    }
+    if number > MAX_SAFE_INTEGER {
+        return Err(&["Too big: expected int to be <=9007199254740991"]);
+    }
+    if number < -MAX_SAFE_INTEGER {
+        return Err(&[
+            "Too small: expected int to be >=-9007199254740991",
+            NONNEGATIVE,
+        ]);
+    }
+    if number < 0.0 {
+        return Err(&[NONNEGATIVE]);
+    }
+    Ok(Some(number as u64))
+}
+
 async fn get_branch(
     c: &PgPool,
     t: &str,
     anchor: &str,
     depth: Option<&String>,
 ) -> Result<(StatusCode, Value), String> {
+    let max = match branch_depth(depth.map(String::as_str)) {
+        Ok(max) => max,
+        Err(messages) => {
+            let issues: Vec<_> = messages
+                .iter()
+                .map(|message| json!({"field": "depth", "message": message}))
+                .collect();
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid query parameters", "issues": issues}),
+            ));
+        }
+    };
     let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM mastra_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
         .bind(t).fetch_all(c).await.map_err(db)?;
     let spans: Vec<Value> = all.into_iter().map(|r| span(r, false)).collect();
@@ -110,12 +157,6 @@ async fn get_branch(
             json!({"error":format!("Branch not found for span '{anchor}' in trace '{t}'")}),
         ));
     }
-    let Ok(max) = depth.map(|v| v.parse::<usize>()).transpose() else {
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid branch depth"}),
-        ));
-    };
     let mut result = vec![];
     let mut visited = HashSet::new();
     visited.insert(anchor.to_owned());
