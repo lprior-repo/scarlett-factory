@@ -161,21 +161,9 @@ pub(super) async fn handle(
             .iter()
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
-    let working_model_configured =
-        if input.board == "work" && phase_kind(input.stage) == Some("working") {
-            match turns
-                .project_has_model_configuration(&storage, &project)
-                .await
-            {
-                Ok(ready) => ready,
-                Err(failure) => return internal(failure, headers),
-            }
-        } else {
-            false
-        };
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let runner = match phase_kind(input.stage) {
-        Some("working") if input.board == "work" && working_model_configured => {
+        Some("working") if input.board == "work" => {
             let Some(runner) = board.definition["phases"]
                 .as_array()
                 .into_iter()
@@ -186,7 +174,23 @@ pub(super) async fn handle(
             else {
                 return unavailable();
             };
-            Some(runner)
+            match turns
+                .project_has_model_configuration(&storage, &project)
+                .await
+            {
+                Ok(true) => Some(runner),
+                Ok(false) => {
+                    return native_json(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({
+                            "error": "factory_transition_unavailable",
+                            "message": "This stage needs a model. Set up a factory model pack in Settings → Models, then try the move again."
+                        }),
+                        headers,
+                    );
+                }
+                Err(failure) => return internal(failure, headers),
+            }
         }
         Some("resting" | "terminal") | None => None,
         _ => return unavailable(),

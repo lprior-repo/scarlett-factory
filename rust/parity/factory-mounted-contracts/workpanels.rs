@@ -97,6 +97,48 @@ async fn card(
 }
 
 #[tokio::test]
+async fn missing_factory_model_explains_planning_and_preserves_the_intake_revision() -> TestResult {
+    if std::env::var_os("SCARLETT_LOOPBACK_CONTRACT").is_none() {
+        return run_with_provider("", "").await;
+    }
+    let fx = fixture().await?;
+    let router = session_repository_router(&fx);
+    project(&fx.pool, PROJECT).await?;
+    crate::units::factory_intake_registry::seed_new_project(&fx.pool, "local", PROJECT).await?;
+    card(
+        &fx.pool,
+        PROJECT,
+        WORK_ITEM,
+        CARD,
+        "Unconfigured factory",
+        "intake",
+        "2026-03-10T00:00:00Z",
+        None,
+    )
+    .await?;
+    let path = format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/transition");
+    let placement = |stage: &str| {
+        json!({
+            "board": "work", "stage": stage, "expectedRevision": 7,
+            "requestId": uuid::Uuid::new_v4().to_string(), "cause": "Manual board move"
+        })
+    };
+    let (status, body) = send(&router, Method::POST, &path, Some(placement("planning"))).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "factory_transition_unavailable");
+    let message = body["message"].as_str().ok_or("no setup instructions")?;
+    assert!(
+        message.contains("Settings") && message.contains("Models"),
+        "{body}"
+    );
+    let (status, body) = send(&router, Method::POST, &path, Some(placement("done"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["stage"], "done");
+    assert_eq!(body["result"]["revision"], 8);
+    Ok(())
+}
+
+#[tokio::test]
 async fn activity_reports_created_and_last_done_events_from_project_cards() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -188,7 +230,10 @@ async fn filter_options_include_real_source_people_and_human_actors() -> TestRes
             {"id":"github:reviewer","name":"Reviewer","source":"github"}
         ])
     );
-    assert_eq!(options["actorIds"], serde_json::json!(["human-owner", "reviewer"]));
+    assert_eq!(
+        options["actorIds"],
+        serde_json::json!(["human-owner", "reviewer"])
+    );
     Ok(())
 }
 
