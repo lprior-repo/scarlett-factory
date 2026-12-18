@@ -98,6 +98,58 @@ impl Checkout {
         Ok(tree)
     }
 
+    // The operator owns this directory outside the writable checkout. The agent
+    // cannot provide its own evidence in tool arguments or through stdout.
+    pub fn require_receipt(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+    ) -> Result<(), String> {
+        let root = std::env::var_os("SCARLETT_VERIFIED_RECEIPTS")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?;
+        let root = root
+            .canonicalize()
+            .map_err(|_| "Receipt directory unavailable")?;
+        if root.starts_with(&self.roots.worktree) {
+            return Err("Verification receipts must live outside the checkout".into());
+        }
+        let file = root.join(format!("{tree}.json"));
+        let meta = fs::symlink_metadata(&file).map_err(|_| "Missing independent tree receipt")?;
+        if !meta.is_file() || meta.len() > 16_384 {
+            return Err("Invalid receipt file".into());
+        }
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(file).map_err(|_| "Receipt read failed")?)
+                .map_err(|_| "Invalid receipt JSON")?;
+        let now = chrono::Utc::now().timestamp();
+        let expected = std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
+        let valid = receipt["policy"] == "scarlett-cargo-v1"
+            && receipt["tree"] == tree
+            && receipt["base"] == self.mapping.revision
+            && receipt["branch"] == branch
+            && receipt["repository"].as_str() == self.remote_url()
+            && receipt["package"] == package
+            && receipt["passed"] == passed
+            && receipt["failed"] == 0
+            && receipt["ignored"] == 0
+            && receipt["approved"] == true
+            && receipt["toolchain"] == expected
+            && receipt["expires"]
+                .as_i64()
+                .is_some_and(|v| v > now && v <= now + 3600);
+        if !valid {
+            return Err("Verification receipt does not match this publication".into());
+        }
+        Ok(())
+    }
+
     pub fn publish(
         &self,
         tree: &str,
@@ -295,10 +347,22 @@ pub(super) fn materialize_local_snapshot(target: &Path, mirror: &Path, revision:
     if run(&["--git-dir", mirror, "rev-parse", "--is-bare-repository"])? != "true" {
         return Err("Session workspace requires a bare local mirror".into());
     }
-    run(&["init", "--quiet", "--template=", &format!("--object-format={format}")])?;
     run(&[
-        "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
-        "--no-write-fetch-head", "--", mirror, revision,
+        "init",
+        "--quiet",
+        "--template=",
+        &format!("--object-format={format}"),
+    ])?;
+    run(&[
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "--no-write-fetch-head",
+        "--",
+        mirror,
+        revision,
     ])?;
     if run(&["cat-file", "-t", revision])? != "commit" {
         return Err("Session workspace pin must identify a commit object".into());

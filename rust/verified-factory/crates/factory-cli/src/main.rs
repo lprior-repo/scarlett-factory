@@ -1,7 +1,7 @@
 mod reviewers;
 mod swarm;
 
-use reviewers::{run_review_board, ValidationCertificate};
+use reviewers::{ValidationCertificate, run_review_board};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 use swarm::{
-    apply_guarded_patches, check_zone1_git_boundary, tool_exists_in_path, LlmClient, SubagentRole,
+    LlmClient, SubagentRole, apply_guarded_patches, check_zone1_git_boundary, tool_exists_in_path,
 };
 use tempfile::NamedTempFile;
 use tokio::fs;
@@ -58,44 +58,76 @@ async fn write_git_diff_file() -> Option<NamedTempFile> {
     Some(file)
 }
 
+async fn output_tail(mut stream: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 4096];
+    let mut tail = Vec::with_capacity(4096);
+    loop {
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        let drop_count = (tail.len() + n).saturating_sub(4096);
+        tail.drain(..drop_count);
+        tail.extend_from_slice(&chunk[..n]);
+    }
+    Ok(String::from_utf8_lossy(&tail).into_owned())
+}
+
+async fn bounded_gate(spec: &GateSpec, deadline: &str) -> std::io::Result<(bool, String)> {
+    use std::process::Stdio;
+    // GNU timeout supervises the whole process group, including Cargo children.
+    let mut child = Command::new("timeout")
+        .args(["--kill-after=5s", deadline, spec.bin])
+        .args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing stderr"))?;
+    let (status, out, err) = tokio::time::timeout(std::time::Duration::from_secs(915), async {
+        tokio::try_join!(child.wait(), output_tail(stdout), output_tail(stderr))
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "gate did not drain"))??;
+    let note = if matches!(status.code(), Some(124 | 137)) {
+        "gate timeout or forced termination"
+    } else {
+        ""
+    };
+    Ok((status.success(), format!("{note}\n{out}\n{err}")))
+}
+
 async fn run_gate(spec: GateSpec) -> GateOutcome {
     let start = Instant::now();
     if !tool_exists_in_path(spec.bin) {
         return GateOutcome {
             tier: spec.tier.into(),
             owner_agent: spec.owner,
-            passed: !spec.required,
+            passed: false,
             skipped: true,
             duration_ms: 0,
-            counterexample: format!("`{}` not on PATH (skipped).", spec.bin),
+            counterexample: format!("{} not on PATH (required={}).", spec.bin, spec.required),
         };
     }
 
-    match Command::new(spec.bin).args(&spec.args).output().await {
-        Ok(out) => {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let snippet = if combined.len() > 4000 {
-                combined[combined.ceil_char_boundary(combined.len() - 4000)..].to_string()
-            } else {
-                combined.trim().to_string()
-            };
-            GateOutcome {
-                tier: spec.tier.into(),
-                owner_agent: spec.owner,
-                passed: out.status.success(),
-                skipped: false,
-                duration_ms: start.elapsed().as_millis(),
-                counterexample: if out.status.success() {
-                    String::new()
-                } else {
-                    snippet
-                },
-            }
-        }
+    match bounded_gate(&spec, "900s").await {
+        Ok((success, snippet)) => GateOutcome {
+            tier: spec.tier.into(),
+            owner_agent: spec.owner,
+            passed: success,
+            skipped: false,
+            duration_ms: start.elapsed().as_millis(),
+            counterexample: if success { String::new() } else { snippet },
+        },
         Err(e) => GateOutcome {
             tier: spec.tier.into(),
             owner_agent: spec.owner,
@@ -133,6 +165,7 @@ async fn main() -> ExitCode {
     let strict = args.iter().any(|a| a == "--strict");
     let allow_spec_edits = args.iter().any(|a| a == "--allow-spec-edits");
     let review_only = args.iter().any(|a| a == "--review-only");
+    let require_reviewer = strict || args.iter().any(|a| a == "--require-reviewer");
     let unanimous = args.iter().any(|a| a == "--unanimous");
     let max_iters: usize = args
         .windows(2)
@@ -154,7 +187,7 @@ async fn main() -> ExitCode {
 
     // Standalone 10-subagent Review & Validation Board run
     if review_only {
-        let cert = run_review_board(reviewer_llm, unanimous).await;
+        let cert = run_review_board(reviewer_llm, unanimous, require_reviewer).await;
         println!("{}", serde_json::to_string_pretty(&cert).unwrap());
         return if cert.approved {
             ExitCode::SUCCESS
@@ -359,11 +392,11 @@ async fn main() -> ExitCode {
             outcomes.append(&mut b_out);
         }
 
-        let gates_passed = outcomes.iter().all(|o| o.passed);
+        let gates_passed = outcomes.iter().all(|o| o.passed && !o.skipped);
 
         // Stage C: 10-Subagent Independent Review & Validation Board (Subagents 11–20)
         let review_cert = if gates_passed {
-            Some(run_review_board(reviewer_llm.clone(), unanimous).await)
+            Some(run_review_board(reviewer_llm.clone(), unanimous, require_reviewer).await)
         } else {
             None
         };
@@ -381,6 +414,16 @@ async fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
 
+        // A repair is allowed only when there is another verification pass.
+        // A missing tool or reviewer is an infrastructure error, not a coding task.
+        if iteration >= max_iters
+            || outcomes.iter().any(|g| g.skipped)
+            || review_cert
+                .as_ref()
+                .is_some_and(|cert| !cert.evidence_complete)
+        {
+            return ExitCode::FAILURE;
+        }
         let Some(client) = builder_llm.clone() else {
             eprintln!("Set FACTORY_LLM_KEY to enable automated 20-subagent repair loop.");
             return ExitCode::FAILURE;
@@ -478,4 +521,27 @@ async fn main() -> ExitCode {
     }
 
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stalled_gate_is_killed_and_large_output_is_bounded() {
+        let mut gate = GateSpec {
+            tier: "fixture",
+            owner: SubagentRole::GatekeeperAuditor,
+            bin: "sleep",
+            args: vec!["30".to_owned()],
+            context_paths: vec![],
+            required: true,
+        };
+        let (ok, output) = bounded_gate(&gate, "0.1s").await.unwrap();
+        assert!(!ok && output.contains("timeout"));
+        gate.bin = "sh";
+        gate.args = vec!["-c".into(), "head -c 65536 /dev/zero; printf done".into()];
+        let (ok, output) = bounded_gate(&gate, "5s").await.unwrap();
+        assert!(ok && output.len() <= 4100 && output.contains("done"));
+    }
 }

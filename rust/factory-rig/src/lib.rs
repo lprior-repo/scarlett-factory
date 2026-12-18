@@ -205,7 +205,7 @@ pub struct RigChatProvider {
 enum RigChatRoute {
     Chat,
     Custom {
-        headers: HeaderMap,
+        client: reqwest::Client,
         redactor: Option<ErrorRedactor>,
         stream_redactor: Option<StreamRedactorFactory>,
     },
@@ -261,7 +261,13 @@ impl RigChatProvider {
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key: String::new(),
             route: RigChatRoute::Custom {
-                headers,
+                client: reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .default_headers(headers)
+                    .build()
+                    .map_err(|error| FactoryError::new(error.to_string()))?,
                 redactor: None,
                 stream_redactor: None,
             },
@@ -309,10 +315,27 @@ impl ChatProvider for RigChatProvider {
             .get("model")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| FactoryError::new("chat request has no model".to_owned()))?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| FactoryError::new(format!("rig runtime failed: {error}")))?;
+        // Use the host executor on blocking workers. Standalone sync callers
+        // share one background driver instead of constructing one per stream.
+        static DRIVER: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+            std::sync::OnceLock::new();
+        let runtime = match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                handle
+            }
+            _ => DRIVER
+                .get_or_init(|| {
+                    tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())
+                })
+                .as_ref()
+                .map_err(|e| FactoryError::new(e.clone()))?
+                .handle()
+                .clone(),
+        };
         let error_redactor = match &self.route {
             RigChatRoute::Custom { redactor, .. } => redactor.clone(),
             _ => None,
@@ -329,21 +352,12 @@ impl ChatProvider for RigChatProvider {
                 .client()
                 .chat(model_name)
                 .stream(request),
-            RigChatRoute::Custom { headers, .. } => {
-                let client = reqwest::Client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never())
-                    .default_headers(headers.clone())
-                    .build()
-                    .map_err(|error| FactoryError::new(error.to_string()))?;
-                OpenAIConfig::new("")
-                    .with_auth(Auth::OptionalBearer)
-                    .with_base_url(self.base_url.clone())
-                    .connect(ReqwestClient::from(client))
-                    .chat(model_name)
-                    .stream(request)
-            }
+            RigChatRoute::Custom { client, .. } => OpenAIConfig::new("")
+                .with_auth(Auth::OptionalBearer)
+                .with_base_url(self.base_url.clone())
+                .connect(ReqwestClient::from(client.clone()))
+                .chat(model_name)
+                .stream(request),
             RigChatRoute::Selected {
                 kind: WireKind::OpenAi,
                 thinking,
@@ -442,7 +456,7 @@ fn reasoning(level: &str) -> Option<Reasoning> {
 }
 
 struct RigChatStream {
-    runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Handle,
     streamed: Option<CompletionStream>,
     cancel: CancelFlag,
     observer: Option<CompletionObserver>,
@@ -454,7 +468,7 @@ struct RigChatStream {
 
 impl RigChatStream {
     fn new(
-        runtime: tokio::runtime::Runtime,
+        runtime: tokio::runtime::Handle,
         streamed: CompletionStream,
         cancel: CancelFlag,
         observer: Option<CompletionObserver>,

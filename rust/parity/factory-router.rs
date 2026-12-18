@@ -26,12 +26,12 @@ mod agent_reads;
 mod channel_accounts_tests;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
+#[path = "factory-telemetry-activity.rs"]
+mod factory_telemetry_activity;
 #[path = "factory-github-project-reads.rs"]
 mod github_project_reads;
 #[path = "factory-github-subscriptions-read.rs"]
 mod github_subscriptions;
-#[path = "factory-telemetry-activity.rs"]
-mod factory_telemetry_activity;
 #[path = "factory-verification.rs"]
 mod verification;
 
@@ -159,7 +159,15 @@ fn native_route_unavailable(headers: &HeaderMap) -> Response {
 
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
+    dispatcher: Option<Extension<tokio::task::AbortHandle>>,
 ) -> (StatusCode, axum::Json<serde_json::Value>) {
+    if !storage.dispatch_enabled || dispatcher.is_some_and(|Extension(handle)| handle.is_finished())
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({"status":"unavailable","reason":"dispatcher_inactive"})),
+        );
+    }
     let check = sqlx::query(
         "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, mastra_threads LIMIT 0",
     ).execute(&storage.pool);

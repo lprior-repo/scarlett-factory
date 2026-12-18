@@ -61,9 +61,10 @@ pub(super) async fn record_repository<T: Serialize>(
     pool: &PgPool,
     event: Event<'_, T>,
     repository: &str,
+    id: Option<String>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, None, Some(repository), headers).await
+    record_human(pool, event, id, Some(repository), headers).await
 }
 
 async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(

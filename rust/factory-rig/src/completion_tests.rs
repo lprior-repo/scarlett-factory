@@ -44,6 +44,7 @@ impl HttpClientExt for FixtureTransport {
 
 struct Replay {
     stream: RigChatStream,
+    _driver: tokio::runtime::Runtime,
     samples: Arc<Mutex<Vec<CompletedUsage>>>,
     before: SystemTime,
 }
@@ -65,13 +66,14 @@ impl Replay {
         };
         Self {
             stream: RigChatStream::new(
-                runtime,
+                runtime.handle().clone(),
                 streamed,
                 Arc::new(AtomicBool::new(false)),
                 Some(observer),
                 None,
                 None,
             ),
+            _driver: runtime,
             samples,
             before,
         }

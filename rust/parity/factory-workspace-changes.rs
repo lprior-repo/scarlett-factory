@@ -194,21 +194,26 @@ fn comparison_base(
     scope: Option<&str>,
     base_branch: &str,
 ) -> Result<String, FsError> {
-    if scope == Some("uncommitted") {
-        return Ok("HEAD".to_owned());
+    let local = scope == Some("uncommitted");
+    if !local && !safe_branch(base_branch) {
+        return Err(FsError::Changed);
     }
-    if !safe_branch(base_branch) {
-        return Ok("HEAD".to_owned());
-    }
-    let output = git.run(Query::Base(base_branch), 128)?;
+    let output = git.run(
+        if local {
+            Query::Head
+        } else {
+            Query::Base(base_branch)
+        },
+        128,
+    )?;
     if output.truncated || output.status != Some(0) {
-        return Ok("HEAD".to_owned());
+        return Err(FsError::Changed);
     }
     let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if (40..=64).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(value)
     } else {
-        Ok("HEAD".to_owned())
+        Err(FsError::Changed)
     }
 }
 
@@ -334,12 +339,18 @@ pub(super) fn inspect(
     let git = checkout.inspection();
     let patch_mode = scope.is_some();
     let response_scope = scope.unwrap_or("branch");
-    let base = comparison_base(&git, scope, base_branch).map_err(|_| {
-        error(
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "Session workspace is not available",
-        )
-    })?;
+    let head = comparison_base(&git, Some("uncommitted"), base_branch)
+        .map_err(|_| error(axum::http::StatusCode::CONFLICT, "HEAD unavailable"))?;
+    let base = if scope == Some("uncommitted") {
+        head.clone()
+    } else {
+        comparison_base(&git, scope, base_branch).map_err(|_| {
+            error(
+                axum::http::StatusCode::CONFLICT,
+                "Comparison base unavailable. Fetch the base branch or request scope=uncommitted",
+            )
+        })?
+    };
     let status_output = git.run(Query::Status, MAX_STATUS_BYTES).map_err(|_| {
         error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -368,11 +379,12 @@ pub(super) fn inspect(
     let tracked = if tracked_output.status == Some(0) {
         parse_name_status(&tracked_output.stdout).ok_or_else(parse_failed)?
     } else {
-        Vec::new()
+        return Err(error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "Git change listing failed",
+        ));
     };
-    if tracked_output.status == Some(0) {
-        changes.retain(|_, c| matches!(c.status, "untracked" | "conflicted"));
-    }
+    changes.retain(|_, c| matches!(c.status, "untracked" | "conflicted"));
     for change in tracked {
         let should_replace = changes
             .get(&change.path)
@@ -395,7 +407,13 @@ pub(super) fn inspect(
     if stats_output.truncated {
         return Err(parse_failed());
     }
-    if stats_output.status == Some(0) {
+    if stats_output.status != Some(0) {
+        return Err(error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "Git statistics failed",
+        ));
+    }
+    {
         let stats = parse_numstat(&stats_output.stdout);
         for change in changes.values_mut() {
             if let Some((additions, deletions, binary)) = stats.get(&change.path) {
@@ -487,6 +505,8 @@ pub(super) fn inspect(
         wire_changes.push(item);
     }
     let mut response = json!({"workspacePath":workspace,"available":true,"changes":wire_changes,"additions":additions,"deletions":deletions});
+    response["comparisonHead"] = json!(head);
+    response["comparisonBase"] = json!(base_arg);
     if !patch_mode {
         return Ok(response);
     }

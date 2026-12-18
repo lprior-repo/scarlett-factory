@@ -438,8 +438,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             },
         },
     };
+    let capacity = |name: &'static str, default: u32, min: u32| -> Result<u32, std::io::Error> {
+        match launch_environment::var(name) {
+            None => Ok(default),
+            Some(value) => value
+                .parse::<u32>()
+                .ok()
+                .filter(|v| (min..=256).contains(v))
+                .ok_or_else(|| std::io::Error::other(format!("{name} must be in {min}..=256"))),
+        }
+    };
+    let runs = capacity("SCARLETT_RUN_SLOTS", 8, 1)?;
+    let interactive = capacity("SCARLETT_INTERACTIVE_SLOTS", 2, 1)?;
     let pool = PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(capacity("SCARLETT_DB_CONNECTIONS", 4, 4)?)
         .connect(&database_url)
         .await?;
     let mut connection = pool.acquire().await?;
@@ -455,8 +467,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     units::ScoringRuntime::ensure_schema(&pool).await?;
     units::ManagedDatasetRuntime::ensure_schema(&pool).await?;
-    let native_features =
-        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let mcp_configuration = units::mcp_metadata::discover();
+    let native_features = !units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let dispatch_enabled = native_features;
     units::observability_store::ensure_schema(&pool).await?;
     match scarlett_events_rs::ensure_schema(&pool).await {
@@ -503,7 +515,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
     let integration_readiness =
         units::IntegrationReadiness::start(pool.clone(), sandbox_env_key.clone()).await;
-    let mcp_configuration = units::mcp_metadata::discover();
+
     let catalog_state = if native_features {
         catalog_environment::catalog_state()
     } else {
@@ -569,8 +581,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
     let dispatch_ledger = factory_dispatcher::slots::SlotsLedger::new();
-    let dispatch_limits =
-        mastra_contracts::factory_dispatch_policy::DispatchLimits::new(Some(8.0), Some(2.0));
+    let dispatch_limits = mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
+        Some(runs.into()),
+        Some(interactive.into()),
+    );
     let stage_messages = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
         let worker_shutdown = worker_shutdown.clone();
@@ -695,6 +709,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .layer(axum::Extension(Arc::clone(&custom_providers)))
         .layer(axum::Extension(experiment_scoring))
         .layer(axum::Extension(stored_judge));
+    let app = match dispatcher.as_ref() {
+        Some(task) => app.layer(axum::Extension(task.abort_handle())),
+        None => app,
+    };
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());

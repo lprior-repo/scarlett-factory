@@ -684,6 +684,32 @@ fn replays_every_captured_turn() -> TestResult {
     }
     for case in cases {
         let name = case["name"].as_str().unwrap_or_default();
+        // The old approval capture exceeded the budget. Assert its exact
+        // permitted prefix, including the saved rows, then the new stop reason.
+        let mut expected;
+        let case = if matches!(name, "step-limit-yolo" | "step-limit-approval" | "steps-then-next") {
+            expected = case.clone();
+            assert_eq!(case["maxSteps"], 3);
+            if name == "step-limit-approval" {
+                for (key, keep) in [("steps", 3), ("requests", 3), ("messages", 4), ("ids", 4)] {
+                    expected[key].as_array_mut().ok_or("missing fixture array")?.truncate(keep);
+                }
+                let events = expected["events"].as_array_mut().ok_or("missing events")?;
+                let (cut, _) = events.iter().enumerate()
+                    .filter(|(_, e)| e["type"] == "tool_input_start")
+                    .nth(3).ok_or("missing fourth tool request")?;
+                assert_eq!(events.last().ok_or("missing end")?["type"], "agent_end");
+                events.drain(cut..events.len() - 1);
+            }
+            let end = expected["events"].as_array_mut().ok_or("missing events")?
+                .iter_mut().find(|event| event["type"] == "agent_end")
+                .ok_or("missing step-limit terminal event")?;
+            assert_eq!(end["reason"], "complete");
+            end["reason"] = json!("budget_exhausted");
+            &expected
+        } else {
+            case
+        };
         replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
     Ok(())

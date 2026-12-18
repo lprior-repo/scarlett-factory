@@ -302,3 +302,40 @@ async fn mounted_workspace_web_files_changes_and_rendered_routes() -> TestResult
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn missing_comparison_base_is_not_a_clean_branch() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let checkout = native.checkout();
+    git(&checkout, &["config", "user.name", "Fixture"])?;
+    git(&checkout, &["config", "user.email", "fixture@localhost"])?;
+    fs::write(checkout.join("proof/committed.txt"), "committed file\n")?;
+    git(&checkout, &["add", "proof"])?;
+    git(&checkout, &["commit", "-m", "Committed workspace changes"])?;
+    for has_base in [true, false] {
+        if has_base {
+            git(&checkout, &["update-ref", "refs/remotes/origin/main", &pin])?;
+        } else {
+            git(&checkout, &["update-ref", "-d", "refs/remotes/origin/main"])?;
+        }
+        let (status, result) = request(
+            &router,
+            Method::GET,
+            &format!("/web/workspace/changes/patches?workspacePath={PUBLIC}&scope=branch"),
+            None,
+        )
+        .await?;
+        if has_base {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result["changes"][0]["path"], "proof/committed.txt");
+        } else {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_ne!(result["available"], true);
+        }
+    }
+    Ok(())
+}

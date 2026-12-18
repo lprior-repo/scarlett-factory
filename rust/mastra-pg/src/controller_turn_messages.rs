@@ -75,6 +75,14 @@ pub async fn load_turn_messages(
     pool: &PgPool,
     scope: TurnScope<'_>,
 ) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
+    load_recent_turn_messages(pool, scope, None).await
+}
+
+pub async fn load_recent_turn_messages(
+    pool: &PgPool,
+    scope: TurnScope<'_>,
+    limit: Option<i64>,
+) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
     let sql = format!(
         r#"SELECT {MESSAGE_COLUMNS} FROM {MESSAGES}
            WHERE {MESSAGES}.thread_id = $1
@@ -84,14 +92,15 @@ pub async fn load_turn_messages(
                    WHERE scoped_thread.id = $1
                        AND scoped_thread."resourceId" = $2
                )
-           ORDER BY {RAW_CREATED_AT} ASC, id ASC"#
+           ORDER BY {RAW_CREATED_AT} DESC, id DESC LIMIT $3"#
     );
     let rows = sqlx::query(&sql)
         .bind(scope.thread_id)
         .bind(scope.resource_id)
+        .bind(limit)
         .fetch_all(pool)
         .await?;
-    rows.iter().map(message_from_row).collect()
+    rows.iter().rev().map(message_from_row).collect()
 }
 
 fn check_scopes(scope: TurnScope<'_>, messages: &[NewMessage<'_>]) -> Result<(), TurnStoreError> {

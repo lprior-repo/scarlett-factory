@@ -15,7 +15,7 @@ use crate::controller_rows::{
     text_part,
 };
 use crate::retry::is_retryable;
-use crate::thread_history::{ThreadHistory, chat_history};
+use crate::thread_history::ThreadHistory;
 
 pub use crate::controller_rows::{AuthenticatedTurn, AuthorId};
 
@@ -228,12 +228,32 @@ impl Turn<'_, '_> {
     ) -> Result<Vec<Value>, FactoryError> {
         self.start_user(text, authenticated);
         let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
-        chat.extend(chat_history(&self.deps.history.stored_rows()?)?);
+        chat.extend(self.deps.history.prompt_messages()?);
         chat.push(json!({"role": "user", "content": text}));
         let mut steps = 0;
+        // Count every provider round, including human-approved tool calls.
+        let mut remaining = 131_072usize;
+        let mut request = build_chat_request(&self.config.model, &[], &self.config.tools);
         let reason = loop {
-            let request = build_chat_request(&self.config.model, &chat, &self.config.tools);
-            match self.deps.provider.stream(&request, &self.deps.cancel) {
+            if steps >= self.config.max_steps {
+                break "budget_exhausted";
+            }
+            request["messages"] = Value::Array(std::mem::take(&mut chat));
+            // A conservative local admission estimate, separate from provider billing.
+            let estimate = crate::thread_history::serialized_size(&request)?.div_ceil(3);
+            let Some(next) = remaining.checked_sub(estimate) else {
+                break "budget_exhausted";
+            };
+            remaining = next;
+            steps += 1;
+            let reply = self.deps.provider.stream(&request, &self.deps.cancel);
+            if let Ok(ChatReply::Stream(_)) = &reply {
+                let Value::Array(messages) = request["messages"].take() else {
+                    return Err(FactoryError::new("missing controller messages"));
+                };
+                chat = messages;
+            }
+            match reply {
                 Err(error) => {
                     return self.persist_turn_failure(
                         StepFailure::provider(error),
@@ -258,12 +278,6 @@ impl Turn<'_, '_> {
                             StepFailure::provider(error),
                             authenticated.is_some(),
                         );
-                    }
-                    Ok(Next::Tools) if self.config.yolo => {
-                        steps += 1;
-                        if steps == self.config.max_steps {
-                            break "complete";
-                        }
                     }
                     Ok(Next::Tools) => {}
                     Ok(Next::Finish(reason)) => break reason,

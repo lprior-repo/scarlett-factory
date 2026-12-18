@@ -18,7 +18,7 @@ use factory_turn::sandbox_tool_runner::{
 };
 use factory_turn::thread_history::ThreadHistory;
 use factory_turn::turn_wire::WireKind;
-use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, load_thread_history};
+use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, history::load_prompt_history};
 use mastra_contracts::model_selection::CredentialScope;
 use mastra_pg::controller_turn_messages::TurnScope;
 use scarlett_events_rs::FailureClass;
@@ -567,7 +567,7 @@ impl TurnRuntime {
             meter.model = Some(format!("{}/{}", route.0, route.1));
         });
         let run_guard = self.live_runs.begin_run(&thread, run_id, true);
-        let history = load_thread_history(
+        let history = load_prompt_history(
             &self.pool,
             TurnScope {
                 thread_id: &thread,
@@ -719,6 +719,9 @@ impl TurnRuntime {
                     let suspended = event["reason"] == "suspend";
                     if ended {
                         finished = true;
+                        if event["reason"] == "budget_exhausted" {
+                            failure = Some("controller turn budget exhausted".to_owned());
+                        }
                         aborted = event["reason"] == "aborted" || suspended;
                     }
                     if event.get("type").and_then(Value::as_str) == Some("error") {
@@ -1167,7 +1170,7 @@ impl ToolRunner for TurnTools {
             .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
             .run(name, args);
         if let Some(repository) = &mut self.repository {
-            repository.record_build(&result);
+            repository.record_build(name, args, &result);
         }
         result
     }

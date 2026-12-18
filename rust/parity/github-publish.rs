@@ -110,10 +110,55 @@ impl WriteAccess<'_> {
             .is_ok_and(|status| status.success())
     }
 
+    pub(in crate::units) async fn existing_pull(
+        &self,
+        slug: &str,
+        branch: &str,
+        base: &str,
+        oid: &str,
+    ) -> Option<(String, u64)> {
+        if !valid_slug(slug) {
+            return None;
+        }
+        let (owner, _) = slug.split_once('/')?;
+        let head = format!("{owner}:{branch}");
+        let mut url = reqwest::Url::parse(&format!("{}/repos/{slug}/pulls", self.api)).ok()?;
+        url.query_pairs_mut().extend_pairs([
+            ("head", head.as_str()),
+            ("base", base),
+            ("state", "open"),
+        ]);
+        let rows: Vec<Value> = self
+            .client
+            .get(url)
+            .bearer_auth(&*self.token)
+            .header(reqwest::header::USER_AGENT, "scarlett-factory")
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let [pr] = rows.as_slice() else {
+            return None;
+        };
+        let number = pr["number"].as_u64().filter(|n| *n > 0)?;
+        let url = format!("https://github.com/{slug}/pull/{number}");
+        (pr["html_url"] == url
+            && pr["head"]["ref"] == branch
+            && pr["base"]["ref"] == base
+            && pr["head"]["sha"] == oid
+            && pr["head"]["repo"]["full_name"] == slug)
+            .then_some((url, number))
+    }
+
     pub(in crate::units) async fn create_pull(
         &self,
         slug: &str,
         payload: &Value,
+        oid: &str,
     ) -> Option<(String, u64)> {
         if !valid_slug(slug) {
             return None;
@@ -134,7 +179,7 @@ impl WriteAccess<'_> {
         let body: Value = response.json().await.ok()?;
         let number = body["number"].as_u64().filter(|n| *n > 0)?;
         let url = body["html_url"].as_str()?;
-        (url == format!("https://github.com/{slug}/pull/{number}"))
+        (body["head"]["sha"] == oid && url == format!("https://github.com/{slug}/pull/{number}"))
             .then(|| (url.to_owned(), number))
     }
 }
