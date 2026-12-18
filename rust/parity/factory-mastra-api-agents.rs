@@ -346,7 +346,7 @@ fn validate_version_agents(agents: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn validate_versions(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+pub(super) fn validate_versions(body: &serde_json::Map<String, Value>) -> Vec<Value> {
     let Some(versions_value) = body.get("versions") else {
         return Vec::new();
     };
@@ -760,6 +760,9 @@ fn snapshot_unavailable(request: &Request) -> Response {
 
 pub(super) async fn list_agents(
     Extension(storage): Extension<ProjectReads>,
+    Extension(models): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::models::Selections>,
+    >,
     Extension(readiness): Extension<
         std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
     >,
@@ -796,6 +799,7 @@ pub(super) async fn list_agents(
             super::factory_mastra_api_stored_agents::mark_editor_capabilities(&mut agent);
             agents.entry(id).or_insert(agent);
         }
+        models.project_all(agents).await;
     }
     native_json(StatusCode::OK, agents, request.headers())
 }
@@ -1192,6 +1196,9 @@ async fn agent_detail(
 
 pub(super) async fn get_agent(
     Extension(storage): Extension<ProjectReads>,
+    Extension(models): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::models::Selections>,
+    >,
     Extension(readiness): Extension<
         std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
     >,
@@ -1214,7 +1221,11 @@ pub(super) async fn get_agent(
         return response;
     }
     match agent_detail(&storage, &readiness, &agent_id, &query).await {
-        Ok(Some(agent)) => native_json(StatusCode::OK, agent, request.headers()),
+        Ok(Some(mut agent)) => {
+            let pinned = query.contains_key("versionId") || query.contains_key("status");
+            models.project(&agent_id, &mut agent, pinned).await;
+            native_json(StatusCode::OK, agent, request.headers())
+        }
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => snapshot_unavailable(&request),
     }

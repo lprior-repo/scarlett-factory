@@ -206,8 +206,19 @@ pub(super) async fn handle(
     } else {
         action
     };
+    if let Some(body) = input.as_object() {
+        let issues = super::factory_mastra_api_agents::validate_versions(body);
+        if !issues.is_empty() {
+            return super::factory_mastra_api_stored_agents::invalid_issues(issues, &headers);
+        }
+    }
     let (agent, stored_model, tool_policy) = match rendered {
-        Some(agent) => (agent, None, ToolPolicy::Unspecified),
+        Some(agent) => {
+            use super::factory_mastra_api_stored_agents::models::Selections;
+            let selections = parts.extensions.get::<std::sync::Arc<Selections>>().map(AsRef::as_ref);
+            let model = Selections::generation(selections, agent_id, &agent, false).await;
+            (agent, model, ToolPolicy::Unspecified)
+        }
         None => match stored::resolve(
             &storage.pool,
             agent_id,
@@ -216,10 +227,7 @@ pub(super) async fn handle(
         )
         .await
         {
-            Ok(stored) => {
-                let model = format!("openai/{}", stored.model);
-                (stored.config, Some(model), stored.tool_policy)
-            }
+            Ok(stored) => (stored.config, Some(stored.model), stored.tool_policy),
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };

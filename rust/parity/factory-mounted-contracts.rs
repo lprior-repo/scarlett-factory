@@ -61,6 +61,8 @@ async fn send(
 mod agentbrowser;
 #[path = "factory-mounted-contracts/agentclone.rs"]
 mod agentclone;
+#[path = "factory-mounted-contracts/agentmodels.rs"]
+mod agentmodels;
 #[path = "factory-mounted-contracts/agentobjective.rs"]
 mod agentobjective;
 #[path = "factory-mounted-contracts/agentvoice.rs"]

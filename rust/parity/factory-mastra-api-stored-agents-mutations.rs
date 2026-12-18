@@ -359,7 +359,52 @@ pub(super) async fn update(
 
 async fn update_agent(pool: &PgPool, id: &str, body: &Value) -> Result<Value, WriteError> {
     let mut writer = AgentWrite::lock(pool, id).await?;
-    let mut config = writer.resolved("draft").await?;
+    let config = writer.resolved("draft").await?;
+    patch_locked(writer, config, body).await
+}
+
+pub(super) async fn edit_model_list(
+    pool: &PgPool,
+    id: &str,
+    headers: &HeaderMap,
+    edit: impl FnOnce(&mut [Value]) -> Result<(), Response>,
+) -> Result<(Option<String>, Value), Response> {
+    let failure = |error| Target::Agent.reply(Err(error), id, headers);
+    let mut writer = AgentWrite::lock(pool, id).await.map_err(failure)?;
+    let config = writer
+        .resolved("draft")
+        .await
+        .map_err(|e| failure(e.into()))?;
+    let Some(mut list) = config
+        .get("modelList")
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .cloned()
+    else {
+        return Err(response(
+            StatusCode::BAD_REQUEST,
+            "Agent model list is not found or empty",
+            headers,
+        ));
+    };
+    edit(&mut list)?;
+    let mut patch = Value::Object(Default::default());
+    patch["modelList"] = Value::Array(list);
+    let mut updated = patch_locked(writer, config, &patch)
+        .await
+        .map_err(failure)?;
+    Ok((
+        updated["activeVersionId"].as_str().map(str::to_owned),
+        updated["modelList"].take(),
+    ))
+}
+
+async fn patch_locked(
+    mut writer: AgentWrite<'_>,
+    mut config: Value,
+    body: &Value,
+) -> Result<Value, WriteError> {
+    let id = writer.id;
     let metadata = config
         .as_object_mut()
         .and_then(|record| record.remove("metadata"));

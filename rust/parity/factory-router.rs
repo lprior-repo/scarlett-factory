@@ -1038,6 +1038,22 @@ pub(super) fn router_with_provider_registry(
         )
         .route("/api/agents", any(factory_mastra_api_agents::list_agents))
         .route(
+            "/api/agents/{agent_id}/model",
+            post(factory_mastra_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/model/reset",
+            post(factory_mastra_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/models/reorder",
+            post(factory_mastra_api_stored_agents::models::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/models/{model_config_id}",
+            post(factory_mastra_api_stored_agents::models::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/clone",
             post(factory_mastra_api_stored_agents::clone_agent),
         )
@@ -2103,6 +2119,9 @@ pub(super) fn router_with_provider_registry(
         )))
         .layer(Extension(Arc::new(
             factory_mastra_api_stored_agents::Readiness::default(),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_stored_agents::models::Selections::default(),
         )))
         .layer(Extension(Arc::new(
             factory_mastra_api_stored_resources::Readiness::default(),

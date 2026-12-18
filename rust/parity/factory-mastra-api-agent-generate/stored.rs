@@ -4,12 +4,12 @@ use sqlx::PgPool;
 
 use super::super::factory_mastra_api_responses::compose;
 use super::super::factory_mastra_api_stored_agents::{
-    get_resolved,
+    models::Selections,
+    resolve as resolve_version,
     tool_policy::{ToolPolicy, ToolSupport},
 };
 
-const UNSUPPORTED_FIELDS: [&str; 14] = [
-    "modelList",
+const UNSUPPORTED_FIELDS: [&str; 13] = [
     "workflows",
     "agents",
     "integrationTools",
@@ -67,6 +67,8 @@ pub(super) fn error_response(
 
 pub(super) struct Options<'a> {
     model: Option<&'a str>,
+    versions: Option<&'a Value>,
+    selections: Option<&'a Selections>,
     prompt: Option<compose::Inputs<'a>>,
 }
 
@@ -74,6 +76,11 @@ impl<'a> Options<'a> {
     pub(super) fn new(input: &'a Value, parts: &'a Parts, action: &str) -> Self {
         Self {
             model: input.get("model").and_then(Value::as_str),
+            versions: input.get("versions"),
+            selections: parts
+                .extensions
+                .get::<std::sync::Arc<Selections>>()
+                .map(AsRef::as_ref),
             prompt: (action == "generate").then(|| compose::Inputs {
                 scope: compose::scope(&parts.extensions),
                 body: input.get("requestContext"),
@@ -89,7 +96,13 @@ pub(super) async fn resolve(
     caller: &str,
     options: Options<'_>,
 ) -> Result<StoredAgent, StoredAgentError> {
-    let mut config = get_resolved(pool, agent_id, "published")
+    let selector = options.versions.and_then(|v| v["agents"].get(agent_id));
+    let version = selector.and_then(|s| s["versionId"].as_str());
+    let status = selector
+        .and_then(|s| s["status"].as_str())
+        .or_else(|| options.versions.and_then(|v| v["defaultStatus"].as_str()));
+    let pinned = version.is_some() || status.is_some();
+    let mut config = resolve_version(pool, agent_id, status.unwrap_or("published"), version)
         .await
         .map_err(|source| {
             tracing::warn!(%source, "native stored agent generation resolution failed");
@@ -97,6 +110,10 @@ pub(super) async fn resolve(
         })?
         .filter(|config| {
             config["status"] == "published"
+                && (!pinned
+                    || config["authorId"].as_str() == Some(caller)
+                    || (status != Some("draft")
+                        && config["activeVersionId"] == config["resolvedVersionId"]))
                 && visible(
                     config["authorId"].as_str(),
                     config["visibility"].as_str(),
@@ -110,10 +127,25 @@ pub(super) async fn resolve(
         .ok_or(StoredAgentError::Unsupported("published agent version"))?;
     let tool_policy = ToolPolicy::resolve(&config, ToolSupport::NativeListings)
         .map_err(StoredAgentError::Unsupported)?;
-    let model = check_config(&config, options.model, options.prompt.is_some())?;
+    check_config(&config, options.prompt.is_some())?;
+    let model = Selections::generation(options.selections, agent_id, &config, pinned)
+        .await
+        .ok_or(StoredAgentError::Unsupported("configured model"))?;
+    let (provider, _) = model
+        .split_once('/')
+        .filter(|(provider, id)| !provider.is_empty() && valid_model_id(id))
+        .ok_or(StoredAgentError::Unsupported("configured model"))?;
+    if let Some(requested) = options.model
+        && !requested
+            .split_once('/')
+            .is_some_and(|(p, id)| p == provider && valid_model_id(id))
+    {
+        return Err(StoredAgentError::Unsupported("model override"));
+    }
     if let Some(context) = options.prompt {
         compose::resolve(pool, &mut config["instructions"], context)
-            .await.map_err(|error| match error {
+            .await
+            .map_err(|error| match error {
                 compose::Error::Storage(source) => {
                     tracing::warn!(%source, "native stored prompt block resolution failed");
                     StoredAgentError::Internal
@@ -132,7 +164,7 @@ fn visible(author: Option<&str>, visibility: Option<&str>, caller: &str) -> bool
     author == Some(caller) || visibility == Some("public")
 }
 
-fn check_config(config: &Value, model_override: Option<&str>, compose_blocks: bool) -> Result<String, StoredAgentError> {
+fn check_config(config: &Value, compose_blocks: bool) -> Result<(), StoredAgentError> {
     for field in UNSUPPORTED_FIELDS {
         if !matches!(config.get(field), None | Some(Value::Null))
             && !empty_container(&config[field])
@@ -141,7 +173,8 @@ fn check_config(config: &Value, model_override: Option<&str>, compose_blocks: bo
             return Err(StoredAgentError::Unsupported(field));
         }
     }
-    if !(config["instructions"].is_string() || compose_blocks && config["instructions"].is_array()) {
+    if !(config["instructions"].is_string() || compose_blocks && config["instructions"].is_array())
+    {
         return Err(StoredAgentError::Unsupported("configured instructions"));
     }
     if !config["memory"].is_null() && !plain_memory(&config["memory"]) {
@@ -149,25 +182,14 @@ fn check_config(config: &Value, model_override: Option<&str>, compose_blocks: bo
             "supported inline agent memory is required",
         ));
     }
-    let fields = config["model"]
-        .as_object()
-        .ok_or(StoredAgentError::Unsupported("configured model"))?;
-    if fields.len() != 2 || fields.get("provider").and_then(Value::as_str) != Some("openai") {
+    if config["model"].as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "provider" | "name"))
+    }) {
         return Err(StoredAgentError::Unsupported("configured model"));
     }
-    let name = fields
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|model| valid_model_id(model))
-        .ok_or(StoredAgentError::Unsupported("configured model"))?;
-    let model = match model_override {
-        None => name,
-        Some(model) => model
-            .strip_prefix("openai/")
-            .filter(|model| valid_model_id(model))
-            .ok_or(StoredAgentError::Unsupported("model override"))?,
-    };
-    Ok(model.to_owned())
+    Ok(())
 }
 
 fn empty_container(value: &Value) -> bool {

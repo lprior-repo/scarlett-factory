@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
+    Extension(models): Extension<std::sync::Arc<super::models::Selections>>,
     Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     Path(agent_id): Path<String>,
     request: Request,
@@ -31,7 +32,7 @@ pub(in crate::units) async fn handle(
     if !issues.is_empty() {
         return invalid_issues(issues, &headers);
     }
-    let source = match clone_source(&storage.pool, &readiness, &agent_id).await {
+    let mut source = match clone_source(&storage.pool, &readiness, &agent_id).await {
         Ok(Some(agent)) => agent,
         Ok(None) => {
             return response(
@@ -49,6 +50,7 @@ pub(in crate::units) async fn handle(
             );
         }
     };
+    models.project(&agent_id, &mut source, false).await;
     let clone = match clone_body(&source, fields, &agent_id) {
         Ok(clone) if snapshot_config_issues(&clone).is_empty() => clone,
         Err(CloneError::Invalid(issues)) => return invalid_issues(issues, &headers),

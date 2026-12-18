@@ -13,6 +13,8 @@ use super::{ProjectReads, local_mutation_request, native_json};
 
 #[path = "factory-agent-clone.rs"]
 mod agent_clone;
+#[path = "factory-agent-model-selection.rs"]
+pub(super) mod models;
 #[cfg(test)]
 #[path = "factory-mastra-api-stored-agents-mutation-tests.rs"]
 mod mutation_tests;
@@ -162,7 +164,7 @@ pub(super) async fn get_resolved(
     resolve(pool, id, status, None).await
 }
 
-async fn resolve<'e>(
+pub(super) async fn resolve<'e>(
     db: impl Executor<'e, Database = Postgres>,
     id: &str,
     status: &str,
