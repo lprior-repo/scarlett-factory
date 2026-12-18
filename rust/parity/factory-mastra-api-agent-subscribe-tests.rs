@@ -1,5 +1,47 @@
 use super::*;
+use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, header},
+    response::Response,
+};
 use futures_util::StreamExt;
+use replay_db_rs::{ReplayDb, ToolPaths};
+use std::{error::Error, sync::Arc};
+use tokio::sync::{Notify, watch};
+use tower::ServiceExt;
+
+const HISTORY_THREAD: &str = "memory-thread-a";
+const HISTORY_OWNER: &str = "local";
+
+async fn history_fixture() -> Result<(ReplayDb, Router), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    db.apply(include_str!("sql/factory-mastra-api-memory-seed.sql"))
+        .await?;
+    let storage = storage_at(&db.url());
+    let (_stop, shutdown) = watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
+    let router = crate::units::router(
+        storage,
+        Arc::default(),
+        Arc::new(Notify::new()),
+        crate::units::Original::Disabled,
+        runtime,
+    );
+    Ok((db, router))
+}
+
+async fn history_subscribe(router: &Router, per_page: Value) -> Result<Response, Box<dyn Error>> {
+    let body = json!({"threadId":HISTORY_THREAD,"resourceId":HISTORY_OWNER,"withInitialHistory":per_page,"withRunStatus":true});
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/agents/code-agent/threads/subscribe")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
+    Ok(router.clone().oneshot(request).await?)
+}
 
 #[tokio::test]
 async fn cross_thread_and_cross_resource_isolation() {
@@ -507,7 +549,7 @@ async fn suppresses_run_status_when_disabled_and_emits_aborted_on_drop() {
 #[test]
 fn validates_required_and_optional_body_fields() {
     let missing = json!({});
-    let missing_issues = validate_body(missing.as_object().unwrap());
+    let (missing_issues, _) = validate_body(missing.as_object().unwrap());
     assert_eq!(
         missing_issues,
         vec![json!({
@@ -522,7 +564,7 @@ fn validates_required_and_optional_body_fields() {
         "withRunStatus": "yes",
         "withInitialHistory": 1,
     });
-    let bad_issues = validate_body(bad_types.as_object().unwrap());
+    let (bad_issues, _) = validate_body(bad_types.as_object().unwrap());
     assert_eq!(
         bad_issues,
         vec![
@@ -540,8 +582,100 @@ fn validates_required_and_optional_body_fields() {
             }),
             json!({
                 "field": "withInitialHistory",
-                "message": "Invalid input: expected boolean, received number",
+                "message": "Invalid input: expected boolean or object, received number",
             }),
         ]
+    );
+}
+
+#[test]
+fn initial_history_per_page_is_bounded_and_backwards_compatible() {
+    assert_eq!(initial_history_page(None).unwrap(), None);
+    assert_eq!(initial_history_page(Some(&json!(false))).unwrap(), None);
+    assert_eq!(
+        initial_history_page(Some(&json!(true))).unwrap(),
+        Some(DEFAULT_INITIAL_HISTORY_PER_PAGE)
+    );
+    assert_eq!(
+        initial_history_page(Some(&json!({}))).unwrap(),
+        Some(DEFAULT_INITIAL_HISTORY_PER_PAGE)
+    );
+    assert_eq!(
+        initial_history_page(Some(&json!({"perPage": 3}))).unwrap(),
+        Some(3)
+    );
+    for value in [
+        json!({"perPage":0}),
+        json!({"perPage":1.5}),
+        json!({"perPage":MAX_INITIAL_HISTORY_PER_PAGE+1}),
+    ] {
+        assert_eq!(
+            initial_history_page(Some(&value)).unwrap_err()["field"],
+            "withInitialHistory.perPage"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mounted_initial_history_per_page_sets_has_more_and_returns_newest_messages()
+-> Result<(), Box<dyn Error>> {
+    let (_db, router) = history_fixture().await?;
+    for (options, expected, has_more) in [
+        (json!({"perPage":1}), vec!["memory-message-a2"], true),
+        (
+            json!({"perPage":2}),
+            vec!["memory-message-a1", "memory-message-a2"],
+            false,
+        ),
+    ] {
+        let response = history_subscribe(&router, options).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let frame = tokio::time::timeout(
+            Duration::from_secs(2),
+            response.into_body().into_data_stream().next(),
+        )
+        .await?
+        .ok_or("missing history frame")??;
+        let data = std::str::from_utf8(&frame)?
+            .strip_prefix("data: ")
+            .ok_or("missing SSE prefix")?;
+        let event: Value = serde_json::from_str(data)?;
+        assert_eq!(event["type"], "thread-history");
+        assert_eq!(event["payload"]["hasMore"], has_more);
+        let ids: Vec<_> = event["payload"]["messages"]
+            .as_array()
+            .ok_or("missing messages")?
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert_eq!(ids, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_subscriber_does_not_continue_after_missing_messages() {
+    let key = ThreadKey::new(1, "agent-test", Some("slow-reader"), "thread-overflow");
+    let (rx, _) = subscribe_key(&key);
+    let mut stream = sse_subscription(key, rx, VecDeque::new(), false, &HeaderMap::new())
+        .into_body()
+        .into_data_stream();
+    let run = begin_thread_run(
+        1,
+        "agent-test",
+        Some("slow-reader"),
+        "thread-overflow",
+        "overflow",
+        "test-model",
+    )
+    .unwrap();
+    for _ in 0..=EVENT_BUS_CAPACITY {
+        run.publish_sse_chunk("data: {\"type\":\"frame\"}\n\n");
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .is_none()
     );
 }

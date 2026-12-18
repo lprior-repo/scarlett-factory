@@ -29,6 +29,7 @@ const EVENT_BUS_CAPACITY: usize = 256;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
 const HEARTBEAT_FRAME: &[u8] = b": heartbeat\n\n";
 const DEFAULT_INITIAL_HISTORY_PER_PAGE: i64 = 40;
+const MAX_INITIAL_HISTORY_PER_PAGE: i64 = 1_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
@@ -394,7 +395,7 @@ pub(super) async fn handle(
     let Some(object) = input.as_object() else {
         return root_not_object(&input, &headers);
     };
-    let issues = validate_body(object);
+    let (issues, history_page) = validate_body(object);
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -425,10 +426,6 @@ pub(super) async fn handle(
         .get("resourceId")
         .and_then(Value::as_str)
         .filter(|resource_id| !resource_id.is_empty());
-    let with_initial_history = object
-        .get("withInitialHistory")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let with_run_status = object
         .get("withRunStatus")
         .and_then(Value::as_bool)
@@ -436,7 +433,7 @@ pub(super) async fn handle(
 
     let agent_has_memory = has_memory(agent_id);
     let mut stored_owner: Option<String> = None;
-    if agent_has_memory && (resource_id.is_some() || with_initial_history) {
+    if agent_has_memory && (resource_id.is_some() || history_page.is_some()) {
         let owner = match sqlx::query_scalar::<_, Option<String>>(
             r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
         )
@@ -477,10 +474,10 @@ pub(super) async fn handle(
     );
     let (rx, _) = subscribe_key(&key);
     let mut initial = VecDeque::new();
-    if with_initial_history {
+    if let Some(per_page) = history_page {
         let history_resource = resource_id.or(stored_owner.as_deref());
         let (messages, has_more) = if agent_has_memory {
-            match load_thread_history(&storage.pool, thread_id, history_resource).await {
+            match load_thread_history(&storage.pool, thread_id, history_resource, per_page).await {
                 Ok(history) => history,
                 Err(error) => {
                     tracing::warn!(%error, "native agent thread subscribe history load failed");
@@ -514,6 +511,7 @@ async fn load_thread_history(
     pool: &PgPool,
     thread_id: &str,
     resource_id: Option<&str>,
+    per_page: i64,
 ) -> Result<(Vec<Value>, bool), mastra_memory::MemoryError> {
     let Some(resource_id) = resource_id.filter(|value| !value.is_empty()) else {
         return Ok((Vec::new(), false));
@@ -522,15 +520,9 @@ async fn load_thread_history(
         return Ok((Vec::new(), false));
     }
     let total = mastra_memory::count_messages(pool, thread_id, resource_id).await?;
-    let mut messages = mastra_memory::list_messages(
-        pool,
-        thread_id,
-        resource_id,
-        0,
-        DEFAULT_INITIAL_HISTORY_PER_PAGE,
-        Order::Desc,
-    )
-    .await?;
+    let mut messages =
+        mastra_memory::list_messages(pool, thread_id, resource_id, 0, per_page, Order::Desc)
+            .await?;
     messages.reverse();
     let has_more = total > messages.len() as i64;
     Ok((messages, has_more))
@@ -591,7 +583,13 @@ fn sse_subscription(
                             return Some((Ok(frame), state));
                         }
                     }
-                    Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(broadcast::error::RecvError::Lagged(skipped))) => {
+                        tracing::warn!(
+                            skipped,
+                            "Closing lagged subscription to allow history refresh"
+                        );
+                        return None;
+                    }
                     Ok(Err(broadcast::error::RecvError::Closed)) => return None,
                     Err(_) => {
                         return Some((Ok(Bytes::from_static(HEARTBEAT_FRAME)), state));
@@ -624,7 +622,7 @@ fn sse_subscription(
     response
 }
 
-fn validate_body(object: &Map<String, Value>) -> Vec<Value> {
+fn validate_body(object: &Map<String, Value>) -> (Vec<Value>, Option<i64>) {
     let mut issues = Vec::new();
     match object.get("threadId") {
         Some(Value::String(_)) => {}
@@ -649,15 +647,36 @@ fn validate_body(object: &Map<String, Value>) -> Vec<Value> {
             "message": format!("Invalid input: expected boolean, received {}", json_type_name(Some(value))),
         }));
     }
-    if let Some(value) = object.get("withInitialHistory")
-        && !value.is_boolean()
-    {
-        issues.push(json!({
-            "field": "withInitialHistory",
-            "message": format!("Invalid input: expected boolean, received {}", json_type_name(Some(value))),
-        }));
+    let history = match initial_history_page(object.get("withInitialHistory")) {
+        Ok(page) => page,
+        Err(issue) => {
+            issues.push(issue);
+            None
+        }
+    };
+    (issues, history)
+}
+
+fn initial_history_page(value: Option<&Value>) -> Result<Option<i64>, Value> {
+    match value {
+        None | Some(Value::Bool(false)) => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(DEFAULT_INITIAL_HISTORY_PER_PAGE)),
+        Some(Value::Object(options)) => {
+            let Some(per_page) = options.get("perPage") else {
+                return Ok(Some(DEFAULT_INITIAL_HISTORY_PER_PAGE));
+            };
+            per_page.as_i64()
+                .filter(|n| (1..=MAX_INITIAL_HISTORY_PER_PAGE).contains(n))
+                .map(Some)
+                .ok_or_else(|| json!({
+                    "field":"withInitialHistory.perPage",
+                    "message":format!("Expected an integer from 1 to {MAX_INITIAL_HISTORY_PER_PAGE}")
+                }))
+        }
+        other => Err(
+            json!({"field":"withInitialHistory","message":format!("Invalid input: expected boolean or object, received {}",json_type_name(other))}),
+        ),
     }
-    issues
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
