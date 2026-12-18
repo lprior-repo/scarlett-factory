@@ -163,7 +163,7 @@ impl<'a> AgentWrite<'a> {
     }
 
     async fn resolved(&mut self, status: &str) -> Result<Value, sqlx::Error> {
-        resolve(&mut *self.tx, self.id, status)
+        resolve(&mut *self.tx, self.id, status, None)
             .await?
             .ok_or(sqlx::Error::RowNotFound)
     }

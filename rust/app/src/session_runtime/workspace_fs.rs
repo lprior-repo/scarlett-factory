@@ -148,7 +148,7 @@ impl Checkout {
         self.read_bounded(path, MAX_FILE_BYTES)
     }
 
-    pub(super) fn read_bounded(&self, path: &WorkspacePath, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+    pub fn read_bounded(&self, path: &WorkspacePath, max_bytes: usize) -> Result<Vec<u8>, FsError> {
         let limit = max_bytes.min(MAX_FILE_BYTES);
         let pinned = open_at(&self.root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
         let expected = fs::fstat(&pinned)?;

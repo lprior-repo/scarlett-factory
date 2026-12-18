@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{ProjectReads, native_json};
 use crate::units::factory_request_auth::RequestAuth;
 
-pub(super) async fn read<T: Send + 'static>(
+pub(in crate::units) async fn read<T: Send + 'static>(
     storage: &ProjectReads,
     auth: &RequestAuth,
     id: &str,
@@ -29,7 +29,7 @@ async fn read_entry<T: Send + 'static>(
     escrow.run(operation).await
 }
 
-pub(super) fn unavailable(headers: &HeaderMap, cause: ReadError) -> axum::response::Response {
+pub(in crate::units) fn unavailable(headers: &HeaderMap, cause: ReadError) -> axum::response::Response {
     let (status, message) = match cause {
         ReadError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "Workspace filesystem is busy"),
         ReadError::Storage(cause) => {

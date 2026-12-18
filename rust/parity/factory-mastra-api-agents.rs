@@ -1118,6 +1118,37 @@ pub(super) async fn browser_unconfigured(request: Request) -> Response {
     super::factory_route_registry::not_found(request.headers())
 }
 
+async fn agent_detail(
+    storage: &ProjectReads,
+    readiness: &super::factory_mastra_api_stored_agents::Readiness,
+    id: &str,
+    query: &serde_json::Map<String, Value>,
+) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(agent) = rendered_agent("agentDetails", id) {
+        return Ok(Some(agent));
+    }
+    let status = query
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("published");
+    let version = query
+        .get("versionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    let mut agent = super::factory_mastra_api_stored_agents::editor_agent(
+        &storage.pool,
+        readiness,
+        id,
+        status,
+        version,
+    )
+    .await?;
+    if let Some(agent) = agent.as_mut() {
+        super::factory_mastra_api_stored_agents::mark_editor_capabilities(agent);
+    }
+    Ok(agent)
+}
+
 pub(super) async fn get_agent(
     Extension(storage): Extension<ProjectReads>,
     Extension(readiness): Extension<
@@ -1141,34 +1172,11 @@ pub(super) async fn get_agent(
     if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
-    let Some(agent) = rendered_agent("agentDetails", &agent_id) else {
-        let query = normalized_query(&request);
-        let status = query
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("published");
-        let status = if status == "draft" {
-            "draft"
-        } else {
-            "published"
-        };
-        let agent = match super::factory_mastra_api_stored_agents::editor_agent(
-            &storage.pool,
-            &readiness,
-            &agent_id,
-            status,
-        )
-        .await
-        {
-            Ok(Some(agent)) => agent,
-            Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
-            Err(_) => return snapshot_unavailable(&request),
-        };
-        let mut agent = agent;
-        super::factory_mastra_api_stored_agents::mark_editor_capabilities(&mut agent);
-        return native_json(StatusCode::OK, agent, request.headers());
-    };
-    native_json(StatusCode::OK, agent, request.headers())
+    match agent_detail(&storage, &readiness, &agent_id, &query).await {
+        Ok(Some(agent)) => native_json(StatusCode::OK, agent, request.headers()),
+        Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
+        Err(_) => snapshot_unavailable(&request),
+    }
 }
 
 pub(super) async fn list_tools(request: Request) -> Response {
@@ -1333,47 +1341,49 @@ pub(super) async fn get_agent_skill(
     native_json(StatusCode::OK, skill.clone(), request.headers())
 }
 
+#[path = "factory-agent-plan-file.rs"]
+mod agent_plan_file;
+
 pub(super) async fn get_agent_plan(
-    State(_original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<
+        std::sync::Arc<super::factory_mastra_api_stored_agents::Readiness>,
+    >,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
     }
-    if request.method() == Method::GET {
-        let query = normalized_query(&request);
-        let issues =
-            required_execution_type_issue("path", query.get("path"), "string", Value::is_string)
-                .into_iter()
-                .collect();
-        if let Some(response) = invalid_query(issues, &request) {
-            return response;
-        }
+    let mut query = normalized_query(&request);
+    let issues =
+        required_execution_type_issue("path", query.get("path"), "string", Value::is_string)
+            .into_iter()
+            .chain(optional_execution_enum_issue(
+                "status",
+                query.get("status"),
+                &["draft", "published"],
+            ))
+            .chain(optional_string_schema_issue(
+                "versionId",
+                query.get("versionId"),
+            ))
+            .collect();
+    if let Some(response) = invalid_query(issues, &request) {
+        return response;
     }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agents")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
+    let Some(Value::String(path)) = query.remove("path") else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid plan path"}),
+            request.headers(),
+        );
     };
-    let has_plan_capability = agent
-        .get("tools")
-        .and_then(Value::as_object)
-        .is_some_and(|tools| {
-            tools
-                .values()
-                .any(|tool| tool.get("id").and_then(Value::as_str) == Some("submit_plan"))
-        });
-    if !has_plan_capability {
-        return not_found("Plan capability not found".to_owned(), &request);
+    match agent_detail(&storage, &readiness, &agent_id, &query).await {
+        Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
+        Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
+        Err(_) => snapshot_unavailable(&request),
     }
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": "native_route_unavailable"}),
-        request.headers(),
-    )
 }
 
 #[cfg(test)]

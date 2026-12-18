@@ -153,16 +153,22 @@ pub(super) async fn get_resolved(
     id: &str,
     status: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    resolve(pool, id, status).await
+    resolve(pool, id, status, None).await
 }
 
 async fn resolve<'e>(
     db: impl Executor<'e, Database = Postgres>,
     id: &str,
     status: &str,
+    version_id: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.\"agentId\"=a.id AND v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
-        .bind(id).bind(status).fetch_optional(db).await?;
+    let row = sqlx::query(r#"SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version
+        FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v."agentId"=a.id
+        AND v.id = COALESCE($3::text, CASE WHEN $2 = 'draft' THEN
+            (SELECT id FROM mastra_agent_versions WHERE "agentId"=a.id ORDER BY "versionNumber" DESC LIMIT 1)
+            ELSE a."activeVersionId" END)
+        WHERE a.id=$1 AND ($3::text IS NULL OR v.id IS NOT NULL)"#)
+        .bind(id).bind(status).bind(version_id).fetch_optional(db).await?;
     Ok(row.map(|row| {
         let mut parent: Value = row.get("parent");
         let version: Option<Value> = row.get("version");
@@ -262,12 +268,13 @@ pub(super) async fn editor_agent(
     readiness: &Readiness,
     id: &str,
     status: &str,
+    version_id: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
     ensure_tables(pool, readiness).await?;
     if status != "draft" && status != "published" {
         return Ok(None);
     }
-    Ok(resolve(pool, id, status)
+    Ok(resolve(pool, id, status, version_id)
         .await?
         .filter(|agent| owned(agent) && agent["status"] == "published"))
 }

@@ -21,7 +21,7 @@ const BODY_LIMIT: usize = 4_718_592;
 mod filesystem;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-registrations.rs"]
-mod registrations;
+pub(super) mod registrations;
 #[cfg(target_os = "linux")]
 #[path = "factory-mastra-api-workspace-skills.rs"]
 mod workspace_skills;
