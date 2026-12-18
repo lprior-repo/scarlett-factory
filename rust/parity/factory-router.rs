@@ -42,7 +42,7 @@ async fn native_route_registry_guard(
 ) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
-        && !factory_route_registry::is_registered(request.method(), &routed)
+        && !factory_route_registry::registered_request(&request, &routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
     }
@@ -2130,12 +2130,12 @@ pub(super) fn router_with_provider_registry(
         .layer(Extension(runtime.live_runs))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
-        .layer(Extension(projects))
         .layer(middleware::from_fn_with_state(
             original.clone(),
             native_route_registry_guard,
         ))
         .fallback(factory_route_registry::fallback)
+        .layer(Extension(projects))
         .layer(from_fn(request_gate))
         .with_state(original)
 }
