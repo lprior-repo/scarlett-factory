@@ -15,6 +15,12 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 
+#[path = "factory-agent-thread-handoff.rs"]
+mod handoff;
+pub(super) use handoff::{
+    RunTarget, ThreadRunError, ThreadRunReservation, ThreadWorkAdmission,
+};
+
 use super::factory_mastra_api_agents::{
     json_type_name, malformed_json, root_not_expected, root_not_object,
 };
@@ -28,13 +34,22 @@ const DEFAULT_INITIAL_HISTORY_PER_PAGE: i64 = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
+    storage_instance: usize,
+    agent_id: String,
     resource_id: Option<String>,
     thread_id: String,
 }
 
 impl ThreadKey {
-    fn new(resource_id: Option<&str>, thread_id: &str) -> Self {
+    fn new(
+        storage_instance: usize,
+        agent_id: &str,
+        resource_id: Option<&str>,
+        thread_id: &str,
+    ) -> Self {
         Self {
+            storage_instance,
+            agent_id: agent_id.to_owned(),
             resource_id: resource_id
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
@@ -44,7 +59,7 @@ impl ThreadKey {
 }
 
 #[derive(Clone, Debug)]
-enum ThreadEvent {
+pub(super) enum ThreadEvent {
     Part(Bytes),
     RunStatus {
         run_id: String,
@@ -52,9 +67,18 @@ enum ThreadEvent {
     },
 }
 
-struct ThreadChannel {
-    tx: broadcast::Sender<ThreadEvent>,
-    active_run_id: Option<String>,
+pub(super) struct ThreadChannel {
+    pub(super) tx: broadcast::Sender<ThreadEvent>,
+    pub(super) active_run: Option<ActiveRun>,
+    pub(super) next_ticket: u64,
+    pub(super) deferred: VecDeque<handoff::DeferredThreadWork>,
+}
+
+pub(super) struct ActiveRun {
+    pub(super) run_id: String,
+    pub(super) model: String,
+    pub(super) epoch: u64,
+    pub(super) ticket: Option<u64>,
 }
 
 impl ThreadChannel {
@@ -62,7 +86,9 @@ impl ThreadChannel {
         let (tx, _) = broadcast::channel(EVENT_BUS_CAPACITY);
         Self {
             tx,
-            active_run_id: None,
+            active_run: None,
+            next_ticket: 1,
+            deferred: VecDeque::new(),
         }
     }
 }
@@ -78,7 +104,10 @@ fn subscribe_key(key: &ThreadKey) -> (broadcast::Receiver<ThreadEvent>, Option<S
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let channel = guard.entry(key.clone()).or_insert_with(ThreadChannel::new);
-    (channel.tx.subscribe(), channel.active_run_id.clone())
+    (
+        channel.tx.subscribe(),
+        channel.active_run.as_ref().map(|active| active.run_id.clone()),
+    )
 }
 
 fn active_run_id_for(key: &ThreadKey) -> Option<String> {
@@ -87,31 +116,40 @@ fn active_run_id_for(key: &ThreadKey) -> Option<String> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard
         .get(key)
-        .and_then(|channel| channel.active_run_id.clone())
+        .and_then(|channel| channel.active_run.as_ref().map(|active| active.run_id.clone()))
 }
 
 fn prune_if_idle(map: &mut HashMap<ThreadKey, ThreadChannel>, key: &ThreadKey) {
-    let is_idle = map
-        .get(key)
-        .is_some_and(|channel| channel.tx.receiver_count() == 0 && channel.active_run_id.is_none());
+    let is_idle = map.get(key).is_some_and(|channel| {
+        channel.tx.receiver_count() == 0
+            && channel.active_run.is_none()
+            && channel.deferred.is_empty()
+    });
     if is_idle {
         map.remove(key);
     }
 }
 
 pub(super) struct ThreadRunGuard {
-    key: ThreadKey,
-    run_id: String,
-    finished: bool,
+    pub(super) key: ThreadKey,
+    pub(super) run_id: String,
+    pub(super) epoch: u64,
+    pub(super) finished: bool,
 }
 
 impl ThreadRunGuard {
     pub(super) fn publish_sse_chunk(&self, raw_sse: &str) {
         let sender = {
-            let guard = hub()
+            let channels = hub()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.get(&self.key).map(|channel| channel.tx.clone())
+            channels.get(&self.key).and_then(|channel| {
+                channel
+                    .active_run
+                    .as_ref()
+                    .filter(|active| active.run_id == self.run_id && active.epoch == self.epoch)
+                    .map(|_| channel.tx.clone())
+            })
         };
         let Some(sender) = sender else {
             return;
@@ -139,19 +177,7 @@ impl ThreadRunGuard {
             return;
         }
         self.finished = true;
-        let mut guard = hub()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(channel) = guard.get_mut(&self.key) {
-            if channel.active_run_id.as_deref() == Some(self.run_id.as_str()) {
-                channel.active_run_id = None;
-            }
-            let _ = channel.tx.send(ThreadEvent::RunStatus {
-                run_id: self.run_id.clone(),
-                status,
-            });
-        }
-        prune_if_idle(&mut guard, &self.key);
+        handoff::complete(&self.key, &self.run_id, self.epoch, status);
     }
 }
 
@@ -161,22 +187,67 @@ impl Drop for ThreadRunGuard {
     }
 }
 
+pub(super) fn storage_instance_id(storage: &ProjectReads) -> usize {
+    std::sync::Arc::as_ptr(&storage.sessions) as usize
+}
+
 pub(super) fn begin_thread_run(
+    storage_instance: usize,
+    agent_id: &str,
     resource_id: Option<&str>,
     thread_id: &str,
     run_id: &str,
-) -> ThreadRunGuard {
-    let key = ThreadKey::new(resource_id, thread_id);
-    let mut guard = hub()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let channel = guard.entry(key.clone()).or_insert_with(ThreadChannel::new);
-    channel.active_run_id = Some(run_id.to_owned());
-    ThreadRunGuard {
-        key,
-        run_id: run_id.to_owned(),
-        finished: false,
-    }
+    model: &str,
+) -> Result<ThreadRunGuard, ThreadRunError> {
+    handoff::begin_thread_run(storage_instance, agent_id, resource_id, thread_id, run_id, model)
+}
+
+pub(super) fn reserve_thread_work(
+    storage_instance: usize,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    new_run_id: &str,
+    active_run_id_filter: Option<&str>,
+    model: Option<&str>,
+    signal_id: &str,
+) -> Result<ThreadWorkAdmission, ThreadRunError> {
+    handoff::reserve_thread_work(
+        storage_instance,
+        agent_id,
+        resource_id,
+        thread_id,
+        new_run_id,
+        active_run_id_filter,
+        model,
+        signal_id,
+    )
+}
+
+pub(super) fn resolve_active_thread_run(
+    storage_instance: usize,
+    agent_id: &str,
+    run_id: &str,
+    resource_filter: Option<&str>,
+    thread_filter: Option<&str>,
+) -> Result<Option<RunTarget>, ThreadRunError> {
+    handoff::resolve_active_thread_run(
+        storage_instance,
+        agent_id,
+        run_id,
+        resource_filter,
+        thread_filter,
+    )
+}
+
+pub(super) fn cancel_queued(
+    storage_instance: usize,
+    agent_id: &str,
+    resource_id: Option<&str>,
+    thread_id: &str,
+    signal_ids: &[String],
+) -> Vec<String> {
+    handoff::cancel_queued(storage_instance, agent_id, resource_id, thread_id, signal_ids)
 }
 
 pub(super) async fn handle(
@@ -302,7 +373,7 @@ pub(super) async fn handle(
         stored_owner = owner.filter(|owner| !owner.is_empty());
     }
 
-    let key = ThreadKey::new(resource_id, thread_id);
+    let key = ThreadKey::new(storage_instance_id(&storage), agent_id, resource_id, thread_id);
     let (rx, _) = subscribe_key(&key);
     let mut initial = VecDeque::new();
     if with_initial_history {
@@ -519,9 +590,9 @@ mod tests {
 
     #[tokio::test]
     async fn cross_thread_and_cross_resource_isolation() {
-        let target_key = ThreadKey::new(Some("res-iso-a"), "thread-iso-1");
-        let sibling_thread_key = ThreadKey::new(Some("res-iso-a"), "thread-iso-2");
-        let other_resource_key = ThreadKey::new(Some("res-iso-b"), "thread-iso-1");
+        let target_key = ThreadKey::new(1, "agent-test", Some("res-iso-a"), "thread-iso-1");
+        let sibling_thread_key = ThreadKey::new(1, "agent-test", Some("res-iso-a"), "thread-iso-2");
+        let other_resource_key = ThreadKey::new(1, "agent-test", Some("res-iso-b"), "thread-iso-1");
 
         let (rx_target, _) = subscribe_key(&target_key);
         let (rx_sibling, _) = subscribe_key(&sibling_thread_key);
@@ -555,7 +626,7 @@ mod tests {
         .into_body()
         .into_data_stream();
 
-        let guard = begin_thread_run(Some("res-iso-a"), "thread-iso-1", "run-iso-1");
+        let guard = begin_thread_run(1, "agent-test", Some("res-iso-a"), "thread-iso-1", "run-iso-1", "model-test").unwrap();
         guard.publish_sse_chunk(
             "data: {\"type\":\"text-delta\",\"runId\":\"run-iso-1\",\"from\":\"AGENT\",\"payload\":{\"id\":\"t1\",\"text\":\"scoped\"}}\n\ndata: [DONE]\n\n",
         );
@@ -602,8 +673,336 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deferred_runs_are_fifo_and_stale_completion_cannot_clear_handoff() {
+        let key = ThreadKey::new(9931, "agent-handoff", Some("resource-handoff"), "thread-handoff");
+        let first = begin_thread_run(
+            9931,
+            "agent-handoff",
+            Some("resource-handoff"),
+            "thread-handoff",
+            "run-handoff-first",
+            "model-inherited",
+        )
+        .unwrap();
+        let stale_identity = (first.run_id.clone(), first.epoch);
+        let before = reserve_thread_work(
+            9931,
+            "agent-handoff",
+            Some("resource-handoff"),
+            "thread-handoff",
+            "run-handoff-first",
+            None,
+            Some("model-rejected"),
+            "signal-rejected",
+        );
+        assert!(matches!(before, Err(ThreadRunError::DuplicateRunId)));
+        let second = reserve_thread_work(
+            9931,
+            "agent-handoff",
+            Some("resource-handoff"),
+            "thread-handoff",
+            "run-handoff-second",
+            Some("run-handoff-first"),
+            None,
+            "signal-second",
+        )
+        .unwrap();
+        let third = reserve_thread_work(
+            9931,
+            "agent-handoff",
+            Some("resource-handoff"),
+            "thread-handoff",
+            "run-handoff-third",
+            Some("run-handoff-first"),
+            None,
+            "signal-third",
+        )
+        .unwrap();
+        let second_reservation = match second {
+            ThreadWorkAdmission::Deferred(reservation) => reservation,
+            ThreadWorkAdmission::Immediate(_) => panic!("active thread must defer work"),
+        };
+        let third_reservation = match third {
+            ThreadWorkAdmission::Deferred(reservation) => reservation,
+            ThreadWorkAdmission::Immediate(_) => panic!("active thread must defer work"),
+        };
+        assert_eq!(second_reservation.new_run_id(), "run-handoff-second");
+        assert_eq!(second_reservation.model(), "model-inherited");
+        let second_wait = tokio::spawn(second_reservation.wait());
+        let third_wait = tokio::spawn(third_reservation.wait());
+        first.finish("completed");
+        let second_guard = second_wait.await.unwrap().unwrap();
+        assert_eq!(active_run_id_for(&key).as_deref(), Some("run-handoff-second"));
+        handoff::complete(&key, &stale_identity.0, stale_identity.1, "failed");
+        assert_eq!(active_run_id_for(&key).as_deref(), Some("run-handoff-second"));
+        second_guard.finish("failed");
+        let third_guard = third_wait.await.unwrap().unwrap();
+        assert_eq!(active_run_id_for(&key).as_deref(), Some("run-handoff-third"));
+        third_guard.finish("completed");
+    }
+
+    #[tokio::test]
+    async fn cancel_signal_queue_scoped_fifo() {
+        let ids_to_cancel = vec![
+            "signal-cancel-2".to_owned(),
+            "signal-cancel-1".to_owned(),
+            "message-id".to_owned(),
+        ];
+        let first = begin_thread_run(
+            9934,
+            "agent-signal-cancel",
+            None,
+            "thread-signal-cancel",
+            "run-signal-cancel-first",
+            "model-cancel",
+        )
+        .unwrap();
+        let _message = reserve_thread_work(
+            9934,
+            "agent-signal-cancel",
+            None,
+            "thread-signal-cancel",
+            "run-message-preserved",
+            None,
+            None,
+            "message-id",
+        )
+        .unwrap();
+        let signal_reservations = [
+            ("run-signal-1", "signal-cancel-1"),
+            ("run-signal-2", "signal-cancel-2"),
+        ]
+        .map(|(run_id, signal_id)| {
+            reserve_thread_work(
+                9934,
+                "agent-signal-cancel",
+                None,
+                "thread-signal-cancel",
+                run_id,
+                None,
+                None,
+                signal_id,
+            )
+            .unwrap()
+        });
+        let wake_reservation = match reserve_thread_work(
+            9934,
+            "agent-signal-cancel",
+            None,
+            "thread-signal-cancel",
+            "run-signal-wake",
+            None,
+            None,
+            "signal-wake",
+        )
+        .unwrap()
+        {
+            ThreadWorkAdmission::Deferred(reservation) => reservation,
+            ThreadWorkAdmission::Immediate(_) => panic!("active thread must defer work"),
+        };
+        let wake_waiter = tokio::spawn(wake_reservation.wait());
+        let mut cancel_ids = ids_to_cancel.clone();
+        cancel_ids.push("signal-wake".to_owned());
+        assert_eq!(
+            cancel_queued(
+                9934,
+                "agent-signal-cancel",
+                None,
+                "thread-signal-cancel",
+                &cancel_ids,
+            ),
+            vec!["message-id", "signal-cancel-1", "signal-cancel-2", "signal-wake"]
+        );
+        assert!(matches!(
+            wake_waiter.await.unwrap(),
+            Err(ThreadRunError::ReservationCanceled)
+        ));
+        let other_thread = begin_thread_run(
+            9934,
+            "agent-signal-cancel",
+            None,
+            "thread-signal-other",
+            "run-signal-other",
+            "model-cancel",
+        )
+        .unwrap();
+        let _other_signal = reserve_thread_work(
+            9934,
+            "agent-signal-cancel",
+            None,
+            "thread-signal-other",
+            "run-signal-other-queued",
+            None,
+            None,
+            "signal-cancel-1",
+        )
+        .unwrap();
+        assert_eq!(
+            cancel_queued(
+                9934,
+                "agent-signal-cancel",
+                None,
+                "thread-signal-other",
+                &ids_to_cancel,
+            ),
+            vec!["signal-cancel-1"]
+        );
+        drop(signal_reservations);
+        drop(other_thread);
+        drop(first);
+    }
+
+    #[tokio::test]
+    async fn dropping_deferred_reservation_cancels_queued_work() {
+        let first = begin_thread_run(
+            9932,
+            "agent-cancel",
+            None,
+            "thread-cancel",
+            "run-cancel-first",
+            "model-cancel",
+        )
+        .unwrap();
+        let canceled = reserve_thread_work(
+            9932,
+            "agent-cancel",
+            None,
+            "thread-cancel",
+            "run-cancel-drop",
+            None,
+            None,
+            "signal-canceled",
+        )
+        .unwrap();
+        let surviving = reserve_thread_work(
+            9932,
+            "agent-cancel",
+            None,
+            "thread-cancel",
+            "run-cancel-survive",
+            None,
+            None,
+            "signal-survive",
+        )
+        .unwrap();
+        drop(canceled);
+        let reservation = match surviving {
+            ThreadWorkAdmission::Deferred(reservation) => reservation,
+            ThreadWorkAdmission::Immediate(_) => panic!("active thread must defer work"),
+        };
+        let waiter = tokio::spawn(reservation.wait());
+        first.finish("completed");
+        let next = waiter.await.unwrap().unwrap();
+        assert_eq!(next.run_id, "run-cancel-survive");
+        next.finish("completed");
+    }
+
+    #[tokio::test]
+    async fn run_lookup_scopes_agents_instances_and_rejects_ambiguous_targets() {
+        let first = begin_thread_run(
+            9941,
+            "agent-lookup",
+            Some("resource-one"),
+            "thread-one",
+            "shared-run-id",
+            "model-one",
+        )
+        .unwrap();
+        let second = begin_thread_run(
+            9941,
+            "agent-lookup",
+            Some("resource-two"),
+            "thread-two",
+            "shared-run-id",
+            "model-two",
+        )
+        .unwrap();
+        assert!(matches!(
+            resolve_active_thread_run(9941, "agent-lookup", "shared-run-id", None, None),
+            Err(ThreadRunError::AmbiguousRunTarget)
+        ));
+        let target = resolve_active_thread_run(
+            9941,
+            "agent-lookup",
+            "shared-run-id",
+            Some("resource-one"),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(target.thread_id, "thread-one");
+        assert_eq!(target.model, "model-one");
+        assert!(resolve_active_thread_run(9942, "agent-lookup", "shared-run-id", None, None)
+            .unwrap()
+            .is_none());
+        drop(first);
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn reserve_checks_target_run_atomically_and_bounds_fifo() {
+        let first = begin_thread_run(
+            9933,
+            "agent-bound",
+            None,
+            "thread-bound",
+            "run-bound-first",
+            "model-bound",
+        )
+        .unwrap();
+        assert!(matches!(
+            reserve_thread_work(
+                9933,
+                "agent-bound",
+                None,
+                "thread-bound",
+                "run-bound-mismatch",
+                Some("stale-run"),
+                None,
+                "signal-mismatch",
+            ),
+            Err(ThreadRunError::TargetRunMismatch { .. })
+        ));
+        let mut reservations = Vec::new();
+        for index in 0..64 {
+            let run_id = format!("run-bound-{index}");
+            let admission = reserve_thread_work(
+                9933,
+                "agent-bound",
+                None,
+                "thread-bound",
+                &run_id,
+                Some("run-bound-first"),
+                None,
+                &run_id,
+            )
+            .unwrap();
+            if let ThreadWorkAdmission::Deferred(reservation) = admission {
+                reservations.push(reservation);
+            } else {
+                panic!("active thread must defer work");
+            }
+        }
+        assert!(matches!(
+            reserve_thread_work(
+                9933,
+                "agent-bound",
+                None,
+                "thread-bound",
+                "run-bound-overflow",
+                Some("run-bound-first"),
+                None,
+                "signal-overflow",
+            ),
+            Err(ThreadRunError::QueueFull)
+        ));
+        drop(reservations);
+        drop(first);
+    }
+
+    #[tokio::test]
     async fn suppresses_run_status_when_disabled_and_emits_aborted_on_drop() {
-        let key = ThreadKey::new(Some("res-status"), "thread-status-1");
+        let key = ThreadKey::new(1, "agent-test", Some("res-status"), "thread-status-1");
         let (rx_quiet, _) = subscribe_key(&key);
         let (rx_loud, _) = subscribe_key(&key);
 
@@ -626,7 +1025,7 @@ mod tests {
         .into_body()
         .into_data_stream();
 
-        let guard = begin_thread_run(Some("res-status"), "thread-status-1", "run-drop-1");
+        let guard = begin_thread_run(1, "agent-test", Some("res-status"), "thread-status-1", "run-drop-1", "model-test").unwrap();
         assert_eq!(active_run_id_for(&key).as_deref(), Some("run-drop-1"));
         drop(guard);
         assert_eq!(active_run_id_for(&key), None);
