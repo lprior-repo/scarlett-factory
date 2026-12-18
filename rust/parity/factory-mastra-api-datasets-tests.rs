@@ -45,7 +45,10 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     mounted_fixture(db, false).await
 }
 
-async fn mounted_fixture(db: &ReplayDb, full_schema: bool) -> Result<(Router, PgPool), Box<dyn Error>> {
+async fn mounted_fixture(
+    db: &ReplayDb,
+    full_schema: bool,
+) -> Result<(Router, PgPool), Box<dyn Error>> {
     mounted_fixture_with_zone(db, full_schema, None).await
 }
 
@@ -59,11 +62,15 @@ async fn mounted_fixture_with_zone(
     if let Some(timezone) = timezone {
         let options = db.url().parse::<sqlx::postgres::PgConnectOptions>()?;
         storage.pool = sqlx::postgres::PgPoolOptions::new()
-            .after_connect(move |connection, _| Box::pin(async move {
-                sqlx::query("SELECT set_config('TimeZone', $1, false)")
-                    .bind(timezone).execute(connection).await?;
-                Ok(())
-            }))
+            .after_connect(move |connection, _| {
+                Box::pin(async move {
+                    sqlx::query("SELECT set_config('TimeZone', $1, false)")
+                        .bind(timezone)
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect_lazy_with(options);
     }
     let pool = storage.pool.clone();
@@ -264,7 +271,289 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
             .0,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(counts(pool).await?, (3, 2, 3));
+    assert_eq!(counts(pool).await?, (3, 3, 3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn versioned_item_listing_filters_snapshot_before_search_and_pagination()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let (status, apple) = request(
+        &router,
+        Method::POST,
+        "",
+        json!({"input":{"q":"apple"},"groundTruth":{"answer":"fruit"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let apple_id = apple["id"].as_str().ok_or("missing apple item id")?;
+    let (status, banana) =
+        request(&router, Method::POST, "", json!({"input":{"q":"banana"}})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let banana_id = banana["id"].as_str().ok_or("missing banana item id")?;
+    let (status, _) = request(
+        &router,
+        Method::PATCH,
+        &format!("/{apple_id}"),
+        json!({"input":{"q":"pear"}}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+
+    let list = |query: &'static str| {
+        let router = router.clone();
+        async move {
+            let request = axum::http::Request::builder()
+                .uri(format!("/api/datasets/ds/items?{query}"))
+                .header("host", "localhost")
+                .body(Body::empty())?;
+            let response = router.oneshot(request).await?;
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+            Ok::<_, Box<dyn Error>>((status, body))
+        }
+    };
+    for invalid in ["page=-1", "perPage=-1", "perPage=2.5", "version=bad"] {
+        assert_eq!(list(invalid).await?.0, StatusCode::BAD_REQUEST, "{invalid}");
+    }
+    let (status, empty) = list("version=2&perPage=0").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["pagination"], json!({"total":2,"page":0,"perPage":0,"hasMore":true}));
+    let (status, at_first_version) = list("version=1&search=APPLE&perPage=1").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(at_first_version["pagination"]["total"], 1);
+    assert_eq!(at_first_version["items"][0]["id"], apple_id);
+    assert_eq!(at_first_version["items"][0]["input"], json!({"q":"apple"}));
+
+    let (status, at_latest_version) = list("version=3&search=apple").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(at_latest_version["pagination"]["total"], 0);
+    assert_eq!(at_latest_version["items"], json!([]));
+
+    let (status, by_ground_truth) = list("version=1&search=FRUIT").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_ground_truth["pagination"]["total"], 1);
+    assert_eq!(by_ground_truth["items"][0]["input"], json!({"q":"apple"}));
+    let (status, deleted) = request(
+        &router,
+        Method::DELETE,
+        "/batch",
+        json!({"itemIds":[banana_id]}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deleted["deletedCount"], 1);
+    let (status, historical_banana) = list("version=2&search=BANANA").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(historical_banana["pagination"]["total"], 1);
+    assert_eq!(historical_banana["items"][0]["id"], banana_id);
+    let (status, current_banana) = list("search=banana").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current_banana["pagination"]["total"], 0);
+
+    let (status, page) = list("version=2&page=1&perPage=1").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["pagination"]["total"], 2);
+    assert_eq!(page["pagination"]["hasMore"], false);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_and_batch_deletes_preserve_versioned_item_history() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+
+    let (status, first) =
+        request(&router, Method::POST, "", json!({"input":{"q":"single"}})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let first_id = first["id"]
+        .as_str()
+        .ok_or("missing single-delete item id")?;
+    sqlx::query("CREATE TRIGGER fail_insert BEFORE INSERT ON mastra_dataset_versions FOR EACH ROW EXECUTE FUNCTION fail_dataset_insert()")
+        .execute(&pool).await?;
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            &format!("/{first_id}"),
+            Value::Null
+        )
+        .await?
+        .0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(counts(&pool).await?, (1, 1, 1));
+    assert_eq!(
+        request(&router, Method::GET, &format!("/{first_id}"), Value::Null)
+            .await?
+            .1["input"],
+        json!({"q":"single"})
+    );
+    sqlx::query("DROP TRIGGER fail_insert ON mastra_dataset_versions")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            &format!("/{first_id}"),
+            Value::Null
+        )
+        .await?
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::GET,
+            &format!("/{first_id}/versions/1"),
+            Value::Null
+        )
+        .await?
+        .1["input"],
+        json!({"q":"single"})
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::GET,
+            &format!("/{first_id}/versions/2"),
+            Value::Null
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (status, second) =
+        request(&router, Method::POST, "", json!({"input":{"q":"batch"}})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let second_id = second["id"]
+        .as_str()
+        .ok_or("missing batch-delete item id")?;
+    assert_eq!(second["datasetVersion"], 3);
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            "/batch",
+            json!({"itemIds":[second_id, 7]})
+        )
+        .await?
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(counts(&pool).await?, (3, 3, 3));
+    assert_eq!(
+        request(&router, Method::GET, &format!("/{second_id}"), Value::Null)
+            .await?
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            "/batch",
+            json!({"itemIds":[second_id]})
+        )
+        .await?
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::GET,
+            &format!("/{second_id}/versions/3"),
+            Value::Null
+        )
+        .await?
+        .1["input"],
+        json!({"q":"batch"})
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::GET,
+            &format!("/{second_id}/versions/4"),
+            Value::Null
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            &format!("/{first_id}"),
+            Value::Null
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(
+            &router,
+            Method::DELETE,
+            "/batch",
+            json!({"itemIds":[second_id]})
+        )
+        .await?
+        .0,
+        StatusCode::OK
+    );
+    let (status, current) = request(&router, Method::GET, "", Value::Null).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current["items"], json!([]));
+    let history = request(
+        &router,
+        Method::GET,
+        &format!("/{first_id}/history"),
+        Value::Null,
+    )
+    .await?
+    .1;
+    assert_eq!(history["history"].as_array().map(Vec::len), Some(2));
+    assert_eq!(history["history"][0]["datasetVersion"], 2);
+    assert_eq!(history["history"][0]["isDeleted"], true);
+    assert_eq!(history["history"][1]["datasetVersion"], 1);
+    assert_eq!(history["history"][1]["validTo"], 2);
+    let versions_request = axum::http::Request::builder()
+        .uri("/api/datasets/ds/versions?perPage=10")
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    let versions_response = router.clone().oneshot(versions_request).await?;
+    assert_eq!(versions_response.status(), StatusCode::OK);
+    let versions: Value =
+        serde_json::from_slice(&to_bytes(versions_response.into_body(), 65_536).await?)?;
+    assert_eq!(versions["pagination"]["total"], 4);
+    assert_eq!(versions["versions"].as_array().map(Vec::len), Some(4));
+    assert_eq!(versions["versions"][0]["version"], 4);
+    assert_eq!(versions["versions"][3]["version"], 1);
+    assert_eq!(counts(&pool).await?, (4, 4, 4));
+    let zero_page_request = axum::http::Request::builder()
+        .uri("/api/datasets/ds/versions?perPage=0")
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    let zero_page_response = router.clone().oneshot(zero_page_request).await?;
+    assert_eq!(zero_page_response.status(), StatusCode::OK);
+    let zero_page: Value =
+        serde_json::from_slice(&to_bytes(zero_page_response.into_body(), 65_536).await?)?;
+    assert_eq!(zero_page["versions"], json!([]));
+    assert_eq!(
+        zero_page["pagination"],
+        json!({"total":4,"page":0,"perPage":0,"hasMore":true})
+    );
     Ok(())
 }
 
@@ -324,7 +613,7 @@ async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>>
 
 #[path = "factory-mastra-api-datasets-experiments-tests.rs"]
 mod experiments_tests;
-#[path = "factory-mastra-api-datasets-targeted-run-tests.rs"]
-mod targeted_run_tests;
 #[path = "factory-mastra-api-datasets-managed-tests.rs"]
 mod managed_tests;
+#[path = "factory-mastra-api-datasets-targeted-run-tests.rs"]
+mod targeted_run_tests;

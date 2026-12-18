@@ -227,17 +227,46 @@ async fn dataset_items(pool: &PgPool, headers: &HeaderMap, id: &str, query: &str
             headers,
         );
     }
+    let version = match query_value(query, "version") {
+        Some(value) => match value.parse::<i32>() {
+            Ok(version) => Some(version),
+            Err(_) => return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"version","message":"Invalid input: expected number, received NaN"}]}),
+                headers,
+            ),
+        },
+        None => None,
+    };
     let page = query_value(query, "page")
         .and_then(|value| value.parse::<i64>().ok())
-        .map_or(0, |value| value)
-        .max(0);
+        .unwrap_or(0);
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
-        .map_or(10, |value| value)
-        .max(1);
+        .unwrap_or(10);
     let offset = page.saturating_mul(per_page);
-    match sqlx::query_as::<_,(Value,i64)>("SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true' THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source) ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") END) ORDER BY i.\"createdAt\" DESC),'[]'::jsonb),(SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\") FROM (SELECT * FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\" ORDER BY \"createdAt\" DESC LIMIT $2 OFFSET $3) i").bind(id).bind(per_page).bind(offset).fetch_one(pool).await {
-        Ok((items,total)) => native_json(StatusCode::OK,json!({"items":items,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}),headers),
+    let search = query_value(query, "search").filter(|value| !value.is_empty()).map(|term| format!("%{term}%"));
+    let result = sqlx::query_as::<_, (Value, i64)>(r#"
+        WITH filtered AS (
+            SELECT i.* FROM mastra_dataset_items i
+            WHERE i."datasetId"=$1 AND NOT i."isDeleted"
+              AND (($2::integer IS NULL AND i."validTo" IS NULL)
+                   OR (i."datasetVersion" <= $2 AND (i."validTo" IS NULL OR i."validTo" > $2)))
+              AND ($3::text IS NULL OR i.input::text ILIKE $3 OR COALESCE(i."groundTruth"::text, '') ILIKE $3)
+        )
+        SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true'
+            THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId",'input',i.input,'groundTruth',i."groundTruth",'expectedTrajectory',i."expectedTrajectory",'toolMocks',i."toolMocks",'unmockedToolPolicy',i."unmockedToolPolicy",'scorerIds',i."scorerIds",'requestContext',i."requestContext",'source',i.source)
+            ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId") END)
+            ORDER BY i."createdAt" DESC,i.id COLLATE "C" ASC),'[]'::jsonb),
+            (SELECT count(*) FROM filtered)
+        FROM (SELECT * FROM filtered ORDER BY "createdAt" DESC,id COLLATE "C" ASC LIMIT $4 OFFSET $5) i
+    "#)
+        .bind(id).bind(version).bind(search).bind(per_page).bind(offset).fetch_one(pool).await;
+    match result {
+        Ok((items, total)) => {
+            let has_more = offset.saturating_add(per_page) < total;
+            native_json(StatusCode::OK,json!({"items":items,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":has_more}}),headers)
+        }
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR,json!({"error":"Error listing dataset items"}),headers),
     }
 }
@@ -723,17 +752,44 @@ async fn delete_item(
             );
         }
     }
-    match sqlx::query(r#"UPDATE mastra_dataset_items SET "isDeleted"=true WHERE id=$1 AND "datasetId"=$2 AND "validTo" IS NULL"#)
-        .bind(item_id).bind(dataset_id).execute(&mut *transaction).await {
-        Ok(result) if result.rows_affected()>0 => {
-            if transaction.commit().await.is_err() {
-                return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error deleting dataset item"}), headers);
-            }
-            native_json(StatusCode::OK, json!({"success":true}), headers)
-        }
-        Ok(_) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item not found: {item_id}")}), headers),
+    match record_deletions(transaction, dataset_id, &[item_id]).await {
+        Ok(true) => native_json(StatusCode::OK, json!({"success":true}), headers),
+        Ok(false) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item not found: {item_id}")}), headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error deleting dataset item"}), headers),
     }
+}
+
+async fn record_deletions(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    dataset_id: &str,
+    item_ids: &[&str],
+) -> Result<bool, sqlx::Error> {
+    let version: i32 = sqlx::query_scalar(
+        r#"UPDATE mastra_datasets SET version=version+1,"updatedAt"=now() WHERE id=$1 RETURNING version"#,
+    ).bind(dataset_id).fetch_one(&mut *tx).await?;
+    let inserted = sqlx::query(r#"
+        WITH closed AS (
+            UPDATE mastra_dataset_items SET "validTo"=$3
+            WHERE "datasetId"=$1 AND id=ANY($2) AND "validTo" IS NULL AND NOT "isDeleted"
+            RETURNING *
+        )
+        INSERT INTO mastra_dataset_items (
+            id,"datasetId","datasetVersion","externalId","organizationId","projectId","isDeleted",
+            input,"groundTruth","requestContext",metadata,source,"expectedTrajectory","toolMocks",
+            "unmockedToolPolicy","scorerIds","createdAt","updatedAt"
+        ) SELECT id,"datasetId",$3,"externalId","organizationId","projectId",true,
+            input,"groundTruth","requestContext",metadata,source,"expectedTrajectory","toolMocks",
+            "unmockedToolPolicy","scorerIds","createdAt",now() FROM closed
+    "#).bind(dataset_id).bind(item_ids).bind(version).execute(&mut *tx).await?;
+    if inserted.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(r#"INSERT INTO mastra_dataset_versions(id,"datasetId",version,"createdAt","createdAtZ")
+                   VALUES(gen_random_uuid()::text,$1,$2,now(),now())"#)
+        .bind(dataset_id).bind(version).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id: &str) -> Response {
@@ -999,8 +1055,7 @@ async fn list_versions(
         .max(0);
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
-        .map_or(10, |value| value)
-        .max(1);
+        .unwrap_or(10);
     let offset = page.saturating_mul(per_page);
     match sqlx::query_as::<_, (Value, i64)>("SELECT COALESCE(jsonb_agg(to_jsonb(v)-'createdAtZ' ORDER BY v.version DESC),'[]'::jsonb),(SELECT count(*) FROM mastra_dataset_versions WHERE \"datasetId\"=$1) FROM (SELECT * FROM mastra_dataset_versions WHERE \"datasetId\"=$1 ORDER BY version DESC LIMIT $2 OFFSET $3) v").bind(dataset_id).bind(per_page).bind(offset).fetch_one(pool).await {
         Ok((versions, total)) => native_json(StatusCode::OK, json!({"versions":versions,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}), headers),
@@ -1072,11 +1127,9 @@ async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -
             &headers,
         );
     }
-    let item_ids: Vec<String> = ids
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
+    let Some(item_ids) = ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid input","issues":[{"field":"itemIds","message":"Expected string item IDs"}]}), &headers);
+    };
     let mut transaction = match pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => {
@@ -1124,15 +1177,7 @@ async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -
             );
         }
     }
-    let version = match sqlx::query_scalar::<_, i32>("UPDATE mastra_datasets SET version=version+1,\"updatedAt\"=now() WHERE id=$1 RETURNING version").bind(dataset_id).fetch_optional(&mut *transaction).await {
-        Ok(Some(version)) => version,
-        Ok(None) => return native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {dataset_id}")}), &headers),
-        Err(_) => return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error bulk deleting items"}), &headers),
-    };
-    if sqlx::query("UPDATE mastra_dataset_items SET \"validTo\"=$3 WHERE \"datasetId\"=$1 AND id=ANY($2) AND \"validTo\" IS NULL AND NOT \"isDeleted\"").bind(dataset_id).bind(&item_ids).bind(version).execute(&mut *transaction).await.is_err() {
-        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error bulk deleting items"}), &headers);
-    }
-    if sqlx::query("INSERT INTO mastra_dataset_versions(id,\"datasetId\",version,\"createdAt\",\"createdAtZ\") VALUES(gen_random_uuid()::text,$1,$2,now(),now())").bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() || transaction.commit().await.is_err() {
+    if record_deletions(transaction, dataset_id, &item_ids).await.is_err() {
         return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error bulk deleting items"}), &headers);
     }
     native_json(
