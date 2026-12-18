@@ -43,8 +43,8 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
         .fetch_one(&mut *tx)
         .await?;
     let card: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT b.id::text, b.work_item_id, w.title FROM factory_board_items b \
-         JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
+        "SELECT b.id::text, b.work_item_id, COALESCE(w.title, '') AS title FROM factory_board_items b \
+         LEFT JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
          WHERE b.org_id = $1 AND b.id = $2::uuid AND b.factory_project_id = $3 FOR UPDATE OF b",
     )
     .bind(org)
