@@ -218,6 +218,15 @@ fn schema_at_path<'a>(schema: &'a Value, path: &str) -> Option<&'a Value> {
         return Some(schema);
     }
     path.split('.').try_fold(schema, |current, segment| {
+        if current["type"] == "array" {
+            static LENGTH: std::sync::LazyLock<Value> =
+                std::sync::LazyLock::new(|| json!({"type":"integer","minimum":0}));
+            if segment == "length" {
+                return Some(&*LENGTH);
+            }
+            segment.parse::<usize>().ok()?;
+            return current.get("items");
+        }
         current.get("properties")?.get(segment)
     })
 }

@@ -5,6 +5,55 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{ProjectReads, factory_mastra_api_stored_extra, native_json};
+use crate::units::factory_mastra_api_workflows::dynamic;
+
+pub(super) async fn run(
+    services: &dynamic::Services<'_>,
+    mut data: Value,
+    context: Option<Value>,
+) -> Response {
+    let headers = services.headers;
+    let Some(id) = data.get("workflowId").and_then(Value::as_str) else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid input","issues":[{"field":"workflowId","message":"Expected string"}]}),
+            headers,
+        );
+    };
+    let id = id.to_owned();
+    let mut body = json!({});
+    if let Some(input) = data.get_mut("inputData") {
+        body["inputData"] = input.take();
+    }
+    if let Some(mut context) = context {
+        let thread = uuid::Uuid::new_v4().to_string();
+        let resource = context
+            .pointer("/MastraMemory/resourceId")
+            .or_else(|| context.get("mastra__resourceId"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        context["MastraMemory"] = json!({"thread":{"id":thread},"resourceId":resource});
+        context["mastra__threadId"] = json!(thread);
+        if !resource.is_empty() {
+            context["mastra__resourceId"] = json!(resource);
+        }
+        body["requestContext"] = context;
+    }
+    match dynamic::run_new(services, &id, &body).await {
+        Ok(mut run) => {
+            let mut output = json!({"status":run["status"].take()});
+            if let Some(result) = run.get_mut("result") {
+                output["result"] = result.take();
+            }
+            if let Some(error) = run.get("error") {
+                output["error"] = Value::String(error.to_string());
+            }
+            native_json(StatusCode::OK, output, headers)
+        }
+        Err(response) => response,
+    }
+}
 
 pub(super) async fn execute(
     storage: &ProjectReads,

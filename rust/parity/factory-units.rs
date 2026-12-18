@@ -374,6 +374,8 @@ mod factory_mastra_api_workflow_resume;
 mod factory_mastra_api_workflow_stream;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
+#[path = "factory-workflow-dynamic-invoke.rs"]
+mod factory_workflow_dynamic_invoke;
 #[path = "factory-workflow-live-catalog.rs"]
 mod factory_workflow_live_catalog;
 #[path = "factory-workflow-preflight.rs"]

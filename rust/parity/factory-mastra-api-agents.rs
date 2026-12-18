@@ -1422,6 +1422,15 @@ pub(super) async fn execute_agent_tool(
     if assigned_tool(agent, &tool_id).is_none() {
         return not_found("Tool not found".to_owned(), &request);
     }
+    if tool_id == "run-workflow" {
+        let services = super::factory_mastra_api_workflows::dynamic::Services {
+            storage: &storage,
+            readiness,
+            extensions: request.extensions(),
+            headers: request.headers(),
+        };
+        return workflow_management::run(&services, data, object.remove("requestContext")).await;
+    }
     if tool_id == "create-workflow" {
         return create_workflow::execute(storage, request, data, object.remove("requestContext"))
             .await;

@@ -35,7 +35,7 @@ const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
 
 #[path = "factory-mastra-api-workflows-execution.rs"]
 mod execution;
-pub(super) use execution::{NATIVE_ORIGIN, StartError, persist_scheduled_processor};
+pub(super) use execution::{NATIVE_ORIGIN, StartError, dynamic, persist_scheduled_processor};
 use execution::{MountedRun, handle_replay, handle_start, handle_stream, observe_run, persist_prepared_run};
 
 #[path = "factory-mastra-api-workflow-follow.rs"]
@@ -576,9 +576,26 @@ pub(super) async fn handle(
         return native_json(StatusCode::OK, Value::Object(body), headers);
     }
     if request.method() != Method::GET {
-        if let Some(workflow_id) = segments.first() {
-            let Some(workflow) = workflows.get(*workflow_id) else {
-                return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
+        if let Some(raw_id) = segments.first() {
+            let decoded = run_detail::decode_segment(raw_id);
+            let workflow_id = decoded.as_ref();
+            let definition;
+            let workflow = if let Some(registered) = workflows.get(workflow_id) {
+                registered
+            } else {
+                definition = match dynamic::lookup(&storage, &readiness, workflow_id, headers).await {
+                    Ok(saved) => saved,
+                    Err(response) => return response,
+                };
+                match (request.method(), segments.as_slice()) {
+                    (&Method::POST, [_, route @ ("start" | "start-async" | "stream" | "stream-legacy")]) => {
+                        return dynamic::handle(&storage, readiness, workflow_id, &definition, params.run_id.as_deref(), route, request, headers).await;
+                    }
+                    (&Method::POST, [_, "create-run" | "observe" | "observe-stream-legacy"])
+                    | (&Method::POST, [_, "runs", _, "cancel"])
+                    | (&Method::DELETE, [_, "runs", _]) => &definition,
+                    _ => return plain_not_found(headers),
+                }
             };
             if request.method() == Method::POST
                 && let [_, route @ ("start" | "start-async")] = segments.as_slice()
