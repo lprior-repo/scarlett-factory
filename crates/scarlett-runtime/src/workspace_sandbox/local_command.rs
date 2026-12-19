@@ -94,6 +94,125 @@ pub fn execute(
     args: &[&str],
     options: CommandOptions<'_>,
 ) -> io::Result<CommandResult> {
+    spawn(host_path, spec, command, args, options)?.wait()
+}
+
+/// A command that has been spawned but not yet waited on.
+///
+/// Dropping it kills the child and its whole process group and reaps the
+/// child, even while the stdout/stderr drain threads still hold the captured
+/// streams: the pipes close on kill, the drain threads see EOF and finish on
+/// their own. Drop never waits for the drain to finish.
+pub struct RunningCommand {
+    child: Child,
+    stdout: Arc<Mutex<Stream>>,
+    stderr: Arc<Mutex<Stream>>,
+    out_done: Option<Receiver<()>>,
+    err_done: Option<Receiver<()>>,
+    script: String,
+    timeout_ms: u64,
+    started: Instant,
+    finished: bool,
+}
+
+impl Drop for RunningCommand {
+    fn drop(&mut self) {
+        if !self.finished {
+            signal_group(&self.child, rustix::process::Signal::KILL);
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+impl RunningCommand {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn wait(mut self) -> io::Result<CommandResult> {
+        let timeout_ms = self.timeout_ms;
+        let timeout = Duration::from_millis(timeout_ms);
+        let mut timed_out = false;
+        let mut kill_at = None;
+        let status = loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(err) => {
+                    // A polling failure must not leak the process group:
+                    // kill the group and reap before propagating the error.
+                    signal_group(&self.child, rustix::process::Signal::KILL);
+                    let _ = self.child.wait();
+                    self.finished = true;
+                    return Err(err);
+                }
+            }
+            let now = Instant::now();
+            if !timed_out && now.duration_since(self.started) >= timeout {
+                timed_out = true;
+                signal_group(&self.child, rustix::process::Signal::TERM);
+                kill_at = Some(now + Duration::from_millis(GRACE_MS));
+            }
+            if kill_at.is_some_and(|at| now >= at) {
+                signal_group(&self.child, rustix::process::Signal::KILL);
+                kill_at = None;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        if timed_out {
+            signal_group(&self.child, rustix::process::Signal::KILL);
+        }
+
+        let grace_end = Instant::now() + Duration::from_millis(GRACE_MS);
+        for done in [self.out_done.take(), self.err_done.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = done.recv_timeout(grace_end.saturating_duration_since(Instant::now()));
+        }
+
+        let killed = status.signal().is_some();
+        let exit_code = if timed_out {
+            TIMEOUT_EXIT_CODE
+        } else {
+            exit_code_of(status)
+        };
+        let out = locked(&self.stdout).captured();
+        let err = {
+            let mut stream = locked(&self.stderr);
+            if timed_out {
+                stream.push(&format!("\nProcess timed out after {timeout_ms}ms"));
+            }
+            stream.captured()
+        };
+        let execution_time_ms =
+            u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.finished = true;
+        Ok(CommandResult {
+            success: exit_code == 0,
+            exit_code,
+            stdout: out.text,
+            stderr: err.text,
+            execution_time_ms,
+            killed,
+            timed_out,
+            stdout_truncated: out.truncated,
+            stderr_truncated: err.truncated,
+            stdout_dropped_bytes: out.dropped_bytes,
+            stderr_dropped_bytes: err.dropped_bytes,
+            command: std::mem::take(&mut self.script),
+        })
+    }
+}
+
+pub fn spawn(
+    host_path: Option<&str>,
+    spec: &LocalSandboxSpec,
+    command: &str,
+    args: &[&str],
+    options: CommandOptions<'_>,
+) -> io::Result<RunningCommand> {
     let started = Instant::now();
     let timeout_ms = options.timeout_ms.unwrap_or(spec.timeout_ms);
     let cwd = resolve_cwd(&spec.working_directory, options.cwd);
@@ -118,70 +237,16 @@ pub fn execute(
     let out_done = drain(Arc::clone(&stdout), child.stdout.take());
     let err_done = drain(Arc::clone(&stderr), child.stderr.take());
 
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    let mut timed_out = false;
-    let mut kill_at = None;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(err) => {
-                // Cancellation must not leak the process group when polling
-                // fails: kill the group and reap before propagating the error.
-                signal_group(&child, rustix::process::Signal::KILL);
-                let _ = child.wait();
-                return Err(err);
-            }
-        }
-        let now = Instant::now();
-        if !timed_out && now >= deadline {
-            timed_out = true;
-            signal_group(&child, rustix::process::Signal::TERM);
-            kill_at = Some(now + Duration::from_millis(GRACE_MS));
-        }
-        if kill_at.is_some_and(|at| now >= at) {
-            signal_group(&child, rustix::process::Signal::KILL);
-            kill_at = None;
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
-    if timed_out {
-        signal_group(&child, rustix::process::Signal::KILL);
-    }
-
-    let grace_end = Instant::now() + Duration::from_millis(GRACE_MS);
-    for done in [out_done, err_done].into_iter().flatten() {
-        let _ = done.recv_timeout(grace_end.saturating_duration_since(Instant::now()));
-    }
-
-    let killed = status.signal().is_some();
-    let exit_code = if timed_out {
-        TIMEOUT_EXIT_CODE
-    } else {
-        exit_code_of(status)
-    };
-    let out = locked(&stdout).captured();
-    let err = {
-        let mut stream = locked(&stderr);
-        if timed_out {
-            stream.push(&format!("\nProcess timed out after {timeout_ms}ms"));
-        }
-        stream.captured()
-    };
-    let execution_time_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    Ok(CommandResult {
-        success: exit_code == 0,
-        exit_code,
-        stdout: out.text,
-        stderr: err.text,
-        execution_time_ms,
-        killed,
-        timed_out,
-        stdout_truncated: out.truncated,
-        stderr_truncated: err.truncated,
-        stdout_dropped_bytes: out.dropped_bytes,
-        stderr_dropped_bytes: err.dropped_bytes,
-        command: script,
+    Ok(RunningCommand {
+        child,
+        stdout,
+        stderr,
+        out_done,
+        err_done,
+        script,
+        timeout_ms,
+        started,
+        finished: false,
     })
 }
 
@@ -520,6 +585,111 @@ mod tests {
         assert_eq!(result.exit_code, SIGNAL_EXIT_CODE);
         assert!(result.killed);
         assert!(!result.timed_out);
+        Ok(())
+    }
+
+    fn proc_running(pid: u32) -> bool {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        stat.rsplit_once(") ")
+            .and_then(|(_, rest)| rest.chars().next())
+            .is_some_and(|state| !matches!(state, 'Z' | 'X'))
+    }
+
+    fn wait_until_stopped(pid: u32, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while proc_running(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "{what} (pid {pid}) must stop after cancellation"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn dropping_a_running_command_kills_child_and_group_while_stdout_is_held() {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_string_lossy().into_owned();
+        // A group member outlives the shell until the whole group is killed.
+        let running = spawn(
+            None,
+            &spec(&dir, 60_000),
+            "sleep 30 & echo $!; wait",
+            &[],
+            CommandOptions::default(),
+        )
+        .expect("spawn must succeed");
+        let shell_pid = running.pid();
+
+        // Hold stdout while the command runs, as a concurrent observer would.
+        let held_stdout = Arc::clone(&running.stdout);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let stdout_text = loop {
+            let text = locked(&held_stdout).text.clone();
+            if text.contains('\n') {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "stdout drain must deliver the pid while the command runs: {text:?}"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        let group_member_pid: u32 = stdout_text
+            .trim()
+            .parse()
+            .expect("stdout must contain the background pid");
+
+        assert!(proc_running(shell_pid));
+        assert!(proc_running(group_member_pid));
+
+        // Dropping while stdout is still held must kill the child and the
+        // whole process group and reap the child without waiting on the
+        // drain threads.
+        let stdout_lock = locked(&held_stdout);
+        drop(running);
+        drop(stdout_lock);
+        drop(held_stdout);
+        wait_until_stopped(shell_pid, "dropped command's shell");
+        wait_until_stopped(group_member_pid, "dropped command's group member");
+    }
+
+    #[test]
+    fn wait_preserves_normal_exit_after_spawn() -> io::Result<()> {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_string_lossy().into_owned();
+        let result = spawn(
+            Some("/usr/bin:/bin"),
+            &spec(&dir, 10_000),
+            "printf ready",
+            &[],
+            CommandOptions::default(),
+        )?
+        .wait()?;
+        assert!(result.success);
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdout, "ready");
+        assert!(!result.timed_out && !result.killed);
+        Ok(())
+    }
+
+    #[test]
+    fn wait_still_enforces_timeout() -> io::Result<()> {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_string_lossy().into_owned();
+        let result = spawn(
+            None,
+            &spec(&dir, 100),
+            "sleep 30",
+            &[],
+            CommandOptions::default(),
+        )?
+        .wait()?;
+        assert_eq!(result.exit_code, TIMEOUT_EXIT_CODE);
+        assert!(result.timed_out && result.killed);
+        assert!(result.stderr.ends_with("\nProcess timed out after 100ms"));
         Ok(())
     }
 }
