@@ -111,15 +111,20 @@ async fn existing_pulls(State(root): State<PathBuf>) -> Result<Json<Value>, Stat
 
 #[tokio::test]
 async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
-    publish_session(false).await
+    publish_session(false, false).await
 }
 
 #[tokio::test]
 async fn lost_pr_response_then_failed_audit_reconciles_without_reposting() -> TestResult {
-    publish_session(true).await
+    publish_session(true, false).await
 }
 
-async fn publish_session(lose_response: bool) -> TestResult {
+#[tokio::test]
+async fn failed_subscription_after_pr_reconciles_without_reposting() -> TestResult {
+    publish_session(false, true).await
+}
+
+async fn publish_session(lose_response: bool, break_subscription: bool) -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
     sqlx::query(
@@ -217,18 +222,54 @@ async fn publish_session(lose_response: bool) -> TestResult {
     );
     assert_eq!(git(&root, &["remote"])?, "");
     // Interrupt local recording after GitHub accepts the POST, then repair by retry.
-    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
-        .execute(&native.storage.pool).await?;
-    assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
-    assert!(remote.join("one-post").exists());
-    let saved: Option<Value> =
-        sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
-            .fetch_one(&native.storage.pool)
+    if lose_response {
+        sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
+            .execute(&native.storage.pool).await?;
+        assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
+        assert!(remote.join("one-post").exists());
+        let saved: Option<Value> =
+            sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
+        sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
+            .execute(&native.storage.pool)
             .await?;
-    assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
-    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
-        .execute(&native.storage.pool)
+    } else if break_subscription {
+        // GitHub accepted the POST and the audit recorded, but the subscription write
+        // failed. Retry must repair the subscription without reposting the PR.
+        sqlx::query("ALTER TABLE integration_subscriptions ADD CONSTRAINT fixture_break_subscription CHECK (data->>'source' <> 'factory-pr-create') NOT VALID")
+            .execute(&native.storage.pool).await?;
+        assert_eq!(
+            post("pr", pr.clone()).await?,
+            (
+                StatusCode::BAD_GATEWAY,
+                json!({"error":"github_pr_reconciliation_pending","message":"PR state unresolved. Retry the same session, branch and base to reconcile."})
+            )
+        );
+        assert!(remote.join("one-post").exists());
+        let saved: Option<Value> =
+            sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
+        let completed: bool =
+            sqlx::query_scalar("SELECT completed FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert!(!completed);
+        let subscribed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND data->>'changeRequestId'='43'",
+        )
+        .bind(PUBLIC)
+        .bind(PROJECT)
+        .fetch_one(&native.storage.pool)
         .await?;
+        assert_eq!(subscribed, 0);
+        sqlx::query("ALTER TABLE integration_subscriptions DROP CONSTRAINT fixture_break_subscription")
+            .execute(&native.storage.pool)
+            .await?;
+    }
     assert_eq!(
         post("pr", pr.clone()).await?,
         (
