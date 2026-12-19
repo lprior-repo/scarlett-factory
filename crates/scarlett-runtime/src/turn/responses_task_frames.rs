@@ -29,12 +29,14 @@ struct Input<N> {
 
 pub struct TaskFrames<N: Copy + AsRef<str> = TaskToolName> {
     items: HashMap<String, Option<Input<N>>>,
+    completed_call_ids: HashMap<String, ()>,
 }
 
 impl<N: Copy + AsRef<str>> Default for TaskFrames<N> {
     fn default() -> Self {
         Self {
             items: HashMap::new(),
+            completed_call_ids: HashMap::new(),
         }
     }
 }
@@ -98,6 +100,14 @@ impl<N: Copy + AsRef<str>> TaskFrames<N> {
             .copied()
             .find(|active| active.as_ref() == name)
             .ok_or_else(|| FactoryError::new("provider requested an inactive task tool"))?;
+        if self.completed_call_ids.contains_key(call_id)
+            || self
+                .items
+                .values()
+                .any(|slot| slot.as_ref().is_some_and(|input| input.call_id == call_id))
+        {
+            return Err(FactoryError::new("duplicate tool call id"));
+        }
         use std::collections::hash_map::Entry;
         let Entry::Vacant(slot) = self.items.entry(id.to_owned()) else {
             return Err(FactoryError::new("duplicate tool item"));
@@ -136,6 +146,7 @@ impl<N: Copy + AsRef<str>> TaskFrames<N> {
         }
         let args = serde_json::from_str(field(item, "arguments")?)
             .map_err(|error| FactoryError::new(error.to_string()))?;
+        self.completed_call_ids.insert(input.call_id.clone(), ());
         Ok(ToolCall::new(
             input.call_id,
             input.name,
@@ -221,6 +232,35 @@ mod tests {
             return Err(FactoryError::new("active string tool call was not emitted"));
         };
         assert_eq!(call.name(), "list_agents");
+        Ok(())
+    }
+
+    #[test]
+    fn a_replayed_call_id_never_streams_a_second_input() -> Result<(), FactoryError> {
+        let active = [TaskToolName::Write];
+        let mut frames = TaskFrames::default();
+        let start = json!({ "type":"response.output_item.added", "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"task_write"} });
+        assert!(matches!(
+            frames.observe(&start, &active)?,
+            Some(TaskFrame::InputStart {
+                call_id: "call_1",
+                ..
+            })
+        ));
+        let end = json!({"type":"response.function_call_arguments.done", "item_id":"fc_1"});
+        assert!(matches!(
+            frames.observe(&end, &active)?,
+            Some(TaskFrame::InputEnd { call_id: "call_1" })
+        ));
+        let done = json!({ "type":"response.output_item.done", "item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"task_write","arguments":"{}"} });
+        assert!(matches!(
+            frames.observe(&done, &active)?,
+            Some(TaskFrame::Call(_))
+        ));
+        // A relay replay re-emits the finished call under a fresh item id: the
+        // duplicate must fail closed instead of streaming a second input.
+        let replay = json!({ "type":"response.output_item.added", "item":{"type":"function_call","id":"fc_2","call_id":"call_1","name":"task_write"} });
+        assert!(frames.observe(&replay, &active).is_err());
         Ok(())
     }
 }

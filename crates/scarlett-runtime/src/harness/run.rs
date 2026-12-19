@@ -125,8 +125,9 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
             match self.provider.post_responses(&request.body) {
                 ProviderResponse::Ok { body } => {
                     let mut reducer = StreamReducer::new();
-                    reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish(self.recorder);
+                    // Not fail-fast: the recorder owns error and response.failed
+                    // frames (recording, payload retry, stream failure below).
+                    reducer.push_observed(body.as_bytes(), self.recorder)?;
                     if let Some(error) = self.recorder.take_error() {
                         return Err(error);
                     }
@@ -141,6 +142,9 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         attempt += 1;
                         continue;
                     }
+                    // A stream without a terminal response is truncated, not a
+                    // success: fail closed like the production reply source.
+                    let completed = reducer.require_complete(self.recorder)?;
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,

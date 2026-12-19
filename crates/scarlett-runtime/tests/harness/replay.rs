@@ -233,3 +233,65 @@ fn incomplete_response_uses_sdk_length_reason_and_closes_partial_message_once() 
     assert_eq!(*ends.borrow(), vec![false]);
     Ok(())
 }
+
+fn runtime_with(
+    bodies: &[&str],
+) -> (
+    Runtime<FakeProvider, FakeEnv, Lifecycle>,
+    Rc<RefCell<Vec<bool>>>,
+) {
+    let ends = Rc::new(RefCell::new(Vec::new()));
+    let script = bodies
+        .iter()
+        .map(|body| json!({"response": {"status": 200, "body": body}}))
+        .collect();
+    let runtime = Runtime {
+        provider: FakeProvider {
+            script: RefCell::new(script),
+            seen: RefCell::new(Vec::new()),
+        },
+        env: FakeEnv { ids: Cell::new(0) },
+        lifecycle: Lifecycle {
+            ends: Rc::clone(&ends),
+        },
+    };
+    (runtime, ends)
+}
+
+#[test]
+fn stream_without_terminal_response_is_not_a_successful_turn() -> TestResult {
+    let truncated = "event: response.created\n\
+data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n\
+event: response.output_text.delta\n\
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n";
+    let (runtime, ends) = runtime_with(&[truncated]);
+
+    let result = runtime.run_turn(THREAD, "r1", "Continue");
+
+    let error = result
+        .err()
+        .ok_or("truncated stream became a successful turn")?;
+    assert!(error.to_string().contains("incomplete provider stream"));
+    assert_eq!(
+        runtime.provider.seen.borrow().len(),
+        1,
+        "no retry of a truncated stream"
+    );
+    assert!(ends.borrow().iter().all(|suspended| !suspended));
+    Ok(())
+}
+
+#[test]
+fn response_failed_with_error_payload_is_retried_then_succeeds() -> TestResult {
+    let failed = "event: response.failed\n\
+data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"boom\"}}}\n\n";
+    let incomplete = include_str!("../turn/fixtures/response-incomplete.sse");
+    let (runtime, _ends) = runtime_with(&[failed, incomplete]);
+
+    let turn = runtime.run_turn(THREAD, "r1", "Continue")?;
+
+    assert_eq!(runtime.provider.seen.borrow().len(), 2);
+    let terminal = turn.events.last().ok_or("missing terminal event")?;
+    assert_eq!(terminal["type"], "agent_end");
+    Ok(())
+}

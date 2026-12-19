@@ -110,11 +110,13 @@ fn ui_part(call: &ToolCall, db: &Value) -> Value {
     part
 }
 
-type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>);
+type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>, Vec<usize>, Vec<usize>);
 
 fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, FactoryError> {
     let mut db = Vec::new();
     let mut ui = Vec::new();
+    let mut starts = Vec::with_capacity(steps.count());
+    let mut call_ends = Vec::with_capacity(steps.count());
     let mut ends = Vec::with_capacity(steps.count());
     for (index, step) in steps.iter().enumerate() {
         if index > 0 {
@@ -125,6 +127,7 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
             db.push(start.clone());
             ui.push(start);
         }
+        starts.push(ui.len());
         for call in &step.calls {
             let mut part = db_part(call, ctx.created_at)?;
             if let Some(estimate) = ctx.estimate {
@@ -133,13 +136,14 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
             ui.push(ui_part(call, &part));
             db.push(part);
         }
+        call_ends.push(ui.len());
         if let Some((text, id)) = output_text_item(&step.response) {
             db.push(json!({"type":"text","text":text,"createdAt":ctx.timestamp,"providerMetadata":{"openai":{"itemId":id}}}));
             ui.push(json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":id},"mastra":{"createdAt":ctx.timestamp}}}));
         }
         ends.push(ui.len());
     }
-    Ok((db, ui, ends))
+    Ok((db, ui, starts, call_ends, ends))
 }
 
 fn model_metadata(ctx: &Context<'_>) -> Value {
@@ -186,16 +190,13 @@ fn step_value(
     ctx: &Context<'_>,
     db_message: &Value,
     ui_parts: &[Value],
+    ui_prefix: &[Value],
     messages: &mut Vec<Value>,
 ) -> (Value, Value) {
     let mut content = Vec::with_capacity(step.calls.len() * 2);
     let mut calls_json = Vec::with_capacity(step.calls.len());
     let mut results_json = Vec::with_capacity(step.calls.len());
-    for (call, part) in step
-        .calls
-        .iter()
-        .zip(&ui_parts[ui_parts.len() - step.calls.len()..])
-    {
+    for (call, part) in step.calls.iter().zip(ui_parts) {
         let metadata = &part["callProviderMetadata"];
         let (call_part, mut result_part) = call_and_result(call, metadata, &part["input"]);
         messages.push(json!({"content":[call_part],"role":"assistant"}));
@@ -224,7 +225,7 @@ fn step_value(
     }
     let text = output_text(&step.response);
     if let Some(text) = text
-        && let Some(part) = ui_parts.last()
+        && let Some(part) = ui_prefix.last()
     {
         let meta = &part["providerMetadata"];
         let part = json!({"type":"text","text":text,"providerOptions":meta});
@@ -241,7 +242,7 @@ fn step_value(
         "modelId": ctx.model_id,
         "modelMetadata": model_metadata(ctx),
         "timestamp": ctx.created_at,
-        "uiMessages": [ui_message(ctx, ui_parts)],
+        "uiMessages": [ui_message(ctx, ui_prefix)],
     });
     let value = json!({
         "content": content,
@@ -268,7 +269,7 @@ fn step_value(
 }
 
 pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> {
-    let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx)?;
+    let (db_all, ui_all, ui_starts, ui_call_ends, ui_ends) = assistant_parts(steps, ctx)?;
 
     let assistant = db_message(ctx, &db_all);
     let mut step_values = Vec::with_capacity(steps.count());
@@ -277,13 +278,13 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
     let mut tool_results = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
-        let ui_end = ui_ends[index];
         let (value, usage) = step_value(
             index,
             step,
             ctx,
             &assistant,
-            &ui_all[..ui_end],
+            &ui_all[ui_starts[index]..ui_call_ends[index]],
+            &ui_all[..ui_ends[index]],
             &mut messages,
         );
         if let Some(calls) = value["toolCalls"].as_array() {
@@ -422,6 +423,55 @@ mod tests {
                 .map(Vec::len),
             Some(4)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn text_between_calls_in_a_step_keeps_call_identity() -> Result<(), FactoryError> {
+        let first_call = ToolCall {
+            item_id: "fc_0".to_owned(),
+            call_id: "call_0".to_owned(),
+            name: "a".to_owned(),
+            arguments: "{\"input\":\"x\"}".to_owned(),
+            result: Ok(json!({"out":1})),
+        };
+        let second_call = ToolCall {
+            item_id: "fc_1".to_owned(),
+            call_id: "call_1".to_owned(),
+            name: "b".to_owned(),
+            arguments: "{\"input\":\"y\"}".to_owned(),
+            result: Ok(json!({"out":2})),
+        };
+        let mut reply = step(vec![first_call, second_call]);
+        reply.response["output"] = json!([
+            {"type":"function_call","id":"fc_0","call_id":"call_0","name":"a","arguments":"{\"input\":\"x\"}"},
+            {"type":"message","id":"msg_9","content":[{"type":"output_text","text":"done"}]},
+            {"type":"function_call","id":"fc_1","call_id":"call_1","name":"b","arguments":"{\"input\":\"y\"}"},
+        ]);
+        let steps = Steps::new(reply, vec![]);
+        let body = with_ctx(|ctx| project(&steps, ctx))?;
+        let first = &body["steps"][0];
+        let content = first["content"]
+            .as_array()
+            .ok_or_else(|| FactoryError::new("no content"))?;
+        assert_eq!(content[0]["toolCallId"], "call_0");
+        assert_eq!(content[0]["input"], json!({"input":"x"}));
+        assert_eq!(content[0]["providerOptions"]["openai"]["itemId"], "fc_0");
+        assert_eq!(content[2]["toolCallId"], "call_1");
+        assert_eq!(content[2]["input"], json!({"input":"y"}));
+        assert_eq!(content[2]["providerOptions"]["openai"]["itemId"], "fc_1");
+        assert_eq!(content[3]["toolCallId"], "call_1");
+        assert_eq!(content[3]["input"], json!({"input":"y"}));
+        assert_eq!(
+            first["toolCalls"][1]["payload"]["args"],
+            json!({"input":"y"})
+        );
+        assert_eq!(first["toolResults"][1]["payload"]["toolCallId"], "call_1");
+        let parts = first["response"]["uiMessages"][0]["parts"]
+            .as_array()
+            .ok_or_else(|| FactoryError::new("no parts"))?;
+        let kinds: Vec<&str> = parts.iter().filter_map(|p| p["type"].as_str()).collect();
+        assert_eq!(kinds, ["tool-a", "tool-b", "text"]);
         Ok(())
     }
 

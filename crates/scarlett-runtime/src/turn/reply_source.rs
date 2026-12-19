@@ -51,16 +51,16 @@ where
             });
         }
         let mut reducer = StreamReducer::for_provider(self.kind);
-        let mut raw = String::new();
+        let mut raw = Vec::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
-            raw.push_str(&String::from_utf8_lossy(&chunk));
+            raw.extend_from_slice(&chunk);
             reducer.push(&chunk, self.observer)?;
         }
         Ok(ProviderReply {
             status,
             body: reducer.require_complete(self.observer)?,
-            raw,
+            raw: String::from_utf8_lossy(&raw).into_owned(),
         })
     }
 }
@@ -153,6 +153,32 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn streamed_raw_preserves_multibyte_utf8_split_across_chunks() -> Result<(), FactoryError>
+    {
+        // "🙂" is F0 9F 99 82, split between two network chunks.
+        let provider = Chunked {
+            status: 200,
+            chunks: vec![
+                b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"\xF0\x9F",
+                b"\x99\x82\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}}\n\n",
+            ],
+        };
+        let observer = Events::default();
+        let source = Streamed {
+            kind: WireKind::OpenAi,
+            provider: &provider,
+            observer: &observer,
+        };
+
+        let reply = source.reply(&request()).await?;
+
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body["status"], "completed");
+        assert!(reply.raw.contains('\u{1F642}'));
+        assert!(!reply.raw.contains('\u{FFFD}'));
+        Ok(())
+    }
     #[tokio::test]
     async fn streamed_incomplete_response_is_terminal_and_preserves_output()
     -> Result<(), FactoryError> {

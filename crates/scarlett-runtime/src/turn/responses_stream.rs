@@ -83,6 +83,7 @@ impl StreamReducer {
         let event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
+        observer.event(&event);
         match event["type"].as_str() {
             Some("error" | "response.failed") if fail_fast => {
                 return Err(FactoryError::new(data.to_owned()));
@@ -97,7 +98,6 @@ impl StreamReducer {
             }
             _ => {}
         }
-        observer.event(&event);
         Ok(())
     }
 
@@ -224,5 +224,14 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
         reducer.push_observed(failed, &observer)?;
         assert_eq!(observer.0.into_inner(), vec!["error".to_owned()]);
         Ok(())
+    }
+
+    #[test]
+    fn fail_fast_failure_frame_reaches_observer_before_propagating() {
+        let failed = b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"message\":\"boom\"}}}\n\n";
+        let observer = Recorder(RefCell::new(Vec::new()));
+        let mut reducer = StreamReducer::new();
+        assert!(reducer.push(failed, &observer).is_err());
+        assert_eq!(observer.0.into_inner(), vec!["response.failed".to_owned()]);
     }
 }
