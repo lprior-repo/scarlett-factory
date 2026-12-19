@@ -21,7 +21,7 @@ pub const MAX_ATTEMPTS: u32 = 3;
 const BASE_DELAY_MS: u64 = 2000;
 
 pub fn is_retryable(status: u16) -> bool {
-    matches!(status, 408 | 409 | 429) || status >= 500
+    crate::turn::retry::is_retryable(status)
 }
 
 pub fn retry_delay_ms(attempt: u32) -> Option<u64> {

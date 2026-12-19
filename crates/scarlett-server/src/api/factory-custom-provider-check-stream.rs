@@ -1,4 +1,5 @@
 use reqwest::Response;
+use rig_core::http_client::framing::SseFramer;
 use rig_reqwest::reqwest;
 use serde_json::Value;
 
@@ -8,11 +9,6 @@ const MAX_REPLY_UNITS: usize = 4_000;
 
 #[derive(Default)]
 struct Stream {
-    line: Vec<u8>,
-    event: String,
-    has_data: bool,
-    first_line: bool,
-    after_cr: bool,
     reply: String,
     reply_units: usize,
     finish: Option<&'static str>,
@@ -20,10 +16,8 @@ struct Stream {
 }
 
 pub(super) async fn read(response: &mut Response, check: &Check) -> Result<Reply, Failure> {
-    let mut stream = Stream {
-        first_line: true,
-        ..Stream::default()
-    };
+    let mut stream = Stream::default();
+    let mut framer = SseFramer::with_limit(super::MAX_BYTES);
     let mut end = End::Finished;
     let mut invalid = None;
     read_chunks(response, |chunk, over_limit| {
@@ -31,7 +25,7 @@ pub(super) async fn read(response: &mut Response, check: &Check) -> Result<Reply
             end = End::BodyCap;
             return false;
         }
-        match stream.ingest(chunk) {
+        match stream.ingest(&mut framer, chunk) {
             Ok(true) => {
                 end = End::ReplyCap;
                 false
@@ -72,48 +66,12 @@ fn stream_failure(check: &Check, detail: String) -> Failure {
 }
 
 impl Stream {
-    fn ingest(&mut self, bytes: &[u8]) -> Result<bool, String> {
-        for &byte in bytes {
-            let preceding_cr = std::mem::replace(&mut self.after_cr, byte == b'\r');
-            match byte {
-                b'\n' if preceding_cr => (),
-                b'\r' | b'\n' => {
-                    if self.end_line()? {
-                        return Ok(true);
-                    }
-                }
-                value => self.line.push(value),
+    fn ingest(&mut self, framer: &mut SseFramer, bytes: &[u8]) -> Result<bool, String> {
+        for event in framer.push(bytes) {
+            if self.advance(&event.map_err(|error| error.to_string())?.data)? {
+                return Ok(true);
             }
         }
-        Ok(false)
-    }
-
-    fn end_line(&mut self) -> Result<bool, String> {
-        let line = String::from_utf8_lossy(&self.line);
-        let line = if std::mem::take(&mut self.first_line) {
-            line.strip_prefix('\u{feff}')
-                .map_or(line.as_ref(), |rest| rest)
-        } else {
-            line.as_ref()
-        };
-        if let Some(data) = line
-            .strip_prefix("data:")
-            .or_else(|| (line == "data").then_some(""))
-        {
-            if self.has_data {
-                self.event.push('\n');
-            }
-            self.event
-                .push_str(data.strip_prefix(' ').map_or(data, |data| data));
-            self.has_data = true;
-        } else if line.is_empty() && std::mem::take(&mut self.has_data) {
-            let mut event = std::mem::take(&mut self.event);
-            let result = self.advance(&event);
-            event.clear();
-            self.event = event;
-            return result;
-        }
-        self.line.clear();
         Ok(false)
     }
 
@@ -122,7 +80,7 @@ impl Stream {
             return Ok(false);
         }
         let value: Value = serde_json::from_str(event).map_err(|_| event.to_owned())?;
-        if let Some(error) = value.get("error") {
+        if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
             return Err(error
                 .get("message")
                 .and_then(Value::as_str)
@@ -203,6 +161,25 @@ impl Stream {
             finish_reason,
         })
     }
+}
+
+#[test]
+fn probe_handles_split_sse_and_distinguishes_null_from_provider_errors() {
+    let mut stream = Stream::default();
+    let mut framer = SseFramer::new();
+    let body = "\u{feff}data: {\"error\":null,\r\ndata: \"choices\":[{\"delta\":{\"content\":\"yes\"},\"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\n";
+    for byte in body.as_bytes().chunks(1) {
+        assert_eq!(stream.ingest(&mut framer, byte), Ok(false));
+    }
+    assert_eq!(stream.reply, "yes");
+    assert_eq!(stream.finish, Some("stop"));
+    assert_eq!(
+        stream.ingest(
+            &mut framer,
+            b"data: {\"error\":{\"message\":\"unavailable\"}}\n\n"
+        ),
+        Err("unavailable".to_owned())
+    );
 }
 
 fn valid_choice(choice: &Value) -> bool {
