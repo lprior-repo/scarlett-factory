@@ -212,6 +212,86 @@ fn tool_rounds(count: usize, args: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn controller_request_at_byte_budget_is_sent_and_one_byte_over_is_rejected()
+-> Result<(), FactoryError> {
+    let mut request = build_chat_request("test-model", &[], &[]);
+    request["messages"] = json!([
+        {"role": "system", "content": ""},
+        {"role": "user", "content": "hi"},
+    ]);
+    let empty_instructions_bytes = crate::turn::thread_history::serialized_size(&request)?;
+    let limit_bytes = CONTROLLER_REQUEST_TOKEN_BUDGET * REQUEST_BYTES_PER_ESTIMATED_TOKEN;
+    let instruction_len = limit_bytes
+        .checked_sub(empty_instructions_bytes)
+        .ok_or_else(|| FactoryError::new("base request exceeds controller byte budget"))?;
+
+    let run = |instructions: String| -> Result<(usize, Vec<Value>), FactoryError> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps: vec![vec![text_chunk("ok")]],
+            bodies: RefCell::new(Vec::new()),
+            calls: Cell::new(0),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut gate = AutoApprove { decisions: 0 };
+        let mut tools = EchoTools {
+            runs: 0,
+            cancel_after: None,
+            cancel: Arc::clone(&cancel),
+        };
+        let mut sink = SavedRows { saves: 0 };
+        let config = config(&instructions, 1, true);
+        let mut events = Vec::new();
+        drive(
+            &provider,
+            &config,
+            &mut gate,
+            &mut tools,
+            &mut sink,
+            &cancel,
+            &mut events,
+        )?;
+        Ok((provider.calls.get(), events))
+    };
+
+    let (calls, events) = run("I".repeat(instruction_len))?;
+    assert_eq!(calls, 1, "the exact byte limit is accepted");
+    assert_eq!(end_reason(&events), Some("complete"));
+
+    let (calls, events) = run("I".repeat(instruction_len + 1))?;
+    assert_eq!(
+        calls, 0,
+        "the first byte over limit is rejected before send"
+    );
+    assert_eq!(end_reason(&events), Some("budget_exhausted"));
+    Ok(())
+}
+
+#[test]
+fn request_budget_rounds_byte_estimates_up_and_rejects_overflowing_inputs() {
+    assert_eq!(remaining_request_budget(2, 6), Some(0));
+    assert_eq!(remaining_request_budget(2, 7), None);
+
+    let limit_bytes = CONTROLLER_REQUEST_TOKEN_BUDGET * REQUEST_BYTES_PER_ESTIMATED_TOKEN;
+    assert_eq!(
+        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, limit_bytes),
+        Some(0),
+    );
+    assert_eq!(
+        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, limit_bytes + 1),
+        None,
+    );
+    assert_eq!(remaining_request_budget(0, 0), Some(0));
+    assert_eq!(
+        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, usize::MAX),
+        None
+    );
+    assert_eq!(
+        remaining_request_budget(usize::MAX, usize::MAX),
+        Some(usize::MAX - usize::MAX.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN)),
+    );
+}
+#[test]
 fn cumulative_budget_exhausts_early_with_approvals() {
     let instructions = "I".repeat(30_000);
     let args = json!({"text": "x".repeat(6_000)}).to_string();

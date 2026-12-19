@@ -20,6 +20,14 @@ use crate::turn::thread_history::ThreadHistory;
 
 pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 
+const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
+const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
+
+fn remaining_request_budget(remaining_tokens: usize, serialized_bytes: usize) -> Option<usize> {
+    let estimated_tokens = serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN);
+    remaining_tokens.checked_sub(estimated_tokens)
+}
+
 pub trait IdSource {
     fn next_id(&mut self) -> String;
 }
@@ -273,10 +281,9 @@ fn controller_round(
     _: usize,
 ) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
     state.request["messages"] = Value::Array(std::mem::take(&mut state.chat));
-    let estimate = crate::turn::thread_history::serialized_size(&state.request)
-        .map_err(ControllerRoundError::Direct)?
-        .div_ceil(3);
-    let Some(remaining) = state.remaining.checked_sub(estimate) else {
+    let serialized_bytes = crate::turn::thread_history::serialized_size(&state.request)
+        .map_err(ControllerRoundError::Direct)?;
+    let Some(remaining) = remaining_request_budget(state.remaining, serialized_bytes) else {
         return Ok(RoundControl::Break(ControllerEnd::Finish(
             "budget_exhausted",
         )));
@@ -358,7 +365,7 @@ impl Turn<'_, '_> {
             request: build_chat_request(&self.config.model, &[], &self.config.tools),
             turn: &mut self,
             chat,
-            remaining: 131_072,
+            remaining: CONTROLLER_REQUEST_TOKEN_BUDGET,
         };
         let authenticated = authenticated.is_some();
         let result = futures_executor::block_on(round_driver::drive(&mut rounds, max_steps));

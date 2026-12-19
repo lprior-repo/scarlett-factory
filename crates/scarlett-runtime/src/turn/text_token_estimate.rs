@@ -21,6 +21,7 @@ static EMOJI_SEGMENT_REGEX: LazyLock<Option<Regex>> =
 pub enum TextTokenEstimateError {
     RegexPatternUnavailable,
     InvalidSegmentBoundary,
+    ArithmeticOverflow,
 }
 
 impl fmt::Display for TextTokenEstimateError {
@@ -32,6 +33,7 @@ impl fmt::Display for TextTokenEstimateError {
             Self::InvalidSegmentBoundary => {
                 formatter.write_str("token estimate produced an invalid UTF-8 segment boundary")
             }
+            Self::ArithmeticOverflow => formatter.write_str("token estimate arithmetic overflow"),
         }
     }
 }
@@ -71,14 +73,13 @@ pub fn estimate_observational_memory_text_tokens(
             let preceding = estimate_text_slice(text, cursor, separator.start(), emoji_pattern)?;
             let delimiter =
                 estimate_text_slice(text, separator.start(), separator.end(), emoji_pattern)?;
-            Ok::<(usize, usize), TextTokenEstimateError>((
-                separator.end(),
-                tokens.saturating_add(preceding).saturating_add(delimiter),
-            ))
+            let tokens = checked_add_tokens(tokens, preceding)?;
+            let tokens = checked_add_tokens(tokens, delimiter)?;
+            Ok::<(usize, usize), TextTokenEstimateError>((separator.end(), tokens))
         },
     )?;
     let trailing = estimate_text_slice(text, cursor, text.len(), emoji_pattern)?;
-    Ok(tokens.saturating_add(trailing))
+    checked_add_tokens(tokens, trailing)
 }
 
 pub fn observational_memory_text_annotation(
@@ -133,14 +134,10 @@ fn estimate_segment_tokens(
         });
     }
     if let Some((multiplier, divisor)) = language_chars_per_token(segment, emoji_pattern) {
-        return Ok(ceil_scaled_ratio(
-            segment.chars().count(),
-            multiplier,
-            divisor,
-        ));
+        return ceil_scaled_ratio(segment.chars().count(), multiplier, divisor);
     }
     if segment.chars().any(is_cjk_character) {
-        return Ok(estimate_cjk_tokens(segment));
+        return estimate_cjk_tokens(segment);
     }
     let utf16_length = segment.encode_utf16().count();
     if segment.chars().all(|character| character.is_ascii_digit()) {
@@ -173,26 +170,39 @@ fn language_chars_per_token(segment: &str, emoji_pattern: &Regex) -> Option<(usi
     }
 }
 
-fn estimate_cjk_tokens(segment: &str) -> usize {
-    let (kana_count, other_count) = segment.chars().fold(
+fn estimate_cjk_tokens(segment: &str) -> Result<usize, TextTokenEstimateError> {
+    let (kana_count, other_count) = segment.chars().try_fold(
         (0_usize, 0_usize),
         |(kana_count, other_count), character| {
             if is_kana_character(character) {
-                (kana_count.saturating_add(1), other_count)
+                Ok((checked_add_tokens(kana_count, 1)?, other_count))
             } else {
-                (kana_count, other_count.saturating_add(1))
+                Ok((kana_count, checked_add_tokens(other_count, 1)?))
             }
         },
-    );
-    other_count.saturating_add(ceil_scaled_ratio(kana_count, 20, 27))
+    )?;
+    let kana_tokens = ceil_scaled_ratio(kana_count, 20, 27)?;
+    checked_add_tokens(other_count, kana_tokens)
 }
 
-fn ceil_scaled_ratio(value: usize, multiplier: usize, divisor: usize) -> usize {
-    let quotient = value / divisor;
-    let remainder = value % divisor;
-    quotient
-        .saturating_mul(multiplier)
-        .saturating_add(remainder.saturating_mul(multiplier).div_ceil(divisor))
+fn ceil_scaled_ratio(
+    value: usize,
+    multiplier: usize,
+    divisor: usize,
+) -> Result<usize, TextTokenEstimateError> {
+    let quotient = (value / divisor)
+        .checked_mul(multiplier)
+        .ok_or(TextTokenEstimateError::ArithmeticOverflow)?;
+    let remainder = (value % divisor)
+        .checked_mul(multiplier)
+        .ok_or(TextTokenEstimateError::ArithmeticOverflow)?
+        .div_ceil(divisor);
+    checked_add_tokens(quotient, remainder)
+}
+
+fn checked_add_tokens(left: usize, right: usize) -> Result<usize, TextTokenEstimateError> {
+    left.checked_add(right)
+        .ok_or(TextTokenEstimateError::ArithmeticOverflow)
 }
 
 fn is_javascript_whitespace(character: char) -> bool {
@@ -386,4 +396,45 @@ fn is_cjk_character(character: char) -> bool {
 
 fn is_kana_character(character: char) -> bool {
     (0x3040..=0x30FF).contains(&u32::from(character))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        TextTokenEstimateError, ceil_scaled_ratio, checked_add_tokens,
+        estimate_observational_memory_text_tokens,
+    };
+
+    #[test]
+    fn scaled_token_ratios_round_up_only_past_boundaries() {
+        assert_eq!(ceil_scaled_ratio(26, 20, 27), Ok(20));
+        assert_eq!(ceil_scaled_ratio(27, 20, 27), Ok(20));
+        assert_eq!(ceil_scaled_ratio(28, 20, 27), Ok(21));
+    }
+
+    #[test]
+    fn scaled_token_ratios_handle_large_inputs_and_report_overflow() {
+        assert_eq!(
+            ceil_scaled_ratio(usize::MAX, 2, 3),
+            Ok((usize::MAX / 3) * 2 + ((usize::MAX % 3) * 2).div_ceil(3)),
+        );
+        assert_eq!(
+            ceil_scaled_ratio(usize::MAX, 2, 1),
+            Err(TextTokenEstimateError::ArithmeticOverflow),
+        );
+        assert_eq!(
+            checked_add_tokens(usize::MAX, 1),
+            Err(TextTokenEstimateError::ArithmeticOverflow),
+        );
+    }
+
+    #[test]
+    fn oversized_text_token_estimates_keep_boundary_rounding() -> Result<(), TextTokenEstimateError>
+    {
+        let exact = "ä".repeat(131_066);
+        let above = "ä".repeat(131_067);
+        assert_eq!(estimate_observational_memory_text_tokens(&exact)?, 50_410);
+        assert_eq!(estimate_observational_memory_text_tokens(&above)?, 50_411);
+        Ok(())
+    }
 }
