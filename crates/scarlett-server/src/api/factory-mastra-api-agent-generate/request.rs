@@ -14,7 +14,7 @@ use std::borrow::Cow;
 
 pub(super) fn active_tool_definitions<'a>(
     input: &'a Value,
-    agent: &Value,
+    agent: &'a Value,
     tool_policy: ToolPolicy,
 ) -> Option<(Vec<&'a str>, Vec<Value>)> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
@@ -28,6 +28,7 @@ pub(super) fn active_tool_definitions<'a>(
         ),
     };
     let mut definitions = Vec::new();
+    let mut registered: Vec<&'a str> = Vec::new();
     if tool_policy == ToolPolicy::Disabled {
         return Some((Vec::new(), definitions));
     }
@@ -58,8 +59,81 @@ pub(super) fn active_tool_definitions<'a>(
             "type":"function", "name":id, "description":tool.get("description")?.as_str()?,
             "parameters":parameters,"strict":false
         }));
+        registered.push(id);
     }
-    Some((active.unwrap_or_default(), definitions))
+    // Same rule as the runtime registry: the names a model is told are available are exactly
+    // the registered tools, in request order and without duplicates.
+    let available = match active {
+        None => registered,
+        Some(names) => {
+            let mut available: Vec<&'a str> = Vec::with_capacity(names.len());
+            for name in names {
+                if registered.contains(&name) && !available.contains(&name) {
+                    available.push(name);
+                }
+            }
+            available
+        }
+    };
+    Some((available, definitions))
+}
+
+#[cfg(test)]
+mod active_tool_tests {
+    use super::*;
+
+    fn agent() -> Value {
+        let tool = |id: &str| {
+            json!({
+                "id": id,
+                "description": "d",
+                "inputSchema": json!({"json": {"type":"object","properties":{}}}).to_string(),
+            })
+        };
+        json!({"tools": {"a": tool("alpha"), "b": tool("beta")}})
+    }
+
+    #[test]
+    fn active_tools_list_only_registered_names_once_in_request_order() {
+        let input = json!({"activeTools": ["beta", "ghost", "beta", "alpha"]});
+        let agent = agent();
+        let (available, definitions) =
+            active_tool_definitions(&input, &agent, ToolPolicy::Unspecified).unwrap();
+        assert_eq!(available, ["beta", "alpha"]);
+        let defined: Vec<&str> = definitions
+            .iter()
+            .map(|d| d["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(defined, ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_stale_active_name_is_never_offered_as_available() {
+        let input = json!({"activeTools": ["ghost"]});
+        let agent = agent();
+        let (available, definitions) =
+            active_tool_definitions(&input, &agent, ToolPolicy::Unspecified).unwrap();
+        assert!(available.is_empty() && definitions.is_empty());
+    }
+
+    #[test]
+    fn without_active_tools_every_registered_tool_is_available() {
+        let input = json!({});
+        let agent = agent();
+        let (available, definitions) =
+            active_tool_definitions(&input, &agent, ToolPolicy::Unspecified).unwrap();
+        assert_eq!(available, ["alpha", "beta"]);
+        assert_eq!(definitions.len(), 2);
+    }
+
+    #[test]
+    fn disabled_policy_offers_nothing() {
+        let input = json!({"activeTools": ["alpha"]});
+        let agent = agent();
+        let (available, definitions) =
+            active_tool_definitions(&input, &agent, ToolPolicy::Disabled).unwrap();
+        assert!(available.is_empty() && definitions.is_empty());
+    }
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {
