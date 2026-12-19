@@ -250,21 +250,104 @@ impl ToolRunner for SandboxToolRunner {
             };
             let (reply, receiver) = mpsc::channel();
             let stopped = || FactoryError::new("sandbox runner worker stopped".to_owned());
-            worker
-                .commands
-                .send(Command {
-                    spec,
-                    cancel: cancel_receiver,
-                    reply,
-                })
-                .map_err(|_| stopped())?;
-            receiver.recv().map_err(|_| stopped())
+            let dispatched = worker.commands.send(Command {
+                spec,
+                cancel: cancel_receiver,
+                reply,
+            });
+            match dispatched {
+                Ok(()) => receiver.recv().map_err(|_| stopped()),
+                Err(_) => Err(stopped()),
+            }
         })();
+        let outcome = match outcome {
+            Err(error) => {
+                // The worker thread died (a panic inside the supervisor is the
+                // reachable case): drop it so the next call spawns a fresh
+                // worker instead of failing every later call forever.
+                self.worker = None;
+                Err(error)
+            }
+            Ok(outcome) => Ok(outcome),
+        };
         if let Ok(mut guard) = self.cancel.lock() {
             *guard = None;
         }
         let outcome =
             outcome?.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
         Ok(outcome_json(&outcome))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORKER_STOPPED: &str = "sandbox runner worker stopped";
+
+    /// A worker whose thread takes one command and dies without replying,
+    /// like a panic inside the supervisor.
+    fn dying_worker() -> Worker {
+        let (commands, receiver) = mpsc::channel::<Command>();
+        let thread = thread::spawn(move || {
+            let _command = receiver.recv();
+        });
+        Worker {
+            commands,
+            thread: Some(thread),
+        }
+    }
+
+    #[test]
+    fn dead_worker_is_replaced_so_the_next_run_reaches_a_live_worker() {
+        // Nested roots make the supervisor reject the job in `Scope::new`
+        // before any toolchain, cache or sandbox state is consulted, so the
+        // test needs no environment variables and no external tools.
+        let worktree = tempfile::tempdir().expect("worktree");
+        let temp = worktree.path().join("scratch");
+        std::fs::create_dir(&temp).expect("temp root");
+        let mut runner = SandboxToolRunner {
+            roots: AllowedRoots {
+                worktree: worktree.path().to_path_buf(),
+                temp,
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/unused/bin/cargo"),
+                rustc: PathBuf::from("/unused/bin/rustc"),
+            },
+            limits: RunnerLimits::default(),
+            cancel: Arc::new(Mutex::new(None)),
+            worker: Some(dying_worker()),
+        };
+        let args = json!({"package": "slow"});
+
+        let error = runner
+            .run(RUN_CARGO_CHECK, &args)
+            .expect_err("a worker that died mid-job cannot answer");
+        assert!(error.to_string().contains(WORKER_STOPPED), "{error}");
+        assert!(
+            runner.worker.is_none(),
+            "the dead worker must be dropped so the next run respawns"
+        );
+        assert!(
+            runner.cancel.lock().expect("cancel slot").is_none(),
+            "the cancel slot must be cleared after a failed run"
+        );
+
+        // A fresh worker answers with the supervisor's own verdict, proving
+        // the job was dispatched and a reply came back.
+        let error = runner
+            .run(RUN_CARGO_CHECK, &args)
+            .expect_err("nested roots are rejected by the supervisor");
+        let message = error.to_string();
+        assert!(
+            message.contains("path escapes the allowed roots"),
+            "{message}"
+        );
+        assert!(!message.contains(WORKER_STOPPED), "{message}");
+        assert!(
+            runner.worker.is_some(),
+            "a live worker must be kept for later runs"
+        );
     }
 }
