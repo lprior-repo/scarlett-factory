@@ -1,24 +1,29 @@
+use std::future::{Future, pending};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::feed::dispatch_wake::publish_dispatch_wake;
+use crate::feed::memory_broker::MemoryBroker;
 use crate::pg::factory_dispatch_cycle::CycleClaims;
 use crate::pg::factory_dispatch_leases::{
     DeferredDecisionRow, LeaseClaim, PendingStartRow, claim_pending_starts_for_org,
 };
 use crate::pg::factory_dispatch_settle::{Admission, DecisionEffects};
 use crate::run_start::pending_start::PendingStart;
-use scarlett_core::contracts::factory_dispatch_cycle::Slot;
+use scarlett_core::contracts::factory_dispatch_cycle::{MaintenanceLane, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse};
 use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 
-use super::{LEASE_MS, PendingHandler, PendingStartDisposition, spawn_settlements, while_pending};
+use super::{
+    LEASE_MS, PendingHandler, PendingStartDisposition, Renewal, spawn_settlements, while_pending,
+};
 use crate::dispatcher::dispatcher::Dispatcher;
 use crate::dispatcher::effects::SystemClock;
 use crate::dispatcher::slots::SlotsLedger;
@@ -428,10 +433,48 @@ async fn expired_claim_cancels_the_handler_even_when_renewal_stalls() {
         handler,
         Duration::from_millis(1),
         Instant::now() + Duration::from_millis(15),
-        std::future::pending::<Option<Instant>>,
+        || pending::<Renewal>(),
     )
     .await;
     assert_eq!(outcome, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn transient_renewal_failures_do_not_cancel_a_completing_handler() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let outcome = while_pending(
+        async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            7
+        },
+        Duration::from_millis(10),
+        Instant::now() + Duration::from_millis(200),
+        || async {
+            if counter.fetch_add(1, Ordering::SeqCst) < 2 {
+                Renewal::Transient
+            } else {
+                Renewal::Extended(Instant::now() + Duration::from_secs(30))
+            }
+        },
+    )
+    .await;
+    assert_eq!(outcome, Some(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn completing_handler_wins_a_dead_heat_with_lease_expiry() {
+    let outcome = while_pending(
+        async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            42
+        },
+        Duration::from_millis(50),
+        Instant::now() + Duration::from_millis(100),
+        || pending::<Renewal>(),
+    )
+    .await;
+    assert_eq!(outcome, Some(42));
 }
 
 #[tokio::test]
@@ -442,7 +485,7 @@ async fn failed_renewal_stops_the_handler_before_expiry() {
             std::future::pending::<()>(),
             Duration::from_millis(1),
             Instant::now() + Duration::from_secs(10),
-            || async { None },
+            || async { Renewal::Lost },
         ),
     )
     .await;
@@ -514,7 +557,7 @@ async fn exercise_row_lock(
         Ok::<_, sqlx::Error>(false)
     };
     let renew = || async {
-        sqlx::query(&format!(
+        match sqlx::query(&format!(
             "UPDATE {table} SET settled = settled
              WHERE id=1 AND lease_owner=$1 AND claim_generation=$2"
         ))
@@ -522,8 +565,10 @@ async fn exercise_row_lock(
         .bind(CLAIM_GENERATION)
         .execute(pool)
         .await
-        .ok()?;
-        Some(Instant::now() + Duration::from_secs(4))
+        {
+            Ok(_) => Renewal::Extended(Instant::now() + Duration::from_secs(4)),
+            Err(_) => Renewal::Transient,
+        }
     };
     let result = tokio::time::timeout(
         Duration::from_secs(4),
@@ -542,4 +587,71 @@ async fn exercise_row_lock(
         .await?;
     assert!(settled);
     Ok(())
+}
+
+#[derive(Clone)]
+struct NeverMaintenance;
+
+impl super::MaintenanceHandler for NeverMaintenance {
+    fn enabled(&self, _lane: MaintenanceLane) -> bool {
+        false
+    }
+
+    fn step(&self, _lane: MaintenanceLane) -> impl Future<Output = Result<u64, String>> + Send {
+        std::future::ready(Ok(0))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycle() {
+    let broker = MemoryBroker::new();
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let wake = Arc::new(Notify::new());
+    let ledger = SlotsLedger::new();
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/dispatcher_unit")
+        .expect("lazy pool is valid");
+    let mut dispatcher = Dispatcher::with_ledger("owner-a", pool, DispatchLimits::DEFAULT, ledger);
+    let effects = Effects;
+    let handler = FailingHandler;
+    let maintenance_handler = NeverMaintenance;
+    let publisher = tokio::spawn({
+        let broker = broker.clone();
+        async move {
+            for _ in 0..3 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                publish_dispatch_wake(&broker, "replica-b").expect("peer wake publishes");
+            }
+        }
+    });
+    let shutdown_signal = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        shutdown_tx.send(true).expect("shutdown value sent");
+    });
+    let start = Instant::now();
+    let report = timeout(
+        Duration::from_secs(30),
+        super::serve_with_drain_budget(
+            super::Serve {
+                dispatcher: &mut dispatcher,
+                broker: &broker,
+                origin: "replica-a",
+                wake,
+                shutdown: &mut shutdown_rx,
+                decision_effects: &effects,
+                pending_handler: &handler,
+                maintenance: maintenance_handler,
+            },
+            Duration::from_secs(3),
+        ),
+    )
+    .await
+    .expect("serve loop exits after shutdown");
+    publisher.await.expect("publisher task completes");
+    shutdown_signal.await.expect("shutdown signal completes");
+    assert_eq!(report.settled, 0);
+    assert!(!report.shutdown_timed_out);
+    assert!(
+        start.elapsed() <= Duration::from_secs(8),
+        "the loop must exit promptly after shutdown under sustained wake pressure"
+    );
 }

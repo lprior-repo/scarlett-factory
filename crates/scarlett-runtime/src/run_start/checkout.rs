@@ -1,8 +1,6 @@
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use crate::artifacts::ArtifactStore;
 use crate::run_start::session::RunBinding;
@@ -382,7 +380,7 @@ impl Checkout {
                 line.ends_with(&format!("\t{target}")) || line == format!("ref: {target}\tHEAD")
             })
         {
-            return Err("publishing requires a new non-default branch".into());
+            return Err("publishing requires a new non-default branch; select a fresh target and re-run independent verification".into());
         }
         let commit = git.local(&[
             "-c",
@@ -397,14 +395,7 @@ impl Checkout {
             message,
         ])?;
         let mut push = git.command(remote)?;
-        push.args([
-            "push",
-            "--porcelain",
-            &format!("--force-with-lease={target}:"),
-            remote_url,
-            &format!("{commit}:{target}"),
-        ]);
-        push_if_active(&mut push, active)?;
+        publication::push_verified(&mut push, remote_url, &commit, &target, active)?;
         Ok(commit)
     }
 }
@@ -965,32 +956,6 @@ fn validate_git_ca_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn push_if_active(command: &mut Command, mut active: impl FnMut() -> bool) -> Result<(), String> {
-    use rustix::process::{Pid, Signal, kill_process_group};
-    if !active() {
-        return Err("No active writable repository binding".into());
-    }
-    let mut child = command
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Git failed to start: {e}"))?;
-    loop {
-        std::thread::sleep(Duration::from_millis(100));
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("Git push failed ({status})")),
-            Ok(None) if active() => continue,
-            Ok(None) | Err(_) => break,
-        }
-    }
-    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-    let _ = child.wait();
-    Err("Git push interrupted, verify the remote branch before retrying".into())
-}
-
 fn set_private_permissions(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
@@ -1001,25 +966,7 @@ fn set_private_permissions(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::cell::Cell;
     use std::error::Error;
-
-    #[test]
-    fn revocation_prevents_spawn_and_interrupts_a_running_push() {
-        let result = push_if_active(&mut Command::new("/nonexistent"), || false);
-        assert_eq!(
-            result,
-            Err("No active writable repository binding".to_owned())
-        );
-        let first = Cell::new(true);
-        let result = push_if_active(Command::new("/usr/bin/sleep").arg("5"), || {
-            first.replace(false)
-        });
-        assert_eq!(
-            result,
-            Err("Git push interrupted, verify the remote branch before retrying".to_owned())
-        );
-    }
 
     #[test]
     fn revision_requires_a_full_commit_hash() {

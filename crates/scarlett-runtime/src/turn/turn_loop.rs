@@ -369,7 +369,7 @@ where
     match state.run.next_step() {
         Ok(AgentRunStep::CallModel { .. }) => {
             if lifecycle.is_cancelled() {
-                return Err(TurnFailure::Other(FactoryError::new("turn was cancelled")));
+                return Err(cancelled_error());
             }
             let request = wire
                 .request(&state.transcript, &tools.set)
@@ -459,6 +459,9 @@ where
     let mut answers = Vec::with_capacity(decided.len());
     let mut parts = Vec::with_capacity(decided.len());
     for (call, input, denial) in decided {
+        if lifecycle.is_cancelled() {
+            return Err(cancelled_error());
+        }
         let (result, output) = match denial {
             None => {
                 let result = run_tool(tools, call.name(), &input).await;
@@ -515,7 +518,11 @@ fn step_usage(body: &Value) -> Usage {
     let mut total = Usage::default();
     total.input_tokens = usage["input_tokens"].as_u64();
     total.output_tokens = usage["output_tokens"].as_u64();
-    total.cached_input_tokens = usage["cache_read_input_tokens"].as_u64();
+    // Anthropic reports `cache_read_input_tokens`; Responses nests cached
+    // tokens under `input_tokens_details.cached_tokens`.
+    total.cached_input_tokens = usage["cache_read_input_tokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64());
     total.cache_creation_input_tokens = usage["cache_creation_input_tokens"].as_u64();
     total
 }
@@ -542,6 +549,10 @@ fn api_error(reply: ProviderReply) -> TurnFailure {
 
 fn run_error(error: PromptError) -> TurnFailure {
     TurnFailure::Other(FactoryError::new(error.to_string()))
+}
+
+fn cancelled_error() -> TurnFailure {
+    TurnFailure::Other(FactoryError::new("turn was cancelled"))
 }
 
 fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
@@ -661,5 +672,29 @@ pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, F
             "responseBody": response_body,
         })),
         Err(TurnFailure::Other(error)) => Err(error.clone()),
+    }
+}
+
+#[cfg(test)]
+mod step_usage_tests {
+    use super::step_usage;
+    use serde_json::json;
+
+    #[test]
+    fn responses_cached_tokens_are_reported() {
+        let usage = step_usage(&json!({"usage": {
+            "input_tokens": 20, "output_tokens": 3,
+            "input_tokens_details": {"cached_tokens": 12}
+        }}));
+        assert_eq!(usage.cached_input_tokens, Some(12));
+    }
+
+    #[test]
+    fn anthropic_cache_read_takes_precedence() {
+        let usage = step_usage(&json!({"usage": {
+            "input_tokens": 5, "cache_read_input_tokens": 7,
+            "input_tokens_details": {"cached_tokens": 99}
+        }}));
+        assert_eq!(usage.cached_input_tokens, Some(7));
     }
 }

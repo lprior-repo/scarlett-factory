@@ -1,6 +1,7 @@
 use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
+    thread_admission_depth,
 };
 use scarlett_runtime::pg::mastra_memory::{MemoryError, NewMessage, Order};
 use serde_json::{Value, json};
@@ -439,6 +440,92 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
             messages[1]["content"]["parts"][0]["text"],
             json!("own scope")
         );
+        Ok(())
+    })
+    .await
+}
+
+/// Two identical settlements race on one live effect row. The thread-row
+/// lock serializes them: the first commits the pair and the receipt, the
+/// second replays the terminal receipt. Exactly one caller may see
+/// already_settled=false, the pair must land once, and the slot must be
+/// released exactly once.
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn concurrent_identical_settlements_commit_exactly_one_pair()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    with_scratch(|pool, _options| async move {
+        const THREAD: &str = "settle-concurrent";
+        const RESOURCE: &str = "resource-alpha";
+        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
+        let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
+        let ClaimOutcome::Claimed(_, _) = claimed else {
+            return Err(io::Error::other(format!("expected Claimed, got {claimed:?}")).into());
+        };
+        let permission = begin_effect(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &admitted.admission_id,
+            1,
+            "owner-1",
+            600_000,
+        )
+        .await?;
+        let settlement = Settlement::Completed {
+            detail: json!({"status": "ok"}),
+            user: NewMessage {
+                id: "msg-conc-user",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                role: "user",
+                content: v2_text_body("concurrent prompt"),
+                created_at: Some("2026-12-16T10:00:00.000Z"),
+            },
+            assistant: NewMessage {
+                id: "msg-conc",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                role: "assistant",
+                content: v2_text_body("concurrent answer"),
+                created_at: Some("2026-12-16T10:00:01.000Z"),
+            },
+        };
+        let pool_a = pool.clone();
+        let pool_b = pool.clone();
+        let permission_a = permission.clone();
+        let permission_b = permission.clone();
+        let settlement_a = settlement.clone();
+        let settlement_b = settlement.clone();
+        let (first, second) = tokio::join!(
+            settle_admission_turn(&pool_a, RESOURCE, THREAD, &permission_a, &settlement_a),
+            settle_admission_turn(&pool_b, RESOURCE, THREAD, &permission_b, &settlement_b),
+        );
+        let first = first?;
+        let second = second?;
+        assert_eq!(first.state, AdmissionState::Completed);
+        assert_eq!(second.state, AdmissionState::Completed);
+        let fresh = usize::from(!first.already_settled) + usize::from(!second.already_settled);
+        assert_eq!(
+            fresh, 1,
+            "exactly one concurrent settle may commit as fresh"
+        );
+        assert_eq!(
+            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            2,
+            "the racing settlements must append the pair exactly once"
+        );
+        assert_eq!(
+            thread_admission_depth(&pool, RESOURCE, THREAD).await?,
+            0,
+            "a completed admission must release its slot exactly once"
+        );
+        let read = read_admission(&pool, RESOURCE, THREAD, &admitted.admission_id)
+            .await?
+            .ok_or_else(|| io::Error::other("admission vanished after concurrent settle"))?;
+        assert_eq!(read.state, AdmissionState::Completed);
+        assert!(read.settled_at.is_some());
         Ok(())
     })
     .await

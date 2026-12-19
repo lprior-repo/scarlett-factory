@@ -187,7 +187,10 @@ impl<'a, E: Env> Recorder<'a, E> {
             "error" => self.frame_error(ev),
             "response.failed" => self.response_failed(ev),
             "response.completed" if !self.parked.get() => {
-                self.close_text(Some(&ev["response"]["usage"]), None);
+                let usage = ev
+                    .pointer("/response/usage")
+                    .filter(|usage| usage.is_object());
+                self.close_text(usage, None);
             }
             "response.incomplete" => {
                 let usage = ev

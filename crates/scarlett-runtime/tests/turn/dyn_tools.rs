@@ -259,6 +259,27 @@ fn disabled_name_is_removed_even_when_a_plugin_supplied_it() -> Result<(), Facto
 }
 
 #[test]
+fn empty_tool_name_fails_closed_at_assembly() {
+    let mut s = sources();
+    s.base = vec![tool("", "empty")];
+
+    match assemble(s) {
+        Err(err) => assert_eq!(err.0, "tool name must not be empty"),
+        Ok(_) => panic!("an empty tool name must fail closed at assembly"),
+    }
+}
+
+#[test]
+fn disabled_empty_tool_name_does_not_fail_assembly() -> Result<(), FactoryError> {
+    let mut s = sources();
+    s.base = vec![tool("", "empty"), tool("ok", "base")];
+    s.disabled = vec![String::new()];
+
+    assert_eq!(listing(s)?, pairs(&[("ok", "base")]));
+    Ok(())
+}
+
+#[test]
 fn background_plugin_is_flagged_only_when_background_tools_are_off() -> Result<(), FactoryError> {
     let mut off = sources();
     off.plugins = vec![plugin("bg", "plugin", true), plugin("fg", "plugin", false)];

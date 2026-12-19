@@ -994,3 +994,6 @@ impl Turn<'_, '_> {
         ));
     }
 }
+
+#[cfg(test)]
+mod budget_tests;

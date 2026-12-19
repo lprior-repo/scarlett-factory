@@ -133,6 +133,10 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
     }
     background_disabled.retain(|name| tools.contains(name));
 
+    if tools.0.iter().any(|tool| tool.name.is_empty()) {
+        return Err(FactoryError::new("tool name must not be empty"));
+    }
+
     Ok(DynTools {
         tools: tools.0,
         background_disabled,

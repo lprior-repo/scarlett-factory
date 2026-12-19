@@ -31,7 +31,9 @@ where
     RenewFut: Future<Output = Result<bool, R>>,
     Effect: Future<Output = Result<T, X>>,
 {
-    let period = Duration::from_millis(u64::try_from((lease_ms / 3).max(0)).unwrap_or(0));
+    // A zero period would turn the renewal loop into a busy spin against the database.
+    let period_ms = lease_ms.div_euclid(3).max(1);
+    let period = Duration::from_millis(u64::try_from(period_ms).unwrap_or(1));
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let renewals = renew_until_stopped(lease_ms, period, &renew, stop_rx);
     let run = async {
@@ -67,10 +69,52 @@ where
         if !ticked {
             return failure;
         }
-        failure = match renew(now_ms() + lease_ms).await {
-            Ok(true) => failure,
-            Ok(false) => Some(LeaseFailure::Lost),
-            Err(error) => Some(LeaseFailure::Renewal(error)),
+        match renew(now_ms() + lease_ms).await {
+            // A successful renewal proves the lease is alive: clear any transient
+            // failure recorded by an earlier tick so it cannot postpone a healthy run.
+            Ok(true) => failure = None,
+            // A definitive loss cannot be undone by renewing: any later claim fences
+            // this token, so further renewals would only hammer the database.
+            Ok(false) => return Some(LeaseFailure::Lost),
+            Err(error) => failure = Some(LeaseFailure::Renewal(error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_lease;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn recovered_transient_renewal_failure_does_not_taint_a_healthy_run() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let renew_calls = Arc::clone(&calls);
+        let renew = move |_expires_at: i64| {
+            let calls = Arc::clone(&renew_calls);
+            async move {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Err::<bool, String>("transient db blip".to_owned())
+                } else {
+                    Ok(true)
+                }
+            }
         };
+        let effect = async {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            Ok::<u8, String>(7)
+        };
+        let outcome = with_lease(60, renew, effect).await;
+        assert!(
+            matches!(outcome, Ok(7)),
+            "a renewal failure recovered by a later successful renewal must not taint the run, got {outcome:?}"
+        );
+        assert!(
+            calls.load(Ordering::SeqCst) >= 2,
+            "the test must exercise at least one failed followed by one successful renewal, got {}",
+            calls.load(Ordering::SeqCst)
+        );
     }
 }

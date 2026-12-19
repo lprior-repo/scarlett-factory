@@ -19,10 +19,11 @@ export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
 cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
 cargo build --locked -p scarlett-server --example acceptance
+cargo build --locked --manifest-path rust/tools/parity-support/Cargo.toml
 bash scripts/with-compiler.sh bash scripts/verified-one.sh
 ```
 
-For all seven cases in one invocation, use `cargo run --locked -p scarlett-server --example acceptance -- live` from the checkout root with the same debug binaries and fixture prerequisites. Use `hybrid` instead to request a live proposal and scripted tool calls. Neither mode falls back to the other. The Rust driver runs the disposable shell fixture, stops on failure, and writes a JSON verdict to stdout with the checkout HEAD, lockfile digest, timings and case records. HEAD identifies the checkout, not the provenance of prebuilt binaries. Private lab paths go to stderr. This checks guided execution with explicit approvals, not autonomous release.
+For all seven cases in one invocation, use `bash scripts/with-compiler.sh "$CARGO_TARGET_DIR/debug/examples/acceptance" live` from the checkout root with the same debug binaries and fixture prerequisites. Use `hybrid` instead to request a live proposal and scripted tool calls. Neither mode falls back to the other. Append one case name to select a single case. The Rust driver manages the private database, workers, approvals, independent verification and restart. It stops on failure and writes a JSON verdict to stdout with the checkout HEAD, lockfile digest, timings and case records. HEAD identifies the checkout, not the provenance of prebuilt binaries. Private lab paths go to stderr. This checks guided execution with explicit approvals, not autonomous release.
 
 1. Inspect the local review certificate. Require complete deterministic evidence and zero model reviews. Force the strict reviewer offline and require a rejected certificate. This separately tests reviewer availability handling. The board reviews its configured Verified Factory source files.
 2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.

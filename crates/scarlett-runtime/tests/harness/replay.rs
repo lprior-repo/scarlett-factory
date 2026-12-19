@@ -282,6 +282,32 @@ data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n";
 }
 
 #[test]
+fn completed_response_without_usage_emits_no_zero_usage_update() -> TestResult {
+    let completed = "event: response.output_item.added\n\
+data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n\
+event: response.output_text.delta\n\
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n\
+event: response.completed\n\
+data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\",\"annotations\":[]}]}]}}\n\n";
+    let (runtime, _ends) = runtime_with(&[completed]);
+
+    let turn = runtime.run_turn(THREAD, "r1", "Continue")?;
+
+    assert!(
+        turn.events
+            .iter()
+            .all(|event| event["type"] != "usage_update"),
+        "absent usage must not be zero-filled"
+    );
+    assert!(
+        turn.events
+            .iter()
+            .any(|event| event["type"] == "message_end")
+    );
+    Ok(())
+}
+
+#[test]
 fn response_failed_with_error_payload_is_retried_then_succeeds() -> TestResult {
     let failed = "event: response.failed\n\
 data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"boom\"}}}\n\n";

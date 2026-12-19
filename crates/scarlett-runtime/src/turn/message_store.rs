@@ -73,3 +73,60 @@ pub fn mark_owner_change(
         .collect();
     store.save_messages(&messages)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_signal_with_nameless_author_matches_production_shape() {
+        // The server caller (write_owner_signals) always passes Author { name: None }.
+        #[derive(Default)]
+        struct Recording(std::cell::RefCell<Vec<Value>>);
+        impl MessageStore for Recording {
+            fn save_messages(&self, messages: &[Value]) -> Result<(), FactoryError> {
+                self.0.borrow_mut().extend_from_slice(messages);
+                Ok(())
+            }
+        }
+        let store = Recording::default();
+        mark_owner_change(
+            &store,
+            &[SignalThread {
+                id: "s1".to_owned(),
+                resource_id: "p1".to_owned(),
+            }],
+            &Author {
+                id: "local".to_owned(),
+                name: None,
+            },
+            || "u1".to_owned(),
+            "2026-12-19T00:00:00.000Z",
+        )
+        .unwrap();
+        let saved = store.0.borrow();
+        let message = &saved[0];
+        assert_eq!(message["id"], "u1");
+        assert_eq!(
+            message["content"]["metadata"]["signal"]["id"],
+            message["id"]
+        );
+        assert_eq!(
+            message["content"]["metadata"]["signal"]["createdAt"],
+            message["createdAt"]
+        );
+        assert_eq!(
+            message["content"]["metadata"]["signal"]["author"]["id"],
+            "local"
+        );
+        assert!(
+            message["content"]["metadata"]["signal"]["author"]
+                .get("name")
+                .is_none()
+        );
+        assert_eq!(
+            message["content"]["parts"][0]["text"],
+            "A teammate took ownership"
+        );
+    }
+}

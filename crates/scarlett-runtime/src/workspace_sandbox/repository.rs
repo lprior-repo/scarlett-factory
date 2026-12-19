@@ -113,7 +113,9 @@ impl RepoStartHooks {
         let workdir = Path::new(&self.spec.working_directory);
         if workdir.join(".git").exists() {
             let remote = self.git(&["config", "--get", "remote.origin.url"], None)?;
-            if remote.success && remote.stdout.trim() == self.plan.clone_url {
+            let stored = remote.stdout.trim().trim_end_matches('/');
+            let wanted = self.plan.clone_url.trim_end_matches('/');
+            if remote.success && stored == wanted {
                 return Ok(());
             }
         }
@@ -423,6 +425,20 @@ mod tests {
 
         assert_eq!(error, "Repository clone URL must be https.");
         assert!(!workdir.join(".git").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn restart_with_trailing_slash_clone_url_keeps_uncommitted_work() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", None);
+        start(&mut hooks).map_err(io::Error::other)?;
+        fs::write(workdir.join("draft.txt"), "keep")?;
+        hooks.plan.clone_url.push('/');
+
+        start(&mut hooks).map_err(io::Error::other)?;
+
+        assert_eq!(fs::read_to_string(workdir.join("draft.txt"))?, "keep");
         Ok(())
     }
 

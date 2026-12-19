@@ -1,7 +1,7 @@
 use scarlett_core::contracts::factory_dispatch_policy::DecisionLane;
 use scarlett_core::guards;
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug)]
@@ -233,7 +233,8 @@ fn decision_claim_sql(filter: &str) -> String {
         ), updated AS (
             UPDATE factory_deferred_decisions AS d
             SET status = 'leased', attempts = d.attempts + 1, claim_generation = d.claim_generation + 1,
-                lease_owner = {owner}, lease_expires_at = to_timestamp($4::float8 / 1000::float8),
+                lease_owner = {owner},
+                lease_expires_at = greatest(to_timestamp($4::float8 / 1000::float8), clock_timestamp()),
                 last_error = NULL, failure_code = NULL,
                 updated_at = to_timestamp($1::float8 / 1000::float8)
             FROM picked
@@ -245,8 +246,8 @@ fn decision_claim_sql(filter: &str) -> String {
     )
 }
 
-async fn claim_decisions(
-    pool: &PgPool,
+async fn claim_decisions<'e, E: PgExecutor<'e>>(
+    executor: E,
     lease: LeaseClaim<'_>,
     filter: &str,
     org_id: Option<&str>,
@@ -258,9 +259,9 @@ async fn claim_decisions(
         .bind(lease.owner_id)
         .bind(lease.lease_expires_at_ms as f64);
     let rows = if let Some(org_id) = org_id {
-        query.bind(org_id).fetch_all(pool).await?
+        query.bind(org_id).fetch_all(executor).await?
     } else {
-        query.fetch_all(pool).await?
+        query.fetch_all(executor).await?
     };
     rows.iter().map(decision_from_row).collect()
 }
@@ -276,7 +277,8 @@ fn pending_start_claim_sql(org_scoped: bool) -> String {
         ), updated AS (
             UPDATE factory_pending_starts AS p
             SET status = 'leased', attempts = p.attempts + 1, claim_generation = p.claim_generation + 1,
-                lease_owner = {lease_owner}, lease_expires_at = to_timestamp($4::float8 / 1000::float8),
+                lease_owner = {lease_owner},
+                lease_expires_at = greatest(to_timestamp($4::float8 / 1000::float8), clock_timestamp()),
                 updated_at = to_timestamp($1::float8 / 1000::float8)
             FROM picked
             WHERE p.id = picked.id
@@ -292,15 +294,17 @@ fn pending_start_claim_sql(org_scoped: bool) -> String {
     )
 }
 
-pub async fn claim_deferred_decisions(
-    pool: &PgPool,
+/// Claims run on any executor so a dispatch cycle can lease every stage inside one
+/// transaction and roll all of them back together.
+pub async fn claim_deferred_decisions<'e, E: PgExecutor<'e>>(
+    executor: E,
     claim: DecisionClaim<'_>,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    claim_decisions(pool, claim.lease, &lane_predicate(claim.lane), None).await
+    claim_decisions(executor, claim.lease, &lane_predicate(claim.lane), None).await
 }
 
-pub async fn claim_supported_decisions(
-    pool: &PgPool,
+pub async fn claim_supported_decisions<'e, E: PgExecutor<'e>>(
+    executor: E,
     claim: DecisionClaim<'_>,
     org_id: &str,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
@@ -313,7 +317,7 @@ pub async fn claim_supported_decisions(
          AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))",
         lane_predicate(claim.lane)
     );
-    claim_decisions(pool, claim.lease, &filter, Some(org_id)).await
+    claim_decisions(executor, claim.lease, &filter, Some(org_id)).await
 }
 
 pub async fn claim_gitlab_authoring(
@@ -335,8 +339,8 @@ pub async fn claim_gitlab_authoring(
     claim_decisions(pool, lease, filter, Some(org_id)).await
 }
 
-pub async fn claim_pending_starts(
-    pool: &PgPool,
+pub async fn claim_pending_starts<'e, E: PgExecutor<'e>>(
+    executor: E,
     claim: LeaseClaim<'_>,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
     let rows = sqlx::query(&pending_start_claim_sql(false))
@@ -344,13 +348,13 @@ pub async fn claim_pending_starts(
         .bind(claim.limit)
         .bind(claim.owner_id)
         .bind(claim.lease_expires_at_ms as f64)
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await?;
     rows.iter().map(pending_start_from_row).collect()
 }
 
-pub async fn claim_pending_starts_for_org(
-    pool: &PgPool,
+pub async fn claim_pending_starts_for_org<'e, E: PgExecutor<'e>>(
+    executor: E,
     claim: LeaseClaim<'_>,
     org_id: &str,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
@@ -360,26 +364,26 @@ pub async fn claim_pending_starts_for_org(
         .bind(claim.owner_id)
         .bind(claim.lease_expires_at_ms as f64)
         .bind(org_id)
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await?;
     rows.iter().map(pending_start_from_row).collect()
 }
 
 const RENEW_DECISION: &str = "UPDATE factory_deferred_decisions
-    SET lease_expires_at = to_timestamp($7::float8 / 1000::float8),
+    SET lease_expires_at = greatest(to_timestamp($7::float8 / 1000::float8), clock_timestamp()),
         updated_at = to_timestamp($8::float8 / 1000::float8)
     WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
       AND status = 'leased' AND lease_owner = $4
       AND claim_generation = $5 AND delivery_generation = $6
-      AND lease_expires_at > to_timestamp($8::float8 / 1000::float8)";
+      AND lease_expires_at > greatest(to_timestamp($8::float8 / 1000::float8), clock_timestamp())";
 
 const RENEW_PENDING_START: &str = "UPDATE factory_pending_starts
-    SET lease_expires_at = to_timestamp($6::float8 / 1000::float8),
+    SET lease_expires_at = greatest(to_timestamp($6::float8 / 1000::float8), clock_timestamp()),
         updated_at = to_timestamp($7::float8 / 1000::float8)
     WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
       AND status = 'leased' AND lease_owner = $4
       AND claim_generation = $5
-      AND lease_expires_at > to_timestamp($7::float8 / 1000::float8)";
+      AND lease_expires_at > greatest(to_timestamp($7::float8 / 1000::float8), clock_timestamp())";
 
 pub async fn renew_deferred_decision(
     pool: &PgPool,
@@ -432,7 +436,7 @@ pub async fn defer_pending_start(
              updated_at = to_timestamp($7::float8 / 1000.0)
          WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
            AND status = 'leased' AND lease_owner = $4 AND claim_generation = $5
-           AND lease_expires_at > to_timestamp($7::float8 / 1000::float8)",
+           AND lease_expires_at > greatest(to_timestamp($7::float8 / 1000::float8), clock_timestamp())",
     )
     .bind(identity.id)
     .bind(identity.org_id)
@@ -500,7 +504,7 @@ async fn settle_decision(
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4
           AND claim_generation = $5 AND delivery_generation = $6
-          AND lease_expires_at > to_timestamp($8::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($8::float8 / 1000::float8), clock_timestamp())
         RETURNING {DECISION_COLUMNS}"
     );
     sqlx::query(&sql)
@@ -554,7 +558,7 @@ pub async fn postpone_deferred_decision(
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4
           AND claim_generation = $5 AND delivery_generation = $6
-          AND lease_expires_at > to_timestamp($8::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($8::float8 / 1000::float8), clock_timestamp())
         RETURNING {DECISION_COLUMNS}"
     );
     sqlx::query(&sql)
@@ -589,7 +593,7 @@ pub async fn propose_deferred_decision(
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4
           AND claim_generation = $5 AND delivery_generation = $6
-          AND lease_expires_at > to_timestamp($7::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($7::float8 / 1000::float8), clock_timestamp())
         RETURNING {DECISION_COLUMNS}"
     );
     sqlx::query(&sql)
@@ -630,7 +634,7 @@ pub async fn fail_deferred_decision(
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4
           AND claim_generation = $5 AND delivery_generation = $6
-          AND lease_expires_at > to_timestamp($12::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($12::float8 / 1000::float8), clock_timestamp())
         RETURNING {DECISION_COLUMNS}"
     );
     sqlx::query(&sql)
@@ -667,7 +671,7 @@ pub async fn complete_pending_start(
             updated_at = to_timestamp($6::float8 / 1000::float8)
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4 AND claim_generation = $5
-          AND lease_expires_at > to_timestamp($6::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($6::float8 / 1000::float8), clock_timestamp())
         RETURNING {PENDING_START_COLUMNS}"
     );
     sqlx::query(&sql)
@@ -745,7 +749,7 @@ pub async fn update_pending_claim(
         "UPDATE factory_pending_starts
          SET status = $7::text, attempts = $8::bigint::integer, updated_at = clock_timestamp(),
              lease_owner = CASE WHEN $7 = 'leased' THEN lease_owner END,
-             lease_expires_at = CASE WHEN $7 = 'leased' THEN to_timestamp($9::float8 / 1000.0) END,
+             lease_expires_at = CASE WHEN $7 = 'leased' THEN greatest(to_timestamp($9::float8 / 1000.0), clock_timestamp()) END,
              available_at = CASE WHEN $7 IN ('pending', 'retry', 'failed')
                              THEN to_timestamp($9::float8 / 1000.0) ELSE available_at END
          WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
@@ -784,7 +788,7 @@ pub async fn fail_pending_start(
             updated_at = to_timestamp($8::float8 / 1000::float8)
         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
           AND status = 'leased' AND lease_owner = $4 AND claim_generation = $5
-          AND lease_expires_at > to_timestamp($8::float8 / 1000::float8)
+          AND lease_expires_at > greatest(to_timestamp($8::float8 / 1000::float8), clock_timestamp())
         RETURNING {PENDING_START_COLUMNS}"
     );
     sqlx::query(&sql)

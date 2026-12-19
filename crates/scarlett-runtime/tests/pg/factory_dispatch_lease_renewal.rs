@@ -132,3 +132,56 @@ async fn renewal_in_flight_when_effect_ends_is_awaited() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn definitive_loss_stops_the_renewal_loop() -> TestResult {
+    let renewals = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&renewals);
+    let renew = move |_expires_at: i64| {
+        let counter = Arc::clone(&counter);
+        async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok::<bool, String>(false)
+        }
+    };
+    let effect = async {
+        nap(300).await;
+        Ok::<(), String>(())
+    };
+    let outcome = with_lease(LEASE_MS, renew, effect).await;
+    assert!(
+        matches!(outcome, Err(LeaseError::Lease(LeaseFailure::Lost))),
+        "got {outcome:?}"
+    );
+    assert_eq!(
+        renewals.load(Ordering::SeqCst),
+        1,
+        "a definitive loss must stop further renewal attempts instead of spinning"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tiny_lease_floors_the_renewal_period_instead_of_spinning() -> TestResult {
+    let renewals = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&renewals);
+    let renew = move |_expires_at: i64| {
+        let counter = Arc::clone(&counter);
+        async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok::<bool, String>(true)
+        }
+    };
+    let outcome = with_lease(2, renew, async {
+        nap(120).await;
+        Ok::<(), String>(())
+    })
+    .await;
+    assert!(matches!(outcome, Ok(())), "got {outcome:?}");
+    let count = renewals.load(Ordering::SeqCst);
+    assert!(
+        (1..=400).contains(&count),
+        "a 2 ms lease must renew at a floored 1 ms period, got {count} renewals in 120 ms"
+    );
+    Ok(())
+}

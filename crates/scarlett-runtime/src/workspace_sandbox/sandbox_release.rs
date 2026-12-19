@@ -188,3 +188,152 @@ pub fn stop_detached_session_sandbox(
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct CallLog {
+        calls: Vec<String>,
+    }
+
+    #[derive(Debug)]
+    struct FakeSandbox {
+        status: SandboxStatus,
+        plain_destroy_outcome: Option<LifecycleCallOutcome>,
+        wrapped_destroy_outcome: Option<LifecycleCallOutcome>,
+        plain_stop_outcome: Option<LifecycleCallOutcome>,
+        wrapped_stop_outcome: Option<LifecycleCallOutcome>,
+        log: Arc<Mutex<CallLog>>,
+    }
+
+    impl FakeSandbox {
+        fn record(
+            &self,
+            name: &str,
+            outcome: &Option<LifecycleCallOutcome>,
+        ) -> Option<LifecycleCallOutcome> {
+            let outcome = outcome.clone()?;
+            self.log
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .calls
+                .push(name.to_owned());
+            Some(outcome)
+        }
+    }
+
+    impl SandboxLifecycle for FakeSandbox {
+        fn status(&self) -> SandboxStatus {
+            self.status
+        }
+
+        fn plain_destroy(&self) -> Option<LifecycleCallOutcome> {
+            self.record("destroy", &self.plain_destroy_outcome)
+        }
+
+        fn wrapped_destroy(&self) -> Option<LifecycleCallOutcome> {
+            self.record("_destroy", &self.wrapped_destroy_outcome)
+        }
+
+        fn plain_stop(&self) -> Option<LifecycleCallOutcome> {
+            self.record("stop", &self.plain_stop_outcome)
+        }
+
+        fn wrapped_stop(&self) -> Option<LifecycleCallOutcome> {
+            self.record("_stop", &self.wrapped_stop_outcome)
+        }
+    }
+
+    fn seed_running_stop_ok(memo: &mut ProcessMemo, log: Arc<Mutex<CallLog>>) {
+        memo.seed(
+            "s1",
+            Arc::new(FakeSandbox {
+                status: SandboxStatus::Other,
+                plain_destroy_outcome: None,
+                wrapped_destroy_outcome: None,
+                plain_stop_outcome: Some(LifecycleCallOutcome::Success),
+                wrapped_stop_outcome: None,
+                log,
+            }),
+        );
+    }
+
+    fn options(session_id: &str, destroy: bool) -> ReleaseOptions {
+        ReleaseOptions {
+            session_id: session_id.to_owned(),
+            destroy,
+        }
+    }
+
+    fn calls_of(log: &Arc<Mutex<CallLog>>) -> Vec<String> {
+        log.lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .calls
+            .clone()
+    }
+
+    // A duplicate release after a successful stop must be a silent no-op: the memo entry is gone,
+    // so the second call cannot reach the lifecycle again.
+    #[test]
+    fn duplicate_release_after_stop_is_noop() {
+        let log = Arc::new(Mutex::new(CallLog::default()));
+        let mut memo = ProcessMemo::new();
+        seed_running_stop_ok(&mut memo, Arc::clone(&log));
+
+        assert_eq!(
+            release_session_sandbox(&mut memo, &options("s1", false)),
+            Ok(())
+        );
+        assert_eq!(
+            release_session_sandbox(&mut memo, &options("s1", false)),
+            Ok(())
+        );
+
+        assert_eq!(calls_of(&log), vec!["stop".to_owned()]);
+        assert!(memo.peek("s1").is_none());
+    }
+
+    // The concrete deleted-session caller (reclaim_deleted_session_sandbox) evicts before destroy,
+    // so a retry after a failed destroy reports success silently instead of re-destroying.
+    #[test]
+    fn duplicate_reclaim_after_failed_destroy_is_silent_success() {
+        let log = Arc::new(Mutex::new(CallLog::default()));
+        let mut memo = ProcessMemo::new();
+        memo.seed(
+            "s1",
+            Arc::new(FakeSandbox {
+                status: SandboxStatus::Other,
+                plain_destroy_outcome: Some(LifecycleCallOutcome::Success),
+                wrapped_destroy_outcome: Some(LifecycleCallOutcome::Failure(SandboxFailure {
+                    message: "provider exploded".to_owned(),
+                    status: Some(500),
+                    code: None,
+                })),
+                plain_stop_outcome: None,
+                wrapped_stop_outcome: None,
+                log: Arc::clone(&log),
+            }),
+        );
+        let session = SessionRef {
+            id: "s1".to_owned(),
+            sandbox_id: Some("sb-1".to_owned()),
+        };
+
+        assert_eq!(
+            reclaim_deleted_session_sandbox(&mut memo, &session),
+            Err(SandboxFailure {
+                message: "provider exploded".to_owned(),
+                status: Some(500),
+                code: None,
+            })
+        );
+        assert_eq!(reclaim_deleted_session_sandbox(&mut memo, &session), Ok(()));
+
+        assert_eq!(calls_of(&log), vec!["_destroy".to_owned()]);
+        assert!(memo.peek("s1").is_none());
+    }
+}

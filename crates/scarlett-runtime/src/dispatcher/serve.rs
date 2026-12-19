@@ -2,6 +2,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use std::cell::Cell;
+
 use crate::feed::broker::Broker;
 use crate::feed::dispatch_wake::subscribe_dispatch_wakes;
 use crate::pg::factory_dispatch_cycle::CycleClaims;
@@ -18,10 +21,27 @@ use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, timeout_at};
 
 const SHUTDOWN_DRAIN_BUDGET: Duration = Duration::from_secs(3);
+
+// Counts serve loop iterations on the polling thread so regression tests
+// can observe cycle pacing. Test-only: production builds omit it, and each
+// test's single-threaded runtime gets its own counter.
+#[cfg(test)]
+thread_local! {
+    pub(super) static SERVE_CYCLES: Cell<usize> = Cell::new(0);
+}
+
 mod backpressure;
 mod maintenance;
 mod retry;
+mod wait;
 pub use maintenance::MaintenanceHandler;
+
+#[derive(Debug)]
+pub(super) enum Renewal {
+    Extended(Instant),
+    Transient,
+    Lost,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ServeReport {
@@ -188,7 +208,7 @@ async fn while_pending<T, F, R>(
 ) -> Option<T>
 where
     F: FnMut() -> R,
-    R: Future<Output = Option<Instant>>,
+    R: Future<Output = Renewal>,
 {
     let heartbeat = async {
         loop {
@@ -199,15 +219,20 @@ where
             })
             .await;
             match renewed {
-                Ok(Some(next)) if next > Instant::now() => expires = next,
+                Ok(Renewal::Extended(next)) if next > Instant::now() => expires = next,
+                // A transient failure must not cancel a healthy handler; retry
+                // on the next tick, still bounded by the lease expiry.
+                Ok(Renewal::Transient) => continue,
                 _ => break,
             }
         }
     };
     tokio::select! {
         biased;
-        _ = heartbeat => None,
+        // Poll the handler first so a completion that lands at the same instant
+        // as the expiry boundary is kept instead of being discarded.
         result = task => Some(result),
+        _ = heartbeat => None,
     }
 }
 
@@ -218,6 +243,21 @@ fn pending_lease_deadline(expires_at_ms: i64) -> Option<Instant> {
         return None;
     }
     origin.checked_add(Duration::from_millis(remaining))
+}
+
+/// Pace a wake-driven continuation that produced no claims.
+///
+/// Sustained external wakes against a full ledger keep yielding empty
+/// cycles; without this pace the loop re-runs claim bookkeeping as fast as
+/// the runtime allows. A settlement release exits immediately so a freed
+/// slot is claimed without waiting for the next poll interval. Returns
+/// `false` only when shutdown arrived and the serve loop must stop.
+async fn pace_wake_backlog(shutdown: &mut watch::Receiver<bool>, settlement_wake: &Notify) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_millis(POLL_MS as u64)) => true,
+        _ = settlement_wake.notified() => true,
+        _ = shutdown.changed() => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -303,14 +343,19 @@ fn spawn_settlements<DE, H>(
                 Duration::from_millis((LEASE_MS / 3) as u64),
                 expires,
                 || async {
-                    let until_ms = SystemClock::now_ms().checked_add(LEASE_MS)?;
-                    let deadline = pending_lease_deadline(until_ms)?;
+                    let Some(until_ms) = SystemClock::now_ms().checked_add(LEASE_MS) else {
+                        return Renewal::Lost;
+                    };
+                    let deadline = pending_lease_deadline(until_ms);
                     match pending_store.renew(&record, until_ms).await {
-                        Ok(true) => Some(deadline),
-                        Ok(false) => None,
+                        Ok(true) => match deadline {
+                            Some(deadline) => Renewal::Extended(deadline),
+                            None => Renewal::Lost,
+                        },
+                        Ok(false) => Renewal::Lost,
                         Err(error) => {
                             eprintln!("{SETTLE_WARNING}: pending renewal: {error}");
-                            None
+                            Renewal::Transient
                         }
                     }
                 },
@@ -396,6 +441,8 @@ where
     let settlement_wake = Arc::new(Notify::new());
     let mut maintenance = maintenance::MaintenanceTasks::new();
     loop {
+        #[cfg(test)]
+        SERVE_CYCLES.with(|cycles| cycles.set(cycles.get() + 1));
         if *shutdown.borrow() {
             break;
         }
@@ -407,9 +454,11 @@ where
             _ = shutdown.changed() => break,
             result = dispatcher.run_cycle(now_ms) => result,
         };
-        let (cycle_busy, cycle_failed) = match cycle {
+        let (cycle_busy, cycle_failed, cycle_produced) = match cycle {
             Ok(claims) => {
                 let cycle_busy = claims.busy;
+                let cycle_produced =
+                    !claims.decisions.is_empty() || !claims.pending_starts.is_empty();
                 spawn_settlements(
                     &mut in_flight,
                     claims,
@@ -419,11 +468,11 @@ where
                     decision_effects,
                     pending_handler,
                 );
-                (cycle_busy, false)
+                (cycle_busy, false, cycle_produced)
             }
             Err(error) => {
                 eprintln!("{CYCLE_WARNING} {error}");
-                (false, true)
+                (false, true, false)
             }
         };
         let external_wake = (wakes
@@ -446,13 +495,26 @@ where
             continue;
         }
         let wake_again = backpressure::finish_cycle(&mut in_flight, &mut report, dispatcher);
-        if external_wake {
+        let busy = cycle_busy || Cycle::new(ledger.snapshot()).busy();
+        let work_pressure = busy || !in_flight.is_empty();
+        if external_wake && work_pressure {
+            // An empty cycle under sustained external wakes must not spin:
+            // pace at POLL_MS so claim bookkeeping cannot run unbounded,
+            // while a settlement release or shutdown exits the pace at once.
+            if !cycle_produced && !pace_wake_backlog(&mut *shutdown, &settlement_wake).await {
+                break;
+            }
             continue;
         }
-        if wake_again && !cycle_failed {
+        if wake_again && !cycle_failed && work_pressure {
+            if !cycle_produced && !pace_wake_backlog(&mut *shutdown, &settlement_wake).await {
+                break;
+            }
             continue;
         }
-        if wake_again {
+        if wake_again || external_wake {
+            // Pace sustained wake bursts so claim and delay SQL run at most
+            // every POLL_MS while no work is in flight.
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(POLL_MS as u64)) => continue,
                 _ = shutdown.changed() => break,
@@ -461,7 +523,6 @@ where
         if *shutdown.borrow() {
             break;
         }
-        let busy = cycle_busy || Cycle::new(ledger.snapshot()).busy();
         let idle_delay = if cycle_failed
             || busy
             || dispatcher.supported_claims_enabled()
@@ -479,27 +540,36 @@ where
         if let Some(error) = delay_error {
             eprintln!("{CYCLE_WARNING}: next dispatcher retry delay failed: {error}");
         }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(delay_ms as u64)) => {
+        let idle_deadline = Instant::now() + Duration::from_millis(delay_ms as u64);
+        match wait::wait_for_idle_wake(
+            idle_deadline,
+            shutdown,
+            &wake,
+            &settlement_wake,
+            &mut maintenance,
+            &mut || {
+                wakes
+                    .as_mut()
+                    .map_or(0, |subscription| subscription.drain_wakes())
+            },
+        )
+        .await
+        {
+            wait::IdleWake::Deadline | wait::IdleWake::Settlement => {
                 dispatcher.wake();
             }
-            _ = wake.notified() => {
+            wait::IdleWake::Broker | wait::IdleWake::Local => {
                 dispatcher.wake();
                 maintenance.wake();
             }
-            _ = settlement_wake.notified() => {
-                dispatcher.wake();
-            }
-            joined = maintenance.tasks.join_next_with_id(), if !maintenance.is_empty() => {
+            wait::IdleWake::Maintenance(joined) => {
                 let outcome = maintenance.reap(joined, SystemClock::now_ms());
                 report.unresolved += outcome.unresolved;
                 if outcome.progress {
                     dispatcher.wake();
                 }
             }
-            _ = shutdown.changed() => {
-                break;
-            }
+            wait::IdleWake::Shutdown => break,
         }
     }
     dispatcher.stop();

@@ -18,3 +18,22 @@ pub fn build_turn_model(
     };
     Ok((provider, config))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_model_id_still_builds_a_usable_config() {
+        let (provider, config) = build_turn_model("", "http://127.0.0.1:9", "key").unwrap();
+        let _ = provider;
+        assert_eq!(config.model, "");
+        assert_eq!(config.api_key.as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn missing_api_key_is_explicit_at_turn_time() {
+        let (_, config) = build_turn_model("m", "http://127.0.0.1:9", "").unwrap();
+        assert_eq!(config.api_key.as_deref(), Some(""));
+    }
+}

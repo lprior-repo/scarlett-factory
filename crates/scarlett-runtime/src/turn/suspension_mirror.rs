@@ -91,3 +91,32 @@ impl SuspensionMirror {
         self.pending.iter().any(|s| self.is_active(s))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(call: &str, run: &str, tool: &str) -> Suspension {
+        Suspension {
+            call: call.to_owned(),
+            run: run.to_owned(),
+            tool: tool.to_owned(),
+            thread: Some("t1".to_owned()),
+            resource: "res".to_owned(),
+        }
+    }
+
+    // A replayed approval can be re-delivered with identical identity. Deduplication
+    // must keep pending at one entry per (call, run); otherwise resolve_address sees
+    // two matches, reports ambiguity, and returns None for a known exact address.
+    #[test]
+    fn identical_reregister_does_not_make_exact_address_ambiguous() {
+        let mut mirror = SuspensionMirror::default();
+        mirror.bind("res", Some("t1"));
+        mirror.register(record("c1", "r1", "ask_user"));
+        mirror.register(record("c1", "r1", "ask_user"));
+
+        assert_eq!(mirror.list_for_run("r1").len(), 1);
+        assert!(mirror.resolve_address(Some("c1"), Some("r1")).is_some());
+    }
+}

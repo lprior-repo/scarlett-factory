@@ -40,3 +40,20 @@ impl DispatchWakeSubscription {
             .count()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{publish_dispatch_wake, subscribe_dispatch_wakes};
+    use crate::feed::memory_broker::MemoryBroker;
+
+    #[test]
+    fn interleaved_own_echoes_leave_exactly_the_peer_wakes() {
+        let broker = MemoryBroker::new();
+        let wakes = subscribe_dispatch_wakes(&broker, "replica-a").expect("wake subscription");
+        publish_dispatch_wake(&broker, "replica-a").expect("own wake publishes");
+        publish_dispatch_wake(&broker, "replica-b").expect("peer wake publishes");
+        publish_dispatch_wake(&broker, "replica-a").expect("own wake publishes");
+        assert_eq!(wakes.drain_wakes(), 1);
+        assert_eq!(wakes.drain_wakes(), 0);
+    }
+}

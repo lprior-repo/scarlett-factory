@@ -9,30 +9,78 @@ pub fn output_text(response: &Value) -> Option<&str> {
 }
 
 /// The message carrying the text may follow reasoning and function-call items.
+/// Within an item, a refusal part resolves before plain text (rig-core
+/// `text_of` basis); empty strings are skipped.
 pub fn output_text_item(response: &Value) -> Option<(&str, Option<&str>)> {
     response["output"].as_array()?.iter().find_map(|item| {
         let text = item["content"].as_array()?.iter().find_map(|part| {
-            (part["type"] == "output_text")
-                .then(|| part["text"].as_str())
-                .flatten()
+            part["refusal"]
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .or_else(|| {
+                    (part["type"] == "output_text")
+                        .then(|| part["text"].as_str())
+                        .flatten()
+                })
         })?;
         Some((text, item["id"].as_str()))
     })
 }
 
+/// Fail-closed signals a terminal Responses body must pass before it can
+/// read as a step, mirroring `responses_terminal`'s completed contract:
+/// a non-null `error` object is a provider failure, and a `failed` status
+/// is a documented failure, never a silent success.
+fn reject_failed_body(body: &Value) -> Result<(), FactoryError> {
+    if let Some(error) = body.get("error").filter(|error| !error.is_null()) {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("provider reported an error");
+        return Err(FactoryError::new(format!(
+            "provider response error: {message}"
+        )));
+    }
+    if body["status"] == "failed" {
+        return Err(FactoryError::new(
+            "provider response status is failed".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
+    reject_failed_body(body)?;
     let items = body["output"]
         .as_array()
         .ok_or_else(|| FactoryError::new("provider body has no output array"))?;
-    let incomplete = (body["status"] == "incomplete").then(|| {
-        match body
-            .pointer("/incomplete_details/reason")
+    // A non-null `incomplete_details` is authoritative even under a
+    // `completed` status (contradiction resolves as incomplete).
+    let details = body
+        .get("incomplete_details")
+        .filter(|details| !details.is_null());
+    let incomplete = (body["status"] == "incomplete" || details.is_some()).then(|| {
+        match details
+            .and_then(|details| details.get("reason"))
             .and_then(Value::as_str)
         {
             Some("max_output_tokens") => StopReason::Length,
             Some("content_filter") => StopReason::ContentFilter,
             _ => StopReason::Other,
         }
+    });
+    // Refusal outranks tool calls: a refused turn ends with its text and
+    // offers no calls (responses_terminal priority: refusal > calls).
+    let refused = items.iter().any(|item| {
+        item["type"].as_str() == Some("message")
+            && item["content"].as_array().is_some_and(|blocks| {
+                blocks.iter().any(|block| {
+                    block
+                        .get("refusal")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| !text.is_empty())
+                })
+            })
     });
     let mut parts = Vec::with_capacity(items.len());
     for item in items {
@@ -47,10 +95,16 @@ pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
                             .as_str()
                             .ok_or_else(|| FactoryError::new("output_text block has no text"))?;
                         parts.push(Part::Text(text.to_owned()));
+                    } else if let Some(text) = block
+                        .get("refusal")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                    {
+                        parts.push(Part::Text(text.to_owned()));
                     }
                 }
             }
-            Some("function_call") if incomplete.is_none() => {
+            Some("function_call") if incomplete.is_none() && !refused => {
                 let arguments = item["arguments"]
                     .as_str()
                     .ok_or_else(|| FactoryError::new("function_call has no arguments"))?;
@@ -153,6 +207,60 @@ mod tests {
             "output": [{"type": "function_call", "name": "t", "call_id": "c", "arguments": "{"}]
         });
         assert!(parse_responses_step(&body).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_status_is_a_provider_error() {
+        let body = json!({
+            "status": "failed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "half"}]}]
+        });
+        let error = parse_responses_step(&body).expect_err("failed status must not succeed");
+        assert!(error.to_string().contains("failed"));
+    }
+
+    #[test]
+    fn error_object_under_completed_status_is_a_provider_error() {
+        let body = json!({
+            "status": "completed",
+            "error": {"code": "server_error", "message": "upstream exploded"},
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "x"}]}]
+        });
+        let error = parse_responses_step(&body).expect_err("non-null error must not succeed");
+        assert!(error.to_string().contains("upstream exploded"));
+    }
+
+    #[test]
+    fn refusal_ends_turn_without_tool_calls() -> Result<(), FactoryError> {
+        let body = json!({
+            "status": "completed",
+            "output": [
+                {"type": "message", "id": "m1", "role": "assistant",
+                 "content": [{"type": "refusal", "refusal": "I can't help with that."}]},
+                {"type": "function_call", "name": "t", "call_id": "c1", "arguments": "{}"}
+            ]
+        });
+        let step = parse_responses_step(&body)?;
+        assert_eq!(step.stop, StopReason::EndTurn);
+        assert_eq!(
+            step.parts,
+            vec![Part::Text("I can't help with that.".into())]
+        );
+        assert_eq!(output_text(&body), Some("I can't help with that."));
+        Ok(())
+    }
+
+    #[test]
+    fn completed_with_incomplete_details_resolves_incomplete() -> Result<(), FactoryError> {
+        let body = json!({
+            "status": "completed",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "cut off"}]}]
+        });
+        let step = parse_responses_step(&body)?;
+        assert_eq!(step.stop, StopReason::Length);
+        assert_eq!(step.parts, vec![Part::Text("cut off".into())]);
         Ok(())
     }
 }

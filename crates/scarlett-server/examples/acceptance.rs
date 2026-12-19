@@ -2,10 +2,34 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
+
+#[path = "acceptance/calls.rs"]
+mod calls;
+#[path = "acceptance/intake.rs"]
+mod intake;
+#[path = "acceptance/lab.rs"]
+mod lab;
+#[path = "acceptance/proposal.rs"]
+mod proposal;
+#[path = "acceptance/setup.rs"]
+mod setup;
+#[path = "acceptance/witness.rs"]
+mod witness;
+use lab::{ChildGuard, Lab, http_status, output};
+use witness::verify;
+
+const BRANCH: &str = "scarlett/verified";
+const REMOTE: &str = "http://127.0.0.1:45731/trusted-fixture.git";
+const TOOLS: [&str; 4] = [
+    "factory_read_file",
+    "factory_apply_patch",
+    "run_cargo_test",
+    "factory_publish",
+];
 
 const CASES: [&str; 7] = [
     "publish",
@@ -16,22 +40,6 @@ const CASES: [&str; 7] = [
     "reject-policy",
     "reject-authority",
 ];
-
-fn proposal() -> Result<String> {
-    let mut args = std::env::args_os().skip(2);
-    let model = args
-        .next()
-        .and_then(|arg| arg.into_string().ok())
-        .context("missing model")?;
-    ensure!(
-        !model.is_empty() && args.next().is_none(),
-        "unexpected arguments"
-    );
-    let mut bytes = Vec::new();
-    std::io::stdin().take(1_048_577).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1_048_576, "oversized transcript");
-    proposal_source(&serde_json::from_slice(&bytes)?, &model)
-}
 
 fn proposal_source(transcript: &Value, model: &str) -> Result<String> {
     let mut replies = transcript["messages"]
@@ -105,6 +113,58 @@ mod tests {
     fn transcript(text: &str) -> Value {
         json!({"messages":[{"role":"assistant","content":{"metadata":{"modelId":"live"},"parts":[{"type":"text","text":text}]}}]})
     }
+    fn metrics(mode: &str) -> Value {
+        let mut record = json!({
+            "setup_ms": 10, "model_ms": 20, "provider_ms": 5, "intake_ms": 7,
+            "execution_ms": 30, "total_ms": 72,
+        });
+        if mode == "publish" {
+            record["restart_ms"] = json!(4);
+            record["replay_ms"] = json!(3);
+            record["checkout_ms"] = json!(8);
+            record["total_ms"] = json!(87);
+        } else {
+            record["closeout_ms"] = json!(1);
+            record["total_ms"] = json!(73);
+        }
+        record
+    }
+
+    #[test]
+    fn metrics_account_for_every_phase_of_the_case() {
+        for mode in CASES {
+            let record = metrics(mode);
+            check_metrics(&record, mode, 10_000).unwrap();
+            // Truncation can hide at most one millisecond per phase.
+            let mut rounded = record.clone();
+            rounded["total_ms"] = json!(record["total_ms"].as_u64().unwrap() + 1);
+            check_metrics(&rounded, mode, 10_000).unwrap();
+            let mut gap = record.clone();
+            gap["total_ms"] = json!(record["total_ms"].as_u64().unwrap() + 50);
+            assert!(check_metrics(&gap, mode, 10_000).is_err());
+            let mut over = record.clone();
+            over["total_ms"] = json!(record["total_ms"].as_u64().unwrap() - 1);
+            assert!(check_metrics(&over, mode, 10_000).is_err());
+            assert!(check_metrics(&record, mode, 10).is_err());
+            for name in phase_names(mode) {
+                let mut missing = record.clone();
+                missing.as_object_mut().unwrap().remove(*name);
+                assert!(check_metrics(&missing, mode, 10_000).is_err(), "{name}");
+            }
+            let mut stray = record.clone();
+            stray["mystery_ms"] = json!(0);
+            assert!(check_metrics(&stray, mode, 10_000).is_err());
+            let mut instant = record.clone();
+            instant["model_ms"] = json!(0);
+            instant["total_ms"] = json!(record["total_ms"].as_u64().unwrap() - 20);
+            assert!(check_metrics(&instant, mode, 10_000).is_err());
+        }
+        let mut cross = metrics("reject-policy");
+        cross["checkout_ms"] = json!(0);
+        assert!(check_metrics(&cross, "reject-policy", 10_000).is_err());
+        assert!(check_metrics(&metrics("publish"), "reject-policy", 10_000).is_err());
+    }
+
     #[test]
     fn proposal_binds_the_expression_to_one_live_reply() {
         for expr in [
@@ -205,6 +265,79 @@ fn inspect_destination(lab: &Path, mode: &str, record: &Value) -> Result<()> {
     Ok(())
 }
 
+const PUBLISH_PHASES: [&str; 8] = [
+    "setup_ms",
+    "model_ms",
+    "provider_ms",
+    "intake_ms",
+    "execution_ms",
+    "restart_ms",
+    "replay_ms",
+    "checkout_ms",
+];
+const REJECT_PHASES: [&str; 6] = [
+    "setup_ms",
+    "model_ms",
+    "provider_ms",
+    "intake_ms",
+    "execution_ms",
+    "closeout_ms",
+];
+
+fn phase_names(mode: &str) -> &'static [&'static str] {
+    if mode == "publish" {
+        &PUBLISH_PHASES
+    } else {
+        &REJECT_PHASES
+    }
+}
+
+/// The per-phase timings must be the exact set for this case, be contiguous (their sum is
+/// `total_ms` up to one truncated millisecond per phase), and fit inside the driver's own
+/// wall-clock measurement of the whole case.
+fn check_metrics(record: &Value, mode: &str, elapsed_ms: u128) -> Result<()> {
+    let names = phase_names(mode);
+    let object = record
+        .as_object()
+        .context("witness record is not an object")?;
+    for key in object.keys().filter(|key| key.ends_with("_ms")) {
+        ensure!(
+            key == "total_ms" || names.contains(&key.as_str()),
+            "unexpected metric {key}"
+        );
+    }
+    let mut sum = 0_u64;
+    for name in names {
+        sum = sum
+            .checked_add(
+                record[*name]
+                    .as_u64()
+                    .with_context(|| format!("missing metric {name}"))?,
+            )
+            .context("phase metrics overflow")?;
+    }
+    let total = record["total_ms"]
+        .as_u64()
+        .context("missing metric total_ms")?;
+    let tolerance = u64::try_from(names.len())?;
+    ensure!(
+        sum <= total
+            && sum
+                .checked_add(tolerance)
+                .is_some_and(|bound| total < bound),
+        "phase metrics sum to {sum} ms but total is {total} ms"
+    );
+    ensure!(
+        record["model_ms"].as_u64() > Some(0) && record["execution_ms"].as_u64() > Some(0),
+        "live model and tool execution cannot take zero time"
+    );
+    ensure!(
+        u128::from(total) <= elapsed_ms,
+        "case total {total} ms exceeds measured {elapsed_ms} ms"
+    );
+    Ok(())
+}
+
 fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
     let path = lab.join("result.json");
     ensure!(path.metadata()?.len() <= 16384, "oversized witness record");
@@ -212,6 +345,15 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
     ensure!(
         record["mode"] == mode && record["execution"] == execution,
         "wrong witness mode"
+    );
+    ensure!(
+        record["tool_provider"]
+            == if execution == "live" {
+                "local-live"
+            } else {
+                "scripted-loopback"
+            },
+        "wrong tool provider"
     );
     ensure!(
         record["model"].as_str().is_some_and(|s| !s.is_empty()),
@@ -250,47 +392,32 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
 
 fn run_case(mode: &str, execution: &str, target: &Path) -> Result<Value> {
     let start = Instant::now();
-    let mut log = tempfile::tempfile()?;
-    let status = Command::new("bash")
-        .args([
-            "scripts/with-compiler.sh",
-            "bash",
-            "scripts/verified-one.sh",
-            mode,
-        ])
-        .env("SCARLETT_WITNESS_EXECUTION", execution)
-        .env("CARGO_TARGET_DIR", target)
-        .env_remove("PGDATA")
-        .stdout(log.try_clone()?)
-        .status()?;
-    log.rewind()?;
-    let mut first = String::new();
-    BufReader::new(log).read_line(&mut first)?;
-    let lab = PathBuf::from(
-        first
-            .trim_end()
-            .strip_prefix("Private lab ")
-            .context("fixture setup failed before private lab creation")?,
-    );
-    ensure!(
-        lab.parent() == std::env::current_dir()?.parent()
-            && lab
-                .file_name()
-                .is_some_and(|s| s.as_encoded_bytes().starts_with(b"witness.")),
-        "unexpected lab location"
-    );
-    eprintln!("{mode}: {}", lab.display());
-    ensure!(status.success(), "fixture exited {status}");
-    let record = evidence(&lab, mode, execution)?;
-    Ok(json!({"case":mode,"elapsed_ms":start.elapsed().as_millis(),"evidence":record}))
+    let lab = Lab::new(target, mode, execution)?;
+    witness::exercise(&lab)?;
+    let record = evidence(&lab.dir, mode, execution)?;
+    let elapsed = start.elapsed().as_millis();
+    check_metrics(&record, mode, elapsed)?;
+    Ok(json!({"case":mode,"elapsed_ms":elapsed,"evidence":record}))
 }
 
 fn run(report: &mut Value) -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let execution = match args.next().as_deref().and_then(|s| s.to_str()) {
-        Some("live") => "live",
-        Some("hybrid") => "scripted",
-        _ => bail!("usage: acceptance live|hybrid"),
+    let (requested, execution) = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("live") => ("live", "live"),
+        Some("hybrid") => ("hybrid", "scripted"),
+        _ => bail!("usage: acceptance live|hybrid [case]"),
+    };
+    report["mode"] = json!(requested);
+    let selected = args.next();
+    let modes = match selected.as_ref() {
+        None => &CASES[..],
+        Some(case) => {
+            let index = CASES
+                .iter()
+                .position(|s| case.to_str() == Some(*s))
+                .context("unknown fixture case")?;
+            &CASES[index..=index]
+        }
     };
     ensure!(args.next().is_none(), "unexpected extra argument");
     let target = std::env::current_exe()?
@@ -307,9 +434,9 @@ fn run(report: &mut Value) -> Result<()> {
     report["lock_blake3"] = json!(blake3::hash(&fs::read("Cargo.lock")?).to_hex().as_str());
     report["proposal"] = json!("live");
     report["tool_requests"] = json!(execution);
-    let mut cases = Vec::with_capacity(CASES.len());
-    for mode in CASES {
-        let result = run_case(mode, execution, target.parent().context("missing target")?);
+    let mut cases = Vec::with_capacity(modes.len());
+    for &mode in modes {
+        let result = run_case(mode, execution, &target);
         match result {
             Ok(case) => cases.push(case),
             Err(err) => {
@@ -327,20 +454,6 @@ fn run(report: &mut Value) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("proposal")) {
-        return match proposal() {
-            Ok(source) => {
-                println!("{source}");
-                ExitCode::SUCCESS
-            }
-            Err(_) => {
-                eprintln!(
-                    "Rejected fixture proposal: invalid model, transcript or Rust expression"
-                );
-                ExitCode::FAILURE
-            }
-        };
-    }
     let mut report = json!({"schema":"scarlett-local-acceptance-v1","passed":false});
     let exit = match run(&mut report) {
         Ok(()) => {

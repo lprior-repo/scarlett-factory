@@ -1,3 +1,7 @@
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 
@@ -38,6 +42,8 @@ struct Receipt {
     toolchain: String,
     expires: i64,
     artifact_id: String,
+    #[serde(default)]
+    required_tests: Option<Vec<String>>,
 }
 
 pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Result<(), String> {
@@ -61,6 +67,7 @@ pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Resul
         && receipt.approved
         && receipt.toolchain == binding.toolchain
         && receipt.artifact_id == binding.artifact_id
+        && required_tests_valid(receipt.required_tests.as_ref(), receipt.passed)
         && expires_in_window;
     if scarlett_core::guards::publish(
         binding.generation,
@@ -74,11 +81,88 @@ pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Resul
     }
 }
 
+/// Optional required_tests binding: absent is fine; present must be a bounded,
+/// duplicate-free, non-empty list no larger than the passed-test count.
+fn required_tests_valid(required: Option<&Vec<String>>, passed: u64) -> bool {
+    let Some(tests) = required else {
+        return true;
+    };
+    if tests.is_empty() || tests.len() > 32 {
+        return false;
+    }
+    if !u64::try_from(tests.len()).is_ok_and(|count| count <= passed) {
+        return false;
+    }
+    tests
+        .iter()
+        .enumerate()
+        .all(|(index, name)| !name.trim().is_empty() && !tests[..index].contains(name))
+}
+
+/// Pushes the verified commit with an exact no-clobber lease. A rejected target
+/// means the remote branch moved or appeared after verification: classify it as
+/// such so publication demands fresh re-verification instead of a bare retry.
+pub(super) fn push_verified(
+    command: &mut Command,
+    remote: &str,
+    commit: &str,
+    target: &str,
+    mut active: impl FnMut() -> bool,
+) -> Result<(), String> {
+    command.args([
+        "push",
+        "--porcelain",
+        &format!("--force-with-lease={target}:"),
+        remote,
+        &format!("{commit}:{target}"),
+    ]);
+    publish_push(command, target, &mut active)
+}
+
+fn publish_push(
+    command: &mut Command,
+    target: &str,
+    active: &mut impl FnMut() -> bool,
+) -> Result<(), String> {
+    if !active() {
+        return Err("No active writable repository binding".to_owned());
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Git failed to start: {e}"))?;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(format!(
+                    "Git push failed ({status}); check whether {target} moved or appeared and re-run independent verification before retrying"
+                ));
+            }
+            Ok(None) if active() => continue,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = rustix::process::kill_process_group(
+        rustix::process::Pid::from_child(&child),
+        rustix::process::Signal::KILL,
+    );
+    let _ = child.wait();
+    Err("Git push interrupted, verify the remote branch before retrying".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::signature::KeyPair;
     use serde_json::json;
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::Path;
 
     fn binding<'a>() -> ReceiptBinding<'a> {
         ReceiptBinding {
@@ -209,5 +293,138 @@ mod tests {
         invalid_signature.signature = &[0; 64];
         invalid_signature.public_key = &[0; 32];
         assert!(verify_receipt(&bytes, invalid_signature).is_err());
+    }
+
+    #[test]
+    fn receipt_validates_optional_required_tests() {
+        let expected = binding();
+        let base: serde_json::Value =
+            serde_json::from_slice(&receipt(expected)).expect("valid JSON");
+        let with = |names: serde_json::Value| {
+            let mut value = base.clone();
+            value["required_tests"] = names;
+            serde_json::to_vec(&value).expect("test JSON serializes")
+        };
+        // Absent remains valid; the fixture's signed shape must not regress.
+        assert!(verify_signed(&receipt(expected), expected).is_ok());
+        assert!(verify_signed(&with(json!(["adds_pair"])), expected).is_ok());
+        assert!(verify_signed(&with(json!(["adds_pair", "regression"])), expected).is_ok());
+        assert!(verify_signed(&with(json!([])), expected).is_err());
+        let names: Vec<_> = (0..33).map(|i| format!("test_{i}")).collect();
+        assert!(!required_tests_valid(Some(&names), 33));
+        // binding.passed is 3, so four required tests cannot be covered.
+        assert!(verify_signed(&with(json!(["a", "b", "c", "d"])), expected).is_err());
+        assert!(verify_signed(&with(json!(["adds_pair", "adds_pair"])), expected).is_err());
+        assert!(verify_signed(&with(json!([""])), expected).is_err());
+        assert!(verify_signed(&with(json!(["   "])), expected).is_err());
+    }
+
+    #[test]
+    fn publish_push_revokes_before_spawn_and_interrupts_a_running_push() {
+        let result = publish_push(
+            &mut Command::new("/nonexistent"),
+            "refs/heads/x",
+            &mut || false,
+        );
+        assert_eq!(
+            result,
+            Err("No active writable repository binding".to_owned())
+        );
+        let first = Cell::new(true);
+        let result = publish_push(
+            &mut Command::new("/usr/bin/sleep").arg("5"),
+            "refs/heads/x",
+            &mut || first.replace(false),
+        );
+        assert_eq!(
+            result,
+            Err("Git push interrupted, verify the remote branch before retrying".to_owned())
+        );
+    }
+
+    #[test]
+    fn publish_race_rejects_moved_target_and_requires_reverification()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let lab_path = lab.path();
+        let seed = lab_path.join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let revision = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let bare = lab_path.join("trusted-fixture.git");
+        git_output(
+            lab_path,
+            &[
+                "clone",
+                "--bare",
+                "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/scarlett/race";
+        let remote = bare.to_str().ok_or("invalid path")?;
+        fs::write(seed.join("value.txt"), "patched\n")?;
+        git_output(&seed, &["commit", "-qam", "verified change"])?;
+        let commit = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let tree = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+        let push = || {
+            push_verified(
+                Command::new("git").current_dir(&seed),
+                remote,
+                &commit,
+                target,
+                || true,
+            )
+        };
+        assert!(git_output(&seed, &["ls-remote", remote, target])?.is_empty());
+        // A fast-forward would succeed without the exact empty lease.
+        git_output(&bare, &["update-ref", target, &revision])?;
+        let moved = push().expect_err("a competing creation must win");
+        assert!(moved.contains("re-run independent verification"), "{moved}");
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, revision);
+        git_output(&bare, &["update-ref", "-d", target])?;
+        push()?;
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, commit);
+        assert_eq!(
+            git_output(&bare, &["rev-parse", &format!("{target}^")])?,
+            revision
+        );
+        assert_eq!(
+            git_output(&bare, &["rev-parse", &format!("{target}^{{tree}}")])?,
+            tree
+        );
+        Ok(())
+    }
+
+    fn git_output(cwd: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+        let output = Command::new("git").current_dir(cwd).args(args).output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    fn seed_race_repo(seed: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let run = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+            let status = Command::new("git").current_dir(seed).args(args).status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("git {} failed", args.join(" ")).into())
+            }
+        };
+        run(&["init", "-q", "."])?;
+        run(&["config", "user.name", "Race Fixture"])?;
+        run(&["config", "user.email", "race@example.invalid"])?;
+        fs::write(seed.join("value.txt"), "pinned\n")?;
+        run(&["add", "value.txt"])?;
+        run(&["commit", "-qm", "race seed"])?;
+        Ok(())
     }
 }

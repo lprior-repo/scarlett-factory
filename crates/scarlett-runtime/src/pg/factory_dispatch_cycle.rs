@@ -8,7 +8,7 @@ use scarlett_core::contracts::factory_dispatch_policy::{
     DispatchLimits, SlotsInUse, next_cycle_delay_ms,
 };
 use scarlett_core::guards;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CycleLease<'a> {
@@ -48,8 +48,24 @@ pub async fn claim_cycle_with_limits(
     claim_cycle_inner(pool, lease, in_use, limits, None).await
 }
 
+/// Leases every stage inside one transaction. Any stage or validation failure drops
+/// the transaction, so no row stays leased (or has its attempt count bumped) for a
+/// cycle whose claims the caller never receives.
 async fn claim_cycle_inner(
     pool: &PgPool,
+    lease: CycleLease<'_>,
+    in_use: SlotsInUse,
+    limits: DispatchLimits,
+    org_id: Option<&str>,
+) -> Result<CycleClaims, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id).await?;
+    tx.commit().await?;
+    Ok(claims)
+}
+
+async fn claim_stages(
+    conn: &mut PgConnection,
     lease: CycleLease<'_>,
     in_use: SlotsInUse,
     limits: DispatchLimits,
@@ -80,12 +96,11 @@ async fn claim_cycle_inner(
         match stage.decision_lane() {
             None => {
                 let rows = match org_id {
-                    Some(org_id) => claim_pending_starts_for_org(pool, claim, org_id).await?,
-                    None => claim_pending_starts(pool, claim).await?,
+                    Some(org_id) => claim_pending_starts_for_org(&mut *conn, claim, org_id).await?,
+                    None => claim_pending_starts(&mut *conn, claim).await?,
                 };
                 let slots = cycle.record_batch(request, rows.len());
-                let slots_count = slots.len();
-                if rows.len() > request.limit || slots_count != rows.len() {
+                if rows.len() > request.limit || slots.len() != rows.len() {
                     return Err(sqlx::Error::Protocol(
                         "pending start batch exceeded its slot request".to_owned(),
                     ));
@@ -94,17 +109,12 @@ async fn claim_cycle_inner(
                     row.lease_owner
                         .as_deref()
                         .and_then(crate::pg::factory_dispatch_leases::claim_generation)
-                        .map_or(true, |generation| {
+                        .is_none_or(|generation| {
                             !guards::current(row.claim_generation, generation.get())
                         })
                 }) {
                     return Err(sqlx::Error::Protocol(
                         "pending start lease generation mismatch".to_owned(),
-                    ));
-                }
-                if rows.len() != slots_count {
-                    return Err(sqlx::Error::Protocol(
-                        "pending start batch exceeded its slot request".to_owned(),
                     ));
                 }
                 claims.pending_starts.extend(rows);
@@ -115,12 +125,13 @@ async fn claim_cycle_inner(
                     lane: Some(lane),
                 };
                 let rows = match org_id {
-                    Some(org_id) => claim_supported_decisions(pool, decision_claim, org_id).await?,
-                    None => claim_deferred_decisions(pool, decision_claim).await?,
+                    Some(org_id) => {
+                        claim_supported_decisions(&mut *conn, decision_claim, org_id).await?
+                    }
+                    None => claim_deferred_decisions(&mut *conn, decision_claim).await?,
                 };
                 let slots = cycle.record_batch(request, rows.len());
-                let slots_count = slots.len();
-                if rows.len() > request.limit || slots_count != rows.len() {
+                if rows.len() > request.limit || slots.len() != rows.len() {
                     return Err(sqlx::Error::Protocol(
                         "decision batch exceeded its slot request".to_owned(),
                     ));
@@ -131,9 +142,9 @@ async fn claim_cycle_inner(
                         .as_deref()
                         .and_then(crate::pg::factory_dispatch_leases::claim_generation)
                         .map(crate::pg::factory_dispatch_leases::ClaimGeneration::get);
-                    if supplied.map_or(true, |supplied| {
-                        !guards::current(row.claim_generation, supplied)
-                    }) {
+                    if supplied
+                        .is_none_or(|supplied| !guards::current(row.claim_generation, supplied))
+                    {
                         return Err(sqlx::Error::Protocol(
                             "decision lease generation mismatch".to_owned(),
                         ));

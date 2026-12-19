@@ -39,6 +39,7 @@ impl ControllerTitle {
                 .insert("user-agent".into(), anthropic_title_user_agent());
         }
         let body = send_json(&http, &request).await?;
+        reject_error_envelope(&body)?;
         Ok(personal_title(provider, &body))
     }
 
@@ -155,6 +156,7 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
     }
     let response: Value = serde_json::from_str(&body)
         .map_err(|error| FactoryError::new(format!("title response JSON: {error}")))?;
+    reject_error_envelope(&response)?;
     let content = chat_message_text(&response)
         .ok_or_else(|| FactoryError::new("title response is missing choices[0].message.content"))?;
     Ok(clean_title(content))
@@ -163,6 +165,20 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
 fn clean_title(content: &str) -> Option<String> {
     let title = strip_think(content);
     (!title.is_empty()).then_some(title)
+}
+
+/// Gateways can return HTTP 200 carrying an error envelope. Reject it as a
+/// malformed provider response so callers surface a visible failure instead
+/// of the retryable empty-title fallback. A truly content-less 200 stays
+/// `Ok(None)`, unchanged (same contract as `complete_structured::chat_content`).
+fn reject_error_envelope(body: &Value) -> Result<(), FactoryError> {
+    body.get("error")
+        .filter(|error| !error.is_null())
+        .map_or(Ok(()), |error| {
+            Err(FactoryError::new(format!(
+                "title provider returned a success-status error envelope: {error}"
+            )))
+        })
 }
 
 #[cfg(test)]

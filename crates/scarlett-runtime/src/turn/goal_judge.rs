@@ -51,14 +51,44 @@ async fn judge_text(
     let native = structured_output_text(model_id, instructions, user, &schema)
         .await
         .map_err(|error| FactoryError::new(error.to_string()))?;
-    if let Some(text) = native.filter(|text| is_analysis(text)) {
+    if let Some(text) = native
+        .map(|text| normalize_judge_text(&text))
+        .filter(|text| is_analysis(text))
+    {
         return Ok(text);
     }
-    inline_text(model_id, instructions, user, &schema).await
+    let text = inline_text(model_id, instructions, user, &schema).await?;
+    let normalized = normalize_judge_text(&text);
+    if is_analysis(&normalized) {
+        return Ok(normalized);
+    }
+    Ok(text)
 }
 
 fn is_analysis(text: &str) -> bool {
     serde_json::from_str::<AnalyzeOutput>(text).is_ok()
+}
+
+/// Strip a surrounding markdown code fence so `goal_step`'s strict
+/// `AnalyzeOutput` parse sees the judge object. Providers routinely fence
+/// JSON despite a JSON-only instruction; without this the decision is
+/// discarded as a threw scorer and the goal burns its run budget.
+/// Returns the trimmed input unchanged when no fence is present or the
+/// fence is unterminated, preserving the fail-closed path downstream.
+fn normalize_judge_text(text: &str) -> String {
+    let trimmed = text.trim();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed.to_owned();
+    };
+    let body = match rest.find('\n') {
+        Some(idx) => &rest[idx + 1..],
+        None => rest.find('{').map_or(rest, |idx| &rest[idx..]),
+    };
+    let body = body.trim();
+    match body.strip_suffix("```") {
+        Some(inner) => inner.trim().to_owned(),
+        None => trimmed.to_owned(),
+    }
 }
 
 async fn inline_text(
@@ -86,4 +116,55 @@ async fn inline_text(
         },
     ];
     complete_text(provider, model, &turns).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scarlett_core::contracts::goal::JudgeDecision;
+
+    #[test]
+    fn fenced_multiline_json_normalizes_to_parseable_analysis() {
+        let fenced = "```json\n{\"decision\":\"done\",\"reason\":\"all good\"}\n```";
+        let normalized = normalize_judge_text(fenced);
+        let parsed: AnalyzeOutput =
+            serde_json::from_str(&normalized).expect("normalized fenced JSON must parse");
+        assert_eq!(parsed.decision, JudgeDecision::Done);
+        assert_eq!(parsed.reason, "all good");
+    }
+
+    #[test]
+    fn fenced_inline_single_line_json_normalizes() {
+        let fenced = "```json {\"decision\":\"continue\",\"reason\":\"more work\"} ```";
+        let normalized = normalize_judge_text(fenced);
+        let parsed: AnalyzeOutput =
+            serde_json::from_str(&normalized).expect("inline fenced JSON must parse");
+        assert_eq!(parsed.decision, JudgeDecision::Continue);
+    }
+
+    #[test]
+    fn clean_json_is_only_trimmed() {
+        let clean = "  {\"decision\":\"waiting\",\"reason\":\"checkpoint\"}  ";
+        let normalized = normalize_judge_text(clean);
+        assert_eq!(
+            normalized,
+            "{\"decision\":\"waiting\",\"reason\":\"checkpoint\"}"
+        );
+        assert!(is_analysis(&normalized));
+    }
+
+    #[test]
+    fn broken_json_passes_through_unchanged() {
+        let broken = "{\"decision\":\"done\",\"reason\":\"truncated";
+        assert_eq!(normalize_judge_text(broken), broken);
+        assert!(!is_analysis(&normalize_judge_text(broken)));
+    }
+
+    #[test]
+    fn fenced_but_invalid_decision_strips_fence_and_fails_parse() {
+        let fenced_broken = "```json\n{\"decision\":\"maybe\",\"reason\":\"x\"}\n```";
+        let normalized = normalize_judge_text(fenced_broken);
+        assert_eq!(normalized, "{\"decision\":\"maybe\",\"reason\":\"x\"}");
+        assert!(!is_analysis(&normalized));
+    }
 }

@@ -103,7 +103,7 @@ pub async fn goal_step<J: GoalJudge + Sync>(
     let duration = elapsed_ms(started);
     let (scorer, timed_out) = match attempt {
         Err(_elapsed) => (timed_out_scorer(duration), true),
-        Ok(Err(error)) => (threw_scorer(&error.to_string(), duration), false),
+        Ok(Err(error)) => (threw_scorer(&error.to_string(), duration, true), false),
         Ok(Ok(text)) => (judged_scorer(&text, duration), false),
     };
     GoalStep::Judged(JudgeOutcome {
@@ -129,11 +129,11 @@ fn judged_scorer(text: &str, duration: u64) -> ScorerOutcome {
                 errored: false,
             }
         }
-        Err(error) => threw_scorer(&error.to_string(), duration),
+        Err(error) => threw_scorer(&error.to_string(), duration, false),
     }
 }
 
-fn threw_scorer(message: &str, duration: u64) -> ScorerOutcome {
+fn threw_scorer(message: &str, duration: u64, errored: bool) -> ScorerOutcome {
     ScorerOutcome {
         score: 0.0,
         passed: false,
@@ -141,7 +141,7 @@ fn threw_scorer(message: &str, duration: u64) -> ScorerOutcome {
         scorer_id: GOAL_SCORER_ID.to_owned(),
         scorer_name: SCORER_NAME.to_owned(),
         duration,
-        errored: false,
+        errored,
     }
 }
 
@@ -450,6 +450,28 @@ mod tests {
             outcome.completion_reason.as_deref(),
             Some("Scorer threw an error: boom")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn judge_call_failure_pauses_the_goal_without_spending_a_run() -> TestResult {
+        let judge = FakeJudge::new(Reply::Fail("gateway 502"));
+        let record = record(1, Field::Absent);
+        let outcome =
+            judged(goal_step(&record, &agent(), &facts(&[]), &judge, 9, JUDGE_DEADLINE).await)?;
+        assert!(outcome.scorers[0].errored);
+        let verdict = scarlett_core::contracts::goal_verdict::judged_verdict(
+            &record,
+            &record,
+            &agent(),
+            &outcome,
+            9,
+        )
+        .ok_or("not superseded")?;
+        assert_eq!(verdict.record.status, GoalStatus::Paused);
+        assert_eq!(verdict.record.runs_used, 1);
+        assert_eq!(verdict.payload.judge_failed, Some(true));
+        assert_eq!(verdict.payload.should_continue, Some(false));
         Ok(())
     }
 

@@ -1311,6 +1311,332 @@ async fn expired_pending_start_reclaim_fences_late_owner_and_settles_once() -> T
     drop_schema(pool, &schema).await
 }
 
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn expired_owner_cannot_renew_past_deadline_without_takeover() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("no-takeover-expiry").await? else {
+        return Ok(());
+    };
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"type": "invokeSkill"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+    let id = uuid(1);
+    let claimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", T0, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(ids(&claimed), vec![id.clone()]);
+    let owner = claimed[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?
+        .to_owned();
+
+    // No takeover happens: the original token stays valid up to the deadline and is
+    // rejected at and past it, while claim_generation stays at 1 throughout.
+    assert!(
+        !renew_deferred_decision(&pool, identity(&id, &owner), T0 + 3 * LEASE, T0 + LEASE).await?
+    );
+    assert!(
+        renew_deferred_decision(&pool, identity(&id, &owner), T0 + 2 * LEASE, T0 + LEASE - 1)
+            .await?
+    );
+    assert!(
+        !renew_deferred_decision(&pool, identity(&id, &owner), T0 + 3 * LEASE, T0 + 2 * LEASE)
+            .await?
+    );
+    assert!(
+        !renew_deferred_decision(
+            &pool,
+            identity(&id, &owner),
+            T0 + 3 * LEASE,
+            T0 + 2 * LEASE + 1
+        )
+        .await?
+    );
+    assert!(
+        complete_deferred_decision(&pool, identity(&id, &owner), T0 + 2 * LEASE + 1)
+            .await?
+            .is_none()
+    );
+
+    let leased_row = sqlx::query_as::<_, (String, i64, Option<String>)>(
+        "SELECT status, claim_generation, lease_owner FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(leased_row, ("leased".to_owned(), 1, Some(owner)));
+
+    let reclaimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-b", T0 + 2 * LEASE + 1, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(ids(&reclaimed), vec![id]);
+    assert_eq!(reclaimed[0].attempts, 2);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn lagging_clock_owner_cannot_renew_after_database_deadline() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("clock-skew-expiry").await? else {
+        return Ok(());
+    };
+    // The owner's clock is five seconds behind; the database says both leases expired
+    // one second ago. An owner-supplied now_ms that predates the database expiry must
+    // not resurrect the lease.
+    let claimed_at = wall_clock_ms() - 5_000;
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"type": "invokeSkill"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: claimed_at - 1_000,
+        },
+    )
+    .await?;
+    seed_pending_start(&pool, 2, claimed_at - 1_000).await?;
+    let deferred_id = uuid(1);
+    let pending_id = uuid(2);
+
+    let claimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", claimed_at, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(ids(&claimed), vec![deferred_id.clone()]);
+    let deferred_owner = claimed[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?
+        .to_owned();
+
+    let started = claim_pending_starts(&pool, claim("owner-a", claimed_at, 1)).await?;
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].id, pending_id);
+    let pending_owner = started[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?
+        .to_owned();
+
+    for (table, row_id) in [
+        ("factory_deferred_decisions", &deferred_id),
+        ("factory_pending_starts", &pending_id),
+    ] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1::uuid"
+        ))
+        .bind(row_id)
+        .execute(&pool)
+        .await?;
+    }
+
+    assert!(
+        !renew_deferred_decision(
+            &pool,
+            identity(&deferred_id, &deferred_owner),
+            claimed_at + 2 * LEASE,
+            claimed_at
+        )
+        .await?
+    );
+    assert!(
+        complete_deferred_decision(&pool, identity(&deferred_id, &deferred_owner), claimed_at)
+            .await?
+            .is_none()
+    );
+    assert!(
+        !renew_pending_start(
+            &pool,
+            pending_identity(&pending_id, &pending_owner),
+            claimed_at + 2 * LEASE,
+            claimed_at
+        )
+        .await?
+    );
+    assert!(
+        complete_pending_start(
+            &pool,
+            pending_identity(&pending_id, &pending_owner),
+            claimed_at
+        )
+        .await?
+        .is_none()
+    );
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn lagging_host_clock_never_stores_an_expired_lease_deadline() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("clock-skew-assign").await? else {
+        return Ok(());
+    };
+    // The host clock is two minutes behind the database. Deadlines computed from
+    // it are already expired on the database clock and must be lifted onto it.
+    let host_now = wall_clock_ms() - 120_000;
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"type": "invokeSkill"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: host_now - 1_000,
+        },
+    )
+    .await?;
+    seed_pending_start(&pool, 2, host_now - 1_000).await?;
+
+    let claimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", host_now, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(ids(&claimed), vec![uuid(1)]);
+    let claimed_deadline = claimed[0]
+        .lease_expires_at_ms
+        .ok_or("claimed deadline missing")?;
+    assert!(
+        claimed_deadline > host_now + LEASE,
+        "claim must lift a deadline already expired on the database clock"
+    );
+    assert!(
+        claimed_deadline >= wall_clock_ms() - 5_000,
+        "clamped claim deadline must not precede the database clock"
+    );
+
+    let started = claim_pending_starts(&pool, claim("owner-a", host_now, 1)).await?;
+    assert_eq!(started.len(), 1);
+    let started_deadline = started[0]
+        .lease_expires_at_ms
+        .ok_or("started deadline missing")?;
+    assert!(started_deadline > host_now + LEASE);
+    assert!(started_deadline >= wall_clock_ms() - 5_000);
+
+    // Push the stored deadlines just past the database clock so the renewal fence
+    // passes, then renew with a lagging now_ms and an expired renew deadline.
+    for table in ["factory_deferred_decisions", "factory_pending_starts"] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET lease_expires_at = clock_timestamp() + interval '60 seconds'"
+        ))
+        .execute(&pool)
+        .await?;
+    }
+    let renew_now = wall_clock_ms() - 120_000;
+    let renew_deadline = renew_now + LEASE;
+    let deferred_owner = claimed[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?
+        .to_owned();
+    assert!(
+        renew_deferred_decision(
+            &pool,
+            identity(&uuid(1), &deferred_owner),
+            renew_deadline,
+            renew_now
+        )
+        .await?
+    );
+    let deferred_renewed: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from lease_expires_at) * 1000)::bigint \
+         FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert!(
+        deferred_renewed > renew_deadline,
+        "renew must lift a deadline already expired on the database clock"
+    );
+    assert!(deferred_renewed >= wall_clock_ms() - 5_000);
+
+    let pending_owner = started[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?
+        .to_owned();
+    assert!(
+        renew_pending_start(
+            &pool,
+            pending_identity(&uuid(2), &pending_owner),
+            renew_deadline,
+            renew_now
+        )
+        .await?
+    );
+    let pending_renewed: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from lease_expires_at) * 1000)::bigint \
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(uuid(2))
+    .fetch_one(&pool)
+    .await?;
+    assert!(pending_renewed > renew_deadline);
+    assert!(pending_renewed >= wall_clock_ms() - 5_000);
+
+    // A deadline in the future on the database clock is preserved unchanged.
+    sqlx::query(
+        "UPDATE factory_deferred_decisions \
+         SET lease_expires_at = clock_timestamp() + interval '60 seconds' WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .execute(&pool)
+    .await?;
+    let future_deadline = wall_clock_ms() + LEASE;
+    assert!(
+        renew_deferred_decision(
+            &pool,
+            identity(&uuid(1), &deferred_owner),
+            future_deadline,
+            wall_clock_ms()
+        )
+        .await?
+    );
+    let deferred_future: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from lease_expires_at) * 1000)::bigint \
+         FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert!(
+        (deferred_future - future_deadline).abs() <= 5_000,
+        "a future host deadline must be stored unchanged"
+    );
+    drop_schema(pool, &schema).await
+}
+
 async fn seed_pending_start(pool: &PgPool, n: u64, available_ms: i64) -> TestResult {
     sqlx::query(
         "INSERT INTO factory_pending_starts (

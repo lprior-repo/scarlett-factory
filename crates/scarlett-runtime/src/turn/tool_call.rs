@@ -82,4 +82,30 @@ mod tests {
         assert_eq!(executed.args(), &json!({}));
         assert_eq!(executed.result(), &json!("ok"));
     }
+
+    #[test]
+    fn non_trivial_arguments_survive_wrapping_verbatim() {
+        let args = json!({"tasks":[{"id":"t1","count":3}],"dry_run":true});
+        let call = ToolCall::new(
+            "call_1".into(),
+            TaskToolName::Write,
+            "item_9".into(),
+            args.clone(),
+        );
+        assert_eq!(call.args(), &args);
+        let result = json!({"isError":false,"content":"done"});
+        let executed = ExecutedCall::new(call, result.clone());
+        // The wrapper must delegate to the wrapped call, not substitute a
+        // default such as an empty object.
+        assert_eq!(executed.args(), &args);
+        assert_eq!(executed.call().args(), &args);
+        assert_eq!(executed.result(), &result);
+        let scalar = ToolCall::new(
+            "call_2".into(),
+            TaskToolName::Check,
+            "item_10".into(),
+            json!(null),
+        );
+        assert_eq!(scalar.args(), &json!(null));
+    }
 }

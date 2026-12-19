@@ -64,6 +64,7 @@ type Hydration = Shared<BoxFuture<'static, Result<(), StartError>>>;
 
 #[derive(Default)]
 struct Snapshot {
+    hydrated: bool,
     fetched_at: u64,
     records: HashMap<String, serde_json::Value>,
     hydrating: Option<(u64, Hydration)>,
@@ -148,7 +149,9 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         let snapshot = self.store(org_id, user_id, scope);
         let hydration = {
             let mut state = lock(&snapshot);
-            if self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS {
+            if state.hydrated
+                && self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS
+            {
                 return Ok(());
             }
             match &state.hydrating {
@@ -194,6 +197,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
                     .map(|row| (row.provider, row.credential))
                     .collect();
                 state.fetched_at = clock.now_ms();
+                state.hydrated = true;
             });
             if state
                 .hydrating
@@ -504,6 +508,42 @@ mod tests {
                 .get(ORG, "u1", CredentialScope::Factory, "openai")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn zero_clock_still_hydrates_and_serves_credentials() -> Result<(), StartError> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fail_next = Arc::new(AtomicBool::new(false));
+        let lister = FakeLister {
+            rows: mixed_rows(),
+            calls: Arc::clone(&calls),
+            fail_next: Arc::clone(&fail_next),
+        };
+        let cache = Arc::new(TenantCredentialCache::new(
+            lister,
+            TestClock(Arc::new(AtomicU64::new(0))),
+        ));
+        let mut sibling = None;
+        futures_executor::block_on(cache.prime(ORG, "u1", |f| sibling = Some(f)))?;
+        if let Some(sibling) = sibling {
+            futures_executor::block_on(sibling);
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "a never-hydrated snapshot is fetched even when the clock reads within the TTL of zero"
+        );
+        assert!(
+            cache
+                .get(ORG, "u1", CredentialScope::User, "anthropic")
+                .is_some()
+        );
+        assert!(
+            cache
+                .get(ORG, "u1", CredentialScope::Factory, "openai")
+                .is_some()
+        );
+        Ok(())
     }
 
     #[test]

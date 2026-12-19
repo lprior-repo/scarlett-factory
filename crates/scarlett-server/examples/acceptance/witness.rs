@@ -1,0 +1,299 @@
+use super::{
+    BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, lab::signing_key, output, proposal, setup,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Map, Value, json};
+use std::{
+    fs,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+const LIVE_PROVIDER: &str = "http://127.0.0.1:11001";
+
+/// Disjoint, contiguous phase clock: each `mark` records the time since the previous mark,
+/// so the phases always account for `total_ms` (up to millisecond truncation).
+struct Phases {
+    origin: Instant,
+    last: Instant,
+    rows: Map<String, Value>,
+}
+
+impl Phases {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            origin: now,
+            last: now,
+            rows: Map::new(),
+        }
+    }
+    fn mark(&mut self, name: &str) {
+        let now = Instant::now();
+        self.rows
+            .insert(name.to_owned(), json!((now - self.last).as_millis()));
+        self.last = now;
+    }
+    fn finish(mut self) -> Map<String, Value> {
+        let total = (self.last - self.origin).as_millis();
+        self.rows.insert("total_ms".to_owned(), json!(total));
+        self.rows
+    }
+}
+
+fn absent(lab: &Lab) -> Result<()> {
+    ensure!(
+        git(&lab.dir, &["for-each-ref", "refs/heads/scarlett/verified"])?.is_empty(),
+        "destination already exists"
+    );
+    Ok(())
+}
+
+pub(super) fn verify(
+    lab: &Lab,
+    pin: &str,
+    tree: &str,
+    lease: &Value,
+    artifact: &str,
+) -> Result<()> {
+    absent(lab)?;
+    ensure!(
+        tree.len() == 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid tree"
+    );
+    let check = lab.file("precheck");
+    output(
+        lab.cmd("git")
+            .args(["clone", "-q", "--no-local"])
+            .arg(lab.file("trusted-fixture.git"))
+            .arg(&check),
+    )?;
+    let patch = lab.read_json("a2")?;
+    let approved = patch["patch"].as_str().context("missing approved patch")?;
+    ensure!(
+        blake3::hash(approved.as_bytes()).to_hex().as_str() == artifact,
+        "patch identity changed"
+    );
+    fs::write(lab.file("approved.patch"), approved)?;
+    let raw = output(
+        lab.bin_cmd("scarlett-verify")
+            .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
+            .arg("--checkout")
+            .arg(&check)
+            .args([
+                "--base",
+                pin,
+                "--tree",
+                tree,
+                "--package",
+                "approved_tool_fixture",
+                "--require-test",
+                "adds_pair",
+                "--cache",
+            ])
+            .arg(lab.file("evidence"))
+            .stdin(fs::File::open(lab.file("approved.patch"))?)
+            .stderr(fs::File::create(lab.file("verifier.log"))?),
+    )?;
+    ensure!(
+        fs::read(lab.file("protected.rs"))?
+            == fs::read(check.join("approved-tool-fixture/tests/pair.rs"))?,
+        "protected test changed"
+    );
+    let mut evidence: Value = serde_json::from_str(&raw)?;
+    ensure!(
+        evidence["artifact_id"] == artifact
+            && evidence["tree"] == tree
+            && evidence["base"] == pin
+            && evidence["passed"] == 1
+            && evidence["failed"] == 0
+            && evidence["ignored"] == 0,
+        "independent evidence mismatch"
+    );
+    ensure!(
+        evidence["required_tests"] == json!(["adds_pair"]),
+        "mandatory test missing"
+    );
+    lab.write_json("evidence.json", &evidence)?;
+    for field in ["worker_id", "task_id", "generation"] {
+        evidence[field] = lease.get(field).context("incomplete lease")?.clone();
+    }
+    evidence["repository"] = json!(REMOTE);
+    evidence["branch"] = json!(BRANCH);
+    evidence["approved"] = json!(true);
+    evidence["expires"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 600);
+    match lab.mode.as_str() {
+        "reject-receipt" => evidence["tree"] = json!("wrong-tree"),
+        "reject-expired" => evidence["expires"] = json!(1),
+        "reject-policy" => evidence["policy"] = json!("unapproved-policy"),
+        "reject-stale" => {
+            evidence["generation"] = json!(
+                lease["generation"]
+                    .as_u64()
+                    .and_then(|n| n.checked_sub(1))
+                    .context("invalid generation")?
+            )
+        }
+        "publish" | "reject-authority" | "reject-unsigned" => (),
+        _ => anyhow::bail!("invalid control"),
+    }
+    let bytes = serde_json::to_vec(&evidence)?;
+    fs::write(lab.file("receipts/pending"), &bytes)?;
+    if lab.mode != "reject-unsigned" {
+        let sig = if lab.mode == "reject-authority" {
+            signing_key()?.sign(&bytes)
+        } else {
+            lab.signer.sign(&bytes)
+        };
+        fs::write(lab.file(&format!("receipts/{tree}.sig")), sig.as_ref())?;
+    }
+    fs::rename(
+        lab.file("receipts/pending"),
+        lab.file(&format!("receipts/{tree}.json")),
+    )?;
+    absent(lab)
+}
+
+fn remote(lab: &Lab) -> Result<ChildGuard> {
+    let log = fs::File::create(lab.file("git.log"))?;
+    ChildGuard::spawn(
+        lab.cmd("systemd-socket-activate")
+            .env("PATH", "/usr/bin:/bin")
+            .args(["-l", "127.0.0.1:45731", "--accept", "--inetd"])
+            .arg(lab.bin.join("parity-support"))
+            .args(["git-remote-serve", "--lab"])
+            .arg(&lab.dir)
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )
+}
+
+pub(super) fn exercise(lab: &Lab) -> Result<()> {
+    let mut phases = Phases::new();
+    let _db = lab.database().context("private database startup")?;
+    let pin = setup::setup(lab).context("fixture baseline")?;
+    let mut git_server = remote(lab)?;
+    let models = lab
+        .http(11001, "/v1/models", None)
+        .context("local model discovery")?;
+    let model = models["data"][0]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("no live model")?;
+    let builder=lab.app(4218,"http://127.0.0.1:11001",model,"You are editing Rust. Respond with only a corrected expression using variables a and b; optional Markdown inline backticks or a Rust code fence are allowed. No commentary or other code. No tool calls. /no_think")?;
+    phases.mark("setup_ms");
+    let (project, item, tree) = proposal::propose(lab, model, &pin).context("live proposal")?;
+    phases.mark("model_ms");
+    drop(builder);
+    let (url, executor, instructions, mut scripted) = proposal::provider(lab, model)?;
+    ensure!(
+        url.strip_prefix("http://127.0.0.1:")
+            .and_then(|p| p.parse::<u16>().ok())
+            .is_some_and(|p| p != 0),
+        "non-local provider"
+    );
+    let tool_provider = match (lab.execution.as_str(), scripted.is_some()) {
+        ("live", false) => {
+            ensure!(
+                url == LIVE_PROVIDER && executor == model,
+                "live tool requests must use the discovered local model"
+            );
+            "local-live"
+        }
+        ("scripted", true) => {
+            ensure!(
+                url != LIVE_PROVIDER,
+                "hybrid tool requests must use the scripted provider"
+            );
+            "scripted-loopback"
+        }
+        _ => anyhow::bail!("tool provider does not match the requested execution mode"),
+    };
+    let peer = lab.app(4219, &url, &executor, &instructions)?;
+    let app = lab.app(4218, &url, &executor, &instructions)?;
+    phases.mark("provider_ms");
+    let intake = intake::start(lab, &project, &item, &pin).context("request and binding")?;
+    let mut streams = [
+        lab.stream(4218, &intake.session)?,
+        lab.stream(4219, &intake.session)?,
+    ];
+    let lease = intake::release(lab, &intake).context("dispatch release")?;
+    let worker = lease["worker_id"].as_str().context("no worker")?;
+    let owner = worker.split(':').take(2).collect::<Vec<_>>().join(":");
+    let mut port = None;
+    for p in [4218, 4219] {
+        if fs::read_to_string(lab.file(&format!("app-{p}.log")))?
+            .contains(&format!("Factory dispatcher online: {owner}"))
+        {
+            ensure!(port.replace(p).is_none(), "ambiguous owner");
+        }
+    }
+    let port = port.context("no owning process")?;
+    git_server.alive()?;
+    if let Some(provider) = scripted.as_mut() {
+        provider.alive()?;
+    }
+    phases.mark("intake_ms");
+    calls::approve(
+        lab,
+        port,
+        &intake.session,
+        &mut streams[usize::from(port - 4218)],
+        &pin,
+        &tree,
+        &lease,
+    )
+    .context("guided execution")?;
+    phases.mark("execution_ms");
+    drop(streams);
+    let mut result = json!({"mode":lab.mode,"execution":lab.execution,"tool_provider":tool_provider,"model":model,"base":pin,"tree":tree});
+    if lab.mode == "publish" {
+        lab.wait_sql(
+            "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL",
+            "complete",
+        )?;
+        let path = format!(
+            "/api/agent-controller/code/sessions/{}/threads/{}/messages",
+            intake.session, intake.session
+        );
+        let before = lab.http(port, &path, None)?;
+        lab.write_json("before.json", &before)?;
+        drop(app);
+        drop(peer);
+        let _restart = lab.app(4218, &url, &executor, &instructions)?;
+        let after = lab.http(4218, &path, None)?;
+        lab.write_json("after.json", &after)?;
+        ensure!(
+            before == after
+                && before["messages"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty()),
+            "restart transcript mismatch"
+        );
+        phases.mark("restart_ms");
+        intake::replay(lab, &intake).context("replay and conflicting request")?;
+        phases.mark("replay_ms");
+        let commit = setup::green(lab, &pin, &tree).context("independent fresh checkout")?;
+        phases.mark("checkout_ms");
+        result["commit"] = json!(commit);
+        result["test"] = json!("adds_pair");
+        result["parent"] = json!("failed");
+        result["published"] = json!("passed");
+        result["replayed"] = json!(true);
+        result["conflict_rejected"] = json!(true);
+    } else {
+        absent(lab)?;
+        ensure!(
+            !fs::read_to_string(lab.file("requests"))?.contains("git-receive-pack"),
+            "rejected write reached Git"
+        );
+        result["terminal"] = json!("error");
+        result["branch_created"] = json!(false);
+        result["receive_pack"] = json!(false);
+        phases.mark("closeout_ms");
+    }
+    result
+        .as_object_mut()
+        .context("result is not an object")?
+        .extend(phases.finish());
+    lab.write_json("result.json", &result)
+}

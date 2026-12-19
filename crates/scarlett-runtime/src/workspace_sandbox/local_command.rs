@@ -122,23 +122,31 @@ pub fn execute(
     let mut timed_out = false;
     let mut kill_at = None;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(err) => {
+                // Cancellation must not leak the process group when polling
+                // fails: kill the group and reap before propagating the error.
+                signal_group(&child, rustix::process::Signal::KILL);
+                let _ = child.wait();
+                return Err(err);
+            }
         }
         let now = Instant::now();
         if !timed_out && now >= deadline {
             timed_out = true;
-            signal_group(&mut child, "-TERM");
+            signal_group(&child, rustix::process::Signal::TERM);
             kill_at = Some(now + Duration::from_millis(GRACE_MS));
         }
         if kill_at.is_some_and(|at| now >= at) {
-            signal_group(&mut child, "-KILL");
+            signal_group(&child, rustix::process::Signal::KILL);
             kill_at = None;
         }
         thread::sleep(Duration::from_millis(5));
     };
     if timed_out {
-        signal_group(&mut child, "-KILL");
+        signal_group(&child, rustix::process::Signal::KILL);
     }
 
     let grace_end = Instant::now() + Duration::from_millis(GRACE_MS);
@@ -181,12 +189,8 @@ fn exit_code_of(status: ExitStatus) -> i32 {
     status.code().unwrap_or(SIGNAL_EXIT_CODE)
 }
 
-fn signal_group(child: &mut Child, signal: &str) {
-    let _ = Command::new("kill")
-        .args([signal, "--", &format!("-{}", child.id())])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+fn signal_group(child: &Child, signal: rustix::process::Signal) {
+    let _ = rustix::process::kill_process_group(rustix::process::Pid::from_child(child), signal);
 }
 
 fn locked(stream: &Mutex<Stream>) -> MutexGuard<'_, Stream> {
@@ -482,6 +486,25 @@ mod tests {
             "{}",
             result.stderr
         );
+        Ok(())
+    }
+
+    #[test]
+    fn term_ignoring_command_is_killed_after_grace_period() -> io::Result<()> {
+        let result = execute(
+            None,
+            &spec("/", 100),
+            "trap '' TERM; while :; do sleep 0.2; done",
+            &[],
+            CommandOptions::default(),
+        )?;
+        assert_eq!(result.exit_code, TIMEOUT_EXIT_CODE);
+        assert!(result.timed_out);
+        assert!(
+            result.killed,
+            "SIGKILL after {GRACE_MS}ms grace must terminate a TERM-ignoring group"
+        );
+        assert!(!result.success);
         Ok(())
     }
 
