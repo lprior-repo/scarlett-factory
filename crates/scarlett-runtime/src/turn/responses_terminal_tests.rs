@@ -163,6 +163,36 @@ fn classify_completed_contradictions_stay_known() {
 }
 
 #[test]
+fn classify_incomplete_taxonomy_precedes_error_and_details_gates() {
+    // The body-status taxonomy fires before the contradiction gates on the
+    // success path: an `incomplete` status carrying a non-null error object
+    // is a typed Incomplete failure. ProviderError is documented for a
+    // `completed` status contradiction only.
+    let body = json!({"id": "resp_1", "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+        "error": {"code": "boom", "message": "kaboom"}});
+    assert_eq!(
+        classify_terminal(&once(200, body)),
+        TerminalOutcome::KnownTerminalFailure(KnownTerminalFailure::Incomplete {
+            reason: IncompleteReason::MaxOutputTokens,
+        })
+    );
+    // A `completed` status contradicting itself with both non-null
+    // incomplete_details and error resolves as Incomplete first: contract
+    // item 5 lists incomplete_details before error.
+    let body = json!({"id": "resp_1", "status": "completed",
+        "incomplete_details": {"reason": "content_filter"},
+        "error": {"code": "c", "message": "m"},
+        "output": [message_item(&["partial answer"])]});
+    assert_eq!(
+        classify_terminal(&once(200, body)),
+        TerminalOutcome::KnownTerminalFailure(KnownTerminalFailure::Incomplete {
+            reason: IncompleteReason::ContentFilter,
+        })
+    );
+}
+
+#[test]
 fn classify_requires_nonempty_string_response_id() {
     let output = json!([message_item(&["ok"])]);
     let cases = [

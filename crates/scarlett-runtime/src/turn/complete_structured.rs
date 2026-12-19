@@ -124,6 +124,18 @@ async fn post_chat_completions(
             .body(serde_json::to_vec(body).unwrap_or_default()),
     )
     .await?;
+    chat_content(&response)
+}
+
+/// Gateways (OpenRouter via Mastra, DeepSeek upstreams) can return HTTP 200
+/// carrying an error envelope. Reject it as a malformed provider response so
+/// callers classify it as a gateway failure instead of a schema problem or a
+/// silent fallback. A truly content-less 200 stays `Ok(None)` so goal_judge's
+/// inline fallback is unchanged.
+fn chat_content(response: &Value) -> Result<Option<String>, StructuredError> {
+    if response.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(StructuredError::InvalidResponse);
+    }
     Ok(response["choices"][0]["message"]["content"]
         .as_str()
         .map(str::to_owned))
@@ -461,4 +473,36 @@ fn array_length_note(map: &Map<String, Value>, dialect: Dialect) -> Option<Strin
         Dialect::Anthropic => format!("constraints: {}", parts.join(", ")),
         Dialect::OpenAiStrict => parts.join(", "),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_content_rejects_200_error_envelope() {
+        let body = json!({"error": {"message": "upstream timeout", "code": 504}});
+        assert_eq!(chat_content(&body), Err(StructuredError::InvalidResponse));
+    }
+
+    #[test]
+    fn chat_content_null_error_is_not_a_failure() {
+        let body = json!({
+            "choices": [{"message": {"content": "{\"items\":[]}"}}],
+            "error": null
+        });
+        assert_eq!(chat_content(&body), Ok(Some("{\"items\":[]}".to_owned())));
+    }
+
+    #[test]
+    fn chat_content_missing_text_stays_none_for_caller_fallback() {
+        let body = json!({"choices": [{"message": {"content": null}}]});
+        assert_eq!(chat_content(&body), Ok(None));
+    }
+
+    #[test]
+    fn chat_content_extracts_string() {
+        let body = json!({"choices": [{"message": {"content": "{\"items\":[]}"}}]});
+        assert_eq!(chat_content(&body), Ok(Some("{\"items\":[]}".to_owned())));
+    }
 }
