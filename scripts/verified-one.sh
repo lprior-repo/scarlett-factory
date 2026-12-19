@@ -297,19 +297,33 @@ date +%s%N > "$LAB/t0"
 post_json "$automation" "$request" >"$LAB/accepted.json"
 wait_db "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item'" proposed
 decision="$(read_db "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$item'")"
-session="$(read_db "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")"
-[[ -n "$session" ]] || fail_witness 'proposed run has no active session binding'
+decision_generation="$(read_db "SELECT delivery_generation FROM factory_deferred_decisions WHERE id='$decision'")"
+# The binding is created only after approval. In this private fixture database,
+# hold this run's pending start until both workers are subscribed so the owner
+# cannot emit its first turn event before the owning stream is ready.
+read_db "CREATE FUNCTION parity_hold_witness_start() RETURNS trigger LANGUAGE plpgsql AS \$\$
+BEGIN
+  IF OLD.kickoff_key = 'decision:$decision:$decision_generation' AND NEW.status = 'leased' THEN
+    RETURN NULL;
+  END IF;
+  RETURN NEW;
+END
+\$\$;
+CREATE TRIGGER parity_hold_witness_start BEFORE UPDATE OF status ON factory_pending_starts
+FOR EACH ROW EXECUTE FUNCTION parity_hold_witness_start();"
+curl --max-time 30 -fsS -X POST "$base$path/decisions/$decision/approve" >"$LAB/approval.json"
+wait_db "SELECT count(*) FROM factory_pending_starts s JOIN factory_run_bindings b ON b.id::text=s.binding_id WHERE s.org_id='local' AND s.factory_project_id='$project' AND s.kickoff_key='decision:$decision:$decision_generation' AND s.status='pending' AND b.work_item_id='$item' AND b.status='active'" 1
+session="$(read_db "SELECT b.session_id FROM factory_pending_starts s JOIN factory_run_bindings b ON b.id::text=s.binding_id WHERE s.org_id='local' AND s.factory_project_id='$project' AND s.kickoff_key='decision:$decision:$decision_generation' AND b.work_item_id='$item' AND b.status='active'")"
+[[ -n "$session" ]] || fail_witness 'approved run has no active session binding'
 controller="/api/agent-controller/code/sessions/$session"
 echo "session $session"
-# Subscribe before approval can enqueue the dispatcher start, avoiding the SSE
-# race that lost first-turn events when the stream was opened after dispatch.
 start_event_stream 4218
 start_event_stream 4219
 wait_stream_ready 4218 "$stream_4218_pid"
 wait_stream_ready 4219 "$stream_4219_pid"
-curl --max-time 30 -fsS -X POST "$base$path/decisions/$decision/approve" >"$LAB/approval.json"
-wait_db "SELECT count(*) FROM factory_pending_starts WHERE status='leased' AND claim_generation > 0 AND lease_owner IS NOT NULL" 1
-lease=$(read_db "SELECT json_build_object('task_id',id,'generation',claim_generation,'worker_id',lease_owner) FROM factory_pending_starts WHERE status='leased'")
+read_db "DROP TRIGGER parity_hold_witness_start ON factory_pending_starts; DROP FUNCTION parity_hold_witness_start();"
+wait_db "SELECT count(*) FROM factory_pending_starts WHERE kickoff_key='decision:$decision:$decision_generation' AND status='leased' AND claim_generation > 0 AND lease_owner IS NOT NULL" 1
+lease=$(read_db "SELECT json_build_object('task_id',id,'generation',claim_generation,'worker_id',lease_owner) FROM factory_pending_starts WHERE kickoff_key='decision:$decision:$decision_generation' AND status='leased'")
 owner=$(jq -er '.worker_id|split(":")[:2]|join(":")' <<<"$lease")
 if grep -Fq "Factory dispatcher online: $owner" "$LAB/app-4219.log"; then
   base=http://127.0.0.1:4219
@@ -336,8 +350,12 @@ for i in 1 2 3 4; do
   fi
   call=$(events_json | jq -er --argjson i "$i" --arg name "$name" --argjson args "$(cat "$LAB/a$i")" \
     '[.[]|select(.type=="tool_approval_required")][$i-1] | select(.toolName==$name and .args==$args) | .toolCallId|select(type=="string" and length>0)')
+  for ((prior = 1; prior < i; prior++)); do
+    [[ "$call" != "${calls[$prior]}" ]] || fail_witness "reused toolCallId for $name approval"
+  done
   calls[$i]=$call
   if [[ "$i" = 4 ]]; then
+    test -z "$(git -C "$mirror" for-each-ref "refs/heads/$branch")"
     date +%s%N > "$LAB/prestart"
     artifact=$(events_json | jq -er --arg tree "$tree" --arg patch "${calls[2]}" --arg test "${calls[3]}" '
       select(any(.[]; .type=="tool_end" and .toolCallId==$test and .result.status=="succeeded" and .result.exit_code==0 and (.result.stdout|contains("test result: ok. 1 passed; 0 failed; 0 ignored"))))
@@ -363,23 +381,41 @@ for i in 1 2 3 4; do
   date +%s%N > "$LAB/time-$i"
   echo "fixture approval $name"
   post_json "$controller/tool-approval" "$(jq -nc --arg id "$call" '{toolCallId:$id,approved:true}')" >"$LAB/tool-$i"
+  jq -e '.ok == true' "$LAB/tool-$i" >/dev/null || fail_witness "controller rejected exact approval for $name"
 done
+# Approval acknowledges the decision, not completion of the asynchronous tool.
+for check in {1..1200}; do
+  grep -q '"agent_end"' "$events_file" && break
+  kill -0 "$stream_pid" 2>/dev/null || fail_witness "stream exited before $mode completed"
+  sleep .1
+done
+events=$(events_json)
+jq -e 'any(.[]; .type=="agent_end")' <<<"$events" >/dev/null || fail_witness "$mode turn ended without an agent_end event"
+for i in 1 2 3 4; do
+  jq -e --argjson i "$i" --arg id "${calls[$i]}" --arg name "${tools[$i]}" --argjson args "$(cat "$LAB/a$i")" \
+    '[.[]|select(.type=="tool_approval_required")][$i-1]
+      | .toolCallId==$id and .toolName==$name and .args==$args' <<<"$events" >/dev/null \
+    || fail_witness "tool approval identity changed for ${tools[$i]}"
+  if (( i < 4 )); then
+    jq -e --arg id "${calls[$i]}" 'any(.[]; .type=="tool_end" and .toolCallId==$id)' \
+      <<<"$events" >/dev/null || fail_witness "missing result for approved ${tools[$i]}"
+  fi
+done
+jq -e '[.[]|select(.type=="tool_approval_required")]|length==4' <<<"$events" >/dev/null \
+  || fail_witness 'turn requested an unexpected number of tool approvals'
 if [[ "$mode" != publish ]]; then
-  for check in {1..200}; do
-    grep -q '"agent_end"' "$events_file" && break
-    sleep .1
-  done
-  if ! grep -q '"agent_end"' "$events_file"; then fail_witness "$mode turn ended without an agent_end event"; fi
-  events_json | jq -e --arg id "$call" 'any(.[]; .type=="agent_end" and .reason=="error") and
-    (any(.[]; .type=="tool_end" and .toolCallId==$id and .result.status=="published")|not)' >/dev/null
+  jq -e --arg id "$call" 'any(.[]; .type=="agent_end" and .reason=="error") and
+    any(.[]; .type=="tool_start" and .toolName=="factory_publish" and .toolCallId==$id) and
+    (any(.[]; .type=="tool_end" and .toolCallId==$id)|not)' <<<"$events" >/dev/null
   test -z "$(git -C "$mirror" for-each-ref "refs/heads/$branch")"
+  ! grep -q 'git-receive-pack' "$LAB/requests" || fail_witness "rejected publish contacted receive-pack"
   echo "PASS $mode ended in error and no branch was created"
   exit 0
 fi
 wait_db "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL" complete
 date +%s%N > "$LAB/t1"
-events_json | jq -e --arg id "$call" 'any(.[]; .type=="agent_end" and .reason=="complete") and
-  any(.[]; .type=="tool_end" and .toolCallId==$id and .result.status=="published")' >/dev/null
+jq -e --arg id "$call" 'any(.[]; .type=="agent_end" and .reason=="complete") and
+  any(.[]; .type=="tool_end" and .toolCallId==$id and .result.status=="published")' <<<"$events" >/dev/null
 stop_child "$stream_pid"; stream_pid=
 messages="$base$controller/threads/$session/messages"
 curl --max-time 30 -fsS "$messages" >"$LAB/before.json"
@@ -394,6 +430,8 @@ jq -e '.status=="committed"' "$LAB/accepted.json" >/dev/null
 jq -e '.status=="replayed"' "$LAB/repeated.json" >/dev/null
 test "$(read_db 'SELECT count(*) FROM factory_deferred_decisions')" = 1
 test "$(read_db 'SELECT count(*) FROM factory_pending_starts')" = 1
+# The remote verifier scans the complete public event record for leaked credentials.
+cat "$LAB/events-4218" "$LAB/events-4219" >"$LAB/events"
 "$BIN/parity-support" git-remote-verify "$LAB" "$pin" "$branch" "$tree"
 git clone -q --no-local --branch "$branch" "$mirror" "$LAB/check"
 cmp "$LAB/protected.rs" "$LAB/check/approved-tool-fixture/tests/pair.rs"
