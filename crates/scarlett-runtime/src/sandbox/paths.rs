@@ -25,10 +25,17 @@ pub struct Scope {
 
 impl Scope {
     pub fn new(roots: AllowedRoots) -> Result<Self, SandboxError> {
-        Ok(Self {
-            worktree: canonical_root(roots.worktree)?,
-            temp: canonical_root(roots.temp)?,
-        })
+        let worktree = canonical_root(roots.worktree)?;
+        let temp = canonical_root(roots.temp)?;
+        // The per-job temp overlay (workspace snapshot plus writable
+        // scratch) is created under the temp root. When that root sits
+        // inside the worktree, the read-only source snapshot copies the
+        // overlay itself and every job dies on the digest recheck, so
+        // the two roots must stay disjoint.
+        if temp.starts_with(&worktree) {
+            return Err(SandboxError::PathEscape { path: temp });
+        }
+        Ok(Self { worktree, temp })
     }
 
     pub fn worktree(&self) -> &Path {
@@ -359,6 +366,32 @@ mod tests {
             }),
             Err(SandboxError::PathEscape {
                 path: base.join("nope")
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn temp_root_nested_under_the_worktree_is_rejected() -> Result<(), Box<dyn Error>> {
+        let fixture = fixture()?;
+        let nested = fixture.worktree.join("nested-temp");
+        fs::create_dir_all(&nested)?;
+        assert_eq!(
+            Scope::new(AllowedRoots {
+                worktree: fixture.worktree.clone(),
+                temp: nested.clone(),
+            }),
+            Err(SandboxError::PathEscape {
+                path: nested.clone()
+            })
+        );
+        assert_eq!(
+            Scope::new(AllowedRoots {
+                worktree: fixture.worktree.clone(),
+                temp: fixture.worktree.clone(),
+            }),
+            Err(SandboxError::PathEscape {
+                path: fixture.worktree.clone()
             })
         );
         Ok(())

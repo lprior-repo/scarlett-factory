@@ -153,7 +153,7 @@ impl CompilerImageStore {
         }
     }
 
-    pub(crate) fn prepare_target(
+    pub(crate) async fn prepare_target(
         &self,
         worktree: &Path,
         cargo_directory: &Path,
@@ -224,16 +224,28 @@ impl CompilerImageStore {
             .mode(0o600)
             .open(&lock_path)
             .map_err(|error| staging_error(&lock_path, error))?;
-        // Another job can hold this lock across child execution. Never block
-        // the executor that must also drive that child to completion.
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                fs::create_dir_all(private_target)
-                    .map_err(|error| staging_error(private_target, error))?;
-                return Ok(None);
+        // The kernel releases the producer's lock even if its process dies.
+        // Wait asynchronously for its immutable output, then fall back to a
+        // private, non-publishing build if locality would cost too much time.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut delay = std::time::Duration::from_millis(5);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        fs::create_dir_all(private_target)
+                            .map_err(|error| staging_error(private_target, error))?;
+                        return Ok(None);
+                    }
+                    tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + delay))
+                        .await;
+                    delay = (delay * 2).min(std::time::Duration::from_millis(100));
+                }
+                Err(fs::TryLockError::Error(error)) => {
+                    return Err(staging_error(&lock_path, error));
+                }
             }
-            Err(fs::TryLockError::Error(error)) => return Err(staging_error(&lock_path, error)),
         }
         let metadata = match fs::symlink_metadata(&cached) {
             Ok(metadata) => Some(metadata),
@@ -274,6 +286,7 @@ impl CompilerImageStore {
             if verified {
                 // A hit is a private snapshot, not another producer.
                 session.publish = false;
+                drop(session.lock.take());
             } else {
                 if private_target
                     .try_exists()
@@ -1110,8 +1123,8 @@ mod tests {
 
     use super::{CompilerImageStore, copy_on_write, tree_digest};
 
-    #[test]
-    fn target_cache_only_reuses_verified_successful_builds() -> Result<(), Box<dyn Error>> {
+    #[tokio::test]
+    async fn target_cache_only_reuses_verified_successful_builds() -> Result<(), Box<dyn Error>> {
         let worktree = tempfile::tempdir()?;
         let cache = tempfile::tempdir()?;
         let private = tempfile::tempdir()?;
@@ -1135,7 +1148,8 @@ mod tests {
                 "toolchain",
                 &request,
                 &failed_target,
-            )?
+            )
+            .await?
             .ok_or("target caching unexpectedly disabled")?;
         fs::write(failed_target.join("untrusted"), b"failed build output")?;
         failed.publish(false);
@@ -1150,7 +1164,8 @@ mod tests {
                 "toolchain",
                 &request,
                 &verified_target,
-            )?
+            )
+            .await?
             .ok_or("target caching unexpectedly disabled")?;
         assert!(!verified_target.join("untrusted").exists());
         fs::write(verified_target.join("verified"), b"successful build output")?;
@@ -1166,7 +1181,8 @@ mod tests {
                 "toolchain",
                 &request,
                 &reused_target,
-            )?
+            )
+            .await?
             .ok_or("target cache was not available")?;
         assert_eq!(
             fs::read(reused_target.join("verified"))?,
@@ -1188,7 +1204,8 @@ mod tests {
                 "toolchain",
                 &request,
                 &preserved_target,
-            )?
+            )
+            .await?
             .ok_or("target cache was not preserved after failed replacement")?;
         assert_eq!(
             fs::read(preserved_target.join("verified"))?,
@@ -1209,7 +1226,8 @@ mod tests {
                 "toolchain",
                 &request,
                 &clean,
-            )?
+            )
+            .await?
             .ok_or("cache recovery disabled")?;
         assert!(!clean.join("verified").exists());
         assert!(!cached.exists());
@@ -1239,7 +1257,8 @@ mod tests {
                     "toolchain",
                     &request,
                     &changed_target,
-                )?
+                )
+                .await?
                 .is_none()
         );
         Ok(())
@@ -1488,8 +1507,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn target_cache_slot_is_held_until_release_and_recovers() -> Result<(), Box<dyn Error>> {
+    #[tokio::test]
+    async fn target_cache_slot_is_held_until_release_and_recovers() -> Result<(), Box<dyn Error>> {
         let worktree = tempfile::tempdir()?;
         let cache = tempfile::tempdir()?;
         fs::write(
@@ -1503,46 +1522,49 @@ mod tests {
             filter: None,
         };
         let private = cache.path().join("private-slot");
-        let held = store
-            .prepare_target(
+        let prepare = |path| {
+            store.prepare_target(
                 worktree.path(),
                 worktree.path(),
                 Some(&key),
                 None,
                 "toolchain",
                 &request,
-                &private,
-            )?
-            .ok_or("target caching unexpectedly disabled")?;
-        // While the live job holds the slot, an identical second job must see
-        // it busy instead of blocking or double-acquiring the same cache.
-        assert!(
-            store
-                .prepare_target(
-                    worktree.path(),
-                    worktree.path(),
-                    Some(&key),
-                    None,
-                    "toolchain",
-                    &request,
-                    &private,
-                )?
-                .is_none()
-        );
-        drop(held);
-        // Cleanup released the slot: the next identical job must acquire it.
-        let recovered = store
-            .prepare_target(
-                worktree.path(),
-                worktree.path(),
-                Some(&key),
-                None,
-                "toolchain",
-                &request,
-                &private,
-            )?
-            .ok_or("released slot was not recovered")?;
-        recovered.publish(false);
+                path,
+            )
+        };
+        let subscriber = cache.path().join("subscriber");
+        let recovered_dir = cache.path().join("recovered");
+        let first = prepare(&private).await?.ok_or("missing producer")?;
+        {
+            let cancelled = prepare(&subscriber);
+            tokio::pin!(cancelled);
+            tokio::select! {
+                biased;
+                _ = &mut cancelled => panic!("second producer admitted"),
+                _ = std::future::ready(()) => {}
+            }
+        }
+        assert!(!subscriber.exists());
+        drop(first);
+        let replacement = prepare(&recovered_dir)
+            .await?
+            .ok_or("no replacement producer")?;
+        fs::write(recovered_dir.join("artifact"), b"recovered")?;
+        let waiting = prepare(&subscriber);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("partial output visible"),
+            _ = std::future::ready(()) => {}
+        }
+        replacement.publish(true);
+        let hit = waiting
+            .await?
+            .ok_or("subscriber did not reuse published bytes")?;
+        assert_eq!(fs::read(subscriber.join("artifact"))?, b"recovered");
+        assert!(!hit.publish);
+        assert!(hit.lock.is_none());
         Ok(())
     }
 }

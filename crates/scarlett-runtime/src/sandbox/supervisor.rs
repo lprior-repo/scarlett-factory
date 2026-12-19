@@ -38,6 +38,9 @@ async fn admit<'a>(
 const CHUNK_SIZE: usize = 8192;
 const REAP_ROUNDS: u32 = 100;
 const REAP_INTERVAL: Duration = Duration::from_millis(10);
+const RESWEEP_ROUNDS: u32 = 3;
+const RESWEEP_INTERVAL: Duration = Duration::from_millis(150);
+const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
 
 enum Completion {
     Normal(JobStatus, Option<i32>, Vec<u8>, Vec<u8>),
@@ -91,6 +94,10 @@ pub async fn run(
     let workspace = job.path().join("workspace");
     let source_digest =
         snapshot_workspace(configured.worktree(), &workspace, spec.staging_limit_bytes)?;
+    // Drain cancel lands between phases instead of after the whole snapshot.
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
+    }
     if let Some(directory) = spec.directory.as_ref() {
         let source_directory = configured.cargo_directory(directory)?;
         let relative = source_directory
@@ -120,6 +127,9 @@ pub async fn run(
     let (toolchain, image_key) = images.prepare_toolchain(&spec.toolchain, |destination| {
         stage_toolchain_to(&spec.toolchain, destination)
     })?;
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
+    }
     let mut cached_spec = spec.clone();
     if let crate::sandbox::JobRequest::Probe(crate::sandbox::Probe::Stat { path }) =
         &mut cached_spec.request
@@ -144,15 +154,17 @@ pub async fn run(
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());
     let target_dir = scope.temp().join("target");
-    let mut target_cache = images.prepare_target(
-        scope.worktree(),
-        &cargo_directory,
-        source_digest.as_deref(),
-        vendor,
-        &image_key,
-        &spec.request,
-        &target_dir,
-    )?;
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
+    }
+    let mut target_cache = tokio::select! {
+        biased;
+        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
+        cache = images.prepare_target(
+            scope.worktree(), &cargo_directory, source_digest.as_deref(), vendor,
+            &image_key, &spec.request, &target_dir,
+        ) => cache?,
+    };
     fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700))
         .map_err(|error| staging_error(&target_dir, error))?;
 
@@ -189,24 +201,24 @@ pub async fn run(
     let total = Arc::new(AtomicUsize::new(0));
     let overflow = Arc::new(AtomicBool::new(false));
     let limit = spec.output_limit_bytes;
-    let mut stdout_task = Some(tokio::spawn(pump_stream(
+    let stdout_task = tokio::spawn(pump_stream(
         child.stdout.take(),
         total.clone(),
         overflow.clone(),
         limit,
         pgid,
-    )));
-    let mut stderr_task = Some(tokio::spawn(pump_stream(
+    ));
+    let stderr_task = tokio::spawn(pump_stream(
         child.stderr.take(),
         total.clone(),
         overflow.clone(),
         limit,
         pgid,
-    )));
+    ));
+    let abort = [stdout_task.abort_handle(), stderr_task.abort_handle()];
     let timeout = tokio::time::sleep(spec.timeout);
-    tokio::pin!(timeout);
-    let readers = join_readers(&mut stdout_task, &mut stderr_task);
-    tokio::pin!(readers);
+    let readers = join_readers(stdout_task, stderr_task);
+    tokio::pin!(timeout, readers);
     let mut joined = None;
     let completion = {
         let child_wait = child.wait();
@@ -244,28 +256,28 @@ pub async fn run(
     };
     let (status, exit_code, stdout, stderr) = match completion {
         Completion::Normal(status, exit_code, stdout, stderr) => {
+            if overflow.load(Ordering::Relaxed) {
+                // The pumps already killed the tree on overflow; sweep again
+                // so a late fork cannot outlive the job.
+                let process_groups = terminate_process_tree(pgid).await;
+                wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
+            }
             (status, exit_code, stdout, stderr)
         }
         Completion::WaitFailed(message) => {
-            let process_groups = kill_process_tree(pgid).await;
+            let process_groups = terminate_process_tree(pgid).await;
             let _ = child.wait().await;
-            let _ = match joined.take() {
-                Some(output) => output,
-                None => readers.await,
-            };
+            let _ = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
             return Err(SandboxError::Spawn { message });
         }
         Completion::Killed(status) => {
-            let process_groups = kill_process_tree(pgid).await;
+            let process_groups = terminate_process_tree(pgid).await;
             let exit_code = match child.wait().await {
                 Ok(waited) => waited.code(),
                 Err(_) => None,
             };
-            let (stdout, stderr) = match joined.take() {
-                Some(output) => output,
-                None => readers.await,
-            };
+            let (stdout, stderr) = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
             (status, exit_code, stdout, stderr)
         }
@@ -655,18 +667,32 @@ async fn pump_until_eof(
 }
 
 async fn join_readers(
-    stdout_task: &mut Option<JoinHandle<Vec<u8>>>,
-    stderr_task: &mut Option<JoinHandle<Vec<u8>>>,
+    stdout_task: JoinHandle<Vec<u8>>,
+    stderr_task: JoinHandle<Vec<u8>>,
 ) -> (Vec<u8>, Vec<u8>) {
-    let stdout = match stdout_task.take() {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let stderr = match stderr_task.take() {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
-    };
-    (stdout, stderr)
+    let (stdout, stderr) = tokio::join!(stdout_task, stderr_task);
+    (stdout.unwrap_or_default(), stderr.unwrap_or_default())
+}
+
+/// Bound the pipe drain after a kill: a holdout in uninterruptible state
+/// would otherwise pin the job slot until the sandbox timeout expires.
+async fn drain_readers(
+    readers: &mut (impl Future<Output = (Vec<u8>, Vec<u8>)> + Unpin),
+    joined: &mut Option<(Vec<u8>, Vec<u8>)>,
+    abort: [tokio::task::AbortHandle; 2],
+) -> (Vec<u8>, Vec<u8>) {
+    if let Some(output) = joined.take() {
+        return output;
+    }
+    match tokio::time::timeout(DRAIN_READ_BUDGET, readers).await {
+        Ok(output) => output,
+        Err(_) => {
+            for handle in abort {
+                handle.abort();
+            }
+            (Vec::new(), Vec::new())
+        }
+    }
 }
 
 async fn cancel_watched(cancel: &mut watch::Receiver<bool>) -> bool {
@@ -682,18 +708,45 @@ async fn cancel_watched(cancel: &mut watch::Receiver<bool>) -> bool {
     }
 }
 
+async fn pkill_group(pgid: u32) {
+    let _ = tokio::process::Command::new("/usr/bin/pkill")
+        .arg("-KILL")
+        .arg("-g")
+        .arg(pgid.to_string())
+        .arg(".")
+        .status()
+        .await;
+}
+
 async fn kill_process_tree(root_pid: u32) -> Vec<u32> {
     let process_groups = descendant_process_groups(root_pid);
     for pgid in process_groups.iter().rev().copied() {
-        let _ = tokio::process::Command::new("/usr/bin/pkill")
-            .arg("-KILL")
-            .arg("-g")
-            .arg(pgid.to_string())
-            .arg(".")
-            .status()
-            .await;
+        pkill_group(pgid).await;
     }
     process_groups
+}
+
+/// Recheck known groups while members are alive, including descendants
+/// that moved to separate sessions before the first sweep.
+async fn terminate_process_tree(root_pid: u32) -> Vec<u32> {
+    let mut groups = kill_process_tree(root_pid).await;
+    for _ in 0..RESWEEP_ROUNDS {
+        if groups.iter().all(|&pgid| !group_has_live_member(pgid)) {
+            break;
+        }
+        tokio::time::sleep(RESWEEP_INTERVAL).await;
+        for pgid in descendant_process_groups(root_pid) {
+            if !groups.contains(&pgid) {
+                groups.push(pgid);
+            }
+        }
+        for &pgid in groups.iter().rev() {
+            if group_has_live_member(pgid) {
+                pkill_group(pgid).await;
+            }
+        }
+    }
+    groups
 }
 
 fn descendant_process_groups(root_pid: u32) -> Vec<u32> {
@@ -766,16 +819,16 @@ fn process_state_parent_group(process: &Path) -> Option<(u8, u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    use super::{group_has_live_member, lock_packages, stage_vendor_from, terminate_process_tree};
+    use crate::sandbox::compiler_image::toolchain_root;
+    use crate::sandbox::{SandboxError, Toolchain};
     use std::error::Error;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::Path;
-
+    use std::process::Stdio;
+    use std::time::Duration;
     use tempfile::TempDir;
-
-    use super::{lock_packages, stage_vendor_from};
-    use crate::sandbox::compiler_image::toolchain_root;
-    use crate::sandbox::{SandboxError, Toolchain};
 
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
@@ -930,5 +983,31 @@ mod tests {
     fn lock_packages_rejects_unsafe_names() {
         let lock = "[[package]]\nname = \"../escape\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
         assert!(lock_packages(lock).is_empty());
+    }
+
+    #[tokio::test]
+    async fn termination_includes_a_descendant_in_a_new_session() -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut child = tokio::process::Command::new("/usr/bin/sh")
+            .args(["-c", "setsid sh -c 'echo $$; exec sleep 10' & wait"])
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let root = child.id().ok_or("missing child")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
+        let session: u32 = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
+            .await??
+            .ok_or("missing session")?
+            .parse()?;
+        let groups = terminate_process_tree(root).await;
+        child.wait().await?;
+        super::wait_for_process_groups_reap(&groups, super::REAP_ROUNDS).await;
+        assert_ne!(session, root);
+        for group in [root, session] {
+            assert!(groups.contains(&group));
+            assert!(!group_has_live_member(group));
+        }
+        Ok(())
     }
 }
