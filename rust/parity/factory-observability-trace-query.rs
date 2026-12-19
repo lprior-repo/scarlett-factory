@@ -595,6 +595,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     let mut offset_per_page: i64 = 10;
     if let Some(Value::Object(pag)) = root.get("pagination") {
         pagination_present = true;
+        push_strict(pag, &["page", "perPage"], &["pagination".into()], &mut issues);
         if let Some(p) = pag.get("page") {
             match coerce_page(p) {
                 Ok(v) => offset_page = v,
