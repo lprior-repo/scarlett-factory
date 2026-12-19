@@ -207,18 +207,18 @@ impl Context {
         match action {
             Action::Commit(message) => match git.commit(&message) {
                 Ok(committed) => {
-                    if committed {
-                        if !runtime.block_on(self.audit(
+                    if committed
+                        && !runtime.block_on(self.audit(
                             None,
                             "factory.git.commit",
                             json!({"type":"session","id":self.session}),
                             json!({"sessionId":self.session}),
-                        )) {
-                            return failure(
-                                "audit-pending",
-                                "Commit succeeded but its audit write failed. Reconcile before retrying.",
-                            );
-                        }
+                        ))
+                    {
+                        return failure(
+                            "audit-pending",
+                            "Commit succeeded but its audit write failed. Reconcile before retrying.",
+                        );
                     }
                     ok(json!({"committed":committed}))
                 }
@@ -299,8 +299,8 @@ impl Context {
         }
     }
 
-    // Reserve before the remote effect. Only the INSERT winner may issue POST.
-    // A retry after a lost response uses GET, then repairs both local records.
+    // Reserve before the remote effect. The atomic posting claim gates POST; replays
+    // reconcile through the persisted result or GET, then repair both local records.
     async fn publish_pull(
         &self,
         installation: Option<u64>,
@@ -330,7 +330,7 @@ impl Context {
         .execute(pool)
         .await
         .ok()?;
-        let won = sqlx::query(
+        let claimed = sqlx::query(
             "INSERT INTO scarlett_session_pull_receipts(identity_key) VALUES($1)
             ON CONFLICT DO NOTHING",
         )
@@ -343,23 +343,27 @@ impl Context {
         let (id, saved, completed): (String, Option<Value>, bool) = sqlx::query_as(
             "SELECT audit_id::text,result,completed FROM scarlett_session_pull_receipts WHERE identity_key=$1")
             .bind(&key).fetch_one(pool).await.ok()?;
+        // Elapsed time cannot establish that a remote write did not happen.
         let (url, number) = if let Some(saved) = saved {
             (saved["url"].as_str()?.to_owned(), saved["number"].as_u64()?)
+        } else if claimed {
+            match access.create_pull(&self.project.slug, &payload, oid).await {
+                Some(result) => result,
+                // The POST failed or GitHub already has the PR open: reconcile via GET.
+                None => {
+                    access
+                        .existing_pull(&self.project.slug, branch, base, oid)
+                        .await?
+                }
+            }
         } else {
-            let (url, number) = if won {
-                access
-                    .create_pull(&self.project.slug, &payload, oid)
-                    .await?
-            } else {
-                access
-                    .existing_pull(&self.project.slug, branch, base, oid)
-                    .await?
-            };
-            sqlx::query("UPDATE scarlett_session_pull_receipts SET result=$2 WHERE identity_key=$1 AND (result IS NULL OR result=$2)")
-                .bind(&key).bind(json!({"url":url,"number":number})).execute(pool).await.ok()
-                .filter(|r| r.rows_affected()==1)?;
-            (url, number)
+            access
+                .existing_pull(&self.project.slug, branch, base, oid)
+                .await?
         };
+        sqlx::query("UPDATE scarlett_session_pull_receipts SET result=$2 WHERE identity_key=$1 AND (result IS NULL OR result=$2)")
+            .bind(&key).bind(json!({"url":url,"number":number})).execute(pool).await.ok()
+            .filter(|r| r.rows_affected()==1)?;
         if completed {
             return Some(url);
         }

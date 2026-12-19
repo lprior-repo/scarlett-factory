@@ -306,12 +306,12 @@ impl Relay {
             .tasks
             .as_mut()
             .ok_or(StreamFailure::Invalid)?;
-        turn.remaining = u8::try_from(
-            6usize
-                .checked_sub(state.round)
-                .ok_or(StreamFailure::Invalid)?,
-        )
-        .map_err(|_| StreamFailure::Invalid)?;
+        // A suspended call still has to consume its current round.
+        let round = u8::try_from(state.round).map_err(|_| StreamFailure::Invalid)?;
+        if !(1..=5).contains(&round) {
+            return Err(StreamFailure::Invalid);
+        }
+        turn.remaining = 6 - round;
         turn.tool_positions = state.positions;
         for mut call in state.calls {
             let name = turn
@@ -524,7 +524,11 @@ impl Relay {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::approval::Cursor;
+    use super::super::{Framing, RelayInput, start_relay};
     use super::*;
+    use axum::http::HeaderMap;
+    use scarlett_runtime::turn::rig_http::RigHttp;
 
     #[test]
     fn stateless_turns_accept_builder_tools_but_not_memory_tasks() {
@@ -655,5 +659,73 @@ mod tests {
         response["status"] = json!("completed");
         response["output"][0]["arguments"] = json!(r#"{"id":"b"}"#);
         assert!(!matches_output(&calls, &response));
+    }
+
+    fn task_stream_relay() -> Relay {
+        let wire = WireRequest {
+            path: "/v1/responses".into(),
+            headers: Default::default(),
+            body: json!({"tools": [{"name": "list-available-agents"}]}),
+        };
+        start_relay(RelayInput {
+            provider: AgentProvider::Native(WireKind::OpenAi),
+            upstream: None,
+            approval: None,
+            resume: None,
+            agent_id: "agent",
+            model_id: "model",
+            turns: &[],
+            headers: &HeaderMap::new(),
+            retry: Some((RigHttp::new("http://127.0.0.1:9").expect("rig http"), wire)),
+            memory: None,
+            subscription: None,
+            journal: None,
+            builder: None,
+            framing: Framing::Sse,
+            run_id: "run",
+        })
+    }
+
+    fn restore_cursor(round: usize) -> Cursor {
+        Cursor {
+            owner: "owner".into(),
+            agent_id: "agent".into(),
+            run_id: "run".into(),
+            input: json!({}),
+            stream: true,
+            round,
+            wire: json!({}),
+            response: json!({"status": "completed", "output": []}),
+            calls: vec![json!({
+                "toolCallId": "c1",
+                "toolName": "list-available-agents",
+                "args": {}
+            })],
+            text: String::new(),
+            positions: vec![],
+            protected: vec![],
+            status: "suspended".into(),
+            claim: None,
+            network: None,
+        }
+    }
+
+    #[test]
+    fn restore_keeps_round_five_final_and_rejects_underflow_rounds() {
+        for (round, remaining) in [(1, 5), (5, 1)] {
+            let mut relay = task_stream_relay();
+            assert!(relay.restore(restore_cursor(round)).is_ok());
+            assert_eq!(
+                relay.projection.tasks.as_ref().expect("tasks").remaining,
+                remaining
+            );
+        }
+        for round in [0, 6, 7, usize::MAX] {
+            let mut relay = task_stream_relay();
+            assert!(matches!(
+                relay.restore(restore_cursor(round)),
+                Err(StreamFailure::Invalid)
+            ));
+        }
     }
 }

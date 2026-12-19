@@ -6,6 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use std::io::Write as _;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 
@@ -82,14 +83,43 @@ async fn create(
         return Err(StatusCode::BAD_REQUEST);
     }
     let oid = git(&root, &["rev-parse", "work"]).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("post-log"))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .write_all(b"post\n")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     fs::File::create_new(root.join("one-post")).map_err(|_| StatusCode::CONFLICT)?;
-    Ok(Json(
-        json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
-    ))
+    if !root.join("lose-response").exists() {
+        return Ok(Json(
+            json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
+        ));
+    }
+    // The provider accepts the request, but its response is lost.
+    fs::write(root.join("accepted-head"), oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Err(StatusCode::BAD_GATEWAY)
+}
+
+async fn existing_pulls(State(root): State<PathBuf>) -> Result<Json<Value>, StatusCode> {
+    let oid = fs::read_to_string(root.join("accepted-head")).map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(Json(json!([{"number":43,
+        "html_url":"https://github.com/example/replay-repo/pull/43",
+        "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+        "base":{"ref":"main"}}])))
 }
 
 #[tokio::test]
 async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
+    publish_session(false).await
+}
+
+#[tokio::test]
+async fn lost_pr_response_then_failed_audit_reconciles_without_reposting() -> TestResult {
+    publish_session(true).await
+}
+
+async fn publish_session(lose_response: bool) -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
     sqlx::query(
@@ -104,6 +134,9 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
         native.temp.path(),
         &["init", "--bare", "--template=", "remote.git"],
     )?;
+    if lose_response {
+        fs::File::create_new(remote.join("lose-response"))?;
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     native.storage.github_token = Some(Arc::new(
         crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(
@@ -114,6 +147,7 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
         .route("/example/replay-repo.git/info/refs", get(receive))
         .route("/example/replay-repo.git/git-receive-pack", post(receive))
         .route("/repos/example/replay-repo/pulls", post(create))
+        .route("/repos/example/replay-repo/pulls", get(existing_pulls))
         .with_state(remote.clone());
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
     let router = native.router();
@@ -187,6 +221,11 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
         .execute(&native.storage.pool).await?;
     assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
     assert!(remote.join("one-post").exists());
+    let saved: Option<Value> =
+        sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+            .fetch_one(&native.storage.pool)
+            .await?;
+    assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
     sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
         .execute(&native.storage.pool)
         .await?;
@@ -210,6 +249,11 @@ async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> T
             "factory.git.push"
         ]
     );
+    let posts = fs::read_to_string(remote.join("post-log"))?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert_eq!(posts, 1);
     sqlx::query(
         "UPDATE source_control_sessions SET user_id='peer',visibility='org' WHERE session_id=$1",
     )
