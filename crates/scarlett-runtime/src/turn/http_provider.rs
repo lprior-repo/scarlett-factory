@@ -162,7 +162,7 @@ impl SseChunks {
         if text.is_empty() {
             self.event_bytes = 0;
             let event = self.data.take()?;
-            if event == "[DONE]" {
+            if event.trim() == "[DONE]" {
                 self.done = true;
                 return None;
             }
@@ -216,4 +216,61 @@ impl Iterator for SseChunks {
 
 fn event_value(data: &str) -> Result<Value, FactoryError> {
     serde_json::from_str(data).map_err(|e| FactoryError::new(format!("stream chunk: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+    use serde_json::json;
+
+    fn serve_done(payload: String) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim_end().is_empty() {
+                    break;
+                }
+            }
+            let mut stream = reader.into_inner();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{}",
+                payload.len(),
+                payload
+            )
+            .unwrap();
+            stream.flush().unwrap();
+        });
+        (format!("http://{addr}/v1"), server)
+    }
+
+    #[test]
+    fn done_sentinel_tolerates_surrounding_whitespace() {
+        for payload in ["data: [DONE] \n\n", "data:[DONE]\n\n", "data: [DONE]\n\n"] {
+            let (base, server) = serve_done(payload.to_owned());
+            let provider = HttpChatProvider::new(&base, "test-key").unwrap();
+            let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+            let reply = provider
+                .stream(&json!({"model": "m"}), &cancel)
+                .unwrap_or_else(|error| panic!("{payload:?}: {error:?}"));
+            let ChatReply::Stream(chunks) = reply else {
+                panic!("{payload:?}: expected a stream reply");
+            };
+            let received = chunks
+                .collect::<Result<Vec<Value>, _>>()
+                .unwrap_or_else(|error| panic!("{payload:?}: {error:?}"));
+            server.join().unwrap();
+            assert!(received.is_empty(), "{payload:?} yielded {received:?}");
+        }
+    }
 }

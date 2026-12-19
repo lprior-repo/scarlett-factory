@@ -100,9 +100,7 @@ impl WireEndpoint for WireKind {
         if !is_safe_root(&base) {
             return None;
         }
-        if base.ends_with('/') {
-            base.pop();
-        }
+        base = base.trim_end_matches('/').to_owned();
         if matches!(self, Self::Anthropic) && base == "https://api.anthropic.com" {
             base.push_str("/v1");
         }
@@ -283,6 +281,24 @@ mod tests {
                 .normalize_override("https://api.openai.com/".to_owned())
                 .as_deref(),
             Some("https://api.openai.com")
+        );
+    }
+
+    #[test]
+    fn trims_every_trailing_slash_before_joining_provider_path() {
+        // RigHttp joins base + path directly, so a repeated trailing slash in an
+        // explicit endpoint override would double the separator in the request URL.
+        assert_eq!(
+            WireKind::OpenAi
+                .normalize_override("http://127.0.0.1:4131/v1//".to_owned())
+                .as_deref(),
+            Some("http://127.0.0.1:4131/v1")
+        );
+        assert_eq!(
+            WireKind::Anthropic
+                .normalize_override("https://api.anthropic.com//".to_owned())
+                .as_deref(),
+            Some("https://api.anthropic.com/v1")
         );
     }
 

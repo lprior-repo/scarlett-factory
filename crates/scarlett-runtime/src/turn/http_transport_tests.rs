@@ -11,11 +11,111 @@ use reqwest::header::{HeaderName, HeaderValue};
 
 use super::{
     HeaderMap, HttpTransport, MAX_BUFFERED_BODY_BYTES, MAX_SSE_LINE_BYTES, RequestDeadline,
-    ResponseBody, StubClock, TransportError, Url,
+    ResponseBody, STREAM_DEADLINE_MESSAGE, StreamBody, StreamControl, StubClock, TransportError,
+    Url, fail_stream_on_deadline,
 };
 use crate::turn::ResolvedEndpoint;
 
 type TestResult = Result<(), Box<dyn Error>>;
+type LineSender = mpsc::SyncSender<Result<String, String>>;
+
+fn channel_body(transport: &HttpTransport) -> Result<(LineSender, StreamBody), Box<dyn Error>> {
+    let worker = match &transport.worker {
+        Ok(worker) => Arc::clone(worker),
+        Err(error) => return Err(std::io::Error::other(error.clone()).into()),
+    };
+    let (sender, lines) = mpsc::sync_channel(1);
+    let control = Arc::new(StreamControl::new(Arc::new(AtomicBool::new(false))));
+    let body = StreamBody {
+        lines,
+        control,
+        _owner: worker,
+    };
+    Ok((sender, body))
+}
+
+const RECV: Duration = Duration::from_millis(200);
+
+fn expect_closed(body: &StreamBody) -> TestResult {
+    match body.recv_timeout(RECV) {
+        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(()),
+        other => Err(format!("stream was not closed: {other:?}").into()),
+    }
+}
+
+fn expect_line(body: &StreamBody, line: &str) -> TestResult {
+    match body.recv_timeout(RECV) {
+        Ok(Ok(received)) if received == line => Ok(()),
+        other => Err(format!("expected line {line:?}, got {other:?}").into()),
+    }
+}
+
+fn expect_error(body: &StreamBody, message: &str) -> TestResult {
+    match body.recv_timeout(RECV) {
+        Ok(Err(received)) if received == message => Ok(()),
+        other => Err(format!("expected error {message:?}, got {other:?}").into()),
+    }
+}
+
+#[test]
+fn full_channel_deadline_preserves_buffered_line_then_one_error() -> TestResult {
+    let transport = HttpTransport::new();
+    let (sender, body) = channel_body(&transport)?;
+    sender.try_send(Ok("buffered".to_owned()))?;
+
+    fail_stream_on_deadline(&body.control, &sender);
+    drop(sender);
+
+    expect_line(&body, "buffered")?;
+    expect_error(&body, STREAM_DEADLINE_MESSAGE)?;
+    expect_closed(&body)
+}
+
+#[test]
+fn delivered_deadline_line_is_not_duplicated_on_close() -> TestResult {
+    let transport = HttpTransport::new();
+    let (sender, body) = channel_body(&transport)?;
+
+    fail_stream_on_deadline(&body.control, &sender);
+    drop(sender);
+
+    expect_error(&body, STREAM_DEADLINE_MESSAGE)?;
+    expect_closed(&body)
+}
+
+#[test]
+fn dropped_producer_without_finish_is_an_explicit_failure_once() -> TestResult {
+    let transport = HttpTransport::new();
+    let (sender, body) = channel_body(&transport)?;
+    sender.try_send(Ok("partial".to_owned()))?;
+    drop(sender);
+
+    expect_line(&body, "partial")?;
+    expect_error(&body, "SSE stream ended before completion")?;
+    expect_closed(&body)
+}
+
+#[test]
+fn finished_stream_closes_without_an_error() -> TestResult {
+    let transport = HttpTransport::new();
+    let (sender, body) = channel_body(&transport)?;
+    sender.try_send(Ok("last".to_owned()))?;
+    body.control.finish();
+    drop(sender);
+
+    expect_line(&body, "last")?;
+    expect_closed(&body)
+}
+
+#[test]
+fn consumer_stop_closes_without_a_truncation_error() -> TestResult {
+    let transport = HttpTransport::new();
+    let (sender, body) = channel_body(&transport)?;
+    body.stop();
+    drop(sender);
+
+    expect_closed(&body)
+}
 
 #[test]
 fn streaming_backpressure_and_cancel_close_the_peer() -> TestResult {
@@ -85,7 +185,7 @@ fn buffered_response_at_limit_is_preserved() -> TestResult {
 }
 
 #[test]
-fn buffered_response_over_limit_is_rejected() -> TestResult {
+fn oversized_non_2xx_buffered_response_carries_status_and_error() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let url = Url::parse(&format!("http://{}", listener.local_addr()?))?;
     let payload = vec![b'x'; MAX_BUFFERED_BODY_BYTES + 1];
@@ -93,13 +193,12 @@ fn buffered_response_over_limit_is_rejected() -> TestResult {
         buffered_reply_peer(listener, "401 Unauthorized", "application/json", payload)
     });
     let transport = HttpTransport::new();
-    let result = transport.post(url.clone(), HeaderMap::new(), "{}", None);
-    let error = match result {
-        Err(TransportError::Failure(error)) => error,
-        Err(error) => return Err(error.into()),
-        Ok(_) => return Err("oversized buffered response was accepted".into()),
+    let response = transport.post(url.clone(), HeaderMap::new(), "{}", None)?;
+    assert_eq!(response.status, 401);
+    let ResponseBody::Text(body) = response.body else {
+        return Err("expected buffered response".into());
     };
-    assert!(error.to_string().contains("response body exceeds"));
+    assert!(body.contains("response body exceeds"), "{body}");
     peer.join().map_err(|_| "peer thread panicked")??;
     Ok(())
 }
@@ -144,6 +243,43 @@ fn streaming_line_over_limit_is_rejected() -> TestResult {
         Ok(_) => return Err("oversized SSE line was accepted".into()),
     };
     assert!(error.contains("SSE line exceeds"));
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn stream_deadline_bounds_a_stalled_stream() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = Url::parse(&format!("http://{}", listener.local_addr()?))?;
+    let peer = thread::spawn(move || stalled_stream_peer(listener));
+    let transport = HttpTransport::new();
+    let worker = match &transport.worker {
+        Ok(worker) => Arc::clone(worker),
+        Err(error) => return Err(std::io::Error::other(error.clone()).into()),
+    };
+    let deadline = RequestDeadline::after(Duration::from_secs(1))?;
+    let response = transport.post_with_deadline(
+        url,
+        HeaderMap::new(),
+        "{}",
+        Some(Arc::new(AtomicBool::new(false))),
+        deadline,
+    )?;
+    let ResponseBody::Stream(stream) = response.body else {
+        return Err("expected stream response".into());
+    };
+    let error = match stream.recv_timeout(Duration::from_secs(5))? {
+        Err(error) => error,
+        Ok(line) => return Err(format!("stalled stream delivered a line: {line}").into()),
+    };
+    assert!(error.contains("SSE stream exceeds"), "{error}");
+    if !wait_for_count(&worker.completed, 1) {
+        return Err("worker did not finish the bounded stream task".into());
+    }
+    stream.stop();
+    drop(stream);
+    drop(worker);
+    drop(transport);
     peer.join().map_err(|_| "peer thread panicked")??;
     Ok(())
 }
@@ -399,6 +535,21 @@ fn stalled_event_peer(listener: TcpListener) -> std::io::Result<()> {
         }
         Err(error) => Err(error),
     }
+}
+
+fn stalled_stream_peer(listener: TcpListener) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n",
+    )?;
+    stream.flush()?;
+    thread::sleep(Duration::from_secs(2));
+    let mut byte = [0_u8; 1];
+    let _ = stream.read(&mut byte);
+    Ok(())
 }
 
 fn one_reply_peer(listener: TcpListener) -> std::io::Result<()> {

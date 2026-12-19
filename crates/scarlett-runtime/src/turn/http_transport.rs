@@ -28,6 +28,7 @@ const MAX_IN_FLIGHT_REQUESTS: usize = 16;
 #[cfg(test)]
 const MAX_IN_FLIGHT_REQUESTS: usize = 1;
 const STREAM_LINE_CAPACITY: usize = 1;
+const STREAM_DEADLINE_MESSAGE: &str = "SSE stream exceeds request/response deadline";
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 const REQUEST_QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -172,6 +173,11 @@ struct StreamControl {
     external_cancel: Arc<AtomicBool>,
     stop_signal: Notify,
     capacity_changed: Notify,
+    /// Set once the producer reached a clean end of the response body, or
+    /// delivered its own terminal error line. A closed channel without it is
+    /// a truncated stream, never a success.
+    finished: AtomicBool,
+    deadline_exceeded: AtomicBool,
     #[cfg(test)]
     outstanding: AtomicUsize,
     #[cfg(test)]
@@ -436,6 +442,8 @@ impl StreamControl {
             external_cancel,
             stop_signal: Notify::new(),
             capacity_changed: Notify::new(),
+            finished: AtomicBool::new(false),
+            deadline_exceeded: AtomicBool::new(false),
             #[cfg(test)]
             outstanding: AtomicUsize::new(0),
             #[cfg(test)]
@@ -452,6 +460,27 @@ impl StreamControl {
     fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
         self.stop_signal.notify_one();
+    }
+
+    fn finish(&self) {
+        self.finished.store(true, Ordering::Relaxed);
+    }
+
+    fn exceed_deadline(&self) {
+        self.deadline_exceeded.store(true, Ordering::Relaxed);
+    }
+
+    /// Explicit terminal failure for a channel that closed without a clean
+    /// finish; yields at most once, then the stream reads as closed.
+    fn truncation(&self) -> Option<String> {
+        if self.cancelled() || self.finished.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        Some(if self.deadline_exceeded.load(Ordering::Relaxed) {
+            STREAM_DEADLINE_MESSAGE.to_owned()
+        } else {
+            "SSE stream ended before completion".to_owned()
+        })
     }
 
     fn line_started(&self) {
@@ -487,7 +516,13 @@ impl StreamBody {
             self.control.line_finished();
             self.control.capacity_changed.notify_one();
         }
-        received
+        match received {
+            Err(mpsc::RecvTimeoutError::Disconnected) => match self.control.truncation() {
+                Some(message) => Ok(Err(message)),
+                None => Err(mpsc::RecvTimeoutError::Disconnected),
+            },
+            other => other,
+        }
     }
 
     pub(crate) fn stop(&self) {
@@ -635,7 +670,15 @@ async fn run_request(client: &Client, command: Command) {
     let response_headers = response_headers(&response);
     match (buffered, stream_cancel) {
         (false, Some(cancel)) if (200..300).contains(&status) => {
-            run_stream_response(response, status, response_headers, cancel, &reply).await;
+            run_stream_response(
+                response,
+                status,
+                response_headers,
+                cancel,
+                &reply,
+                &deadline,
+            )
+            .await;
         }
         (_, cancel) => {
             run_buffered_response(
@@ -717,21 +760,30 @@ async fn run_buffered_response(
     cancel: Option<Arc<AtomicBool>>,
     deadline: &RequestDeadline,
 ) {
-    let body = match read_buffered_body(response, cancel, deadline).await {
-        Ok(body) => body,
-        Err(error) => {
-            deliver_error(reply, error);
-            return;
+    match read_buffered_body(response, cancel, deadline).await {
+        Ok(body) => {
+            deliver_response(
+                reply,
+                WorkerResponse {
+                    status,
+                    headers,
+                    body: WorkerBody::Text(body),
+                },
+            );
         }
-    };
-    deliver_response(
-        reply,
-        WorkerResponse {
-            status,
-            headers,
-            body: WorkerBody::Text(body),
-        },
-    );
+        Err(TransportError::Cancelled) => deliver_error(reply, TransportError::Cancelled),
+        Err(error) if (200..300).contains(&status) => deliver_error(reply, error),
+        Err(error) => {
+            deliver_response(
+                reply,
+                WorkerResponse {
+                    status,
+                    headers,
+                    body: WorkerBody::Text(error.to_string()),
+                },
+            );
+        }
+    }
 }
 
 async fn read_buffered_body(
@@ -775,10 +827,12 @@ async fn run_stream_response(
     headers: BTreeMap<String, String>,
     external_cancel: Arc<AtomicBool>,
     reply: &SyncSender<Result<WorkerResponse, TransportError>>,
+    deadline: &RequestDeadline,
 ) {
     let (line_sender, lines) = mpsc::sync_channel(STREAM_LINE_CAPACITY);
     let control = Arc::new(StreamControl::new(external_cancel));
     let stream_control = Arc::clone(&control);
+    let deadline_control = Arc::clone(&control);
     let stream = StreamParts { lines, control };
     if !deliver_response(
         reply,
@@ -791,7 +845,29 @@ async fn run_stream_response(
         stream_control.stop();
         return;
     }
-    forward_lines(response, line_sender, stream_control).await;
+    let forwarded = time::timeout(
+        deadline.remaining(),
+        forward_lines(response, line_sender.clone(), stream_control),
+    )
+    .await;
+    if forwarded.is_err() {
+        fail_stream_on_deadline(&deadline_control, &line_sender);
+    }
+}
+
+/// Terminal deadline failure that never waits on a consumer that is not
+/// draining. A free slot carries the message as a line and the stream is then
+/// finished, so closing the channel adds no second error. A full channel
+/// keeps its buffered lines; the deadline flag makes the closed channel read
+/// as exactly one explicit deadline failure after them.
+fn fail_stream_on_deadline(control: &StreamControl, sender: &SyncSender<Result<String, String>>) {
+    control.exceed_deadline();
+    if sender
+        .try_send(Err(STREAM_DEADLINE_MESSAGE.to_owned()))
+        .is_ok()
+    {
+        control.finish();
+    }
 }
 
 fn deliver_response(
@@ -851,13 +927,23 @@ async fn forward_lines(
             Ok(LineRead::Line(bytes)) => {
                 let line = String::from_utf8(bytes).map_err(|error| error.to_string());
                 let failed = line.is_err();
-                if !send_line(&sender, &control, line).await || failed {
+                if !send_line(&sender, &control, line).await {
+                    return;
+                }
+                if failed {
+                    control.finish();
                     return;
                 }
             }
-            Ok(LineRead::End | LineRead::Cancelled) => return,
+            Ok(LineRead::End) => {
+                control.finish();
+                return;
+            }
+            Ok(LineRead::Cancelled) => return,
             Err(error) => {
-                send_line(&sender, &control, Err(error)).await;
+                if send_line(&sender, &control, Err(error)).await {
+                    control.finish();
+                }
                 return;
             }
         }
