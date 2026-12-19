@@ -1,18 +1,29 @@
+use std::time::Duration;
+
 use bytes::Bytes;
-use futures_util::{StreamExt, stream};
-use http::{HeaderMap, Request};
-use rig_core::http_client::{Error as HttpError, HttpClientExt};
-use rig_reqwest::ReqwestClient;
+use futures_util::TryStreamExt;
+use http::HeaderMap;
 use rig_reqwest::reqwest;
+use tokio::time;
 
 use crate::turn::FactoryError;
+use crate::turn::http_endpoint::redacted_reqwest_error;
 pub use crate::turn::provider::BodyStream;
 
+mod bounded;
 pub mod once;
 use crate::turn::provider::{
     AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
+use bounded::{BoundedError, BoundedStream, MAX_BODY_BYTES, classify, oversize, read_bounded};
 pub use once::{OnceError, OnceResponse, RESPONSES_PATH, ResponsesOnce};
+
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Streaming replies send headers before the first token, so a short wait.
+const DEFAULT_STREAM_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
+/// Buffered replies send headers only after the whole generation finished.
+const DEFAULT_BUFFERED_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
+const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct StreamReply {
     pub status: u16,
@@ -29,7 +40,10 @@ pub struct RawReply {
 #[derive(Clone)]
 pub struct RigHttp {
     base_url: String,
-    client: ReqwestClient,
+    client: reqwest::Client,
+    stream_headers_timeout: Duration,
+    buffered_headers_timeout: Duration,
+    body_timeout: Duration,
 }
 
 fn base_client_builder() -> reqwest::ClientBuilder {
@@ -43,84 +57,124 @@ fn base_client_builder() -> reqwest::ClientBuilder {
 
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
-        let http = base_client_builder()
+        Self::with_stage_timeouts(
+            base_url,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_STREAM_HEADERS_TIMEOUT,
+            DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            DEFAULT_BODY_TIMEOUT,
+        )
+    }
+
+    /// One explicit header deadline for both buffered and streaming sends.
+    pub fn with_timeouts(
+        base_url: impl Into<String>,
+        connect_timeout: Duration,
+        headers_timeout: Duration,
+        body_timeout: Duration,
+    ) -> Result<Self, FactoryError> {
+        Self::with_stage_timeouts(
+            base_url,
+            connect_timeout,
+            headers_timeout,
+            headers_timeout,
+            body_timeout,
+        )
+    }
+
+    /// Separate header deadlines per mode. The body deadline is total and is
+    /// enforced by [`read_bounded`] / [`BoundedStream`] only: reqwest's client
+    /// `read_timeout` also covers the wait for response headers, so setting it
+    /// would silently cap `buffered_headers_timeout` at the body deadline.
+    pub fn with_stage_timeouts(
+        base_url: impl Into<String>,
+        connect_timeout: Duration,
+        stream_headers_timeout: Duration,
+        buffered_headers_timeout: Duration,
+        body_timeout: Duration,
+    ) -> Result<Self, FactoryError> {
+        let client = base_client_builder()
             .redirect(reqwest::redirect::Policy::limited(20))
             .default_headers(fetch_default_headers())
+            .connect_timeout(connect_timeout)
             .build()
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+            .map_err(|error| FactoryError::new(format!("rig http client: {error}")))?;
         Ok(Self {
             base_url: base_url.into(),
-            client: ReqwestClient::from(http),
+            client,
+            stream_headers_timeout,
+            buffered_headers_timeout,
+            body_timeout,
         })
     }
 
     pub async fn send_raw(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
-        let http_request = self.build(request)?;
-        match self.client.send(http_request).await {
-            Ok(response) => {
-                let (parts, lazy) = response.into_parts();
-                let body = lazy
-                    .await
-                    .map_err(|error| FactoryError::new(error.to_string()))?;
-                Ok(RawReply {
-                    status: parts.status.as_u16(),
-                    headers: parts.headers,
-                    body,
-                })
-            }
-            Err(HttpError::InvalidStatusCodeWithDetails {
-                status,
-                headers,
-                body,
-                ..
-            }) => Ok(RawReply {
-                status: status.as_u16(),
-                headers,
-                body: Bytes::from(body),
-            }),
-            Err(error) => Err(FactoryError::new(error.to_string())),
-        }
+        let response = self.execute(request, self.buffered_headers_timeout).await?;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let body = read_bounded(response, MAX_BODY_BYTES, self.body_timeout).await?;
+        Ok(RawReply {
+            status,
+            headers,
+            body,
+        })
     }
 
     pub async fn send_stream(&self, request: &WireRequest) -> Result<StreamReply, FactoryError> {
-        let http_request = self.build(request)?;
-        match self.client.send_streaming(http_request).await {
-            Ok(response) => {
-                let (parts, body) = response.into_parts();
-                Ok(StreamReply {
-                    status: parts.status.as_u16(),
-                    headers: parts.headers,
-                    body: Box::pin(
-                        body.map(|chunk| {
-                            chunk.map_err(|error| FactoryError::new(error.to_string()))
-                        }),
-                    ),
-                })
-            }
-            Err(HttpError::InvalidStatusCodeWithDetails {
-                status,
-                headers,
-                body,
-                ..
-            }) => Ok(StreamReply {
-                status: status.as_u16(),
-                headers,
-                body: Box::pin(stream::once(async move { Ok(Bytes::from(body)) })),
-            }),
-            Err(error) => Err(FactoryError::new(error.to_string())),
+        let response = self.execute(request, self.stream_headers_timeout).await?;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        if let Some(declared) = response.content_length()
+            && declared > MAX_BODY_BYTES as u64
+        {
+            return Err(FactoryError::from(oversize(MAX_BODY_BYTES)));
+        }
+        let inner: BodyStream = Box::pin(
+            response
+                .bytes_stream()
+                .map_err(|error| FactoryError::from(classify(&error, "response body"))),
+        );
+        let bounded = BoundedStream::new(inner, MAX_BODY_BYTES, self.body_timeout);
+        let body: BodyStream = Box::pin(bounded);
+        Ok(StreamReply {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    async fn execute(
+        &self,
+        request: &WireRequest,
+        headers_timeout: Duration,
+    ) -> Result<reqwest::Response, FactoryError> {
+        let request = self.build(request)?;
+        match time::timeout(headers_timeout, self.client.execute(request)).await {
+            Err(_) => Err(FactoryError::from(BoundedError::Timeout(
+                "response headers",
+            ))),
+            Ok(Err(error)) => Err(FactoryError::from(classify(&error, "response headers"))),
+            Ok(Ok(response)) => Ok(response),
         }
     }
 
-    fn build(&self, request: &WireRequest) -> Result<Request<Bytes>, FactoryError> {
+    fn build(&self, request: &WireRequest) -> Result<reqwest::Request, FactoryError> {
         let body = serde_json::to_vec(&request.body)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
-        let mut builder = Request::post(format!("{}{}", self.base_url, request.path));
+            .map_err(|error| FactoryError::new(format!("rig http payload: {error}")))?;
+        let mut headers = HeaderMap::new();
         for (name, value) in &request.headers {
-            builder = builder.header(name.as_str(), value.as_str());
+            let name = http::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|error| FactoryError::new(format!("rig http header: {error}")))?;
+            let value = http::HeaderValue::from_bytes(value.as_bytes())
+                .map_err(|error| FactoryError::new(format!("rig http header: {error}")))?;
+            headers.insert(name, value);
         }
-        builder
+        self.client
+            .post(format!("{}{}", self.base_url, request.path))
+            .headers(headers)
             .body(Bytes::from(body))
-            .map_err(|error| FactoryError::new(error.to_string()))
+            .build()
+            .map_err(|error| BoundedError::Build(redacted_reqwest_error(&error).to_string()).into())
     }
 }
 

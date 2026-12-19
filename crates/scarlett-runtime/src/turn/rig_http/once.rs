@@ -5,15 +5,15 @@
 //! never made, and the terminal payload is read through a chunk-bounded
 //! fold for every status, success and failure alike.
 //!
-//! Isolation from the legacy path: [`crate::turn::rig_http::RigHttp::send_raw`]
-//! buffers whole bodies without a byte limit, lets rig-core conflate every
-//! non-2xx status with `InvalidStatusCodeWithDetails`, and applies no
-//! per-request deadline. rig-core's `HttpClientExt::send` cannot express a
-//! body size cap or a per-request read deadline, so the simplest compatible
-//! boundary is the same reqwest crate the legacy path already uses (via the
-//! `rig_reqwest` re-export; one reqwest 0.13.5 instance resolves the
-//! lockfile) driven directly: `Client::execute` plus a `bytes_stream` fold
-//! bounded by [`MAX_ONCE_BODY_BYTES`] under tokio deadlines.
+//! Isolation from the legacy path: rig-core's `HttpClientExt::send` cannot
+//! express a body size cap or a per-request read deadline, so both RigHttp
+//! transports drive the same reqwest crate directly (via the `rig_reqwest`
+//! re-export; one reqwest 0.13.5 instance resolves the lockfile):
+//! `Client::execute` plus a `bytes_stream` fold bounded by
+//! [`MAX_ONCE_BODY_BYTES`] under tokio deadlines, sharing
+//! [`super::bounded::read_bounded`] with
+//! [`crate::turn::rig_http::RigHttp::send_raw`]. Every status arrives as a
+//! receipt; rig-core's conflation with `InvalidStatusCodeWithDetails` is gone.
 //!
 //! Error taxonomy: [`OnceError::Build`] is the known pre-I/O class (URL,
 //! header, or payload assembly failed before a packet left the process).
@@ -26,22 +26,25 @@ use std::fmt::{self, Display, Formatter};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::TryStreamExt;
 use http::HeaderMap;
 use rig_reqwest::reqwest;
 use tokio::time;
 
+use super::bounded::{self, BoundedError};
 use crate::turn::FactoryError;
 use crate::turn::http_endpoint::redacted_reqwest_error;
 
 /// Responses API path used by every native Responses caller in this crate.
 pub const RESPONSES_PATH: &str = "/v1/responses";
 
-/// Hard ceiling on terminal payload bytes read per request, any status.
+/// Hard ceiling on terminal payload bytes read per request, any status;
+/// shared with [`super::bounded::MAX_BODY_BYTES`].
 pub const MAX_ONCE_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
+/// Buffered Responses replies send headers only after the whole generation
+/// finished, so the default matches rig_http's buffered allowance.
+const DEFAULT_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Typed outcome of one bounded Responses exchange.
@@ -84,6 +87,19 @@ impl Display for OnceError {
 }
 
 impl std::error::Error for OnceError {}
+
+impl From<bounded::BoundedError> for OnceError {
+    fn from(error: BoundedError) -> Self {
+        match error {
+            BoundedError::Build(message) => Self::Build(message),
+            BoundedError::Transport(message) => Self::Transport(message),
+            BoundedError::MalformedPayload(message) => Self::MalformedPayload(message),
+            BoundedError::Timeout(stage) => Self::Timeout(stage),
+            BoundedError::Oversize { limit_bytes } => Self::Oversize { limit_bytes },
+            BoundedError::BufferUnavailable => Self::BufferUnavailable,
+        }
+    }
+}
 
 impl From<OnceError> for FactoryError {
     fn from(error: OnceError) -> Self {
@@ -154,10 +170,13 @@ impl ResponsesOnce {
         }
         let path = format!("{}{RESPONSES_PATH}", url.path().trim_end_matches('/'));
         url.set_path(&path);
+        // reqwest's `read_timeout` also caps the wait for response headers,
+        // so setting it here would silently cut off `headers_timeout` at the
+        // body deadline; the whole-body deadline is enforced by
+        // `bounded::read_bounded` instead.
         let client = super::base_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(connect_timeout)
-            .read_timeout(body_timeout)
             .build()
             .map_err(|error| OnceError::Build(format!("client: {error}")))?;
         Ok(Self {
@@ -218,63 +237,14 @@ impl ResponsesOnce {
     }
 
     async fn read_bounded(&self, response: reqwest::Response) -> Result<Bytes, OnceError> {
-        if let Some(declared) = response.content_length()
-            && declared > MAX_ONCE_BODY_BYTES as u64
-        {
-            return Err(OnceError::Oversize {
-                limit_bytes: MAX_ONCE_BODY_BYTES,
-            });
-        }
-        let capacity = response
-            .content_length()
-            .and_then(|declared| usize::try_from(declared).ok())
-            .unwrap_or(0)
-            .min(MAX_ONCE_BODY_BYTES);
-        let mut body = Vec::new();
-        body.try_reserve_exact(capacity)
-            .map_err(|_| OnceError::BufferUnavailable)?;
-        let folded = time::timeout(
-            self.body_timeout,
-            response
-                .bytes_stream()
-                .map_err(|error| classify(&error, "response body"))
-                .try_fold(body, accumulate_chunk),
-        );
-        match folded.await {
-            Err(_) => Err(OnceError::Timeout("response body")),
-            Ok(Err(error)) => Err(error),
-            Ok(Ok(body)) => Ok(Bytes::from(body)),
-        }
+        bounded::read_bounded(response, MAX_ONCE_BODY_BYTES, self.body_timeout)
+            .await
+            .map_err(OnceError::from)
     }
-}
-
-async fn accumulate_chunk(mut body: Vec<u8>, chunk: Bytes) -> Result<Vec<u8>, OnceError> {
-    let next_len = body
-        .len()
-        .checked_add(chunk.len())
-        .ok_or(OnceError::Oversize {
-            limit_bytes: MAX_ONCE_BODY_BYTES,
-        })?;
-    if next_len > MAX_ONCE_BODY_BYTES {
-        return Err(OnceError::Oversize {
-            limit_bytes: MAX_ONCE_BODY_BYTES,
-        });
-    }
-    body.try_reserve(chunk.len())
-        .map_err(|_| OnceError::BufferUnavailable)?;
-    body.extend_from_slice(&chunk);
-    Ok(body)
 }
 
 fn classify(error: &reqwest::Error, stage: &'static str) -> OnceError {
-    let redacted = redacted_reqwest_error(error);
-    if error.is_timeout() {
-        OnceError::Timeout(stage)
-    } else if error.is_decode() {
-        OnceError::MalformedPayload(redacted)
-    } else {
-        OnceError::Transport(redacted)
-    }
+    bounded::classify(error, stage).into()
 }
 
 #[cfg(test)]

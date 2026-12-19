@@ -133,6 +133,32 @@ fn stalled_terminal_payload_times_out_instead_of_succeeding() -> TestResult {
 }
 
 #[test]
+fn headers_arriving_after_body_timeout_still_succeed() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let payload = br#"{"status":"completed","output":[]}"#.to_vec();
+    let peer_payload = payload.clone();
+    let peer = thread::spawn(move || {
+        delayed_headers_peer(listener, Duration::from_millis(700), peer_payload)
+    });
+    // The body deadline is shorter than the peer's header delay: only the
+    // headers allowance may govern here, a reqwest read_timeout equal to
+    // the body deadline would cut the header wait off early.
+    let once = ResponsesOnce::with_timeouts(
+        &base_url,
+        Duration::from_secs(2),
+        Duration::from_secs(4),
+        Duration::from_millis(200),
+    )?;
+    let response = current_thread_runtime()?
+        .block_on(once.send_json("test-key", &json!({"model": "test"})))?;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, Bytes::from(payload));
+    peer.join().map_err(|_| "peer thread panicked")??;
+    Ok(())
+}
+
+#[test]
 fn success_receipt_preserves_status_headers_and_body() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let base_url = format!("http://{}", listener.local_addr()?);
@@ -346,6 +372,28 @@ fn truncated_peer(listener: TcpListener) -> std::io::Result<()> {
     stream.write_all(b"{\"status\":\"completed\",\"output\":[")?;
     stream.flush()?;
     Ok(())
+}
+
+fn delayed_headers_peer(
+    listener: TcpListener,
+    delay: Duration,
+    payload: Vec<u8>,
+) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    thread::sleep(delay);
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        payload.len()
+    )?;
+    match stream.write_all(&payload) {
+        Ok(()) => stream.flush(),
+        Err(error) if is_client_abort(&error) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn stalled_headers_peer(listener: TcpListener) -> std::io::Result<()> {
