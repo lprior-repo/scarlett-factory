@@ -579,22 +579,52 @@ mod tests {
         };
         assert!(verify_signed(&evidence_b, replayed_binding).is_err());
 
-        // Fresh evidence for the new generation verifies, and the retry publishes
-        // only on a fresh target, never over the winner.
-        let fresh_binding = race_binding(&remote, &expected_head, &tree_b, "artifact-b", 5);
+        // The loser's work is rematerialized on top of the winner, preserving A:
+        // a new commit whose Git parent is the winner's commit, with a new tree.
+        git_output(&seed, &["reset", "-q", "--hard", &candidate_a])?;
+        let rebased = candidate_commit(&seed, "candidate-b-rebased", "@1700000002 +0000")?;
+        let tree_rebased = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+        assert_eq!(git_output(&seed, &["rev-parse", "HEAD^"])?, candidate_a);
+        assert_ne!(tree_rebased, tree_b);
+        assert_ne!(tree_rebased, tree_a);
+        assert_eq!(
+            git_output(&bare, &["rev-parse", target])?,
+            candidate_a,
+            "rematerializing the loser must preserve the winner"
+        );
+
+        // The previous receipt binds the old tree and base; it cannot approve
+        // the rematerialized candidate.
+        let stale_binding = race_binding(&remote, &candidate_a, &tree_rebased, "artifact-b", 5);
+        assert!(verify_signed(&evidence_b, stale_binding).is_err());
+
+        // Fresh evidence for the new tree and base verifies, and the retry
+        // publishes only on a fresh allowed ref, never over the winner.
+        let fresh_binding =
+            race_binding(&remote, &candidate_a, &tree_rebased, "artifact-b-rebased", 5);
         let fresh_evidence = receipt(fresh_binding);
         assert!(verify_signed(&fresh_evidence, fresh_binding).is_ok());
         let retry_target = "refs/heads/scarlett/loopback-race-2";
         assert!(git_output(&seed, &["ls-remote", &remote, retry_target])?.is_empty());
-        push(&candidate_b, retry_target)?;
+        push(&rebased, retry_target)?;
         assert_eq!(
             git_output(&seed, &["ls-remote", &remote, retry_target])?,
-            format!("{candidate_b}\t{retry_target}")
+            format!("{rebased}\t{retry_target}")
         );
         assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate_a);
         assert_eq!(
             git_output(&bare, &["rev-parse", retry_target])?,
-            candidate_b
+            rebased
+        );
+        // Actual Git history: the published rematerialized commit's parent is
+        // the winner, whose own parent is still the expected head.
+        assert_eq!(
+            git_output(&bare, &["rev-parse", &format!("{retry_target}^")])?,
+            candidate_a
+        );
+        assert_eq!(
+            git_output(&bare, &["show", &format!("{retry_target}:value.txt")])?,
+            "candidate-b-rebased"
         );
         assert_eq!(
             git_output(&bare, &["rev-parse", &format!("{target}^")])?,
