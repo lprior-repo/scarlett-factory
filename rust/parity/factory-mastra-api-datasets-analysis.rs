@@ -119,17 +119,18 @@ pub(super) async fn compare_experiments(
 
     for experiment_id in &experiment_ids {
         let version = match sqlx::query_scalar::<_, Option<i32>>(
-            "SELECT \"datasetVersion\" FROM mastra_experiments WHERE id=$1",
+            "SELECT \"datasetVersion\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
         )
         .bind(experiment_id)
+        .bind(dataset_id)
         .fetch_optional(pool)
         .await
         {
             Ok(Some(version)) => version,
             Ok(None) => {
                 return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":format!("Error comparing experiments: Experiment not found: {experiment_id}")}),
+                    StatusCode::NOT_FOUND,
+                    json!({"error":format!("Experiment not found: {experiment_id}")}),
                     &headers,
                 );
             }
