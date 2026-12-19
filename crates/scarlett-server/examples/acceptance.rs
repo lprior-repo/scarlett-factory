@@ -13,6 +13,8 @@ mod calls;
 mod intake;
 #[path = "acceptance/lab.rs"]
 mod lab;
+#[path = "acceptance/preflight.rs"]
+mod preflight;
 #[path = "acceptance/proposal.rs"]
 mod proposal;
 #[path = "acceptance/setup.rs"]
@@ -484,6 +486,15 @@ fn run(report: &mut Value) -> Result<()> {
 
 fn main() -> ExitCode {
     let mut report = json!({"schema":"scarlett-local-acceptance-v1","passed":false});
+    match preflight::start(&mut report) {
+        Ok(preflight::Start::Reexecuted(code)) => return code,
+        Ok(preflight::Start::Continue) => {}
+        Err(err) => {
+            report["error"] = json!(format!("{err:#}"));
+            println!("{report}");
+            return ExitCode::FAILURE;
+        }
+    }
     let exit = match run(&mut report) {
         Ok(()) => {
             report["passed"] = json!(true);
