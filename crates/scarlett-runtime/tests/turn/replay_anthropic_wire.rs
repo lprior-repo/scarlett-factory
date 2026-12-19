@@ -152,6 +152,154 @@ fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
     Ok(())
 }
 
+fn request_for(
+    history: &[Message],
+) -> Result<scarlett_runtime::turn::provider::WireRequest, Box<dyn Error>> {
+    let config = ModelConfig {
+        model: "claude-sonnet-4-5".to_owned(),
+        max_tokens: CAPTURED_MAX_TOKENS,
+        instructions: None,
+        api_key: Some(CAPTURED_KEY.to_owned()),
+    };
+    let tools = build_tool_set(Vec::new())?;
+    Ok(build_request(
+        &config,
+        CAPTURED_KEY,
+        "go",
+        history,
+        &tools,
+        Mode::Unary,
+    )?)
+}
+
+fn block_summary(request: &scarlett_runtime::turn::provider::WireRequest) -> Vec<String> {
+    request.body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .map(|block| match block["type"].as_str() {
+            Some("tool_use") => format!("tool_use:{}", block["id"].as_str().unwrap_or("")),
+            Some("tool_result") => format!(
+                "tool_result:{}:{}",
+                block["tool_use_id"].as_str().unwrap_or(""),
+                block["content"].as_str().unwrap_or("")
+            ),
+            Some("text") => format!("text:{}", block["text"].as_str().unwrap_or("")),
+            other => format!("other:{other:?}"),
+        })
+        .collect()
+}
+
+fn text(role: Role, body: &str) -> Message {
+    Message {
+        role,
+        parts: vec![Part::Text(body.to_owned())],
+    }
+}
+
+#[test]
+fn repeated_first_tool_id_in_a_later_exchange_keeps_the_earlier_exchange() -> TestResult {
+    let mut history = Vec::new();
+    for message in tool_batch(vec![("toolu_a", ToolOutput::Json(json!("one")))]) {
+        upsert(&mut history, message);
+    }
+    for message in tool_batch(vec![
+        ("toolu_a", ToolOutput::Json(json!("two"))),
+        ("toolu_z", ToolOutput::Json(json!("zed"))),
+    ]) {
+        upsert(&mut history, message);
+    }
+    assert_eq!(history.len(), 4);
+    assert_eq!(
+        block_summary(&request_for(&history)?),
+        vec![
+            "text:go",
+            "tool_use:toolu_a",
+            "tool_result:toolu_a:\"one\"",
+            "tool_use:toolu_a",
+            "tool_use:toolu_z",
+            "tool_result:toolu_a:\"two\"",
+            "tool_result:toolu_z:\"zed\"",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn identical_exchange_recurring_later_is_kept_in_order() -> TestResult {
+    let mut history = Vec::new();
+    for _ in 0..2 {
+        for message in tool_batch(vec![("toolu_a", ToolOutput::Json(json!("same")))]) {
+            upsert(&mut history, message);
+        }
+    }
+    assert_eq!(history.len(), 4);
+    assert_eq!(
+        block_summary(&request_for(&history)?),
+        vec![
+            "text:go",
+            "tool_use:toolu_a",
+            "tool_result:toolu_a:\"same\"",
+            "tool_use:toolu_a",
+            "tool_result:toolu_a:\"same\"",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn replaying_the_final_tool_message_replaces_it_instead_of_duplicating() -> TestResult {
+    let mut history = Vec::new();
+    for message in tool_batch(vec![("toolu_a", ToolOutput::Json(json!("old")))]) {
+        upsert(&mut history, message);
+    }
+    for message in tool_batch(vec![("toolu_b", ToolOutput::Json(json!("keep")))]) {
+        upsert(&mut history, message);
+    }
+    let [_, replayed_result] =
+        tool_batch(vec![("toolu_b", ToolOutput::Json(json!("fresh")))]);
+    upsert(&mut history, replayed_result);
+    assert_eq!(history.len(), 4);
+    assert_eq!(
+        block_summary(&request_for(&history)?),
+        vec![
+            "text:go",
+            "tool_use:toolu_a",
+            "tool_result:toolu_a:\"old\"",
+            "tool_use:toolu_b",
+            "tool_result:toolu_b:\"fresh\"",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn messages_without_tool_ids_keep_order_and_dedup_only_identical_replay() -> TestResult {
+    let mut history = Vec::new();
+    upsert(&mut history, text(Role::Assistant, "first"));
+    for message in tool_batch(vec![("toolu_a", ToolOutput::Json(json!("r")))]) {
+        upsert(&mut history, message);
+    }
+    upsert(&mut history, text(Role::Assistant, "first"));
+    upsert(&mut history, text(Role::Assistant, "first"));
+    upsert(&mut history, text(Role::Assistant, "second"));
+    assert_eq!(history.len(), 5);
+    assert_eq!(
+        block_summary(&request_for(&history)?),
+        vec![
+            "text:go",
+            "text:first",
+            "tool_use:toolu_a",
+            "tool_result:toolu_a:\"r\"",
+            "text:first",
+            "text:second",
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn whitespace_only_prompt_is_sent_byte_exact() -> TestResult {
     let config = ModelConfig {

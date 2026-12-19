@@ -36,23 +36,34 @@ pub struct Message {
 }
 
 impl Message {
-    fn key(&self) -> Option<&str> {
-        self.parts.iter().find_map(|part| match part {
+    fn call_ids(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().filter_map(|part| match part {
             Part::ToolCall { id, .. } | Part::ToolResult { id, .. } => Some(id.as_str()),
             Part::Text(_) => None,
         })
     }
+
+    /// True when `self` re-records the exchange `earlier` already holds: the
+    /// same role and the same ordered tool-call IDs, or, for a message with no
+    /// IDs at all, identical content.
+    fn replays(&self, earlier: &Message) -> bool {
+        if self.role != earlier.role {
+            return false;
+        }
+        if self.call_ids().next().is_none() {
+            return self == earlier;
+        }
+        self.call_ids().eq(earlier.call_ids())
+    }
 }
 
+/// Records `message`, replacing the transcript's final message only when it is
+/// a replay of it. Earlier exchanges are never rewritten: tool-call IDs may
+/// legitimately recur in later exchanges, and each must keep its position.
 pub fn upsert(messages: &mut Vec<Message>, message: Message) {
-    let existing = message.key().and_then(|key| {
-        messages
-            .iter()
-            .position(|m| m.role == message.role && m.key() == Some(key))
-    });
-    match existing {
-        Some(index) => messages[index] = message,
-        None => messages.push(message),
+    match messages.last_mut() {
+        Some(last) if message.replays(last) => *last = message,
+        _ => messages.push(message),
     }
 }
 
