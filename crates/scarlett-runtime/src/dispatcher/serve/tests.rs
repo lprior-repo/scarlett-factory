@@ -162,6 +162,70 @@ async fn shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot() {
 #[derive(Clone)]
 struct FailingHandler;
 
+#[derive(Clone, Default)]
+struct DroppingBroker {
+    inner: MemoryBroker,
+    drop_all: Arc<AtomicBool>,
+    dropped: Arc<AtomicUsize>,
+    forwarded: Arc<AtomicUsize>,
+}
+
+impl Broker for DroppingBroker {
+    fn publish(&self, topic: &str, event: Event) -> Result<(), BrokerError> {
+        if self.drop_all.load(Ordering::SeqCst) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+            return Ok(());
+        }
+        self.inner.publish(topic, event)?;
+        self.forwarded.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn subscribe(&self, topic: &str) -> Result<Subscription, BrokerError> {
+        self.inner.subscribe(topic)
+    }
+}
+
+#[derive(Clone)]
+struct PollProgressHandler {
+    blocked_id: String,
+    blocked_started: Arc<Notify>,
+    blocked_dropped: Arc<AtomicBool>,
+    changed: Arc<AtomicUsize>,
+}
+
+impl PendingHandler for PollProgressHandler {
+    fn run(
+        &self,
+        record: PendingStart,
+        _owner: &str,
+    ) -> impl Future<Output = Result<PendingStartDisposition, crate::run_start::StartError>> + Send
+    {
+        let blocked_id = self.blocked_id.clone();
+        let blocked_started = self.blocked_started.clone();
+        let blocked_dropped = self.blocked_dropped.clone();
+        async move {
+            if record.id == blocked_id {
+                struct MarkDropped(Arc<AtomicBool>);
+                impl Drop for MarkDropped {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _mark_dropped = MarkDropped(blocked_dropped);
+                blocked_started.notify_one();
+                pending().await
+            } else {
+                Ok(PendingStartDisposition::Complete)
+            }
+        }
+    }
+
+    fn changed(&self, _project: &str) {
+        self.changed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 impl PendingHandler for FailingHandler {
     fn run(
         &self,
@@ -399,6 +463,21 @@ async fn pending_start_fixture(url: &str, id: &str) -> Result<PgPool, sqlx::Erro
     .execute(&pool)
     .await?;
     sqlx::query(
+        "CREATE TEMP TABLE factory_deferred_decisions (
+            id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+            evaluation_id text NOT NULL, work_item_id text, source_key text,
+            idempotency_key text NOT NULL, causal_chain jsonb NOT NULL, actor jsonb,
+            decision jsonb NOT NULL, status text NOT NULL, attempts integer NOT NULL,
+            claim_generation bigint NOT NULL DEFAULT 0, delivery_generation integer NOT NULL DEFAULT 0,
+            failure_occurrence integer NOT NULL DEFAULT 0, available_at timestamptz NOT NULL,
+            lease_owner text, lease_expires_at timestamptz, last_error text, failure_code text,
+            approved_at timestamptz, approved_by text, completed_at timestamptz,
+            created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+        )",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO factory_pending_starts (
             id, org_id, factory_project_id, binding_id, kickoff_key, message,
             status, attempts, available_at, created_at, updated_at
@@ -409,6 +488,29 @@ async fn pending_start_fixture(url: &str, id: &str) -> Result<PgPool, sqlx::Erro
     .execute(&pool)
     .await?;
     Ok(pool)
+}
+
+async fn insert_pending_start(pool: &PgPool, id: &str, message: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message,
+            status, attempts, available_at, created_at, updated_at
+        ) VALUES ($1::uuid, 'local', 'project-1', 'binding-1', $2, $3,
+                  'pending', 0, to_timestamp(0), now(), now())",
+    )
+    .bind(id)
+    .bind(format!("kickoff-{id}"))
+    .bind(message)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn pending_start_status(pool: &PgPool, id: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT status FROM factory_pending_starts WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
 }
 
 async fn stored_pending_lease(pool: &PgPool, id: &str) -> Result<(String, i64, i64), sqlx::Error> {
@@ -634,13 +736,8 @@ fn failed_wake_subscription_warns_and_caps_degraded_idle_to_poll_interval() {
     assert!(healthy_warning.is_none());
     assert!(super::may_sleep_past_poll(false, false, false, false, true));
 
-    let may_sleep_past_poll = super::may_sleep_past_poll(
-        false,
-        false,
-        false,
-        false,
-        subscription.is_some(),
-    );
+    let may_sleep_past_poll =
+        super::may_sleep_past_poll(false, false, false, false, subscription.is_some());
     let idle_delay = if may_sleep_past_poll {
         Some(Ok(IDLE_RECHECK_MS))
     } else {
@@ -680,8 +777,8 @@ async fn maintenance_progress_reaps_completed_settlements_before_continuing() {
     };
     let mut in_flight = JoinSet::new();
     let mut maintenance = super::maintenance::MaintenanceTasks::new();
-    let pool = PgPool::connect_lazy("postgres://localhost/dispatcher_unit")
-        .expect("lazy pool is valid");
+    let pool =
+        PgPool::connect_lazy("postgres://localhost/dispatcher_unit").expect("lazy pool is valid");
     let mut dispatcher = Dispatcher::new("owner-a", pool);
     dispatcher.start();
     let mut report = super::ServeReport::default();
@@ -714,7 +811,10 @@ async fn maintenance_progress_reaps_completed_settlements_before_continuing() {
         assert!(reaped.maintenance_progress);
         assert!(in_flight.is_empty());
         assert!(maintenance.is_empty());
-        assert_eq!(report.settled, u64::try_from(cycle).expect("bounded cycle count"));
+        assert_eq!(
+            report.settled,
+            u64::try_from(cycle).expect("bounded cycle count")
+        );
     }
     assert_eq!(report.unresolved, 0);
 }
@@ -771,4 +871,131 @@ async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycl
         start.elapsed() <= Duration::from_secs(8),
         "the loop must exit promptly after shutdown under sustained wake pressure"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
+async fn dropped_peer_wake_does_not_starve_ready_work_or_lease_renewal()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const BLOCKED_ID: &str = "00000000-0000-4000-8000-000000000011";
+    const READY_ID: &str = "00000000-0000-4000-8000-000000000012";
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let pool = pending_start_fixture(&url, BLOCKED_ID).await?;
+    let broker = DroppingBroker::default();
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let handler = PollProgressHandler {
+        blocked_id: BLOCKED_ID.to_owned(),
+        blocked_started: Arc::new(Notify::new()),
+        blocked_dropped: Arc::new(AtomicBool::new(false)),
+        changed: Arc::new(AtomicUsize::new(0)),
+    };
+    let mut dispatcher = Dispatcher::new("owner-a:pool", pool.clone());
+    let effects = Effects;
+    let maintenance = NeverMaintenance;
+    let publisher_shutdown = shutdown_rx.clone();
+    let mut serve = Box::pin(super::serve_with_drain_budget(
+        super::Serve {
+            dispatcher: &mut dispatcher,
+            broker: &broker,
+            origin: "replica-a",
+            wake: Arc::new(Notify::new()),
+            shutdown: &mut shutdown_rx,
+            decision_effects: &effects,
+            pending_handler: &handler,
+            maintenance,
+        },
+        Duration::from_millis(250),
+    ));
+    timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            report = &mut serve => panic!("serve exited before handling work: {report:?}"),
+            _ = handler.blocked_started.notified() => {}
+        }
+    })
+    .await?;
+
+    let (original_owner, original_expiry, original_generation) =
+        stored_pending_lease(&pool, BLOCKED_ID).await?;
+    insert_pending_start(&pool, READY_ID, "complete").await?;
+    // The ready row's wake and all subsequent peer wakes are lost while another
+    // handler remains leased, so only the poll interval can find the ready row.
+    broker.drop_all.store(true, Ordering::SeqCst);
+    publish_dispatch_wake(&broker, "replica-b").expect("test broker drops the wake");
+    assert_eq!(broker.dropped.load(Ordering::SeqCst), 1);
+
+    let peer_wakes_started = Arc::new(Notify::new());
+    let dropped_peer_wakes = broker.dropped.clone();
+    let publisher = tokio::spawn({
+        let broker = broker.clone();
+        let mut publisher_shutdown = publisher_shutdown;
+        let peer_wakes_started = peer_wakes_started.clone();
+        async move {
+            loop {
+                tokio::select! {
+                    _ = publisher_shutdown.changed() => break,
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        publish_dispatch_wake(&broker, "replica-b").expect("test broker accepts dropped wake");
+                        if dropped_peer_wakes.load(Ordering::SeqCst) == 5 {
+                            peer_wakes_started.notify_one();
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let progress_result: Result<_, Box<dyn std::error::Error + Send + Sync>> = async {
+        timeout(Duration::from_secs(2), peer_wakes_started.notified()).await?;
+        let progress = async {
+            loop {
+                let observations: Result<_, Box<dyn std::error::Error + Send + Sync>> =
+                    tokio::select! {
+                        report = &mut serve => {
+                            Err(format!("serve exited before progress: {report:?}").into())
+                        }
+                        result = async {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            let ready_status = pending_start_status(&pool, READY_ID).await?;
+                            let lease = stored_pending_lease(&pool, BLOCKED_ID).await?;
+                            Ok::<_, sqlx::Error>((ready_status, lease))
+                        } => result.map_err(Into::into),
+                    };
+                let (ready_status, (owner, renewed_expiry, generation)) = match observations {
+                    Ok(observations) => observations,
+                    Err(error) => break Err(error),
+                };
+                if ready_status == "sent"
+                    && owner == original_owner
+                    && generation == original_generation
+                    && renewed_expiry > original_expiry
+                {
+                    break Ok(());
+                }
+            }
+        };
+        timeout(Duration::from_millis((LEASE_MS - 2_000) as u64), progress).await??;
+        Ok((
+            broker.dropped.load(Ordering::SeqCst),
+            broker.forwarded.load(Ordering::SeqCst),
+            handler.changed.load(Ordering::SeqCst),
+            handler.blocked_dropped.load(Ordering::SeqCst),
+        ))
+    }
+    .await;
+
+    shutdown_tx.send(true)?;
+    publisher.await?;
+    let report = timeout(Duration::from_secs(2), serve).await?;
+    let (dropped_wakes, forwarded_wakes, changed, blocked_dropped) = progress_result?;
+    assert!(dropped_wakes > 5);
+    assert_eq!(forwarded_wakes, 0);
+    assert_eq!(changed, 1);
+    assert!(
+        !blocked_dropped,
+        "the still-owned blocked task must not be cancelled or reclaimed before renewal"
+    );
+    assert_eq!(report.settled, 1);
+    assert!(handler.blocked_dropped.load(Ordering::SeqCst));
+    assert_eq!(pending_start_status(&pool, READY_ID).await?, "sent");
+    pool.close().await;
+    Ok(())
 }
