@@ -232,6 +232,22 @@ fn spawn_decide_on(
     rx
 }
 
+fn spawn_decide_payload(
+    hub: &Arc<ApprovalHub>,
+    call: &'static str,
+    run: &'static str,
+    tool: &'static str,
+    args: Value,
+) -> mpsc::Receiver<Result<ApprovalDecision, FactoryError>> {
+    let (tx, rx) = mpsc::channel();
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        let mut gate = ParkingApprovalGate::new(hub, THREAD, run);
+        let _ = tx.send(gate.decide(call, tool, &args));
+    });
+    rx
+}
+
 fn spawn_await(
     hub: &Arc<ApprovalHub>,
     call: &'static str,
@@ -433,6 +449,136 @@ fn arm_stores_tool_name_and_args() -> TestResult {
         return Err(format!("parked {:?}", registry.parked()).into());
     }
     Ok(())
+}
+
+#[test]
+fn rearm_cannot_retarget_an_outstanding_prompt() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    let first = json!({ "question": "first?" });
+    let second = json!({ "question": "second?" });
+    registry.arm("call-1", TOOL, THREAD, "run-1", &first);
+    registry.arm("call-1", TOOL, THREAD, "run-1", &second);
+    if registry.gate_count() != 1 {
+        return Err(format!("re-arm produced {} gates", registry.gate_count()).into());
+    }
+    let parked = registry.parked();
+    let want = vec![(
+        "call-1".to_owned(),
+        TOOL.to_owned(),
+        Some(THREAD.to_owned()),
+        Some("run-1".to_owned()),
+        first,
+    )];
+    if parked != want {
+        return Err(format!("pending gate changed before approval: {parked:?}").into());
+    }
+    registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    });
+    registry.arm("call-1", TOOL, THREAD, "run-1", &second);
+    if registry.decision_for("call-1", THREAD, "run-1").is_some() {
+        return Err("the re-armed call inherited the prior approval".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn rearm_with_changed_tool_forces_fresh_approval() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", "write", THREAD, "run-1", &json!({}));
+    registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    });
+    registry.arm("call-1", "exec", THREAD, "run-1", &json!({}));
+    if registry.decision_for("call-1", THREAD, "run-1").is_some() {
+        return Err("a tool change inherited the write approval".into());
+    }
+    let parked = registry.parked();
+    if parked[0].1 != "exec" {
+        return Err(format!("parked kept the stale tool: {parked:?}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_rearm_deduplicates_and_keeps_queued_decision() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    let args = json!({ "question": "ok?" });
+    registry.arm("call-1", "ask_user", THREAD, "run-1", &args);
+    registry.arm("call-1", "ask_user", THREAD, "run-1", &args);
+    if registry.gate_count() != 1 {
+        return Err(format!("exact re-arm produced {} gates", registry.gate_count()).into());
+    }
+    registry.respond(Response {
+        decision: Some("approve"),
+        call: Some("call-1"),
+        ..Response::default()
+    });
+    if registry.decision_for("call-1", THREAD, "run-1") != Some(&ApprovalDecision::Approved) {
+        return Err("the exact retry lost its approval".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_rearm_reclaims_queued_approval_without_reprompt() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let args = json!({ "question": "ok?" });
+    hub.with_state(|state| {
+        state.arm("call-1", "ask_user", THREAD, "run-1", &args);
+        state.respond(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })
+    })?;
+    // A reconnect re-arming the identical payload must reclaim the queued
+    // approval immediately, leaving nothing pending.
+    let rx = spawn_decide_payload(&hub, "call-1", "run-1", "ask_user", args);
+    with_hub(&hub, || {
+        if recv(&rx)? != ApprovalDecision::Approved {
+            return Err("the exact retry did not reclaim the queued approval".into());
+        }
+        if hub.with_state(|state| state.gate_count())? != 0 {
+            return Err("a reclaimed decision left the gate pending".into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn redecide_with_changed_args_parks_again_instead_of_inheriting() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let stale = json!({ "question": "stale?" });
+    let fresh = json!({ "question": "fresh?" });
+    hub.with_state(|state| {
+        state.arm("call-1", "ask_user", THREAD, "run-1", &stale);
+        state.respond(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })
+    })?;
+    let rx = spawn_decide_payload(&hub, "call-1", "run-1", "ask_user", fresh);
+    with_hub(&hub, || {
+        expect_parked(&hub, 1)?;
+        if rx.recv_timeout(Duration::from_millis(100)).is_ok() {
+            return Err("the re-armed call inherited the stale approval".into());
+        }
+        hub.respond_to_approval(Response {
+            decision: Some("decline"),
+            call: Some("call-1"),
+            ..Response::default()
+        })?;
+        if recv(&rx)? != declined() {
+            return Err("the fresh decline did not reach the re-armed call".into());
+        }
+        Ok(())
+    })
 }
 
 #[test]

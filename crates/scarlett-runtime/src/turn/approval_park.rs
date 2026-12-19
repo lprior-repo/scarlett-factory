@@ -105,7 +105,7 @@ impl Response<'_> {
 #[derive(Default)]
 pub struct ApprovalRegistry {
     gates: Vec<Gate>,
-    resolved: Vec<(Owner, ApprovalDecision)>,
+    resolved: Vec<(Gate, ApprovalDecision)>,
     always_allow: Vec<(String, Option<String>)>,
     suspensions: Vec<Suspension>,
     resumes: Vec<Resume>,
@@ -126,14 +126,20 @@ impl ApprovalRegistry {
         args: &Value,
     ) {
         let owner = owner(call, thread, run);
-        if self.gates.iter().any(|g| g.owner == owner) {
+        // A response carries only a call ID. Never retarget an outstanding
+        // prompt: a delayed approval would authorize the replacement.
+        if self.gates.iter().any(|gate| gate.owner == owner) {
             return;
         }
-        self.gates.push(Gate {
-            owner,
-            tool: tool.to_owned(),
-            args: args.clone(),
-        });
+        self.resolved
+            .retain(|(gate, _)| gate.owner != owner || (gate.tool == tool && gate.args == *args));
+        if !self.resolved.iter().any(|(gate, _)| gate.owner == owner) {
+            self.gates.push(Gate {
+                owner,
+                tool: tool.to_owned(),
+                args: args.clone(),
+            });
+        }
     }
 
     pub fn gate_count(&self) -> usize {
@@ -165,8 +171,8 @@ impl ApprovalRegistry {
         let key = owner(call, thread, run);
         self.resolved
             .iter()
-            .find(|(o, _)| *o == key)
-            .map(|(_, d)| d)
+            .find(|(gate, _)| gate.owner == key)
+            .map(|(_, decision)| decision)
     }
 
     pub fn parked(&self) -> Vec<ParkedGate> {
@@ -216,7 +222,7 @@ impl ApprovalRegistry {
         } else {
             ApprovalDecision::Approved
         };
-        self.resolved.push((gate.owner, resolved));
+        self.resolved.push((gate, resolved));
         json!({ "accepted": true })
     }
 
@@ -243,7 +249,7 @@ impl ApprovalRegistry {
             .into_iter()
             .map(|gate| {
                 let id = gate.owner.call.clone();
-                self.resolved.push((gate.owner, decision()));
+                self.resolved.push((gate, decision()));
                 id
             })
             .collect()
@@ -251,12 +257,13 @@ impl ApprovalRegistry {
 
     fn take_decision(
         &mut self,
-        call: &str,
-        thread: Option<&str>,
-        run: Option<&str>,
+        owner: &Owner,
+        tool: &str,
+        args: &Value,
     ) -> Option<ApprovalDecision> {
-        let key = owner(call, thread, run);
-        let index = self.resolved.iter().position(|(o, _)| *o == key)?;
+        let index = self.resolved.iter().position(|(gate, _)| {
+            gate.owner == *owner && gate.tool == tool && gate.args == *args
+        })?;
         Some(self.resolved.remove(index).1)
     }
 
@@ -549,6 +556,16 @@ impl ApprovalGate for ParkingApprovalGate {
                 "approval hub closed before a decision arrived",
             ));
         }
+        let key = owner(call_id, Some(&self.thread), Some(&self.run));
+        if state
+            .gates
+            .iter()
+            .any(|gate| gate.owner == key && (gate.tool != name || gate.args != *args))
+        {
+            return Err(FactoryError::new(
+                "pending tool call changed before approval",
+            ));
+        }
         state.arm(call_id, name, &self.thread, &self.run, args);
         self.hub.changed.notify_all();
         loop {
@@ -557,9 +574,7 @@ impl ApprovalGate for ParkingApprovalGate {
                     "approval hub closed before a decision arrived",
                 ));
             }
-            if let Some(decision) =
-                state.take_decision(call_id, Some(&self.thread), Some(&self.run))
-            {
+            if let Some(decision) = state.take_decision(&key, name, args) {
                 return Ok(decision);
             }
             state = self.hub.wait(state)?;
