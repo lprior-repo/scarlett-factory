@@ -11,7 +11,6 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt as _;
 
 use super::factory_mastra_api_conversations::ConversationScope;
@@ -49,14 +48,7 @@ impl Fixture {
         let storage = super::factory_mastra_api_agent_controller::test_support::storage_at(url);
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let (_shutdown, shutdown_rx) = watch::channel(false);
-        let router = super::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            super::Original::Disabled,
-            super::DispatchRuntime::new(pool.clone(), shutdown_rx),
-        );
+        let router = crate::units::test_app(storage);
         Ok(Self { router, pool })
     }
 

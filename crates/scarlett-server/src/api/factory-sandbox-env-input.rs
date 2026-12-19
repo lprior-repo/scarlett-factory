@@ -101,17 +101,7 @@ pub(super) fn json_content_type(bytes: &[u8]) -> bool {
             .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_')
 }
 
-fn json_kind(value: Option<&Value>) -> &'static str {
-    match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type as json_kind;
 
 pub(super) fn parse(value: &Value, set: bool) -> Result<(Option<&str>, AppliesTo), String> {
     let Some(object) = value.as_object() else {

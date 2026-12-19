@@ -201,16 +201,7 @@ async fn resolve_thread(
         .await
 }
 
-fn json_kind(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name as json_kind;
 
 fn invalid_field(field: &str, message: String) -> Value {
     json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]})

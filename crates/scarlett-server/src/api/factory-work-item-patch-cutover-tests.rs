@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -7,7 +6,6 @@ use axum::http::{Method, Request, StatusCode};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt;
 
@@ -49,15 +47,7 @@ async fn fixture() -> TestResult<(ReplayDb, Router, PgPool)> {
           FROM work_items WHERE id = '74000000-0000-4000-8000-000000000002';",
     )
     .await?;
-    let (_shutdown, receiver) = watch::channel(false);
-    let runtime = units::DispatchRuntime::new(pool.clone(), receiver);
-    let router = units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     Ok((db, router, pool))
 }
 

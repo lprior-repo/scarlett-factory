@@ -529,7 +529,7 @@ pub(super) fn cancel_queued(
 
 fn next_epoch() -> Result<u64, ThreadRunError> {
     NEXT_RUN_EPOCH
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .map_err(|_| ThreadRunError::RunIdentityExhausted)

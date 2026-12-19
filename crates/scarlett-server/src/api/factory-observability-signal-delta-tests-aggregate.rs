@@ -6,6 +6,18 @@ const CURRENT: &str = "2026-02-10T12:00:00Z";
 const PREVIOUS: &str = "2026-02-09T12:00:00Z";
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
+// These fixtures share the process-wide two-request admission budget. Hold the
+// test lock for a router's lifetime, not per request: the saturation test
+// needs to send three requests concurrently through its own router.
+static ADMISSION_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn router_for(fx: &Fixture) -> TestResult<Router> {
+    let guard = ADMISSION_TEST.lock().await;
+    Ok(super::router_for(fx)
+        .await?
+        .layer(Extension(std::sync::Arc::new(guard))))
+}
+
 async fn post(router: &Router, path: &str, body: Value, status: StatusCode) -> TestResult<Value> {
     submit(router, path, "application/json", body.to_string(), status).await
 }
@@ -74,6 +86,7 @@ async fn numeric_aggregates_project_sparse_records_and_emit_javascript_numbers()
 async fn metric_aggregate_sheds_a_third_request_and_recovers_after_cancellation() -> TestResult<()>
 {
     let fx = fixture().await?;
+    let _guard = ADMISSION_TEST.lock().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect(&fx.url)

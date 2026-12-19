@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use axum::{
     body::{Body, to_bytes},
@@ -6,7 +6,6 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -81,14 +80,7 @@ async fn mounted_history_pages_persisted_messages_and_hides_other_resources()
         .execute(&pool)
         .await?;
 
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    );
+    let router = crate::units::test_app(storage);
     let read = |path: &'static str| {
         let router = router.clone();
         async move {

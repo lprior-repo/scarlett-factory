@@ -35,7 +35,6 @@ pub(super) struct Placement {
     pub(super) destination: String,
     pub(super) route: String,
     pub(super) cold: bool,
-    resting_phases: Vec<String>,
 }
 
 pub(super) enum Resolution {
@@ -218,22 +217,12 @@ pub(super) async fn resolve_for(
             && resting(destination)
             && board.pull_request_review.as_deref() != Some(destination)
             && board.pull_request_review.as_deref() != Some(&board.initial_phase);
-        let resting_phases = if cold && board.id == "work" {
-            board
-                .phase_kinds
-                .iter()
-                .filter_map(|(phase, kind)| (*kind == PhaseKind::Resting).then_some(phase.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
         return Ok(Some(Resolution::Placed(Placement {
             board: board.id.clone(),
             initial: board.initial_phase.clone(),
             destination: destination.into(),
             route: rule.id.clone(),
             cold,
-            resting_phases,
         })));
     }
     let checked: Vec<_> = order

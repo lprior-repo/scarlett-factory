@@ -905,7 +905,7 @@ pub(super) async fn sandbox_recreate(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let (session_id, session) = match sandbox_post_preflight(
+    let (_, session) = match sandbox_post_preflight(
         &storage,
         request.method() == Method::POST,
         path,

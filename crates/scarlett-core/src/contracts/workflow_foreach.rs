@@ -98,15 +98,7 @@ fn is_object(value: &Value) -> bool {
     matches!(value, Value::Object(_) | Value::Array(_))
 }
 
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy as is_truthy;
 
 fn has_own(value: &Value, index: usize, key: &mut Option<String>) -> bool {
     match value {

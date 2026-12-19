@@ -294,15 +294,7 @@ fn single_stage(stages: &[String]) -> Option<&str> {
     }
 }
 
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy as is_truthy;
 
 fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
     if !(request.is_human_transition() && !request.event_route && request.to_board.is_none()) {

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::units::{
     factory_session_model_policy as model_context,
-    factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    factory_session_reads::{bound_thread, guarded_session_resource_with_live},
     hono_decode_component, hono_query_pairs,
 };
 
@@ -33,15 +33,6 @@ pub(in crate::units) const RECORD_COLUMNS: &str = r#"
 "#;
 
 const LOCAL: &str = "local";
-
-const THREAD_RESOURCE_SQL: &str =
-    r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 AND "resourceId" IS NOT NULL"#;
-
-const OWN_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
-
-const LATEST_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
-    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
 
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
 
@@ -96,7 +87,16 @@ pub(super) async fn handle(
     .await
     {
         Ok(Some(resource)) => resource,
-        Ok(None) => return denied(&storage.pool, &session_id, integrations, &headers).await,
+        Ok(None) => {
+            return super::denied_session(
+                &storage.pool,
+                &session_id,
+                integrations,
+                &headers,
+                failed,
+            )
+            .await;
+        }
         Err(error) => return failed(error.into(), &headers),
     };
     let thread = match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
@@ -108,7 +108,7 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        Err(error) => return failed(error, &headers),
+        Err(error) => return failed(error.into(), &headers),
     };
     authorised_read(
         &storage.pool,
@@ -196,7 +196,16 @@ pub(super) async fn handle_overview(
     .await
     {
         Ok(Some(resource)) => resource,
-        Ok(None) => return denied(&storage.pool, &session_id, integrations, &headers).await,
+        Ok(None) => {
+            return super::denied_session(
+                &storage.pool,
+                &session_id,
+                integrations,
+                &headers,
+                failed,
+            )
+            .await;
+        }
         Err(error) => return failed(error.into(), &headers),
     };
     let live_thread = registry.thread_for(&session_id).await;
@@ -209,7 +218,7 @@ pub(super) async fn handle_overview(
                 &headers,
             );
         }
-        Err(error) => return failed(error, &headers),
+        Err(error) => return failed(error.into(), &headers),
     };
     let stored_metadata: Result<Option<Option<Value>>, sqlx::Error> = sqlx::query_scalar(META_SQL)
         .bind(&thread)
@@ -228,14 +237,14 @@ pub(super) async fn handle_overview(
     if let Some(requested) = requested_thread.as_deref()
         && !requested.is_empty()
     {
-        let stored_thread: Result<Option<Option<String>>, sqlx::Error> =
-            sqlx::query_scalar(OWN_THREAD_SQL)
-                .bind(requested)
-                .bind(&resource)
-                .fetch_optional(&storage.pool)
-                .await;
-        let known = match stored_thread {
-            Ok(row) => row.flatten(),
+        let known = match crate::units::factory_session_reads::own_thread(
+            &storage.pool,
+            requested,
+            &resource,
+        )
+        .await
+        {
+            Ok(row) => row,
             Err(error) => return storage_failure(error, &headers),
         };
         if known.is_none() {
@@ -402,67 +411,6 @@ async fn authorised_read(
         Ok(record) => native_json(StatusCode::OK, body(record), headers),
         Err(error) => failed(error, headers),
     }
-}
-
-async fn bound_thread(
-    pool: &PgPool,
-    session_id: &str,
-    resource: &str,
-    live_thread: Option<String>,
-) -> Result<Option<String>, ReadError> {
-    if let Some(thread) = live_thread {
-        return Ok(Some(thread));
-    }
-    let own = sqlx::query_scalar::<_, Option<String>>(OWN_THREAD_SQL)
-        .bind(session_id)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
-    if own.is_some() {
-        return Ok(Some(session_id.to_owned()));
-    }
-    let latest = sqlx::query_scalar::<_, Option<String>>(LATEST_THREAD_SQL)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
-    Ok(latest)
-}
-
-async fn denied(
-    pool: &PgPool,
-    session_id: &str,
-    integrations: &'static [&'static str],
-    headers: &HeaderMap,
-) -> Response {
-    let thread_resource = match sqlx::query_scalar::<_, Option<String>>(THREAD_RESOURCE_SQL)
-        .bind(session_id)
-        .fetch_optional(pool)
-        .await
-    {
-        Ok(row) => row.flatten(),
-        Err(error) => return failed(error.into(), headers),
-    };
-    let reachable = match thread_resource {
-        Some(resource) => match reaches_resource(pool, &resource, integrations).await {
-            Ok(reachable) => reachable,
-            Err(error) => return failed(error.into(), headers),
-        },
-        None => false,
-    };
-    if reachable {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            session_not_started(session_id),
-            headers,
-        );
-    }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error":"Session not found"}),
-        headers,
-    )
 }
 
 fn body(record: Option<Value>) -> Value {

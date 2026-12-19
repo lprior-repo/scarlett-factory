@@ -85,15 +85,7 @@ fn merge_nullable_sibling(mut rest: Map<String, Value>, fixed_other: Value) -> V
     Value::Object(rest)
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy;
 
 fn recurse_schema_children(result: &mut Map<String, Value>) {
     if let Some(properties) = result.get_mut("properties").and_then(Value::as_object_mut) {

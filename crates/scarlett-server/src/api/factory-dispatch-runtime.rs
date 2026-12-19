@@ -40,6 +40,7 @@ use scarlett_runtime::run_start::session::RunBinding;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use sqlx::Row;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
@@ -65,12 +66,23 @@ pub(crate) struct Runtime {
     shutdown: watch::Sender<bool>,
 }
 
+struct ShutdownControllersOnDrop(Arc<Registry>);
+
+impl Drop for ShutdownControllersOnDrop {
+    fn drop(&mut self) {
+        self.0.signal_shutdown();
+    }
+}
+
 impl Runtime {
     pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
         let live_runs = Arc::new(LiveRunRegistry::default());
         let (shutdown_signal, registry_shutdown) = watch::channel(*shutdown.borrow());
         Self {
-            registry: Arc::new(Registry::new(registry_shutdown)),
+            registry: Arc::new(Registry::with_shutdown_sender(
+                registry_shutdown,
+                shutdown_signal.clone(),
+            )),
             turns: Arc::new(TurnRuntime::from_env(pool, live_runs.clone())),
             live_runs,
             wake: Arc::new(Notify::new()),
@@ -78,62 +90,69 @@ impl Runtime {
         }
     }
 
-    pub(crate) async fn run(
+    pub(crate) fn controller_shutdown(&self) -> watch::Sender<bool> {
+        self.shutdown.clone()
+    }
+
+    pub(crate) fn run(
         self,
         storage: ProjectReads,
         feed: Arc<Feed>,
         mut shutdown: watch::Receiver<bool>,
-    ) -> u64 {
-        let telemetry_enabled = super::observability_store::enabled();
-        let telemetry_pool = storage.pool.clone();
-        let telemetry = telemetry_settlement::run_drain(
-            telemetry_pool.clone(),
-            shutdown.clone(),
-            telemetry_enabled,
-        );
-        let registry_shutdown = self.shutdown.clone();
-        let owner = format!("factory:{}", uuid::Uuid::new_v4());
-        eprintln!("Factory dispatcher online: {owner}");
-        let mut dispatcher = Dispatcher::with_ledger(
-            owner.clone(),
-            storage.pool.clone(),
-            storage.dispatch_limits,
-            storage.run_slots.clone(),
-        )
-        .with_supported_claims("local");
-        let effects = Effects {
-            runtime: self,
-            storage,
-            feed,
-            owner: owner.clone(),
-        };
-        let maintenance = Maintenance::new(effects.clone());
-        let broker = MemoryBroker::new();
-        let worker = serve(Serve {
-            dispatcher: &mut dispatcher,
-            broker: &broker,
-            origin: &owner,
-            wake: effects.runtime.wake.clone(),
-            shutdown: &mut shutdown,
-            decision_effects: &effects,
-            pending_handler: &effects,
-            maintenance,
-        });
-        let (settled, ()) = tokio::join!(worker, telemetry);
-        registry_shutdown.send_replace(true);
-        if telemetry_enabled {
-            loop {
-                match telemetry_settlement::drain(&telemetry_pool).await {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "Scarlett kickoff telemetry shutdown drain failed");
-                        break;
+    ) -> impl Future<Output = u64> + Send + 'static {
+        let shutdown_on_drop = ShutdownControllersOnDrop(Arc::clone(&self.registry));
+        async move {
+            let _shutdown_on_drop = shutdown_on_drop;
+            let telemetry_enabled = super::observability_store::enabled();
+            let telemetry_pool = storage.pool.clone();
+            let telemetry = telemetry_settlement::run_drain(
+                telemetry_pool.clone(),
+                shutdown.clone(),
+                telemetry_enabled,
+            );
+            let owner = format!("factory:{}", uuid::Uuid::new_v4());
+            eprintln!("Factory dispatcher online: {owner}");
+            let mut dispatcher = Dispatcher::with_ledger(
+                owner.clone(),
+                storage.pool.clone(),
+                storage.dispatch_limits,
+                storage.run_slots.clone(),
+            )
+            .with_supported_claims("local");
+            let effects = Effects {
+                runtime: self,
+                storage,
+                feed,
+                owner: owner.clone(),
+            };
+            let maintenance = Maintenance::new(effects.clone());
+            let broker = MemoryBroker::new();
+            let worker = serve(Serve {
+                dispatcher: &mut dispatcher,
+                broker: &broker,
+                origin: &owner,
+                wake: effects.runtime.wake.clone(),
+                shutdown: &mut shutdown,
+                decision_effects: &effects,
+                pending_handler: &effects,
+                maintenance,
+            });
+            let (settled, ()) = tokio::join!(worker, telemetry);
+            effects.runtime.registry.signal_shutdown();
+            if telemetry_enabled {
+                loop {
+                    match telemetry_settlement::drain(&telemetry_pool).await {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "Scarlett kickoff telemetry shutdown drain failed");
+                            break;
+                        }
                     }
                 }
             }
+            settled
         }
-        settled
     }
 }
 
@@ -854,6 +873,52 @@ mod decision_registration_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn router_owned_registry_stays_live_until_explicit_shutdown() -> Result<(), DispatchError>
+    {
+        use futures_util::FutureExt;
+
+        let storage = super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+            "postgres://localhost/scarlett_test",
+        );
+        let (_external_shutdown, shutdown) = watch::channel(false);
+        let runtime = Runtime::new(storage.pool.clone(), shutdown);
+        let mut observed = runtime.registry.shutdown_receiver();
+        let controller_shutdown = runtime.controller_shutdown();
+        let router = super::super::factory_router::router(
+            storage,
+            Arc::new(Feed::default()),
+            Arc::new(Notify::new()),
+            super::super::original::Original::Disabled,
+            runtime,
+        );
+
+        assert!(observed.changed().now_or_never().is_none());
+        controller_shutdown.send_replace(true);
+        observed.changed().await?;
+        assert!(*observed.borrow());
+        drop(controller_shutdown);
+        drop(router);
+        assert!(matches!(observed.changed().now_or_never(), Some(Err(_))));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dropping_dispatcher_future_signals_controller_shutdown() -> Result<(), DispatchError> {
+        let storage = super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+            "postgres://localhost/scarlett_test",
+        );
+        let (_external_shutdown, shutdown) = watch::channel(false);
+        let runtime = Runtime::new(storage.pool.clone(), shutdown.clone());
+        let mut observed = runtime.registry.shutdown_receiver();
+        let run = runtime.run(storage, Arc::new(Feed::default()), shutdown);
+        drop(run);
+
+        observed.changed().await?;
+        assert!(*observed.borrow());
+        Ok(())
+    }
 
     #[test]
     fn metered_end_keeps_usage_and_classes_only_errors() {

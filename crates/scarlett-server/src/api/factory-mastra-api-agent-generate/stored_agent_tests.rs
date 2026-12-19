@@ -10,7 +10,6 @@ use axum::{Extension, Json, Router};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::Notify;
 use tower::ServiceExt;
 
 use super::ProviderEndpointOverride;
@@ -30,15 +29,7 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
-    let (_stop, shutdown) = tokio::sync::watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     Ok((router, pool))
 }

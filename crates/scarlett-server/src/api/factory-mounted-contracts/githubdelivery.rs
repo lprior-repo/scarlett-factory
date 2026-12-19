@@ -1,7 +1,5 @@
 use super::*;
 use ring::hmac;
-use std::sync::Arc;
-use tokio::sync::{Notify, watch};
 
 const PROJECT: &str = "7b100000-0000-4000-8000-000000000001";
 const INSTALLATION: &str = "7b100000-0000-4000-8000-000000000002";
@@ -88,14 +86,7 @@ async fn github_router(fx: &Fixture) -> TestResult<Router> {
     .bind(PROJECT)
     .execute(&pool)
     .await?;
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    ))
+    Ok(crate::units::test_app(storage))
 }
 
 fn signature(body: &[u8]) -> String {

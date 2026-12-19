@@ -1,10 +1,6 @@
 use super::*;
 use std::{error::Error, sync::Arc, time::Duration};
-use tokio::{
-    sync::{Notify, watch},
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 const EXPERIMENT_PATH: &str = "/api/datasets/ds/experiments/managed";
 const TARGET_ID: &str = "code-agent-output-processor";
@@ -455,15 +451,7 @@ async fn expired_managed_claim_is_reclaimed_after_runtime_restart() -> TestResul
     let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     storage.pool = reopened_pool.clone();
-    let (_stop, shutdown) = watch::channel(false);
-    let dispatch = crate::units::DispatchRuntime::new(reopened_pool.clone(), shutdown);
-    let reopened_router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        dispatch,
-    );
+    let reopened_router = crate::units::test_app(storage);
     let restarted_worker = Worker::start(&reopened_pool);
     wait_for_settlement(&reopened_pool, "managed", 1).await?;
 

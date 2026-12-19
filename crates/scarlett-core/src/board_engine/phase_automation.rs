@@ -116,12 +116,4 @@ fn parse_instant(text: &str) -> Option<i64> {
         .map(|instant| instant.timestamp_millis())
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy;

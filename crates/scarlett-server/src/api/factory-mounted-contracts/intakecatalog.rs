@@ -1,6 +1,4 @@
 use super::*;
-use std::sync::Arc;
-use tokio::sync::{Notify, watch};
 
 const PROJECT: &str = "a6100000-0000-4000-8000-000000000001";
 const INSTALLATION: &str = "a6200000-0000-4000-8000-000000000001";
@@ -13,15 +11,7 @@ async fn intake_router(fx: &Fixture) -> TestResult<Router> {
     storage.session_repository_registered = true;
     storage.native_features = true;
     storage.integrations = &["github", "gitlab"];
-    let pool = storage.pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    ))
+    Ok(crate::units::test_app(storage))
 }
 
 async fn malformed_json(router: &Router, path: &str) -> TestResult<(StatusCode, Value)> {

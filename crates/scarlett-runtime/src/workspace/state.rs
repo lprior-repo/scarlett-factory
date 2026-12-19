@@ -209,9 +209,4 @@ pub fn environment_cache_key(state: &EnvironmentState, untrusted: bool) -> Strin
     format!("environment:{hex}{suffix}")
 }
 
-pub fn escape_text(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+pub use crate::processors::signal::escape_text;

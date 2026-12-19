@@ -171,11 +171,7 @@ mod tests {
         };
         use replay_db_rs::{ReplayDb, ToolPaths};
         use std::sync::{Arc, Mutex};
-        use tokio::{
-            net::TcpListener,
-            sync::{Notify, watch},
-            task::JoinSet,
-        };
+        use tokio::{net::TcpListener, sync::Notify, task::JoinSet};
         use tower::ServiceExt;
 
         const PROJECT: &str = "ad100000-0000-4000-8000-000000000001";
@@ -278,8 +274,11 @@ mod tests {
                 .await?;
         }
 
-        let (stop, shutdown) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
+        let runtime = crate::units::DispatchRuntime::new(
+            storage.pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        let stop = runtime.controller_shutdown();
         let app = crate::units::router(
             storage.clone(),
             Arc::default(),

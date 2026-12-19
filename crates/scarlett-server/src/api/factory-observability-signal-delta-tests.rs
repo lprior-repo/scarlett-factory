@@ -22,7 +22,6 @@
 //! snapshot.
 
 use std::error::Error;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Extension;
@@ -33,7 +32,6 @@ use axum::response::Response;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
@@ -105,15 +103,7 @@ fn router_with_pool(fx: &Fixture, pool: PgPool) -> Router {
     let mut storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    )
-    .layer(Extension(
+    crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     ))
 }

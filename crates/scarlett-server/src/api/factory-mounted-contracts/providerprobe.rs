@@ -18,15 +18,7 @@ fn local_probe_router(fx: &Fixture) -> TestResult<Router> {
         storage.sandbox_env_key.clone(),
         false,
     ));
-    let (_stop, shutdown) = tokio::sync::watch::channel(false);
-    Ok(crate::units::router(
-        storage,
-        std::sync::Arc::default(),
-        std::sync::Arc::new(tokio::sync::Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown),
-    )
-    .layer(axum::Extension(providers)))
+    Ok(crate::units::test_app(storage).layer(axum::Extension(providers)))
 }
 
 #[tokio::test]

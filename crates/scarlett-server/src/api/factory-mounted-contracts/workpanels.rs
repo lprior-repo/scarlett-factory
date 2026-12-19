@@ -15,14 +15,7 @@ fn session_repository_router(fx: &Fixture) -> Router {
     storage.integrations = &["github"];
     storage.native_features = true;
     storage.session_repository_registered = true;
-    let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
-    crate::units::router(
-        storage,
-        std::sync::Arc::default(),
-        std::sync::Arc::new(tokio::sync::Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown_rx),
-    )
+    crate::units::test_app(storage)
 }
 
 async fn project(pool: &sqlx::PgPool, id: &str) -> TestResult {

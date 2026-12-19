@@ -689,15 +689,7 @@ mod tests {
             .await?;
         }
 
-        let (_stop, stopped) = tokio::sync::watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(pool.clone(), stopped);
-        let router = crate::units::router(
-            storage,
-            std::sync::Arc::default(),
-            std::sync::Arc::new(tokio::sync::Notify::new()),
-            crate::units::Original::Disabled,
-            runtime,
-        );
+        let router = crate::units::test_app(storage);
         let base = format!(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages"
         );

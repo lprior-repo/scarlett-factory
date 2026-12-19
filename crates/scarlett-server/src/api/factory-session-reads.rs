@@ -64,6 +64,44 @@ pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>
         .await
 }
 
+const OWN_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
+
+const LATEST_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
+    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
+
+pub(super) async fn bound_thread(
+    pool: &PgPool,
+    session_id: &str,
+    resource: &str,
+    live_thread: Option<String>,
+) -> Result<Option<String>, sqlx::Error> {
+    if let Some(thread) = live_thread {
+        return Ok(Some(thread));
+    }
+    if let Some(thread) = own_thread(pool, session_id, resource).await? {
+        return Ok(Some(thread));
+    }
+    let latest = sqlx::query_scalar::<_, Option<String>>(LATEST_THREAD_SQL)
+        .bind(resource)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    Ok(latest)
+}
+
+pub(super) async fn own_thread(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(OWN_THREAD_SQL)
+        .bind(id)
+        .bind(resource)
+        .fetch_optional(pool)
+        .await
+}
+
 async fn session_row(
     pool: &PgPool,
     session_id: &str,

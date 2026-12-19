@@ -16,6 +16,10 @@ mod mutations;
 pub(super) const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 pub(super) const QUERY_BODY_LIMIT: usize = 262_144;
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) struct MetricTimeSeriesDeadlineForTest;
+
 pub(super) async fn handle(
     State(_original): State<Original>,
     axum::Extension(storage): axum::Extension<super::ProjectReads>,
@@ -329,8 +333,6 @@ pub(super) async fn handle(
             path.as_str(),
             "/api/observability/metrics/breakdown" | "/api/observability/metrics/timeseries"
         ) {
-            use super::observability_numeric_aggregate::AggregateError;
-
             let parsed = match media::parse(&headers, body).await {
                 Ok(parsed) => parsed,
                 Err(error) => return media::bad_request(&headers, error),
@@ -338,18 +340,37 @@ pub(super) async fn handle(
             let zone = std::env::var_os("TZ");
             let zone = zone.as_ref().map(|zone| zone.to_str().unwrap_or(""));
             let (outcome, failure) = if path.ends_with("/timeseries") {
-                (
-                    super::observability_metric_timeseries::handle(
-                        &storage.pool,
-                        parts.uri.query(),
-                        parsed,
-                        local,
-                        zone,
-                    )
+                let query = super::observability_metric_timeseries::handle(
+                    &storage.pool,
+                    parts.uri.query(),
+                    parsed,
+                    local,
+                    zone,
+                );
+                #[cfg(test)]
+                let outcome = if parts
+                    .extensions
+                    .get::<MetricTimeSeriesDeadlineForTest>()
+                    .is_some()
+                {
+                    match tokio::time::timeout(std::time::Duration::ZERO, query).await {
+                        Ok(result) => result.map(|(status, body)| (status, body.into_bytes())),
+                        Err(_) => Err(
+                            super::observability_numeric_aggregate::AggregateError::Deadline(
+                                "timeseries",
+                            ),
+                        ),
+                    }
+                } else {
+                    query
+                        .await
+                        .map(|(status, body)| (status, body.into_bytes()))
+                };
+                #[cfg(not(test))]
+                let outcome = query
                     .await
-                    .map(|(status, body)| (status, body.into_bytes())),
-                    "Metric time series failed",
-                )
+                    .map(|(status, body)| (status, body.into_bytes()));
+                (outcome, "Metric time series failed")
             } else {
                 (
                     super::observability_metric_breakdown::handle(
@@ -364,22 +385,7 @@ pub(super) async fn handle(
             };
             return match outcome {
                 Ok((status, body)) => super::native_raw_json(status, body, &headers),
-                Err(error) => {
-                    tracing::warn!(%error, "{failure}");
-                    let (status, message) = match error {
-                        AggregateError::Database { .. } => {
-                            (StatusCode::INTERNAL_SERVER_ERROR, failure.to_owned())
-                        }
-                        AggregateError::Readiness(_) => {
-                            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
-                        }
-                        AggregateError::Deadline(_) => {
-                            (StatusCode::SERVICE_UNAVAILABLE, failure.to_owned())
-                        }
-                        error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-                    };
-                    native_json(status, json!({"error": message}), &headers)
-                }
+                Err(error) => timeseries_failure(&headers, error, failure),
             };
         }
         let parsed = match media::parse(&headers, body).await {
@@ -567,9 +573,8 @@ fn timeseries_failure(
     tracing::warn!(%error, "{failure}");
     let (status, message) = match error {
         AggregateError::Database { .. } => (StatusCode::INTERNAL_SERVER_ERROR, failure.to_owned()),
-        AggregateError::Readiness(_) | AggregateError::Deadline(_) => {
-            (StatusCode::SERVICE_UNAVAILABLE, error.public_message())
-        }
+        AggregateError::Readiness(_) => (StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
+        AggregateError::Deadline(_) => (StatusCode::SERVICE_UNAVAILABLE, failure.to_owned()),
         error => (StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     native_json(status, json!({"error": message}), headers)

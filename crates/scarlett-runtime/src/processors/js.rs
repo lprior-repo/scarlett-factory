@@ -53,13 +53,7 @@ pub fn length_prefixed(value: Option<&Value>) -> Result<String, TypeError> {
 }
 
 pub fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
+    value.is_some_and(scarlett_core::domain::js_text::js_truthy)
 }
 
 pub fn strict_eq(left: Option<&Value>, right: Option<&Value>) -> bool {

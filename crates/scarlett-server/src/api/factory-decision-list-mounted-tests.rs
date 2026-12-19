@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
@@ -7,10 +6,9 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
-use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
 
 const PROJECT: &str = "bb193bc0-e112-4f28-88a0-bd904be90aa8";
 const NATIVE_CARD: &str = "35000000-0000-4000-8000-000000000001";
@@ -44,15 +42,7 @@ async fn mounted_decisions_use_only_normalized_cards() -> Result<(), Box<dyn std
     .bind(LEGACY_CARD)
     .execute(&storage.pool)
     .await?;
-    let (_stop, stop_rx) = watch::channel(false);
-    let dispatch = units::DispatchRuntime::new(storage.pool.clone(), stop_rx);
-    let app = units::router(
-        storage.clone(),
-        Arc::default(),
-        Arc::new(Notify::new()),
-        units::Original::Disabled,
-        dispatch,
-    );
+    let app = crate::units::test_app(storage.clone());
     let response = tokio::time::timeout(
         Duration::from_secs(5),
         app.oneshot(

@@ -748,16 +748,7 @@ pub(super) fn plan_predicate(
     }
 }
 
-pub(super) fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+pub(super) use scarlett_core::domain::js_text::json_type_name;
 
 pub(in crate::units) fn normalize_path(raw: &str) -> String {
     let unwrapped = js_trim(raw)

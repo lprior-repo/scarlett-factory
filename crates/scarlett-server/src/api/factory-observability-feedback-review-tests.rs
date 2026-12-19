@@ -5,11 +5,8 @@ use axum::{
     http::{Method, Request},
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
-use std::{sync::Arc, time::Duration};
-use tokio::{
-    sync::{Notify, watch},
-    time::timeout,
-};
+use std::time::Duration;
+use tokio::time::timeout;
 use tower::ServiceExt;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,16 +24,7 @@ async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     crate::units::observability_store::install(&pool).await?;
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
-    let (_stop, stopped) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    )
-    .layer(Extension(
+    let router = crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     ));
     Ok(Fixture {

@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use axum::{
     Extension, Router,
@@ -9,7 +9,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Mutex, MutexGuard, Notify, watch},
+    sync::{Mutex, MutexGuard},
     time::timeout,
 };
 use tower::ServiceExt as _;
@@ -52,15 +52,7 @@ impl Fixture {
                 &self.db.url(),
             );
         storage.pool = pool;
-        let (_shutdown, shutdown) = watch::channel(false);
-        let dispatch = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            dispatch,
-        );
+        let router = crate::units::test_app(storage);
         if enable {
             router.layer(Extension(
                 crate::units::observability_store::LocalObservabilityForTest,
@@ -161,6 +153,35 @@ async fn ungrouped_sum_buckets_rows_orders_points_and_summarises_cost() -> TestR
         result,
         json!({"series":[{"name":"latency","costUnit":"USD","points":[
             {"timestamp":"2026-02-10T10:00:00.000Z","value":5,"estimatedCost":3},
+            {"timestamp":"2026-02-10T11:00:00.000Z","value":4,"estimatedCost":3}
+        ]}]})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_cost_unit_buckets_nullify_the_series_cost_unit() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "mixed-usd",
+        "2026-02-10T10:00:00Z",
+        metric(10.0, 1.0, "USD"),
+    )
+    .await?;
+    f.metric("mixed-eur", "2026-02-10T10:30:00Z", metric(3.0, 6.0, "EUR"))
+        .await?;
+    f.metric("pure-usd", "2026-02-10T11:00:00Z", metric(4.0, 3.0, "USD"))
+        .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[{"name":"latency","costUnit":null,"points":[
+            {"timestamp":"2026-02-10T10:00:00.000Z","value":13,"estimatedCost":7},
             {"timestamp":"2026-02-10T11:00:00.000Z","value":4,"estimatedCost":3}
         ]}]})
     );
@@ -415,6 +436,19 @@ async fn oversized_label_dimension_trips_dimension_budget() -> TestResult<()> {
         result,
         json!({"error":"Metric time series dimension exceeds the maximum length"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deadline_returns_metric_timeseries_route_error() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true).layer(Extension(
+        super::factory_mastra_api_observability::MetricTimeSeriesDeadlineForTest,
+    ));
+    let body = json!({"name":["latency"],"interval":"1h","aggregation":"sum"});
+    let (status, result) = send(&router, Body::from(body.to_string()), None).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
+    assert_eq!(result, json!({"error":"Metric time series failed"}));
     Ok(())
 }
 

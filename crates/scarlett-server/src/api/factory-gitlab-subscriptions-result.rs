@@ -77,19 +77,6 @@ fn javascript_string(value: Option<&Value>) -> String {
     result
 }
 
-fn javascript_array_string(values: &[Value]) -> String {
-    let mut result = String::new();
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            result.push(',');
-        }
-        if !value.is_null() {
-            write_javascript_string(Some(value), &mut result);
-        }
-    }
-    result
-}
-
 fn write_javascript_string(value: Option<&Value>, result: &mut String) {
     match value {
         None => result.push_str("undefined"),

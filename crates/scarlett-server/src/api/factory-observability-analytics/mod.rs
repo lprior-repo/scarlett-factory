@@ -83,7 +83,6 @@ pub(super) const AGGREGATIONS: [&str; 7] = [
 
 pub(super) const REVIEW_STATUS_ISSUE: &str =
     r#"Invalid option: expected one of "needs-review"|"reviewed""#;
-pub(super) const REVIEW_STATUSES: [&str; 2] = ["needs-review", "reviewed"];
 
 pub(super) const FEEDBACK_GROUP_BY_COLUMNS: [&str; 35] = [
     "feedbackId",
@@ -532,6 +531,86 @@ pub(super) fn grouped_query<'a>(
         projected = projected.join(", "),
     )
 }
+use super::observability_numeric_aggregate::{
+    AggregateError, QUERY_DEADLINE, STATEMENT_TIMEOUT_SQL,
+};
+use axum::http::StatusCode;
+
+pub(super) struct TimeSeriesLimits {
+    pub admission: tokio::sync::Semaphore,
+    pub busy: &'static str,
+    pub dimensions: &'static str,
+    pub response: &'static str,
+    pub unavailable: &'static str,
+}
+
+impl TimeSeriesLimits {
+    pub(super) async fn execute<D>(
+        &self,
+        pool: &sqlx::PgPool,
+        local: bool,
+        group_by_string: bool,
+        resolve: impl FnOnce() -> Result<Vec<D>, AggregateError>,
+        fetch: impl AsyncFnOnce(
+            &mut sqlx::PgConnection,
+            &[D],
+        ) -> Result<(StatusCode, Value), AggregateError>,
+    ) -> Result<(StatusCode, String), AggregateError> {
+        use super::observability_numeric_aggregate::DOMAIN_UNAVAILABLE;
+        let reject = |status, message: &str| Ok((status, encode(&json!({"error": message}))));
+        if !local {
+            return reject(StatusCode::NOT_IMPLEMENTED, DOMAIN_UNAVAILABLE);
+        }
+        if group_by_string {
+            return reject(StatusCode::INTERNAL_SERVER_ERROR, GROUP_BY_THROW);
+        }
+        let dimensions = resolve()?;
+        if dimensions.len() > MAX_GROUP_BY_KEYS {
+            return reject(StatusCode::SERVICE_UNAVAILABLE, self.dimensions);
+        }
+        let Ok(_permit) = self.admission.try_acquire() else {
+            return reject(StatusCode::SERVICE_UNAVAILABLE, self.busy);
+        };
+        let query = self.read_only(pool, async |conn| fetch(conn, &dimensions).await);
+        let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, query)
+            .await
+            .map_err(|_| AggregateError::Deadline("timeseries"))??;
+        let encoded = encode(&payload);
+        if encoded.len() > MAX_RESPONSE_BYTES {
+            return reject(StatusCode::SERVICE_UNAVAILABLE, self.response);
+        }
+        Ok((status, encoded))
+    }
+
+    async fn read_only<T>(
+        &self,
+        pool: &sqlx::PgPool,
+        fetch: impl AsyncFnOnce(&mut sqlx::PgConnection) -> Result<T, AggregateError>,
+    ) -> Result<T, AggregateError> {
+        use sqlx::Connection;
+        let classify = |error| classify_timeseries_error(error, self.unavailable);
+        let mut connection = pool.acquire().await.map_err(classify)?;
+        connection.close_on_drop();
+        let mut transaction = connection
+            .begin_with("BEGIN READ ONLY")
+            .await
+            .map_err(classify)?;
+        let result = async {
+            sqlx::query(STATEMENT_TIMEOUT_SQL)
+                .execute(&mut *transaction)
+                .await
+                .map_err(classify)?;
+            fetch(&mut transaction).await
+        }
+        .await;
+        let finalized = transaction.rollback().await.map_err(classify);
+        let response = result?;
+        finalized?;
+        connection.return_to_pool().await;
+        Ok(response)
+    }
+}
+
 pub(super) fn classify_timeseries_error(
     source: sqlx::Error,
     storage_unavailable: &str,

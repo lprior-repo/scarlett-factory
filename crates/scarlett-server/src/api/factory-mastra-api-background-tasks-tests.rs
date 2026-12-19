@@ -1,6 +1,5 @@
 use std::{
     error::Error,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -16,16 +15,14 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json, value::RawValue};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Mutex, MutexGuard, Notify, watch},
+    sync::{Mutex, MutexGuard},
     time::timeout,
 };
 use tower::ServiceExt;
 use url::Url;
 
 use super::BackgroundTaskReads;
-use crate::units::{
-    DispatchRuntime, Original, factory_mastra_api_agent_controller::test_support::storage_at,
-};
+use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -76,16 +73,8 @@ async fn fixture(sql: &str) -> TestResult<(ReplayDb, Url, MutexGuard<'static, ()
 fn mounted_router(reader: &Url, setting: Option<&str>) -> (PgPool, Router) {
     let storage = storage_at(reader.as_str());
     let pool = storage.pool.clone();
-    let (_stop, stopped) = watch::channel(false);
-    let runtime = DispatchRuntime::new(pool.clone(), stopped);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        Original::Disabled,
-        runtime,
-    )
-    .layer(Extension(BackgroundTaskReads::from_setting(setting)));
+    let router = crate::units::test_app(storage)
+        .layer(Extension(BackgroundTaskReads::from_setting(setting)));
     (pool, router)
 }
 

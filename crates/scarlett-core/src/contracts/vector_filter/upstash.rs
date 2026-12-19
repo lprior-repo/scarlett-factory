@@ -586,15 +586,7 @@ fn as_array(value: &Value) -> Result<&[Value], String> {
         .ok_or_else(|| type_error("value.map is not a function"))
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(boolean) => *boolean,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy;
 
 fn join_path(path: &str, key: &str) -> Result<String, String> {
     if key.is_empty() {

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 async fn mounted_agent_skill_read_returns_only_assigned_published_skill_content() -> TestResult {
     let name = "mounted_agent_skill_read_returns_only_assigned_published_skill_content";
     if std::env::var("SCARLETT_ASSIGNED_SKILL_CONTRACT").as_deref() != Ok(name) {
-        let (_, module) = module_path!().split_once("::").ok_or("missing module path")?;
+        let (_, module) = module_path!()
+            .split_once("::")
+            .ok_or("missing module path")?;
         let test = format!("{module}::{name}");
         let base = tempfile::Builder::new()
             .prefix("assigned-skills-base-")

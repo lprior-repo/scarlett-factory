@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -6,7 +5,6 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
@@ -19,15 +17,7 @@ fn test_router() -> Router {
     let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
         "postgres://postgres@127.0.0.1:5432/scarlett_agent_tools_mount_test",
     );
-    let pool = storage.pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    )
+    crate::units::test_app(storage)
 }
 
 async fn send(method: Method, path: &str, body: Option<Value>) -> Response {

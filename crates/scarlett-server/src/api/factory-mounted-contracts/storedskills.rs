@@ -20,7 +20,9 @@ fn skill_directory() -> TestResult<SkillDirectory> {
 }
 
 async fn run_with_skills_base(name: &str) -> TestResult {
-    let (_, module) = module_path!().split_once("::").ok_or("missing module path")?;
+    let (_, module) = module_path!()
+        .split_once("::")
+        .ok_or("missing module path")?;
     let test = format!("{module}::{name}");
     let base = tempfile::Builder::new().prefix("skills-base-").tempdir()?;
     let output = tokio::process::Command::new(std::env::current_exe()?)

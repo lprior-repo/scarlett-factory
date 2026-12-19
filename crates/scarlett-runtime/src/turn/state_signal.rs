@@ -43,12 +43,7 @@ pub fn signal_to_xml(signal: &StateSignal) -> Result<String, FactoryError> {
     ))
 }
 
-fn escape_xml(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+use crate::processors::signal::escape_text as escape_xml;
 
 fn assert_xml_name(name: &str, label: &str) -> Result<(), FactoryError> {
     let mut chars = name.chars();

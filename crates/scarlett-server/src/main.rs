@@ -525,10 +525,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
+    let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
+    let signal_runtime = runtime.controller_shutdown();
     let http_shutdown = stop.subscribe();
     let signal = async {
         shutdown_signal().await;
         stop.send_replace(true);
+        if !dispatch_enabled {
+            signal_runtime.send_replace(true);
+        }
     };
     tokio::pin!(signal);
     let package_dir = scarlett_runtime::provider_registry_sync::package_root(&launch_root::root());
@@ -583,7 +588,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await
         });
     }
-    let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
     let stage_wake = runtime.wake.clone();
     let route_again_wake = units::RouteAgainWake(runtime.wake.clone());
     let dispatch_ledger = scarlett_runtime::dispatcher::slots::SlotsLedger::new();
@@ -745,6 +749,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
     stop.send_replace(true);
+    if !dispatch_enabled {
+        signal_runtime.send_replace(true);
+    }
     let (
         notification_result,
         schedule_result,

@@ -655,6 +655,18 @@ pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
 pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_router::router;
+
+#[cfg(test)]
+pub(crate) fn test_app(storage: ProjectReads) -> axum::Router {
+    let runtime = DispatchRuntime::new(storage.pool.clone(), tokio::sync::watch::channel(false).1);
+    router(
+        storage,
+        Default::default(),
+        Default::default(),
+        Original::Disabled,
+        runtime,
+    )
+}
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
 }

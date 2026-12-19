@@ -1,4 +1,4 @@
-use std::{error::Error, num::NonZeroU32, sync::Arc};
+use std::{error::Error, num::NonZeroU32};
 
 use axum::{
     Router,
@@ -15,7 +15,6 @@ use scarlett_runtime::pg::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 const TEMPLATE: &str = "agent-builder-template";
@@ -31,15 +30,7 @@ async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (_stop, stopped) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), stopped);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     Ok((db, pool, router))
 }
 

@@ -420,17 +420,7 @@ fn post_route(path: &str) -> Option<(PostSchema, String)> {
     Some((schema, message))
 }
 
-fn received(value: Option<&Value>) -> &'static str {
-    match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type as received;
 
 fn invalid_input(expected: &str, field: &str, value: Option<&Value>) -> Value {
     json!({

@@ -13,12 +13,7 @@ static TAG_NAME: LazyLock<Regex> = LazyLock::new(|| {
 
 const JS_WHITESPACE: &str = r"\t\n\x0B\x0C\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
 
-fn escape_xml(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+use crate::processors::signal::escape_text as escape_xml;
 
 fn escape_attr(value: &str) -> String {
     escape_xml(value).replace('"', "&quot;")

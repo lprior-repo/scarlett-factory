@@ -1,6 +1,7 @@
 //! Mounted behavior from the pinned server aggregate schemas and PostgreSQL
 //! feedback writer, including which validation failures skip the refinement.
 
+use super::aggregate::router_for;
 use super::*;
 
 const METRICS: &str = "/api/observability/metrics/aggregate";

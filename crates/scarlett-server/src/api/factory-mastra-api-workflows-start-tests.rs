@@ -11,11 +11,8 @@ use scarlett_runtime::pg::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
-use std::{error::Error, future::Future, sync::Arc, time::Duration};
-use tokio::{
-    sync::{Notify, watch},
-    time::{sleep, timeout},
-};
+use std::{error::Error, future::Future, time::Duration};
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
 const INPUT: &str = "/api/workflows/code-agent-input-processor";
@@ -27,15 +24,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 fn router(url: &str) -> (PgPool, Router) {
     let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(url);
     let pool = storage.pool.clone();
-    let (_stop, stopped) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), stopped);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     (pool, router)
 }
 

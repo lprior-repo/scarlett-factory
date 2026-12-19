@@ -169,9 +169,7 @@ fn provider_stream() -> String {
 }
 
 async fn mounted(mode: &str) -> TestResult {
-    let enabled = mode != "disabled";
     let retry = mode == "enabled";
-    let shutdown_during_run = mode == "shutdown";
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage = storage_at(&db.url());
     storage.integrations = &["github"];
@@ -213,69 +211,70 @@ async fn mounted(mode: &str) -> TestResult {
     .await?;
     assert_eq!(approved["decision"]["status"], "pending");
     let mut worker = JoinSet::new();
-    worker.spawn(runtime.clone().run(storage.clone(), feed, shutdown));
+    worker.spawn(runtime.clone().run(storage.clone(), feed.clone(), shutdown));
     provider_control("GET", "/test/wait").await?;
     for _ in 0..32 {
         runtime.wake.notify_one();
     }
-    if retry {
-        provider_control("POST", "/test/release").await?;
-        assert_replayed(pool, &app).await?;
-    } else {
-        if shutdown_during_run {
-            stop.send(true)?;
-        }
-        provider_control("POST", "/test/release").await?;
-        until(pool, SENT).await?;
-        if enabled {
-            assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
-            assert_eq!(counts(pool).await?, (2, 4));
-        } else {
-            assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
-            assert_eq!(
-                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
-                    .fetch_one(pool)
-                    .await?,
-                0
-            );
-            assert!(
-                !sqlx::query_scalar::<_, bool>(
-                    "SELECT to_regclass('public.scarlett_observability_events') IS NOT NULL"
-                )
-                .fetch_one(pool)
-                .await?
-            );
-        }
-    }
-    if !shutdown_during_run {
+    if mode == "shutdown" {
         stop.send(true)?;
     }
+    provider_control("POST", "/test/release").await?;
+    if retry {
+        assert_replayed(pool, &app).await?;
+    } else if mode == "shutdown" {
+        // Drain accepted work first. A new dispatcher must pick up any decision
+        // not claimed before shutdown, without replaying the provider request.
+        join_dispatcher(&mut worker, mode).await?;
+        assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
+        assert_eq!(counts(pool).await?, (2, 4));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM scarlett.event WHERE kind='run_end' AND outcome='complete'"
+            )
+            .fetch_one(pool)
+            .await?,
+            1
+        );
+        let (restart_stop, restart) = watch::channel(false);
+        let next = units::DispatchRuntime::new(pool.clone(), restart.clone());
+        worker.spawn(next.run(storage.clone(), feed, restart));
+        until(pool, SENT).await?;
+        restart_stop.send(true)?;
+    } else {
+        until(pool, SENT).await?;
+    }
+    if mode != "shutdown" {
+        stop.send(true)?;
+    }
+    join_dispatcher(&mut worker, mode).await?;
+    assert_single_run_end(pool).await?;
+    assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
+    if mode == "disabled" {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+                .fetch_one(pool)
+                .await?,
+            0
+        );
+        assert!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT to_regclass('public.scarlett_observability_events') IS NOT NULL"
+            )
+            .fetch_one(pool)
+            .await?
+        );
+    } else {
+        assert_eq!(counts(pool).await?, (2, 4));
+    }
+    Ok(())
+}
+
+async fn join_dispatcher(worker: &mut JoinSet<u64>, mode: &str) -> TestResult {
     timeout(LIMIT, worker.join_next())
         .await
         .map_err(|_| format!("{mode}: timed out waiting for dispatcher shutdown"))?
         .ok_or("dispatcher was not running")??;
-    if shutdown_during_run {
-        if enabled {
-            assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
-            assert_eq!(counts(pool).await?, (2, 4));
-        } else {
-            assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
-            assert_eq!(
-                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
-                    .fetch_one(pool)
-                    .await?,
-                0
-            );
-            assert!(
-                !sqlx::query_scalar::<_, bool>(
-                    "SELECT to_regclass('public.scarlett_observability_events') IS NOT NULL"
-                )
-                .fetch_one(pool)
-                .await?
-            );
-        }
-    }
-    assert_single_run_end(pool).await?;
     Ok(())
 }
 
@@ -333,7 +332,7 @@ const SENT: &str = "SELECT EXISTS (
         AND r.end_reason='complete' AND r.ended_at IS NOT NULL AND r.closed_at=r.ended_at)";
 
 async fn until(pool: &PgPool, statement: &str) -> TestResult {
-    Ok(timeout(LIMIT, async {
+    match timeout(LIMIT, async {
         loop {
             if sqlx::query_scalar::<_, bool>(statement)
                 .bind(DECISION)
@@ -346,7 +345,48 @@ async fn until(pool: &PgPool, statement: &str) -> TestResult {
         }
     })
     .await
-    .map_err(|_| format!("timed out waiting for database predicate: {statement}"))??)
+    {
+        Ok(result) => Ok(result?),
+        Err(_) => {
+            let facts = if statement == SENT {
+                format!("; settlement facts: {}", settlement_facts(pool).await?)
+            } else {
+                String::new()
+            };
+            Err(format!("timed out waiting for database predicate: {statement}{facts}").into())
+        }
+    }
+}
+
+async fn settlement_facts(pool: &PgPool) -> TestResult<String> {
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT format(
+            'decision_status=%s delivery_generation=%s decision_attempts=%s pending_status=%s pending_attempts=%s run_end_reason=%s run_ended_at=%s run_closed_at=%s run_end_events=%s completion_receipts=%s usage_receipts=%s',
+            coalesce(d.status, 'missing'), coalesce(d.delivery_generation::text, 'missing'),
+            coalesce(d.attempts::text, 'missing'), coalesce(s.status, 'missing'),
+            coalesce(s.attempts::text, 'missing'), coalesce(r.end_reason, 'missing'),
+            coalesce(r.ended_at::text, 'missing'), coalesce(r.closed_at::text, 'missing'),
+            coalesce((SELECT string_agg(format('%s/%s/%s', e.outcome, e.attempt,
+                (extract(epoch FROM e.at)*1000)::bigint), ',')
+             FROM scarlett.event e
+             WHERE e.kind='run_end' AND e.run_id='factory-kickoff:' || s.id::text || ':1'), 'missing'),
+            (SELECT count(*)::text FROM scarlett.kickoff_completion c
+             WHERE c.run_id='factory-kickoff:' || s.id::text || ':1'),
+            (SELECT count(*)::text FROM scarlett.kickoff_completion_telemetry t
+             WHERE t.run_id='factory-kickoff:' || s.id::text || ':1'))
+         FROM factory_deferred_decisions d
+         LEFT JOIN factory_pending_starts s ON s.org_id=d.org_id
+           AND s.factory_project_id=d.factory_project_id
+           AND s.kickoff_key='decision:' || d.id::text || ':0'
+         LEFT JOIN factory_open_runs r ON r.kickoff_id='factory-kickoff:' || s.id::text || ':1'
+           AND r.org_id=s.org_id AND r.factory_project_id=s.factory_project_id
+           AND r.binding_id=s.binding_id
+         WHERE d.id=$1::uuid",
+    )
+    .bind(DECISION)
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or_else(|| "decision=missing".to_owned()))
 }
 
 async fn receipt_counts(pool: &PgPool) -> TestResult<(i64, i64, i64)> {

@@ -8,23 +8,21 @@ use scarlett_runtime::observation::observe::observer_datetime::{
     ObserverDateError, format_js_date_string_in_zone, js_date_zone,
 };
 use serde_json::{Value, json};
-use sqlx::{Connection, Row, postgres::PgPool};
+use sqlx::{Row, postgres::PgPool};
 use tokio::sync::Semaphore;
-use tokio::time::Duration;
 
 use super::factory_hono_query::project;
 use super::factory_js_text::{js_number_string, json_type};
 use super::observability_analytics::{
-    AGGREGATION_ISSUE, AGGREGATIONS, GROUP_BY_THROW, GROUP_BY_TOO_SMALL, INTERVAL_ISSUE, INTERVALS,
-    MAX_DIMENSION_CHARS, MAX_GROUP_BY_KEYS, MAX_RESPONSE_BYTES,
-    MAX_TIMESERIES_POINTS as MAX_TOTAL_POINTS, MAX_TRANSFER_BYTES, classify_timeseries_error,
-    encode, interval_seconds, json_type_name, masked_date_projection,
-    millisecond_bucket_expression, outside_date_domain, root_issue,
+    AGGREGATION_ISSUE, AGGREGATIONS, GROUP_BY_TOO_SMALL, INTERVAL_ISSUE, INTERVALS,
+    MAX_DIMENSION_CHARS, MAX_RESPONSE_BYTES, MAX_TIMESERIES_POINTS as MAX_TOTAL_POINTS,
+    MAX_TRANSFER_BYTES, classify_timeseries_error, encode, interval_seconds, json_type_name,
+    millisecond_bucket_expression, root_issue,
 };
 use super::observability_metric_breakdown::gated_measure;
 use super::observability_numeric_aggregate::{
     AggregateError, Bind, COST_SUM_EXPRESSION, COST_UNIT_EXPRESSION, MetricFilters, Request,
-    STATEMENT_TIMEOUT_SQL, Signal, finite_or_null,
+    Signal, finite_or_null,
 };
 use super::observability_numeric_aggregate_query::{
     EXECUTION_SOURCE_PROJECTION, conditions_for, normalized_labels_expression, value_expression,
@@ -36,20 +34,29 @@ const TYPED_METRIC_KEYS: [&str; 33] = super::observability_analytics::TYPED_METR
 const DISTINCT_COLUMN_ISSUE: &str = super::observability_analytics::DISTINCT_COLUMN_ISSUE;
 const DISTINCT_COLUMN_REFINE_ISSUE: &str =
     "distinctColumn is required when aggregation is 'count_distinct'";
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const STORAGE_UNAVAILABLE: &str = "Metric time series storage unavailable";
 const BUSY_MESSAGE: &str = "Metric time series is busy";
 const GROUP_BY_BUDGET: &str = "Metric time series groupBy dimension budget exceeded";
 const RESPONSE_BUDGET: &str = "Metric time series result exceeds the response budget";
 const DIMENSION_BUDGET: &str = "Metric time series dimension exceeds the maximum length";
+/// Sentinel emitted by the series cost-unit expression when a bucket groups
+/// rows with more than one distinct `costUnit`; surfaces as a null series
+/// `costUnit` instead of silently adopting one bucket's unit.
+const MIXED_COST_UNIT: &str = "__mixed_cost_unit__";
 const TRANSFER_BUDGET: &str = "Metric time series result exceeds the database transfer budget";
 const POINT_BUDGET: &str = "Metric time series result exceeds the point limit";
 const DATE_DOMAIN: &str = "Metric time series date is outside the supported range";
 const DATE_LABEL_UNAVAILABLE: &str =
     "Metric time series date label is not available in the process time zone";
 
-const QUERY_DEADLINE: Duration = Duration::from_secs(5);
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static LIMITS: super::observability_analytics::TimeSeriesLimits =
+    super::observability_analytics::TimeSeriesLimits {
+        admission: Semaphore::const_new(2),
+        busy: BUSY_MESSAGE,
+        dimensions: GROUP_BY_BUDGET,
+        response: RESPONSE_BUDGET,
+        unavailable: STORAGE_UNAVAILABLE,
+    };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DimKind {
@@ -80,6 +87,7 @@ struct SeriesAccumulator {
     name: Value,
     points: Vec<Value>,
     cost_units: HashSet<String>,
+    mixed: bool,
 }
 
 pub(super) async fn handle(
@@ -98,45 +106,17 @@ pub(super) async fn handle(
         Err((status, payload)) => return Ok((status, encode(&payload))),
     };
     apply_query_fallbacks(&mut validated, query);
-    if !local {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            encode(&json!({"error": DOMAIN_UNAVAILABLE})),
-        ));
-    }
-    if validated.group_by_string {
-        return Ok((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            encode(&json!({"error": GROUP_BY_THROW})),
-        ));
-    }
-    let resolved = resolve_group_by(&validated.group_by)?;
-    if resolved.len() > MAX_GROUP_BY_KEYS {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": GROUP_BY_BUDGET})),
-        ));
-    }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": BUSY_MESSAGE})),
-        ));
-    };
-    let (status, payload) = tokio::time::timeout(
-        QUERY_DEADLINE,
-        timeseries(pool, &validated, &resolved, process_time_zone),
-    )
-    .await
-    .map_err(|_| AggregateError::Deadline("timeseries"))??;
-    let encoded = encode(&payload);
-    if encoded.len() > MAX_RESPONSE_BYTES {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": RESPONSE_BUDGET})),
-        ));
-    }
-    Ok((status, encoded))
+    LIMITS
+        .execute(
+            pool,
+            local,
+            validated.group_by_string,
+            || resolve_group_by(&validated.group_by),
+            async |transaction, resolved| {
+                fetch(transaction, &validated, resolved, process_time_zone).await
+            },
+        )
+        .await
 }
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
@@ -318,37 +298,6 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
     Ok(resolved)
 }
 
-async fn timeseries(
-    pool: &PgPool,
-    validated: &Validated,
-    resolved: &[ResolvedDim],
-    process_time_zone: Option<&str>,
-) -> Result<(StatusCode, Value), AggregateError> {
-    let mut connection = pool.acquire().await.map_err(classify)?;
-    connection.close_on_drop();
-    let mut transaction = connection
-        .begin_with("BEGIN READ ONLY")
-        .await
-        .map_err(classify)?;
-    let result = async {
-        sqlx::query(STATEMENT_TIMEOUT_SQL)
-            .execute(&mut *transaction)
-            .await
-            .map_err(classify)?;
-        fetch(&mut transaction, validated, resolved, process_time_zone).await
-    }
-    .await;
-    let finalized = transaction.rollback().await.map_err(classify);
-    match result {
-        Ok(response) => {
-            finalized?;
-            connection.return_to_pool().await;
-            Ok(response)
-        }
-        Err(error) => Err(error),
-    }
-}
-
 async fn fetch(
     transaction: &mut sqlx::PgConnection,
     validated: &Validated,
@@ -406,6 +355,7 @@ async fn fetch(
     let mut series_index: HashMap<String, usize> = HashMap::new();
     let mut series: Vec<SeriesAccumulator> = Vec::new();
     let mut overall_cost_units: HashSet<String> = HashSet::new();
+    let mut overall_cost_mixed = false;
     let mut cumulative_bytes: usize = 0;
     let mut scratch = String::new();
     while let Some(row) = stream.try_next().await.map_err(classify)? {
@@ -460,7 +410,9 @@ async fn fetch(
                 json!({"error": RESPONSE_BUDGET}),
             ));
         }
-        if let Some(unit) = cost_unit.as_ref().filter(|unit| !unit.is_empty()) {
+        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
+            overall_cost_mixed = true;
+        } else if let Some(unit) = cost_unit.as_ref().filter(|unit| !unit.is_empty()) {
             overall_cost_units.insert(unit.clone());
         }
         if resolved.is_empty() {
@@ -528,18 +480,21 @@ async fn fetch(
                     name,
                     points: Vec::new(),
                     cost_units: HashSet::new(),
+                    mixed: false,
                 });
                 *entry.insert(index)
             }
         };
-        if let Some(unit) = cost_unit.filter(|unit| !unit.is_empty()) {
+        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
+            series[index].mixed = true;
+        } else if let Some(unit) = cost_unit.filter(|unit| !unit.is_empty()) {
             series[index].cost_units.insert(unit);
         }
         series[index].points.push(point);
     }
     let series = if resolved.is_empty() {
         let name = validated.names.join("|");
-        let cost_unit = single_cost_unit(&overall_cost_units);
+        let cost_unit = single_cost_unit(&overall_cost_units, overall_cost_mixed);
         vec![json!({
             "name": name,
             "costUnit": cost_unit,
@@ -551,7 +506,7 @@ async fn fetch(
             .map(|acc| {
                 json!({
                     "name": acc.name,
-                    "costUnit": single_cost_unit(&acc.cost_units),
+                    "costUnit": single_cost_unit(&acc.cost_units, acc.mixed),
                     "points": acc.points,
                 })
             })
@@ -560,12 +515,11 @@ async fn fetch(
     Ok((StatusCode::OK, json!({"series": series})))
 }
 
-fn single_cost_unit(units: &HashSet<String>) -> Value {
-    if units.len() == 1 {
-        units.iter().next().map_or(Value::Null, |unit| json!(unit))
-    } else {
-        Value::Null
+fn single_cost_unit(units: &HashSet<String>, mixed: bool) -> Value {
+    if mixed || units.len() != 1 {
+        return Value::Null;
     }
+    units.iter().next().map_or(Value::Null, |unit| json!(unit))
 }
 
 fn grouped_query(
@@ -586,7 +540,11 @@ fn grouped_query(
     });
     let extra_select = [
         format!("{COST_SUM_EXPRESSION} AS agg_estimatedcost"),
-        format!("{COST_UNIT_EXPRESSION} AS agg_costunit"),
+        format!(
+            "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) > 1 \
+             THEN '{MIXED_COST_UNIT}' \
+             ELSE {COST_UNIT_EXPRESSION} END AS agg_costunit"
+        ),
     ];
     let extra_projection = [
         "agg_estimatedcost".to_owned(),

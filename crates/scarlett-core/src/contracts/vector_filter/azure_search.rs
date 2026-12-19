@@ -353,15 +353,7 @@ fn format_value(value: &Value) -> String {
     output
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(boolean) => *boolean,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy;
 
 fn entries(value: &Value) -> Vec<(String, &Value)> {
     let Some(object) = value.as_object() else {

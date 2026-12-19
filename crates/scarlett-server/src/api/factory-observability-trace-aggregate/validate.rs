@@ -220,16 +220,7 @@ fn finish(result: Result<Plan, Rejection>) -> Result<Plan, Rejection> {
     result
 }
 
-pub(super) fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+pub(super) use scarlett_core::domain::js_text::json_type_name;
 
 pub(super) fn normalize_measure_reference(raw: &str) -> String {
     let path = normalize_path(raw);

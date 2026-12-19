@@ -188,12 +188,7 @@ fn escape_closing_tag(contents: &str, tag: &str) -> String {
     out
 }
 
-fn escape_xml(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
+use scarlett_runtime::processors::signal::escape_text as escape_xml;
 
 fn escape_xml_attribute(value: &str) -> String {
     escape_xml(value).replace('"', "&quot;")

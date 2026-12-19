@@ -49,6 +49,7 @@ pub(in crate::units) struct Registry {
     hash: RandomState,
     pub(in crate::units) build_model: String,
     shutdown: watch::Receiver<bool>,
+    shutdown_sender: Option<watch::Sender<bool>>,
 }
 
 pub(super) struct Session {
@@ -134,12 +135,27 @@ pub(super) struct CloneCtx {
 
 impl Registry {
     pub(in crate::units) fn new(shutdown: watch::Receiver<bool>) -> Self {
+        Self::build(shutdown, None)
+    }
+
+    pub(in crate::units) fn with_shutdown_sender(
+        shutdown: watch::Receiver<bool>,
+        shutdown_sender: watch::Sender<bool>,
+    ) -> Self {
+        Self::build(shutdown, Some(shutdown_sender))
+    }
+
+    fn build(
+        shutdown: watch::Receiver<bool>,
+        shutdown_sender: Option<watch::Sender<bool>>,
+    ) -> Self {
         let build_model = build_model();
         Self {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             hash: RandomState::new(),
             build_model,
             shutdown,
+            shutdown_sender,
         }
     }
 
@@ -222,8 +238,14 @@ impl Registry {
         }))
     }
 
-    pub(super) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
+    pub(in crate::units) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
         self.shutdown.clone()
+    }
+
+    pub(in crate::units) fn signal_shutdown(&self) {
+        if let Some(sender) = &self.shutdown_sender {
+            sender.send_replace(true);
+        }
     }
 
     pub(super) async fn open_stream(

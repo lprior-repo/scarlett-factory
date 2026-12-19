@@ -1,18 +1,6 @@
 use serde_json::Value;
 
-pub fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
+pub use scarlett_core::domain::js_text::is_whitespace as is_js_whitespace;
 
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
@@ -66,13 +54,7 @@ pub fn number_to_string(value: f64) -> String {
 }
 
 pub fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
+    value.is_some_and(scarlett_core::domain::js_text::js_truthy)
 }
 
 pub fn js_to_string(value: Option<&Value>) -> String {

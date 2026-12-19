@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 #[path = "factory-observability-score-timeseries-tests-budget.rs"]
 mod budget;
@@ -12,7 +12,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Mutex, MutexGuard, Notify, watch},
+    sync::{Mutex, MutexGuard},
     time::timeout,
 };
 use tower::ServiceExt as _;
@@ -55,15 +55,7 @@ impl Fixture {
                 &self.db.url(),
             );
         storage.pool = pool;
-        let (_shutdown, shutdown) = watch::channel(false);
-        let dispatch = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            dispatch,
-        );
+        let router = crate::units::test_app(storage);
         if enable {
             router.layer(Extension(
                 crate::units::observability_store::LocalObservabilityForTest,

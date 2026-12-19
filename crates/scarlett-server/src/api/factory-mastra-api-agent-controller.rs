@@ -60,6 +60,39 @@ mod thread_owner;
 #[path = "factory-controller-resource-view-glm.rs"]
 mod resource_view;
 
+async fn denied_session<E: From<sqlx::Error>>(
+    pool: &sqlx::PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    headers: &axum::http::HeaderMap,
+    failed: fn(E, &axum::http::HeaderMap) -> axum::response::Response,
+) -> axum::response::Response {
+    use crate::units::factory_session_reads::{reaches_resource, thread_row};
+
+    let resource = match thread_row(pool, session_id).await {
+        Ok(row) => row.and_then(|thread| thread.resource_id),
+        Err(error) => return failed(error.into(), headers),
+    };
+    if let Some(resource) = resource {
+        match reaches_resource(pool, &resource, integrations).await {
+            Ok(true) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    session_not_started(session_id),
+                    headers,
+                );
+            }
+            Ok(false) => {}
+            Err(error) => return failed(error.into(), headers),
+        }
+    }
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Session not found"}),
+        headers,
+    )
+}
+
 #[path = "factory-mastra-api-agent-controller-steer.rs"]
 mod steer;
 
@@ -224,16 +257,7 @@ fn malformed_body(bytes: &[u8]) -> Option<Vec<Value>> {
         .map(|message| vec![json!({"field":"body","message":message})])
 }
 
-fn json_kind(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name as json_kind;
 
 fn expected_kind(field: &str) -> &'static str {
     match field {

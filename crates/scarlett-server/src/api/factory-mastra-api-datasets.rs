@@ -1219,17 +1219,7 @@ fn validation_issue(value: &Value, field: &str, expected: &str) -> Option<Value>
     }))
 }
 
-fn json_type_name(value: Option<&Value>) -> &'static str {
-    match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type as json_type_name;
 
 #[cfg(test)]
 #[path = "factory-mastra-api-datasets-tests.rs"]

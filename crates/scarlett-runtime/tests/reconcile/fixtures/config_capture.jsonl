@@ -42,11 +42,11 @@
 {"op":"describe","integrations":[],"output":null}
 {"op":"describe","integrations":[{"id":"github","probe":false}],"output":"Intake: none connected · GitHub available"}
 {"op":"describe","integrations":[{"id":"github","probe":true}],"output":"Intake: GitHub connected"}
-{"op":"describe","integrations":[{"id":"github","probe":true},{"id":"gitlab","probe":false},{"id":"jira","probe":"reject"},{"id":"linear","probe":"absent"}],"output":"Intake: GitHub connected · GitLab available · Jira status unknown"}
+{"op":"describe","integrations":[{"id":"github","probe":true},{"id":"gitlab","probe":false},{"id":"custom-x","probe":"reject"},{"id":"linear","probe":"absent"}],"output":"Intake: GitHub connected · GitLab available · custom-x status unknown"}
 {"op":"describe","integrations":[{"id":"linear","probe":false},{"id":"vanta","probe":false}],"output":"Intake: none connected · Linear, Vanta available"}
 {"op":"describe","integrations":[{"id":"incidentio","probe":"reject"}],"output":"Intake: incident.io status unknown"}
-{"op":"describe","integrations":[{"id":"jira","probe":true},{"id":"linear","probe":true},{"id":"github","probe":false}],"output":"Intake: Jira, Linear connected · GitHub available"}
+{"op":"describe","integrations":[{"id":"custom-x","probe":true},{"id":"linear","probe":true},{"id":"github","probe":false}],"output":"Intake: custom-x, Linear connected · GitHub available"}
 {"op":"describe","integrations":[{"id":"custom-x","probe":false},{"id":"gitlab","probe":true}],"output":"Intake: GitLab connected · custom-x available"}
 {"op":"describe","integrations":[{"id":"github","probe":"absent"}],"output":null}
 {"op":"describe","integrations":[{"id":"github","probe":"reject"},{"id":"gitlab","probe":"reject"}],"output":"Intake: GitHub, GitLab status unknown"}
-{"op":"describe","integrations":[{"id":"incidentio","probe":true},{"id":"jira","probe":"absent"}],"output":"Intake: incident.io connected"}
+{"op":"describe","integrations":[{"id":"incidentio","probe":true},{"id":"custom-x","probe":"absent"}],"output":"Intake: incident.io connected"}

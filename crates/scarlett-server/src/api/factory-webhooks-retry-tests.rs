@@ -12,7 +12,6 @@ use axum::routing::get;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tower::ServiceExt as _;
@@ -103,14 +102,7 @@ async fn mounted() -> TestResult<Mounted> {
     )?));
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
-    );
+    let router = crate::units::test_app(storage);
     let response = request(
         &router,
         Method::POST,

@@ -7,7 +7,6 @@ use sqlx::postgres::PgPool;
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -25,15 +24,7 @@ async fn fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     Ok((router, pool))
 }
@@ -414,15 +405,7 @@ async fn compare_preserves_pairwise_scorer_sets_and_excludes_foreign_scores()
         ('s-foreign-only','exp-local','other-user','local','scorer-2','item-1',5.0,now()),
         ('s-third','exp-third','local','local','scorer-2','item-1',75.0,now())"#).execute(&pool).await?;
 
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     let (status, body) = send(
         &router,
         Method::POST,
@@ -571,16 +554,7 @@ async fn missing_scorers_table_is_isomorphic_500() -> Result<(), Box<dyn Error>>
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
-    let pool = storage.pool.clone();
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     let (status, body) = send(&router, Method::GET, "/api/scores/run/run-1", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_eq!(body["error"], json!("Internal server error"));

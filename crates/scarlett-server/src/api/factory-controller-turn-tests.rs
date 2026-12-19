@@ -2,8 +2,9 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use rig_core::completion::Usage;
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
-use scarlett_runtime::providers::{CompletedUsage, UsagePrice};
+use scarlett_runtime::providers::CompletedUsage;
 use scarlett_runtime::run_start::session::RunBinding;
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::approval_park::ApprovalHub;
@@ -407,19 +408,13 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         model: Some("fixture".to_owned()),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
-        input_tokens: Some(0),
-        output_tokens: None,
-        cache_read_tokens: None,
-        reasoning_tokens: None,
-        price: Some(UsagePrice::PartialUsd(0.125)),
+        usage: Usage::new().input_tokens(0),
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
     for tokens in 1..=12 {
         meter.record_completion(CompletedUsage {
-            input_tokens: None,
-            output_tokens: Some(tokens),
-            price: None,
+            usage: Usage::new().output_tokens(tokens),
             ..first.clone()
         });
         meter.add(&json!({"total_tokens": tokens, "cost_usd": 0.25}));
@@ -431,7 +426,7 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         retained
             .iter()
             .skip(1)
-            .map(|call| call.output_tokens)
+            .map(|call| call.usage.output_tokens)
             .collect::<Vec<_>>(),
         (1..=11).map(Some).collect::<Vec<_>>()
     );
@@ -626,11 +621,11 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         .env("SCARLETT_SANDBOX_TEMP", sandbox_temp_env)
         .env(
             "SCARLETT_CARGO",
-            std::env::var_os("CARGO").ok_or("CARGO is unavailable")?,
+            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
         )
         .env(
             "SCARLETT_RUSTC",
-            std::env::var_os("RUSTC").ok_or("RUSTC is unavailable")?,
+            std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
         )
         .kill_on_drop(true)
         .output();
@@ -651,7 +646,8 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
             .as_array()
             .ok_or("provider messages absent")?;
         assert!(messages.iter().any(|message| {
-            message["role"] == "system" && message["content"] == RESUMED_ROLE_INSTRUCTIONS
+            message["role"] == "system"
+                && message["content"] == json!([{"type":"text","text":RESUMED_ROLE_INSTRUCTIONS}])
         }));
         let tools = request["tools"].as_array().ok_or("provider tools absent")?;
         assert_eq!(tools.len(), 1);
@@ -661,12 +657,15 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
                 .iter()
                 .any(|tool| tool["function"]["name"] == "run_cargo_check")
         );
-        assert!(messages.iter().any(|message| {
-            message["role"] == "user"
-                && message["content"]
-                    .as_str()
-                    .is_some_and(|text| text.contains(RESUMED_ROLE_HISTORY))
-        }));
+        // Rig groups consecutive user turns into ordered text blocks.
+        assert!(
+            messages.iter().any(|message| {
+                message["role"] == "user"
+                    && message["content"][0]["text"] == RESUMED_ROLE_HISTORY
+                    && message["content"][1]["text"] == "Resume using the saved plan."
+            }),
+            "{messages:?}"
+        );
     }
     assert!(
         requests[0]["messages"]
@@ -682,7 +681,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
 
     let storage = storage_at(&database.url());
     let persisted: Vec<Value> = sqlx::query_scalar(
-        "SELECT content FROM mastra_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
+        "SELECT content::jsonb FROM mastra_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
     )
     .bind(ROLE_THREAD)
     .bind(ROLE_PROJECT)
@@ -719,7 +718,6 @@ async fn resumed_role_child() -> RoleTestResult {
     use scarlett_runtime::run_start::pending_start::PendingStart;
     use scarlett_runtime::run_start::session::RunBinding;
     use serde_json::json;
-    use tokio::sync::watch;
 
     let database = std::env::var(RESUMED_ROLE_DB)?;
     let provider = std::env::var(RESUMED_ROLE_PROVIDER)?;
@@ -732,7 +730,7 @@ async fn resumed_role_child() -> RoleTestResult {
     )
     .await?;
     sqlx::query(
-        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at) \\
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at) \
          VALUES ($1::uuid, 'local', 'local', 'resumed role fixture', 'factory', $2, now(), now())",
     )
     .bind(ROLE_PROJECT)
@@ -782,8 +780,10 @@ async fn resumed_role_child() -> RoleTestResult {
     .execute(&storage.pool)
     .await?;
 
+    // Cold lookup resolves the resource through the session's original thread.
+    ensure_thread(&storage.pool, ROLE_SESSION, ROLE_PROJECT, ROLE_REPOSITORY).await?;
     ensure_thread(&storage.pool, ROLE_THREAD, ROLE_PROJECT, ROLE_REPOSITORY).await?;
-    sqlx::query("UPDATE mastra_threads SET metadata=metadata || $2::jsonb WHERE id=$1")
+    sqlx::query(r#"UPDATE mastra_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
         .bind(ROLE_THREAD)
         .bind(json!({
             "factorySessionId": ROLE_SESSION,
@@ -824,7 +824,7 @@ async fn resumed_role_child() -> RoleTestResult {
     sqlx::query(
         "INSERT INTO factory_run_bindings \
          (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id, branch, status, created_at) \
-         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'work', $4, $2, $5, 'main', 'active', now())",
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'work', $4, $2, $5, 'work', 'active', now())",
     )
     .bind(ROLE_BINDING)
     .bind(ROLE_PROJECT)
@@ -845,7 +845,6 @@ async fn resumed_role_child() -> RoleTestResult {
     .execute(&storage.pool)
     .await?;
 
-    let registry = registry();
     let binding = RunBinding {
         id: ROLE_BINDING.to_owned(),
         thread_id: ROLE_THREAD.to_owned(),
@@ -863,7 +862,7 @@ async fn resumed_role_child() -> RoleTestResult {
         work_item_name: Some("Role fixture work".to_owned()),
         session_id: ROLE_SESSION.to_owned(),
         thread_id: ROLE_THREAD.to_owned(),
-        branch: "main".to_owned(),
+        branch: "work".to_owned(),
         owner_id: Some(ROLE_LEASE_OWNER.to_owned()),
         heartbeat_at: Some(1),
         started_at: Some(1),
@@ -878,12 +877,13 @@ async fn resumed_role_child() -> RoleTestResult {
         attempts: 1,
     };
     let claim = crate::units::factory_run_outcome::OutcomeClaim::new(&record, ROLE_LEASE_OWNER);
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = TurnRuntime::from_env(storage.pool.clone(), Arc::new(LiveRunRegistry::default()));
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let feed = Arc::new(crate::units::Feed::default());
     let (meter, disposition) = runtime
+        .turns
         .dispatch(
-            &registry,
+            &runtime.registry,
             &storage,
             (&feed, &run),
             &binding,
@@ -903,7 +903,6 @@ async fn resumed_role_child() -> RoleTestResult {
         .into());
     }
     assert_eq!(meter.model.as_deref(), Some(ROLE_MODEL));
-    drop(shutdown);
     Ok(())
 }
 

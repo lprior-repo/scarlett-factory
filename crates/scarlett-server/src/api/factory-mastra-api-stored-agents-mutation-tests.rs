@@ -1,16 +1,11 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use axum::http::{Method, StatusCode};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use rig_reqwest::reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::{
-    net::TcpListener,
-    sync::{Notify, watch},
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
 
 const AGENTS: &str = "/api/stored/agents";
 const AGENT: &str = "/api/stored/agents/subject";
@@ -85,15 +80,7 @@ impl Mounted {
         let storage =
             crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         let pool = PgPool::connect(&db.url()).await?;
-        let (_stop, shutdown) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            runtime,
-        );
+        let router = crate::units::test_app(storage);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let client = Client::builder()

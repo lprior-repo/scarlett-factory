@@ -494,8 +494,6 @@ mod tests {
     use axum::http::{Method, header};
     use replay_db_rs::{ReplayDb, ToolPaths};
     use std::error::Error;
-    use std::sync::Arc;
-    use tokio::sync::{Notify, watch};
     use tower::ServiceExt;
 
     #[test]
@@ -561,15 +559,7 @@ mod tests {
         let storage =
             crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         let pool = storage.pool.clone();
-        let (_stop, shutdown) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            runtime,
-        );
+        let router = crate::units::test_app(storage);
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         Ok((router, pool))
     }

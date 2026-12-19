@@ -7,7 +7,6 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use std::{error::Error, sync::Arc};
-use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 const PROVIDERS: &str = "/web/config/custom-providers";
@@ -55,16 +54,8 @@ async fn mounted_provider_rename_preserves_secret_and_delete_respects_scope()
         storage.sandbox_env_key.clone(),
         false,
     ));
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    )
-    .layer(axum::Extension(Arc::clone(&custom_providers)));
+    let router =
+        crate::units::test_app(storage).layer(axum::Extension(Arc::clone(&custom_providers)));
     let empty = request(&router, Method::GET, PROVIDERS, None, StatusCode::OK).await?;
     assert_eq!(empty["providers"], json!([]));
 

@@ -8,8 +8,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use replay_db_rs::{ReplayDb, ToolPaths};
-use std::{error::Error, sync::Arc};
-use tokio::sync::{Notify, watch};
+use std::error::Error;
 use tower::ServiceExt;
 
 const HISTORY_THREAD: &str = "memory-thread-a";
@@ -22,15 +21,7 @@ async fn history_fixture() -> Result<(ReplayDb, Router), Box<dyn Error>> {
     ))
     .await?;
     let storage = storage_at(&db.url());
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     Ok((db, router))
 }
 

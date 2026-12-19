@@ -22,10 +22,7 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::{
-    sync::{Notify, oneshot, watch},
-    time::timeout,
-};
+use tokio::{sync::oneshot, time::timeout};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -149,15 +146,7 @@ impl Fixture {
                 .is_err()
         );
         fs::create_dir_all(checkout.join(".git"))?;
-        let (_stop, stopped) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(pool.clone(), stopped);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            runtime,
-        );
+        let router = crate::units::test_app(storage);
         Ok(Self {
             router,
             pool,

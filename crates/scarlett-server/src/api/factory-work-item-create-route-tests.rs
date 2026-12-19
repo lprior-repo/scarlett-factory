@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -9,7 +8,6 @@ use axum::response::Response;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
@@ -42,14 +40,7 @@ async fn mounted(name: &str) -> Result<(Router, PgPool, ReplayDb, String), Box<d
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
-    );
+    let router = crate::units::test_app(storage);
     let project = create_project(&router, name).await?;
     Ok((router, pool, db, project))
 }

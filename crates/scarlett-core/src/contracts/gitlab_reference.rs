@@ -186,15 +186,7 @@ fn canonical_host(value: Option<&Value>) -> Result<Option<&str>, EncodeError> {
         .transpose()
 }
 
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
+use crate::domain::js_text::js_truthy;
 
 fn nonempty_string(value: Option<&Value>) -> bool {
     value

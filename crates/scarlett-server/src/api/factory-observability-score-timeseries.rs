@@ -8,28 +8,24 @@ use scarlett_runtime::observation::observe::observer_datetime::{
     ObserverDateError, format_js_date_string_in_zone, js_date_zone,
 };
 use serde_json::{Value, json};
-use sqlx::{Connection, Row, postgres::PgPool};
+use sqlx::{Row, postgres::PgPool};
 use tokio::sync::Semaphore;
-use tokio::time::Duration;
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::factory_js_text::{js_number_string, json_type};
 use super::observability_analytics::{
-    AGGREGATION_ISSUE, AGGREGATIONS, GROUP_BY_INVALID_PREFIX, GROUP_BY_THROW, GROUP_BY_TOO_SMALL,
-    INTERVAL_ISSUE, INTERVALS, MAX_DIMENSION_CHARS, MAX_GROUP_BY_KEYS, MAX_RESPONSE_BYTES,
-    MAX_TIMESERIES_POINTS as MAX_TOTAL_POINTS, MAX_TRANSFER_BYTES, classify_timeseries_error,
-    encode, interval_seconds, json_type_name, millisecond_bucket_expression, root_issue,
+    AGGREGATION_ISSUE, AGGREGATIONS, GROUP_BY_INVALID_PREFIX, GROUP_BY_TOO_SMALL, INTERVAL_ISSUE,
+    INTERVALS, MAX_DIMENSION_CHARS, MAX_RESPONSE_BYTES, MAX_TIMESERIES_POINTS as MAX_TOTAL_POINTS,
+    MAX_TRANSFER_BYTES, classify_timeseries_error, encode, interval_seconds, json_type_name,
+    millisecond_bucket_expression, root_issue,
 };
-use super::observability_numeric_aggregate::{
-    AggregateError, STATEMENT_TIMEOUT_SQL, finite_or_null,
-};
+use super::observability_numeric_aggregate::{AggregateError, finite_or_null};
 use super::observability_score_filters::{
     BASELINE_CONDITION, Bind, EXECUTION_SOURCE_PROJECTION, Filters, MEASURE_GATE,
     SCORE_SOURCE_PROJECTION, apply_filters, string_issue, time_bound, validate_filters,
 };
 
 const REQUIRED_ISSUE: &str = "Required";
-const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const STORAGE_UNAVAILABLE: &str = "Score time series storage unavailable";
 const BUSY_MESSAGE: &str = "Score time series is busy";
 const GROUP_BY_BUDGET: &str = "Score time series groupBy dimension budget exceeded";
@@ -45,9 +41,15 @@ const DATE_LABEL_UNAVAILABLE: &str =
 #[derive(Clone)]
 pub(super) struct ScoreTimeSeriesZone(pub &'static str);
 const SCORE_EXPRESSION: &str = "(payload->>'score')::double precision";
-const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static LIMITS: super::observability_analytics::TimeSeriesLimits =
+    super::observability_analytics::TimeSeriesLimits {
+        admission: Semaphore::const_new(2),
+        busy: BUSY_MESSAGE,
+        dimensions: GROUP_BY_BUDGET,
+        response: RESPONSE_BUDGET,
+        unavailable: STORAGE_UNAVAILABLE,
+    };
 
 const TYPED_GROUP_BY_KEYS: [&str; 33] = super::observability_analytics::SCORE_GROUP_BY_COLUMNS;
 
@@ -83,45 +85,17 @@ pub(super) async fn handle(
         Err((status, payload)) => return Ok((status, encode(&payload))),
     };
     apply_query_fallbacks(&mut validated, query);
-    if !local {
-        return Ok((
-            StatusCode::NOT_IMPLEMENTED,
-            encode(&json!({"error": DOMAIN_UNAVAILABLE})),
-        ));
-    }
-    if validated.group_by_string {
-        return Ok((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            encode(&json!({"error": GROUP_BY_THROW})),
-        ));
-    }
-    let resolved = resolve_group_by(&validated.group_by)?;
-    if resolved.len() > MAX_GROUP_BY_KEYS {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": GROUP_BY_BUDGET})),
-        ));
-    }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": BUSY_MESSAGE})),
-        ));
-    };
-    let (status, payload) = tokio::time::timeout(
-        QUERY_DEADLINE,
-        timeseries(pool, &validated, &resolved, process_time_zone),
-    )
-    .await
-    .map_err(|_| AggregateError::Deadline("timeseries"))??;
-    let encoded = encode(&payload);
-    if encoded.len() > MAX_RESPONSE_BYTES {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            encode(&json!({"error": RESPONSE_BUDGET})),
-        ));
-    }
-    Ok((status, encoded))
+    LIMITS
+        .execute(
+            pool,
+            local,
+            validated.group_by_string,
+            || resolve_group_by(&validated.group_by),
+            async |transaction, resolved| {
+                fetch(transaction, &validated, resolved, process_time_zone).await
+            },
+        )
+        .await
 }
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
@@ -294,37 +268,6 @@ fn resolve_group_by(keys: &[String]) -> Result<Vec<ResolvedDim>, AggregateError>
         });
     }
     Ok(resolved)
-}
-
-async fn timeseries(
-    pool: &PgPool,
-    validated: &Validated,
-    resolved: &[ResolvedDim],
-    process_time_zone: Option<&str>,
-) -> Result<(StatusCode, Value), AggregateError> {
-    let mut connection = pool.acquire().await.map_err(classify)?;
-    connection.close_on_drop();
-    let mut transaction = connection
-        .begin_with("BEGIN READ ONLY")
-        .await
-        .map_err(classify)?;
-    let result = async {
-        sqlx::query(STATEMENT_TIMEOUT_SQL)
-            .execute(&mut *transaction)
-            .await
-            .map_err(classify)?;
-        fetch(&mut transaction, validated, resolved, process_time_zone).await
-    }
-    .await;
-    let finalized = transaction.rollback().await.map_err(classify);
-    match result {
-        Ok(response) => {
-            finalized?;
-            connection.return_to_pool().await;
-            Ok(response)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 async fn fetch(

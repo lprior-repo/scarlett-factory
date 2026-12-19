@@ -311,7 +311,7 @@ impl PoolSlots {
             .saturating_sub(1)
             .min(MAX_POOL_LEASES);
         self.0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 (used < limit).then(|| used + 1)
             })
             .ok()?;

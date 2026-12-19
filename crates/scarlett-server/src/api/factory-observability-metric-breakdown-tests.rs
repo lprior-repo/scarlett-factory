@@ -1,8 +1,4 @@
-use std::{
-    error::Error,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{error::Error, sync::LazyLock, time::Duration};
 
 use axum::{
     Extension, Router,
@@ -12,10 +8,7 @@ use axum::{
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::{
-    sync::{Notify, watch},
-    time::timeout,
-};
+use tokio::time::timeout;
 use tower::ServiceExt as _;
 
 const PATH: &str = "/api/observability/metrics/breakdown";
@@ -42,16 +35,7 @@ impl Fixture {
         let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
-        let (_shutdown, shutdown) = watch::channel(false);
-        let dispatch = crate::units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-        crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            dispatch,
-        )
-        .layer(Extension(
+        crate::units::test_app(storage).layer(Extension(
             crate::units::observability_store::LocalObservabilityForTest,
         ))
     }

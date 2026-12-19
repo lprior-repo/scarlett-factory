@@ -3,7 +3,6 @@ use scarlett_core::contracts::gitlab_reference::{
     encode_canonical_source_id, encode_issue_reference,
 };
 use std::sync::Arc;
-use tokio::sync::{Notify, watch};
 
 const PROJECT: &str = "71000000-0000-4000-8000-000000000001";
 const PROJECT_REPOSITORY: &str = "71000000-0000-4000-8000-000000000002";
@@ -104,15 +103,7 @@ async fn gitlab_router(fx: &Fixture, base_url: &str) -> TestResult<axum::Router>
         base_url,
         "synthetic-gitlab-token",
     )?));
-    let pool = storage.pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    ))
+    Ok(crate::units::test_app(storage))
 }
 
 async fn insert_project(pool: &sqlx::PgPool, id: &str) -> TestResult {

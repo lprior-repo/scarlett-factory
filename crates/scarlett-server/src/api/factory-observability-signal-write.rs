@@ -725,16 +725,7 @@ fn invalid_type(expected: &str, value: &Value) -> String {
     format!("Invalid input: expected {expected}, received {actual}")
 }
 
-fn json_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name as json_type;
 
 fn db_error(error: sqlx::Error) -> String {
     format!("observability signal write failed: {error}")

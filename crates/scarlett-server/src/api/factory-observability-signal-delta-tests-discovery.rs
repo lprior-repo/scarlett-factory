@@ -77,15 +77,7 @@ async fn insert_metric(
 async fn router_without_local_extension(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
-    let pool = storage.pool.clone();
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    Ok(crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    ))
+    Ok(crate::units::test_app(storage))
 }
 
 async fn discovery(

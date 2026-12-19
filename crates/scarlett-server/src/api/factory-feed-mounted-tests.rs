@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -9,7 +8,6 @@ use axum::response::Response;
 use futures_util::StreamExt as _;
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
@@ -92,14 +90,7 @@ impl TransitionFixture {
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let (_shutdown, shutdown_rx) = watch::channel(false);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
-        );
+        let router = crate::units::test_app(storage);
         let project = project(&router, "Compiled transition edges").await?;
         let root = format!("/web/factory/projects/{project}");
         let mut queued = json!({"key":"queued","name":"Queued","kind":"resting"});
@@ -620,14 +611,7 @@ async fn mounted_feed_delivers_to_uppercase_subscription_without_notifying_other
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(pool, shutdown_rx),
-    );
+    let router = crate::units::test_app(storage);
     let a = project(&router, "Feed A").await?;
     let b = project(&router, "Feed B").await?;
     let uppercase_a = a.to_ascii_uppercase();

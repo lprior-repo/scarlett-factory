@@ -3,7 +3,7 @@ use crate::units::{ScoringRuntime, factory_stored_judge_runtime::StoredJudgeConf
 use axum::{Extension, Json, extract::State, http::HeaderMap, routing::post};
 use tokio::{
     io::AsyncWriteExt,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };

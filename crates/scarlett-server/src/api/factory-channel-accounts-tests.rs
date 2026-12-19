@@ -1,7 +1,7 @@
 use super::*;
 use axum::http::header;
 use std::{error::Error, time::Duration};
-use tokio::{process::Command, sync::watch, time::timeout};
+use tokio::{process::Command, time::timeout};
 use tower::ServiceExt as _;
 
 const CHANNEL: &str = "/web/channel-accounts";
@@ -55,15 +55,7 @@ async fn mounted_cases(profile: &str) -> TestResult<()> {
     let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
         "postgres://unused@127.0.0.1:1/unneeded",
     );
-    let (_shutdown, shutdown_rx) = watch::channel(false);
-    let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown_rx);
-    let app = router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        Original::Disabled,
-        runtime,
-    );
+    let app = crate::units::test_app(storage);
 
     // When the request traverses the production route and shared HTTP gates,
     // Platform config must not manufacture a Slack registration or call an upstream.

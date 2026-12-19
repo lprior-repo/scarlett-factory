@@ -1,9 +1,10 @@
 use chrono::{DateTime, Utc};
 use rig_core::catalog::ModelFacts;
+use rig_core::completion::Cost;
 use scarlett_runtime::events::{RunCompletion, RunOutcome};
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
 use scarlett_runtime::pg::factory_open_runs::FactoryOpenRun;
-use scarlett_runtime::providers::{CompletedUsage, UsagePrice};
+use scarlett_runtime::providers::CompletedUsage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -85,27 +86,26 @@ enum Price {
     Invalid,
 }
 
-impl From<UsagePrice> for Price {
-    fn from(value: UsagePrice) -> Self {
-        match value {
-            UsagePrice::CompleteUsd(amount) if amount.is_finite() && amount >= 0.0 => {
-                Self::Complete(amount)
-            }
-            UsagePrice::PartialUsd(amount) if amount.is_finite() && amount >= 0.0 => {
-                Self::Partial(amount)
-            }
-            _ => Self::Invalid,
+impl From<Cost> for Price {
+    fn from(cost: Cost) -> Self {
+        if !cost.total.is_finite() || cost.total < 0.0 {
+            Self::Invalid
+        } else if cost.is_complete() {
+            Self::Complete(cost.total)
+        } else {
+            Self::Partial(cost.total)
         }
     }
 }
 
 impl From<&CompletedUsage> for Call {
-    fn from(usage: &CompletedUsage) -> Self {
-        let provider = usage.provider.as_deref().and_then(Provider::parse);
-        let model = provider.and_then(|provider| provider.model(usage.model.as_deref()?));
-        let ended_at_ms = DateTime::<Utc>::from(usage.ended_at).timestamp_millis();
+    fn from(completion: &CompletedUsage) -> Self {
+        let usage = &completion.usage;
+        let provider = completion.provider.as_deref().and_then(Provider::parse);
+        let model = provider.and_then(|provider| provider.model(completion.model.as_deref()?));
+        let ended_at_ms = DateTime::<Utc>::from(completion.ended_at).timestamp_millis();
         Self {
-            started_at_ms: DateTime::<Utc>::from(usage.started_at)
+            started_at_ms: DateTime::<Utc>::from(completion.started_at)
                 .timestamp_millis()
                 .min(ended_at_ms),
             ended_at_ms,
@@ -113,9 +113,9 @@ impl From<&CompletedUsage> for Call {
             model,
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
-            cache_read_tokens: usage.cache_read_tokens,
-            reasoning_tokens: usage.reasoning_tokens,
-            price: usage.price.map(Price::from),
+            cache_read_tokens: usage.cached_input_tokens.and_then(NonZeroU64::new),
+            reasoning_tokens: usage.reasoning_tokens.and_then(NonZeroU64::new),
+            price: usage.cost.map(Price::from),
         }
     }
 }

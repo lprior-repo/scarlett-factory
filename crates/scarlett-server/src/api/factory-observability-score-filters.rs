@@ -327,16 +327,7 @@ pub(super) fn root_issue(type_name: &str) -> (StatusCode, Value) {
     )
 }
 
-pub(super) fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+pub(super) use scarlett_core::domain::js_text::json_type_name;
 
 pub(super) fn apply_filters(
     conditions: &mut Vec<String>,

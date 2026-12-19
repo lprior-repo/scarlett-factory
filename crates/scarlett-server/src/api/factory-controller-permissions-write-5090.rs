@@ -231,16 +231,7 @@ fn push_enum_issue(
     }
 }
 
-fn json_kind(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name as json_kind;
 
 fn enum_options(allowed: &[&str]) -> String {
     allowed

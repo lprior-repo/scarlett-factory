@@ -5,11 +5,10 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use std::{error::Error, sync::Arc};
-use tokio::sync::{Notify, watch};
+use std::error::Error;
 use tower::ServiceExt;
 
-use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
 
 const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
 const SOURCE: &str = "d7000000-0000-4000-8000-000000000001";
@@ -45,15 +44,7 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
         "../../../../rust/parity/sql/attention-receipts-fixtures.sql"
     ))
     .await?;
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = units::DispatchRuntime::new(storage.pool.clone(), shutdown);
-    let router = units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
 
     let route = format!("automation-failed/{SOURCE}/1");
     let (status, archived) = action(&router, &format!("{route}/archive")).await?;

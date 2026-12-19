@@ -6,8 +6,7 @@
 )]
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use scarlett_runtime::slack::voice_clips::{CardChild, ClipReport, FailureCard, Fix, failure_card};
@@ -41,7 +40,7 @@ struct Replay {
     outcomes: Mutex<VecDeque<Outcome>>,
     choice_seen: Mutex<Value>,
     stt_calls: Mutex<Vec<Value>>,
-    cancelled_seen: Arc<AtomicBool>,
+    cancellation_result: Option<mpsc::Sender<bool>>,
     list_error: bool,
 }
 
@@ -105,8 +104,10 @@ impl SpeechToText for Replay {
             Outcome::Transcript(transcript) => Ok(transcript),
             Outcome::Throw(error) => Err(error),
             Outcome::Hang => {
-                self.cancelled_seen
-                    .store(cancellation.wait_cancelled(HANG_FOR), Ordering::Release);
+                let cancelled = cancellation.wait_cancelled(HANG_FOR);
+                if let Some(result) = &self.cancellation_result {
+                    result.send(cancelled).unwrap();
+                }
                 Ok(None)
             }
         }
@@ -255,7 +256,7 @@ fn run_case(case: &Value) -> Observed {
         outcomes: Mutex::new(outcomes(case)),
         choice_seen: Mutex::new(Value::Null),
         stt_calls: Mutex::new(Vec::new()),
-        cancelled_seen: Arc::new(AtomicBool::new(false)),
+        cancellation_result: None,
         list_error: input.get("listError").and_then(Value::as_bool) == Some(true),
     });
     let adapter = (input.get("noCreds").and_then(Value::as_bool) != Some(true)).then_some(&replay);
@@ -365,12 +366,13 @@ fn transcribe_voice_clips_matches_captured_js() {
 
 #[test]
 fn timeout_cancels_a_cooperative_speech_to_text_request() {
+    let (result, observed) = mpsc::channel();
     let replay = Arc::new(Replay {
         choice: json!({"provider": "openai", "model": "test-model"}),
         outcomes: Mutex::new(VecDeque::from([Outcome::Hang])),
         choice_seen: Mutex::new(Value::Null),
         stt_calls: Mutex::new(Vec::new()),
-        cancelled_seen: Arc::new(AtomicBool::new(false)),
+        cancellation_result: Some(result),
         list_error: false,
     });
     let adapter = Arc::clone(&replay);
@@ -414,5 +416,5 @@ fn timeout_cancels_a_cooperative_speech_to_text_request() {
     assert!(messages[0].text.is_empty());
     assert!(messages[0].attachments.is_empty());
     assert_eq!(replay.stt_calls.lock().unwrap().len(), 1);
-    assert!(replay.cancelled_seen.load(Ordering::Acquire));
+    assert!(observed.recv_timeout(TEST_TIMEOUT).unwrap());
 }

@@ -11,18 +11,9 @@ use super::{
     session_not_started,
 };
 use crate::units::{
-    factory_session_reads::{guarded_session_resource_with_live, reaches_resource},
+    factory_session_reads::{bound_thread, guarded_session_resource_with_live},
     hono_decode_component,
 };
-
-const THREAD_RESOURCE_SQL: &str =
-    r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 AND "resourceId" IS NOT NULL"#;
-
-const OWN_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
-
-const LATEST_THREAD_SQL: &str = r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
-    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
 
 const THREADS_SQL: &str = r#"SELECT "resourceId" AS resource_id, metadata->'forkedSubagent' AS forked FROM mastra_threads"#;
 
@@ -68,7 +59,16 @@ pub(super) async fn handle(
     .await
     {
         Ok(Some(resource)) => resource,
-        Ok(None) => return denied(&storage.pool, &session_id, integrations, &headers).await,
+        Ok(None) => {
+            return super::denied_session(
+                &storage.pool,
+                &session_id,
+                integrations,
+                &headers,
+                failed,
+            )
+            .await;
+        }
         Err(error) => return failed(error.into(), &headers),
     };
     match bound_thread(&storage.pool, &session_id, &resource, live_thread).await {
@@ -80,7 +80,7 @@ pub(super) async fn handle(
                 &headers,
             );
         }
-        Err(error) => return failed(error, &headers),
+        Err(error) => return failed(error.into(), &headers),
     }
     match list_threads(&storage.pool).await {
         Ok(threads) => native_json(
@@ -90,32 +90,6 @@ pub(super) async fn handle(
         ),
         Err(error) => failed(error, &headers),
     }
-}
-
-async fn bound_thread(
-    pool: &PgPool,
-    session_id: &str,
-    resource: &str,
-    live_thread: Option<String>,
-) -> Result<Option<String>, ReadError> {
-    if let Some(thread) = live_thread {
-        return Ok(Some(thread));
-    }
-    let own = sqlx::query_scalar::<_, Option<String>>(OWN_THREAD_SQL)
-        .bind(session_id)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
-    if own.is_some() {
-        return Ok(Some(session_id.to_owned()));
-    }
-    let latest = sqlx::query_scalar::<_, Option<String>>(LATEST_THREAD_SQL)
-        .bind(resource)
-        .fetch_optional(pool)
-        .await?
-        .flatten();
-    Ok(latest)
 }
 
 async fn list_threads(pool: &PgPool) -> Result<Vec<(String, Value)>, ReadError> {
@@ -137,41 +111,6 @@ fn list_resource_ids(threads: &[(String, Value)]) -> Vec<String> {
         }
     }
     ids.into_iter().collect()
-}
-
-async fn denied(
-    pool: &PgPool,
-    session_id: &str,
-    integrations: &'static [&'static str],
-    headers: &HeaderMap,
-) -> Response {
-    let thread_resource = match sqlx::query_scalar::<_, Option<String>>(THREAD_RESOURCE_SQL)
-        .bind(session_id)
-        .fetch_optional(pool)
-        .await
-    {
-        Ok(row) => row.flatten(),
-        Err(error) => return failed(error.into(), headers),
-    };
-    let reachable = match thread_resource {
-        Some(resource) => match reaches_resource(pool, &resource, integrations).await {
-            Ok(reachable) => reachable,
-            Err(error) => return failed(error.into(), headers),
-        },
-        None => false,
-    };
-    if reachable {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            session_not_started(session_id),
-            headers,
-        );
-    }
-    native_json(
-        StatusCode::NOT_FOUND,
-        json!({"error":"Session not found"}),
-        headers,
-    )
 }
 
 fn failed(error: ReadError, headers: &HeaderMap) -> Response {

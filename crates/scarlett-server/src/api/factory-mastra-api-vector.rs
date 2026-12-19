@@ -233,17 +233,7 @@ struct Issue {
     message: String,
 }
 
-fn received(value: Option<&Value>) -> &'static str {
-    match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type as received;
 
 fn mismatch(want: Want, received: &str) -> String {
     let expected = match want {

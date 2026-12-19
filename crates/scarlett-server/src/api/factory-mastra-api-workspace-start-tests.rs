@@ -41,14 +41,7 @@ impl Native {
     }
 
     fn router(&self) -> Router {
-        let (_stop, stopped) = watch::channel(false);
-        crate::units::router(
-            self.storage.clone(),
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            crate::units::DispatchRuntime::new(self.storage.pool.clone(), stopped),
-        )
+        crate::units::test_app(self.storage.clone())
     }
 
     fn registry(root: &Path) -> TestResult<Arc<SessionRegistry>> {

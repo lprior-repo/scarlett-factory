@@ -632,16 +632,7 @@ fn parse_labels(raw: &str) -> Result<Value, String> {
     Ok(Value::Object(result))
 }
 
-fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name;
 
 #[cfg(test)]
 #[path = "factory-observability-events-tests.rs"]

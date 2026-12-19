@@ -343,17 +343,17 @@ fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
     let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) else {
         return "Not reported".into();
     };
-    let Some(unit) = unit else {
-        return "Unit unavailable".into();
-    };
-    if unit == "mixed" {
-        return "Mixed units".into();
-    }
     let coverage = evidence
         .and_then(|evidence| evidence.coverage)
         .filter(|coverage| coverage.is_finite() && (0.0..=1.0).contains(coverage))
         .map(|coverage| format!(" · {:.0}% priced", coverage * 100.0))
         .unwrap_or_default();
+    let Some(unit) = unit else {
+        return format!("Unit unavailable{coverage}");
+    };
+    if unit == "mixed" {
+        return "Mixed units".into();
+    }
     format!("{cost:.4} {unit}{coverage}")
 }
 
@@ -398,6 +398,14 @@ mod tests {
         assert_eq!(
             cost_label(Some(1.25), Some(&usd)),
             "1.2500 USD · 50% priced"
+        );
+        let unknown_unit_partial_price = CostEvidence {
+            coverage: Some(0.5),
+            unit: None,
+        };
+        assert_eq!(
+            cost_label(Some(1.25), Some(&unknown_unit_partial_price)),
+            "Unit unavailable · 50% priced"
         );
         let mixed = CostEvidence {
             coverage: None,

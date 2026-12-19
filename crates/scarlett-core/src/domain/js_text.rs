@@ -25,16 +25,31 @@ pub fn parse_json_expected_revision(raw: Option<&serde_json::Value>) -> Result<i
 }
 
 pub fn json_type(raw: Option<&serde_json::Value>) -> &'static str {
+    raw.map_or("undefined", json_type_name)
+}
+
+pub fn json_type_name(value: &serde_json::Value) -> &'static str {
     use serde_json::Value;
 
-    match raw {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+pub fn js_truthy(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
     }
 }
 

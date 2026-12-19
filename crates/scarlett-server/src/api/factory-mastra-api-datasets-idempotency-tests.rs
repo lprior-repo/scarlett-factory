@@ -5,8 +5,7 @@ use axum::{
     http::Method,
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
-use std::{error::Error, sync::Arc};
-use tokio::sync::{Notify, watch};
+use std::error::Error;
 use tower::ServiceExt;
 
 #[path = "factory-mastra-api-datasets-batch-budget-tests.rs"]
@@ -82,15 +81,7 @@ async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn 
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
-    let (_stop, shutdown) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(pool.clone(), shutdown);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     ready(&pool).await?;
     sqlx::query("INSERT INTO mastra_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
         .execute(&pool)

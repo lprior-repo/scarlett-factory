@@ -6,9 +6,7 @@ use axum::{
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::Value;
 use sqlx::Connection;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tower::ServiceExt;
 
@@ -17,18 +15,9 @@ pub(super) async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn std::
     let storage =
         crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    let (_stop, stopped) = watch::channel(false);
-    let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
-    let router = crate::units::router(
-        storage,
-        Arc::default(),
-        Arc::new(Notify::new()),
-        crate::units::Original::Disabled,
-        runtime,
-    );
+    let router = crate::units::test_app(storage);
     Ok((db, router))
 }
-
 pub(super) async fn request(
     router: &Router,
     method: axum::http::Method,

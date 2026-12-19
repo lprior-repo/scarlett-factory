@@ -192,7 +192,7 @@ use rig_core::completion::message::{
 use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 
 mod completed_usage;
-pub use completed_usage::{CompletedUsage, UsagePrice};
+pub use completed_usage::CompletedUsage;
 use completed_usage::{CompletionObserver, ObservedInvocation};
 
 pub struct RigChatProvider {
@@ -341,12 +341,13 @@ impl ChatProvider for RigChatProvider {
             } => stream_redactor.as_ref().map(|factory| factory()),
             _ => None,
         };
-        let streamed = match &self.route {
-            RigChatRoute::Chat => OpenAIConfig::new(self.api_key.clone())
+        let openai = || {
+            OpenAIConfig::new(self.api_key.clone())
                 .with_base_url(self.base_url.clone())
                 .client()
-                .chat(model_name)
-                .stream(request),
+        };
+        let streamed = match &self.route {
+            RigChatRoute::Chat => openai().chat(model_name).stream(request),
             RigChatRoute::Custom { client, .. } => OpenAIConfig::new("")
                 .with_auth(Auth::OptionalBearer)
                 .with_base_url(self.base_url.clone())
@@ -358,11 +359,7 @@ impl ChatProvider for RigChatProvider {
                 thinking,
             } => {
                 let request = openai_session_request(request, model_name, thinking.as_deref());
-                OpenAIConfig::new(self.api_key.clone())
-                    .with_base_url(self.base_url.clone())
-                    .client()
-                    .responses(model_name)
-                    .stream(request)
+                openai().responses(model_name).stream(request)
             }
             RigChatRoute::Selected {
                 kind: WireKind::Anthropic,
@@ -425,12 +422,18 @@ fn openai_session_request(
     model_name: &str,
     thinking: Option<&str>,
 ) -> CompletionRequest {
-    if !model_name.starts_with("gpt-5") {
-        return request;
-    }
     let Some(value) = thinking.and_then(reasoning) else {
         return request;
     };
+    let supported = ModelFacts::default()
+        .for_model("openai", model_name)
+        .map_or_else(
+            || model_name.starts_with("gpt-5"),
+            |spec| spec.reasoning.supported(),
+        );
+    if !supported {
+        return request;
+    }
     let request = request.options(GenerationOptions::new().reasoning(value));
     if thinking == Some("high") {
         request.provider_option(OpenAiOptions::new().reasoning_summary(ReasoningSummary::Detailed))
@@ -837,6 +840,24 @@ mod completion_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openai_thinking_uses_rig_capabilities_before_the_unknown_model_fallback() {
+        for (model, supported) in [
+            ("o3", true),
+            ("gpt-5.3-chat-latest", false),
+            ("gpt-5-private-deployment", true),
+            ("private-deployment", false),
+        ] {
+            let request =
+                openai_session_request(CompletionRequest::new("hello"), model, Some("high"));
+            assert_eq!(
+                request.options.reasoning,
+                supported.then_some(Reasoning::Effort(Effort::High)),
+                "{model}"
+            );
+        }
+    }
 
     #[test]
     fn usage_chunk_reports_tokens_and_only_a_complete_cost() {

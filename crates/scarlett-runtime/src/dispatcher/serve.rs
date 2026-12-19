@@ -108,9 +108,9 @@ async fn drain_all_in_flight(
     budget: Duration,
     report: &mut ServeReport,
 ) {
-    let started = Instant::now();
-    let deadline = started + budget;
-    let drain_deadline = started + budget / 2;
+    let deadline = Instant::now() + budget;
+    let abort_reap_budget = budget.min(Duration::from_millis(100)).min(budget / 4);
+    let drain_deadline = deadline - abort_reap_budget;
     let mut aborting = false;
     while !in_flight.is_empty() || !maintenance.is_empty() {
         let until = if aborting { deadline } else { drain_deadline };

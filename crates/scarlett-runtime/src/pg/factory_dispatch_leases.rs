@@ -934,7 +934,6 @@ mod lease_token_tests {
         claim_generation, deferred_lease_generations, delivery_generation,
         pending_lease_claim_generation,
     };
-    const NONCE: &str = "550e8400-e29b-41d4-a716-446655440000";
 
     #[test]
     fn parses_generation_fields_with_colon_rich_owners() {

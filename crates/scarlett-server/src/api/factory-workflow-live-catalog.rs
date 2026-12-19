@@ -30,7 +30,6 @@ pub(super) async fn resolve_read(
 
 const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
 const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
-const SELECT_ANY_BY_ID: &str = "SELECT 1 FROM mastra_workflow_definitions WHERE id=$1";
 
 pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE)
@@ -51,37 +50,6 @@ pub(super) async fn get_active(
         .await?
         .map(record)
         .transpose()
-}
-
-pub(super) async fn workflow_for_reference(
-    pool: &PgPool,
-    registered: &Value,
-    workflow_id: &str,
-) -> Result<bool, sqlx::Error> {
-    if registered.get(workflow_id).is_some() {
-        return Ok(true);
-    }
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_definitions WHERE id=$1 AND status='active')",
-    )
-    .bind(workflow_id)
-    .fetch_one(pool)
-    .await
-}
-
-pub(super) async fn workflow_exists_for_reference(
-    pool: &PgPool,
-    registered: &Value,
-    workflow_id: &str,
-) -> Result<bool, sqlx::Error> {
-    if registered.get(workflow_id).is_some() {
-        return Ok(true);
-    }
-    sqlx::query(SELECT_ANY_BY_ID)
-        .bind(workflow_id)
-        .fetch_optional(pool)
-        .await
-        .map(|row| row.is_some())
 }
 
 pub(super) async fn workflows_for_get(

@@ -22,15 +22,7 @@ fn catalog_router(fx: &Fixture) -> Router {
         storage.sandbox_env_key.clone(),
         false,
     ));
-    let (_stop, shutdown) = tokio::sync::watch::channel(false);
-    crate::units::router(
-        storage,
-        std::sync::Arc::default(),
-        std::sync::Arc::new(tokio::sync::Notify::new()),
-        crate::units::Original::Disabled,
-        crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown),
-    )
-    .layer(axum::Extension(providers))
+    crate::units::test_app(storage).layer(axum::Extension(providers))
 }
 
 fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Router {

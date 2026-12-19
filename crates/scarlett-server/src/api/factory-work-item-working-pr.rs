@@ -365,9 +365,7 @@ mod working_pr_pg_regression {
     use serde_json::{Value, json};
     use sqlx::PgPool;
     use std::error::Error;
-    use std::sync::Arc;
     use std::time::Duration;
-    use tokio::sync::{Notify, watch};
     use tokio::time::timeout;
     use tower::ServiceExt;
 
@@ -392,15 +390,7 @@ mod working_pr_pg_regression {
             crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         storage.session_repository_registered = true;
         let pool = storage.pool.clone();
-        let (_shutdown, receiver) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(pool.clone(), receiver);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            runtime,
-        );
+        let router = crate::units::test_app(storage);
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?)
             .await
             .map_err(|error| error.to_string())?;

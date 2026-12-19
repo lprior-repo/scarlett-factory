@@ -30,16 +30,7 @@ fn db(e: sqlx::Error) -> String {
     e.to_string()
 }
 
-fn json_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
+use scarlett_core::domain::js_text::json_type_name;
 
 fn root_issue(type_name: &str) -> (StatusCode, Value) {
     (

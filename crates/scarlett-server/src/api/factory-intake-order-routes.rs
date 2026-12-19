@@ -472,7 +472,6 @@ pub(super) async fn routes(
 #[cfg(test)]
 mod mounted_reroute {
     use std::error::Error;
-    use std::sync::Arc;
     use std::time::Duration;
 
     use axum::Router;
@@ -480,7 +479,6 @@ mod mounted_reroute {
     use axum::http::{Method, Request, StatusCode};
     use replay_db_rs::{ReplayDb, ToolPaths};
     use serde_json::{Value, json};
-    use tokio::sync::{Notify, watch};
     use tower::ServiceExt as _;
 
     const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
@@ -522,14 +520,7 @@ mod mounted_reroute {
         .execute(&pool)
         .await?;
         assert_eq!(crate::units::complete_legacy_split(&pool).await?, 1);
-        let (_shutdown, shutdown_rx) = watch::channel(false);
-        let app = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
-        );
+        let app = crate::units::test_app(storage);
 
         let split_source: Option<String> = sqlx::query_scalar(
             "SELECT s.external_id FROM factory_work_item_sources s \

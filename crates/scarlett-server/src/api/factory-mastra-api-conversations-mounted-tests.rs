@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::sync::Arc;
 
 use super::factory_mastra_api_conversations::ConversationScope;
 use axum::Router;
@@ -7,7 +6,6 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
 use tokio::time::{Duration, timeout};
 use tower::ServiceExt as _;
 
@@ -32,14 +30,7 @@ impl Fixture {
             crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        let (_shutdown, shutdown_rx) = watch::channel(false);
-        let router = crate::units::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            crate::units::Original::Disabled,
-            crate::units::DispatchRuntime::new(pool.clone(), shutdown_rx),
-        );
+        let router = crate::units::test_app(storage);
         Ok(Self {
             _db: db,
             router,
