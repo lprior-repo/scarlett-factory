@@ -36,7 +36,7 @@ pub fn signal_to_xml(signal: &StateSignal) -> Result<String, FactoryError> {
     if signal.contents.is_empty() {
         return Ok(format!("<{}{} />", signal.tag_name, attributes));
     }
-    let contents = escape_closing_tag(&signal.contents, &signal.tag_name);
+    let contents = escape_xml(&signal.contents);
     Ok(format!(
         "<{}{}>{}</{}>",
         signal.tag_name, attributes, contents, signal.tag_name
@@ -60,48 +60,20 @@ fn assert_xml_name(name: &str, label: &str) -> Result<(), FactoryError> {
     }
 }
 
-fn escape_closing_tag(contents: &str, tag: &str) -> String {
-    let mut out = String::with_capacity(contents.len());
-    let mut last = 0;
-    let mut search = 0;
-    while let Some(relative) = contents[search..].find("</") {
-        let at = search + relative;
-        match closing_tag_end(contents, at, tag) {
-            Some(end) => {
-                out.push_str(&contents[last..at]);
-                out.push_str(&escape_xml(&contents[at..end]));
-                last = end;
-                search = end;
-            }
-            None => search = at + 2,
-        }
-    }
-    out.push_str(&contents[last..]);
-    out
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn closing_tag_end(text: &str, at: usize, tag: &str) -> Option<usize> {
-    let after_open = &text[at + 2..];
-    let name = after_open.get(..tag.len())?;
-    if !name.eq_ignore_ascii_case(tag) {
-        return None;
+    #[test]
+    fn body_escapes_markup_and_its_own_closing_tag() {
+        let signal = StateSignal {
+            tag_name: "current-task-list".to_owned(),
+            attributes: BTreeMap::from([("count".to_owned(), "1".to_owned())]),
+            contents: "a & <b </other> </CURRENT-TASK-LIST> c".to_owned(),
+        };
+        assert_eq!(
+            signal_to_xml(&signal).unwrap(),
+            "<current-task-list count=\"1\">a &amp; &lt;b &lt;/other&gt; &lt;/CURRENT-TASK-LIST&gt; c</current-task-list>"
+        );
     }
-    let after_name = after_open[tag.len()..].trim_start_matches(is_js_whitespace);
-    after_name
-        .starts_with('>')
-        .then(|| text.len() - after_name.len() + 1)
-}
-
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
 }

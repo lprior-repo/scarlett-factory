@@ -135,10 +135,7 @@ pub(super) fn to_llm_message(signal: &Value) -> Value {
     let markup = if contents.is_empty() {
         format!("<{tag}{attributes} />")
     } else {
-        format!(
-            "<{tag}{attributes}>{}</{tag}>",
-            escape_closing_tag(contents, tag)
-        )
+        format!("<{tag}{attributes}>{}</{tag}>", escape_xml(contents))
     };
     json!({"role": "user", "content": markup})
 }
@@ -163,29 +160,6 @@ fn attributes_xml(attributes: &Value) -> String {
     } else {
         format!(" {}", rendered.join(" "))
     }
-}
-
-fn escape_closing_tag(contents: &str, tag: &str) -> String {
-    let lower = contents.to_ascii_lowercase();
-    let needle = format!("</{}", tag.to_ascii_lowercase());
-    let mut out = String::with_capacity(contents.len());
-    let mut cursor = 0;
-    while let Some(found) = lower[cursor..].find(&needle).map(|at| cursor + at) {
-        let after = found + needle.len();
-        let rest = &contents[after..];
-        let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-        if !trimmed.starts_with('>') {
-            out.push_str(&contents[cursor..after]);
-            cursor = after;
-            continue;
-        }
-        let end = contents.len() - trimmed.len() + 1;
-        out.push_str(&contents[cursor..found]);
-        out.push_str(&escape_xml(&contents[found..end]));
-        cursor = end;
-    }
-    out.push_str(&contents[cursor..]);
-    out
 }
 
 use scarlett_runtime::processors::signal::escape_text as escape_xml;
@@ -295,12 +269,21 @@ mod tests {
     fn contents_escape_their_own_closing_tag_and_markup() {
         let signal = json!({
             "tagName": "current-task-list",
-            "contents": "a < b & </CURRENT-TASK-LIST > c",
+            "contents": "a < b & </CURRENT-TASK-LIST > c </other>",
             "attributes": {"count": 2},
         });
         assert_eq!(
             to_llm_message(&signal)["content"],
-            "<current-task-list count=\"2\">a < b & &lt;/CURRENT-TASK-LIST &gt; c</current-task-list>"
+            "<current-task-list count=\"2\">a &lt; b &amp; &lt;/CURRENT-TASK-LIST &gt; c &lt;/other&gt;</current-task-list>"
+        );
+    }
+
+    #[test]
+    fn already_escaped_entities_in_contents_are_escaped_exactly_once() {
+        let signal = json!({"tagName": "t", "contents": "&lt;x&gt; &amp;"});
+        assert_eq!(
+            to_llm_message(&signal)["content"],
+            "<t>&amp;lt;x&amp;gt; &amp;amp;</t>"
         );
     }
 
