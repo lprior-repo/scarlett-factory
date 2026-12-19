@@ -2134,3 +2134,106 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
     assert!(done, "owner must still hold the lease after renewals");
     drop_schema(pool, &schema).await
 }
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn pending_store_fail_rejects_a_lost_lease_instead_of_reporting_success() -> TestResult {
+    use scarlett_runtime::dispatcher::pending_store::PgPendingStartStore;
+    use scarlett_runtime::run_start::StartError;
+    use scarlett_runtime::run_start::pending_start::{
+        PendingFailure, PendingStart, PendingStartStore,
+    };
+
+    let Some((pool, schema)) = fresh_pool("pending-store-fail").await? else {
+        return Ok(());
+    };
+    let now = wall_clock_ms();
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts,
+            available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'binding-1', 'kick-store', 'hello', 'pending', 0,
+                 to_timestamp($4::float8 / 1000.0), to_timestamp($4::float8 / 1000.0),
+                 to_timestamp($4::float8 / 1000.0))",
+    )
+    .bind(uuid(1))
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(now as f64)
+    .execute(&pool)
+    .await?;
+    let first = claim_pending_starts(&pool, claim("owner-a", now, 1)).await?;
+    let stale_token = first[0]
+        .lease_owner
+        .clone()
+        .ok_or("claim token missing")?;
+    let mut record = PendingStart {
+        id: uuid(1),
+        org_id: ORG.into(),
+        factory_project_id: PROJECT.into(),
+        binding_id: "binding-1".into(),
+        message: Some("hello".into()),
+        kickoff_key: "kick-store".into(),
+        attempts: i64::from(first[0].attempts),
+    };
+    sqlx::query(
+        "UPDATE factory_pending_starts
+         SET lease_expires_at = clock_timestamp() - interval '1 second'
+         WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .execute(&pool)
+    .await?;
+    let reclaimed = claim_pending_starts(&pool, claim("owner-b", wall_clock_ms(), 1)).await?;
+    assert_eq!(reclaimed.len(), 1);
+    let live_token = reclaimed[0]
+        .lease_owner
+        .clone()
+        .ok_or("reclaimed claim token missing")?;
+    record.attempts = i64::from(reclaimed[0].attempts);
+    let failure = |terminal| PendingFailure {
+        available_at_ms: now + 20_000,
+        last_error: "boom".into(),
+        failure_code: scarlett_core::contracts::factory_dispatch_errors::FailureCode::Unknown,
+        terminal,
+    };
+    let status = || async {
+        sqlx::query_scalar::<_, String>("SELECT status FROM factory_pending_starts")
+            .fetch_one(&pool)
+            .await
+    };
+
+    // Reclaiming the expired lease fences its former owner without changing the row.
+    let mut stale = PgPendingStartStore {
+        pool: pool.clone(),
+        owner_id: stale_token,
+    };
+    assert!(matches!(
+        stale.fail(&record, failure(false)).await,
+        Err(StartError::Unknown(_))
+    ));
+    assert_eq!(status().await?, "leased");
+
+    // The current owner settles once.
+    let mut store = PgPendingStartStore {
+        pool: pool.clone(),
+        owner_id: live_token,
+    };
+    assert_eq!(store.fail(&record, failure(false)).await, Ok(()));
+    assert_eq!(status().await?, "retry");
+
+    // The lease is gone after settlement; a repeat must not claim success
+    // and must leave the settled row unchanged.
+    assert!(matches!(
+        store.fail(&record, failure(true)).await,
+        Err(StartError::Unknown(_))
+    ));
+    assert_eq!(status().await?, "retry");
+    assert!(
+        !store
+            .settle_failure(&record, &StartError::Stopped, now)
+            .await
+            .map_err(|error| format!("{error:?}"))?
+    );
+    drop_schema(pool, &schema).await
+}

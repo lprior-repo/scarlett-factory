@@ -209,7 +209,7 @@ impl PendingStartStore for PgPendingStartStore {
         record: &PendingStart,
         failure: PendingFailure,
     ) -> Result<(), crate::run_start::StartError> {
-        fail_pending_start(
+        let settled = fail_pending_start(
             &self.pool,
             identity(self, record),
             PendingStartFailure {
@@ -220,6 +220,11 @@ impl PendingStartStore for PgPendingStartStore {
         )
         .await
         .map_err(|error| crate::run_start::StartError::unknown(error.to_string()))?;
-        Ok(())
+        match settled {
+            Some(_) => Ok(()),
+            None => Err(crate::run_start::StartError::unknown(
+                "Factory kickoff lease was lost before the failure could be recorded.",
+            )),
+        }
     }
 }
