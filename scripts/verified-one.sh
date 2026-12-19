@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Disposable operator replay. No production provider, repository or database arguments.
 set -euo pipefail
-mode="${1:-publish}"
+if (( $# > 1 )); then
+  echo 'Usage: verified-one.sh [publish|reject-receipt|reject-stale|reject-unsigned]' >&2
+  exit 2
+fi
+mode="${1-publish}"
 case "$mode" in publish|reject-receipt|reject-stale|reject-unsigned) ;; *) exit 2 ;; esac
 execution="${SCARLETT_WITNESS_EXECUTION:-live}"
 [[ "$execution" == live || "$execution" == scripted ]] || exit 2
