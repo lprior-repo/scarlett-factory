@@ -6,7 +6,7 @@ use std::time::Duration;
 use std::cell::Cell;
 
 use crate::feed::broker::Broker;
-use crate::feed::dispatch_wake::subscribe_dispatch_wakes;
+use crate::feed::dispatch_wake::{DispatchWakeSubscription, subscribe_dispatch_wakes};
 use crate::pg::factory_dispatch_cycle::CycleClaims;
 use crate::pg::factory_dispatch_leases::PendingStartRow;
 use crate::pg::factory_dispatch_settle::{
@@ -159,6 +159,62 @@ use crate::dispatcher::slots::SlotsLedger;
 
 pub const CYCLE_WARNING: &str = "[Factory] decision dispatch cycle failed";
 pub const SETTLE_WARNING: &str = "[Factory] failed to settle a claimed decision";
+pub const WAKE_SUBSCRIPTION_WARNING: &str =
+    "[Factory] dispatcher wake subscription failed; polling at the poll interval";
+
+/// Subscribe to peer dispatcher wakes. A failed subscription leaves the loop
+/// without broker wakes, so the second value carries the warning to print.
+fn open_wake_subscription(
+    broker: &dyn Broker,
+    origin: &str,
+) -> (Option<DispatchWakeSubscription>, Option<String>) {
+    match subscribe_dispatch_wakes(broker, origin) {
+        Ok(subscription) => (Some(subscription), None),
+        Err(error) => (None, Some(format!("{WAKE_SUBSCRIPTION_WARNING}: {error}"))),
+    }
+}
+
+/// Whether the loop may sleep past [`POLL_MS`] on the next-due-work query.
+///
+/// Any degraded or busy state keeps the poll interval; without a wake
+/// subscription peer wakes cannot interrupt a long sleep.
+fn may_sleep_past_poll(
+    cycle_failed: bool,
+    busy: bool,
+    supported_claims: bool,
+    maintenance_enabled: bool,
+    wake_subscribed: bool,
+) -> bool {
+    !(cycle_failed || busy || supported_claims || maintenance_enabled) && wake_subscribed
+}
+
+struct CycleReap {
+    maintenance_progress: bool,
+    wake_again: bool,
+}
+
+/// Reap every finished maintenance task and settlement. Settlements are
+/// reaped even when maintenance made progress, so a completed settlement is
+/// never left in the join set across the early-continue cycle.
+fn reap_finished(
+    in_flight: &mut JoinSet<bool>,
+    maintenance: &mut maintenance::MaintenanceTasks,
+    report: &mut ServeReport,
+    dispatcher: &mut Dispatcher,
+    now_ms: i64,
+) -> CycleReap {
+    let mut maintenance_progress = false;
+    while let Some(joined) = maintenance.tasks.try_join_next_with_id() {
+        let outcome = maintenance.reap(Some(joined), now_ms);
+        maintenance_progress |= outcome.progress;
+        report.unresolved += outcome.unresolved;
+    }
+    let wake_again = backpressure::finish_cycle(in_flight, report, dispatcher);
+    CycleReap {
+        maintenance_progress,
+        wake_again,
+    }
+}
 
 pub trait PendingHandler: Clone + Send + Sync + 'static {
     fn run(
@@ -434,7 +490,10 @@ where
         maintenance: maintenance_handler,
     } = ctx;
     let mut report = ServeReport::default();
-    let mut wakes = subscribe_dispatch_wakes(broker, origin);
+    let (mut wakes, subscription_warning) = open_wake_subscription(broker, origin);
+    if let Some(warning) = subscription_warning {
+        eprintln!("{warning}");
+    }
     let ledger = dispatcher.ledger().clone();
     dispatcher.start();
     let mut in_flight: JoinSet<bool> = JoinSet::new();
@@ -484,17 +543,20 @@ where
             dispatcher.wake();
             maintenance.wake();
         }
-        let mut maintenance_progress = false;
-        while let Some(joined) = maintenance.tasks.try_join_next_with_id() {
-            let outcome = maintenance.reap(Some(joined), SystemClock::now_ms());
-            maintenance_progress |= outcome.progress;
-            report.unresolved += outcome.unresolved;
-        }
+        let CycleReap {
+            maintenance_progress,
+            wake_again,
+        } = reap_finished(
+            &mut in_flight,
+            &mut maintenance,
+            &mut report,
+            dispatcher,
+            SystemClock::now_ms(),
+        );
         if maintenance_progress {
             dispatcher.wake();
             continue;
         }
-        let wake_again = backpressure::finish_cycle(&mut in_flight, &mut report, dispatcher);
         let busy = cycle_busy || Cycle::new(ledger.snapshot()).busy();
         let work_pressure = busy || !in_flight.is_empty();
         if external_wake && work_pressure {
@@ -523,18 +585,20 @@ where
         if *shutdown.borrow() {
             break;
         }
-        let idle_delay = if cycle_failed
-            || busy
-            || dispatcher.supported_claims_enabled()
-            || maintenance.any_enabled(&maintenance_handler)
-        {
-            None
-        } else {
+        let idle_delay = if may_sleep_past_poll(
+            cycle_failed,
+            busy,
+            dispatcher.supported_claims_enabled(),
+            maintenance.any_enabled(&maintenance_handler),
+            wakes.is_some(),
+        ) {
             Some(tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
                 result = dispatcher.next_delay_ms(now_ms, false, None) => result,
             })
+        } else {
+            None
         };
         let (delay_ms, delay_error) = retry::schedule_delay_ms(idle_delay);
         if let Some(error) = delay_error {

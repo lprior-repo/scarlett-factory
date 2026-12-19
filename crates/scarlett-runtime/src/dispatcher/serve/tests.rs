@@ -4,7 +4,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::feed::broker::{Broker, BrokerError, Subscription};
 use crate::feed::dispatch_wake::publish_dispatch_wake;
+use crate::feed::event::Event;
 use crate::feed::memory_broker::MemoryBroker;
 use crate::pg::factory_dispatch_cycle::CycleClaims;
 use crate::pg::factory_dispatch_leases::{
@@ -13,7 +15,9 @@ use crate::pg::factory_dispatch_leases::{
 use crate::pg::factory_dispatch_settle::{Admission, DecisionEffects};
 use crate::run_start::pending_start::PendingStart;
 use scarlett_core::contracts::factory_dispatch_cycle::{MaintenanceLane, Slot};
-use scarlett_core::contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse};
+use scarlett_core::contracts::factory_dispatch_policy::{
+    DispatchLimits, IDLE_RECHECK_MS, POLL_MS, SlotsInUse,
+};
 use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -600,6 +604,119 @@ impl super::MaintenanceHandler for NeverMaintenance {
     fn step(&self, _lane: MaintenanceLane) -> impl Future<Output = Result<u64, String>> + Send {
         std::future::ready(Ok(0))
     }
+}
+
+struct FailedSubscriptionBroker;
+
+impl Broker for FailedSubscriptionBroker {
+    fn publish(&self, _topic: &str, _event: Event) -> Result<(), BrokerError> {
+        Ok(())
+    }
+
+    fn subscribe(&self, _topic: &str) -> Result<Subscription, BrokerError> {
+        Err(BrokerError::Unavailable("subscription disabled".to_owned()))
+    }
+}
+
+#[test]
+fn failed_wake_subscription_warns_and_caps_degraded_idle_to_poll_interval() {
+    let (subscription, warning) =
+        super::open_wake_subscription(&FailedSubscriptionBroker, "replica-a");
+    assert!(subscription.is_none());
+    let warning = warning.expect("failed subscription must produce a warning");
+    assert!(warning.starts_with(super::WAKE_SUBSCRIPTION_WARNING));
+    assert!(warning.contains("subscription disabled"));
+
+    let healthy_broker = MemoryBroker::new();
+    let (healthy_subscription, healthy_warning) =
+        super::open_wake_subscription(&healthy_broker, "replica-a");
+    assert!(healthy_subscription.is_some());
+    assert!(healthy_warning.is_none());
+    assert!(super::may_sleep_past_poll(false, false, false, false, true));
+
+    let may_sleep_past_poll = super::may_sleep_past_poll(
+        false,
+        false,
+        false,
+        false,
+        subscription.is_some(),
+    );
+    let idle_delay = if may_sleep_past_poll {
+        Some(Ok(IDLE_RECHECK_MS))
+    } else {
+        None
+    };
+    let (delay_ms, error) = super::retry::schedule_delay_ms(idle_delay);
+    assert_eq!(delay_ms, POLL_MS);
+    assert!(error.is_none());
+}
+
+#[derive(Clone)]
+struct ProgressMaintenance {
+    completed: Arc<AtomicUsize>,
+}
+
+impl super::MaintenanceHandler for ProgressMaintenance {
+    fn enabled(&self, lane: MaintenanceLane) -> bool {
+        lane == MaintenanceLane::RouteAgain
+    }
+
+    fn step(&self, _lane: MaintenanceLane) -> impl Future<Output = Result<u64, String>> + Send {
+        let completed = self.completed.clone();
+        async move {
+            completed.fetch_add(1, Ordering::Release);
+            Ok(1)
+        }
+    }
+}
+
+#[tokio::test]
+async fn maintenance_progress_reaps_completed_settlements_before_continuing() {
+    const CYCLES: usize = 100;
+    let settlements_completed = Arc::new(AtomicUsize::new(0));
+    let maintenance_completed = Arc::new(AtomicUsize::new(0));
+    let maintenance_handler = ProgressMaintenance {
+        completed: maintenance_completed.clone(),
+    };
+    let mut in_flight = JoinSet::new();
+    let mut maintenance = super::maintenance::MaintenanceTasks::new();
+    let pool = PgPool::connect_lazy("postgres://localhost/dispatcher_unit")
+        .expect("lazy pool is valid");
+    let mut dispatcher = Dispatcher::new("owner-a", pool);
+    dispatcher.start();
+    let mut report = super::ServeReport::default();
+    let now_ms = SystemClock::now_ms();
+
+    for cycle in 1..=CYCLES {
+        let settlements_completed_by_task = settlements_completed.clone();
+        in_flight.spawn(async move {
+            settlements_completed_by_task.fetch_add(1, Ordering::Release);
+            true
+        });
+        maintenance.spawn_due(&maintenance_handler, now_ms);
+        timeout(Duration::from_secs(1), async {
+            while settlements_completed.load(Ordering::Acquire) < cycle
+                || maintenance_completed.load(Ordering::Acquire) < cycle
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("settlement and maintenance tasks complete");
+
+        let reaped = super::reap_finished(
+            &mut in_flight,
+            &mut maintenance,
+            &mut report,
+            &mut dispatcher,
+            now_ms,
+        );
+        assert!(reaped.maintenance_progress);
+        assert!(in_flight.is_empty());
+        assert!(maintenance.is_empty());
+        assert_eq!(report.settled, u64::try_from(cycle).expect("bounded cycle count"));
+    }
+    assert_eq!(report.unresolved, 0);
 }
 
 #[tokio::test(start_paused = true)]
