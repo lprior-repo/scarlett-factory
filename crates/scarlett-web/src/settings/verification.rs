@@ -7,6 +7,8 @@ use crate::{api, api::ApiError};
 struct Certificate {
     issued_by: String,
     approved: bool,
+    unanimous_required: bool,
+    evidence_complete: bool,
     reviewers_approved: usize,
     reviewers_total: usize,
     critical_count: usize,
@@ -14,6 +16,50 @@ struct Certificate {
     workspace_fnv1a_digest: String,
     verdicts: Vec<Verdict>,
     remediation_tickets: Vec<Ticket>,
+}
+
+/// What a certificate establishes. Incomplete evidence is not an ordinary
+/// review finding: the panel could not be fully assessed, so it is reported
+/// separately from reviewers that completed and found issues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Approved,
+    IncompleteEvidence,
+    IssuesFound,
+}
+
+impl Outcome {
+    pub(crate) fn heading(self) -> &'static str {
+        match self {
+            Self::Approved => "Approved",
+            Self::IncompleteEvidence => "Review evidence incomplete",
+            Self::IssuesFound => "Review found issues",
+        }
+    }
+}
+
+impl Certificate {
+    fn outcome(&self) -> Outcome {
+        if !self.evidence_complete {
+            Outcome::IncompleteEvidence
+        } else if self.is_approved() {
+            Outcome::Approved
+        } else {
+            Outcome::IssuesFound
+        }
+    }
+
+    /// Approval is shown only for a unanimous, evidence-complete certificate
+    /// with no critical or high findings, matching the server's own check.
+    fn is_approved(&self) -> bool {
+        self.approved
+            && self.unanimous_required
+            && self.evidence_complete
+            && self.reviewers_total > 0
+            && self.reviewers_approved == self.reviewers_total
+            && self.critical_count == 0
+            && self.high_count == 0
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -54,7 +100,7 @@ pub(crate) async fn summary() -> Result<
     (
         bool,
         bool,
-        Option<(bool, usize, usize, usize, usize)>,
+        Option<(Outcome, usize, usize, usize, usize)>,
         Option<String>,
     ),
     ApiError,
@@ -65,7 +111,7 @@ pub(crate) async fn summary() -> Result<
             state.running,
             state.certificate.map(|certificate| {
                 (
-                    certificate.approved,
+                    certificate.outcome(),
                     certificate.reviewers_approved,
                     certificate.reviewers_total,
                     certificate.critical_count,
@@ -94,7 +140,12 @@ pub(super) fn Verification() -> Element {
         failure.set(None);
         match review().await {
             Ok(_) => state.restart(),
-            Err(error) => failure.set(Some(error.to_string())),
+            Err(error) => {
+                failure.set(Some(error.to_string()));
+                // A refused or failed review changes the server state (for
+                // example another review is already running); re-read it.
+                state.restart();
+            }
         }
         busy.set(false);
     };
@@ -115,7 +166,8 @@ pub(super) fn Verification() -> Element {
                     else { p { role: "status", if value.certificate.is_some() { "Latest verification result" } else { "No verification certificate yet." } } }
                     if let Some(error) = &value.error { p { class: "error", role: "alert", "{error}" } }
                     if let Some(cert) = &value.certificate {
-                        h2 { if cert.approved { "Approved" } else { "Review found issues" } }
+                        h2 { "{cert.outcome().heading()}" }
+                        if !cert.evidence_complete { p { class: "error", role: "alert", "Reviewer evidence is incomplete: the panel could not be fully assessed, so this certificate cannot approve the workspace." } }
                         p { "{cert.reviewers_approved} of {cert.reviewers_total} reviewers approved; {cert.critical_count} critical and {cert.high_count} high findings." }
                         p { "Issued by {cert.issued_by}. Workspace digest: {cert.workspace_fnv1a_digest}" }
                         h3 { "Reviewer findings" }
@@ -129,7 +181,9 @@ pub(super) fn Verification() -> Element {
                     button { r#type: "button", disabled: !value.enabled || value.running || busy(), onclick: action,
                         if busy() || value.running { "Review in progress…" } else { "Run verification review" }
                     }
-                    button { r#type: "button", disabled: busy(), onclick: refresh, "Refresh status" }
+                    button { r#type: "button", disabled: busy(), onclick: refresh,
+                        if value.running { "Refresh review status" } else { "Refresh status" }
+                    }
                 },
             }
         }
@@ -138,15 +192,57 @@ pub(super) fn Verification() -> Element {
 
 #[cfg(test)]
 mod tests {
-    use super::Certificate;
+    use super::{Certificate, Outcome};
 
     #[test]
     fn deserializes_cli_validation_certificate_shape() {
         let certificate: Certificate = serde_json::from_str(
-            r#"{"issued_by":"ReleaseQuorumJudge","approved":false,"unanimous_required":false,"reviewers_approved":1,"reviewers_total":1,"critical_count":1,"high_count":0,"workspace_fnv1a_digest":"abc123","verdicts":[{"reviewer":"SpecFidelityReviewer","approved":false,"llm_audited":false,"cross_model_isolated":false,"findings":[{"severity":"Critical","message":"missing guard","file":"src/lib.rs","remediation":"add the guard","route_to":"BuilderCore"}]}],"remediation_tickets":[{"owner":"BuilderCore","raised_by":"SpecFidelityReviewer","severity":"Critical","file":"src/lib.rs","summary":"missing guard -> add the guard"}]}"#,
+            r#"{"issued_by":"ReleaseQuorumJudge","approved":false,"unanimous_required":true,"evidence_complete":false,"reviewers_approved":1,"reviewers_total":1,"critical_count":1,"high_count":0,"workspace_fnv1a_digest":"abc123","verdicts":[{"reviewer":"SpecFidelityReviewer","approved":false,"llm_audited":false,"cross_model_isolated":false,"findings":[{"severity":"Critical","message":"missing guard","file":"src/lib.rs","remediation":"add the guard","route_to":"BuilderCore"}]}],"remediation_tickets":[{"owner":"BuilderCore","raised_by":"SpecFidelityReviewer","severity":"Critical","file":"src/lib.rs","summary":"missing guard -> add the guard"}]}"#,
         ).unwrap();
         assert!(!certificate.approved);
+        assert!(!certificate.is_approved());
         assert_eq!(certificate.verdicts[0].findings[0].message, "missing guard");
         assert_eq!(certificate.remediation_tickets[0].severity, "Critical");
+    }
+
+    fn approved_certificate() -> Certificate {
+        serde_json::from_str(
+            r#"{"issued_by":"ReleaseQuorumJudge","approved":true,"unanimous_required":true,"evidence_complete":true,"reviewers_approved":9,"reviewers_total":9,"critical_count":0,"high_count":0,"workspace_fnv1a_digest":"abc123","verdicts":[],"remediation_tickets":[]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn incomplete_evidence_is_not_reported_as_ordinary_issues() {
+        let mut incomplete = approved_certificate();
+        incomplete.approved = false;
+        incomplete.evidence_complete = false;
+        assert_eq!(incomplete.outcome(), Outcome::IncompleteEvidence);
+        // Even with findings present, missing evidence takes precedence.
+        incomplete.critical_count = 2;
+        assert_eq!(incomplete.outcome(), Outcome::IncompleteEvidence);
+
+        let mut issues = approved_certificate();
+        issues.approved = false;
+        issues.high_count = 1;
+        assert_eq!(issues.outcome(), Outcome::IssuesFound);
+        assert_eq!(approved_certificate().outcome(), Outcome::Approved);
+    }
+
+    #[test]
+    fn approval_requires_unanimous_complete_clean_certificate() {
+        assert!(approved_certificate().is_approved());
+        for mutate in [
+            (|c: &mut Certificate| c.reviewers_approved = 8) as fn(&mut Certificate),
+            |c| c.unanimous_required = false,
+            |c| c.evidence_complete = false,
+            |c| c.high_count = 1,
+            |c| c.critical_count = 1,
+            |c| c.approved = false,
+        ] {
+            let mut certificate = approved_certificate();
+            mutate(&mut certificate);
+            assert!(!certificate.is_approved());
+        }
     }
 }

@@ -6,7 +6,6 @@ use serde::Deserialize;
 use wasm_bindgen::JsCast;
 
 use crate::{api, board_route};
-use scarlett_core::operations::{LaneSlots as CoreLaneSlots, QueueCounts, QueueSlots};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,25 +15,6 @@ pub(super) struct RunQueue {
     queued_count: QueueCount,
     queued_by_lane: QueuedByLane,
     queued: Vec<QueuedRun>,
-}
-
-impl RunQueue {
-    pub(super) fn summary(&self) -> QueueCounts {
-        QueueCounts {
-            queued: self.queued_count.0 as u64,
-            claimed: self.claimed.len() as u64,
-            automated: self.queued_by_lane.automated.0 as u64,
-            interactive: self.queued_by_lane.interactive.0 as u64,
-            slots: self.slots.as_ref().map(|slots| QueueSlots {
-                in_use: slots.in_use.0 as u64,
-                cap: slots.cap.0 as u64,
-                interactive: CoreLaneSlots {
-                    in_use: slots.interactive.in_use.0 as u64,
-                    cap: slots.interactive.cap.0 as u64,
-                },
-            }),
-        }
-    }
 }
 
 const MAX_SAFE_QUEUE_COUNT: u64 = if usize::BITS < 53 {
@@ -205,10 +185,6 @@ impl QueuedRun {
 
 pub(super) async fn load(project: &str) -> Result<RunQueue, api::ApiError> {
     api::get(&format!("{}/run-queue", api::project_path(project))).await
-}
-
-pub(super) async fn summary(project: &str) -> Result<QueueCounts, api::ApiError> {
-    Ok(load(project).await?.summary())
 }
 
 fn phase_name<'a>(card: &'a QueuedCard, catalog: Option<&'a api::BoardCatalog>) -> Option<&'a str> {
