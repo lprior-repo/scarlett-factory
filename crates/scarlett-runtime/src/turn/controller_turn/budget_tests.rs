@@ -435,6 +435,16 @@ fn cancellation_before_second_call_stops_without_persisting() {
 
 #[test]
 fn parked_approval_keeps_round_state_and_completes() {
+    check_parked_rounds(2, false);
+}
+
+#[test]
+fn last_round_cannot_restart_after_approval_or_bypass() {
+    check_parked_rounds(1, false);
+    check_parked_rounds(1, true);
+}
+
+fn check_parked_rounds(limit: usize, yolo: bool) {
     let cancel = Arc::new(AtomicBool::new(false));
     let args = json!({"text": "hello"}).to_string();
     let provider = FakeProvider {
@@ -450,28 +460,32 @@ fn parked_approval_keeps_round_state_and_completes() {
     };
     let mut sink = SavedRows { saves: 0 };
     let mut events = Vec::new();
-    let config = config("sys", 10, false);
+    let config = config("sys", limit, yolo);
     let hub = Arc::new(ApprovalHub::default());
     let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "t1", "r1");
     let rows = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let parked = hub.wait_for_parked_within(1, GATE_TIMEOUT);
-            let response = hub.respond_to_approval(Response {
-                decision: Some("approve"),
-                call: Some("c0"),
-                thread: Some("t1"),
-                run: Some("r1"),
-                decline_reason: None,
+        if yolo {
+            hub.close().expect("bypass must not need a live gate");
+        } else {
+            scope.spawn(|| {
+                let parked = hub.wait_for_parked_within(1, GATE_TIMEOUT);
+                let response = hub.respond_to_approval(Response {
+                    decision: Some("approve"),
+                    call: Some("c0"),
+                    thread: Some("t1"),
+                    run: Some("r1"),
+                    decline_reason: None,
+                });
+                if !matches!(parked, Ok(ParkWait::Parked)) {
+                    hub.close().expect("close timed-out gate");
+                }
+                assert!(matches!(parked, Ok(ParkWait::Parked)));
+                assert_eq!(
+                    response.expect("approval response"),
+                    json!({"accepted":true})
+                );
             });
-            if !matches!(parked, Ok(ParkWait::Parked)) {
-                hub.close().expect("close timed-out gate");
-            }
-            assert!(matches!(parked, Ok(ParkWait::Parked)));
-            assert_eq!(
-                response.expect("approval response"),
-                json!({"accepted":true})
-            );
-        });
+        }
         drive(
             &provider,
             &config,
@@ -482,11 +496,16 @@ fn parked_approval_keeps_round_state_and_completes() {
             &mut events,
         )
     })
-    .expect("parked turn completes");
-    assert_eq!(end_reason(&events), Some("complete"));
-    assert_eq!(provider.calls.get(), 2);
+    .expect("turn settles");
+    assert_eq!(provider.calls.get(), limit);
     assert_eq!(tools.runs, 1);
     assert_eq!(sink.saves, 1);
+    if limit == 1 {
+        assert_eq!(end_reason(&events), Some("budget_exhausted"));
+        assert!(!rows.is_empty());
+        return;
+    }
+    assert_eq!(end_reason(&events), Some("complete"));
     let bodies = provider.bodies.borrow();
     let last = messages_of(&bodies[1]);
     assert_eq!(
