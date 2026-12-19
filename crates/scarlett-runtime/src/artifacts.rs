@@ -2,7 +2,11 @@
 //!
 //! The object bytes and their checked rkyv index are published with an atomic
 //! no-clobber hard link. Readers only accept a valid index and independently
-//! re-hash the object bytes before returning them.
+//! re-hash the object bytes before returning them. Read and ingest boundaries
+//! revalidate on every access: a failed verification quarantines the
+//! offending entry under `quarantine/` as preserved evidence (first corruption
+//! wins, never overwritten) and clears the live slot, so mutated bytes are
+//! never served and the content address can be re-ingested with verified bytes.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -13,7 +17,8 @@ mod tests {
     use super::{ArtifactStore, MAX_ARTIFACT_BYTES};
     use std::fs;
     use std::io;
-    use std::sync::Arc;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Barrier};
     use std::thread;
 
     #[test]
@@ -120,6 +125,197 @@ mod tests {
         );
         Ok(())
     }
+
+    fn quarantined_object_path(directory: &Path, digest: &str) -> PathBuf {
+        directory
+            .join("quarantine")
+            .join("objects")
+            .join(&digest[..2])
+            .join(digest)
+    }
+
+    fn quarantined_index_path(directory: &Path, digest: &str) -> PathBuf {
+        directory
+            .join("quarantine")
+            .join("indexes")
+            .join(&digest[..2])
+            .join(format!("{digest}.rkyv"))
+    }
+
+    #[test]
+    fn quarantines_corrupt_objects_and_preserves_evidence() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let digest = store.put(b"original evidence")?;
+        let object_path = store.object_path(&digest);
+        fs::write(&object_path, b"mutated evidence")?;
+
+        assert_eq!(
+            store.get(&digest).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!object_path.exists());
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"mutated evidence"
+        );
+        // Object corruption leaves the index untouched.
+        assert!(store.index_path(&digest).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reingest_repairs_digest_after_quarantine() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let digest = store.put(b"repairable evidence")?;
+        fs::write(store.object_path(&digest), b"mutated evidence")?;
+        assert_eq!(
+            store.get(&digest).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+
+        // Re-ingest repairs the slot under the same content address.
+        assert_eq!(store.put(b"repairable evidence")?, digest);
+        assert_eq!(store.get(&digest)?, b"repairable evidence");
+
+        // Quarantine evidence survives the repair untouched.
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"mutated evidence"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_readers_never_receive_mutated_bytes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = Arc::new(ArtifactStore::open(directory.path())?);
+        let digest = store.put(b"concurrent evidence")?;
+        fs::write(store.object_path(&digest), b"mutated evidence")?;
+
+        let barrier = Arc::new(Barrier::new(9));
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                let store = Arc::clone(&store);
+                let barrier = Arc::clone(&barrier);
+                let digest = digest.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    store.get(&digest)
+                })
+            })
+            .collect();
+        barrier.wait();
+
+        for reader in readers {
+            match reader
+                .join()
+                .map_err(|_| io::Error::other("artifact reader panicked"))?
+            {
+                // A reader that caught the mutation sees integrity failure;
+                // one arriving after quarantine sees the emptied slot.
+                Ok(bytes) => assert_eq!(bytes, b"concurrent evidence"),
+                Err(error) => assert!(
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+                    ),
+                    "unexpected reader error: {error:?}"
+                ),
+            }
+        }
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"mutated evidence"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_repair_readers_reingest_verified_bytes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = Arc::new(ArtifactStore::open(directory.path())?);
+        let payload = b"repair under concurrency".to_vec();
+        let digest = store.put(&payload)?;
+        fs::write(store.object_path(&digest), b"mutated evidence")?;
+
+        let barrier = Arc::new(Barrier::new(7));
+        let repair = {
+            let store = Arc::clone(&store);
+            let barrier = Arc::clone(&barrier);
+            let payload = payload.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                store.put(&payload)
+            })
+        };
+        let readers: Vec<_> = (0..5)
+            .map(|_| {
+                let store = Arc::clone(&store);
+                let barrier = Arc::clone(&barrier);
+                let digest = digest.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    store.get(&digest)
+                })
+            })
+            .collect();
+        barrier.wait();
+
+        let repaired = repair
+            .join()
+            .map_err(|_| io::Error::other("artifact repair panicked"))?
+            .map_err(|error| io::Error::other(format!("artifact repair failed: {error}")))?;
+        assert_eq!(repaired, digest);
+        for reader in readers {
+            match reader
+                .join()
+                .map_err(|_| io::Error::other("artifact reader panicked"))?
+            {
+                Ok(bytes) => assert_eq!(bytes, payload),
+                Err(error) => assert!(
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+                    ),
+                    "unexpected reader error: {error:?}"
+                ),
+            }
+        }
+        // Once the racing repair lands, the verified bytes are servable.
+        assert_eq!(store.get(&digest)?, payload);
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"mutated evidence"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn quarantines_corrupt_indexes_and_reingests_index() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let digest = store.put(b"indexed evidence")?;
+        let index_path = store.index_path(&digest);
+        fs::write(&index_path, b"corrupted index bytes")?;
+
+        assert_eq!(
+            store.get(&digest).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!index_path.exists());
+        assert_eq!(
+            fs::read(quarantined_index_path(directory.path(), &digest))?,
+            b"corrupted index bytes"
+        );
+        // The object survives index quarantine; re-ingest restores the index.
+        assert!(store.object_path(&digest).exists());
+        assert_eq!(store.put(b"indexed evidence")?, digest);
+        assert_eq!(store.get(&digest)?, b"indexed evidence");
+        assert!(index_path.exists());
+        Ok(())
+    }
 }
 
 use rkyv::{Archive, Deserialize, Serialize};
@@ -132,6 +328,7 @@ pub use verification::{CachedEvidence, VerificationCache, VerificationInputs};
 pub const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_INDEX_BYTES: usize = 4096;
 const INDEX_VERSION: u8 = 1;
+const QUARANTINE_DIR: &str = "quarantine";
 
 #[derive(Archive, Deserialize, Serialize)]
 struct ArtifactIndex {
@@ -154,6 +351,7 @@ impl ArtifactStore {
     pub fn open(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root.join("objects"))?;
         fs::create_dir_all(root.join("indexes"))?;
+        fs::create_dir_all(root.join(QUARANTINE_DIR))?;
         Ok(Self {
             root: fs::canonicalize(root)?,
         })
@@ -166,16 +364,14 @@ impl ArtifactStore {
         }
 
         let digest = blake3::hash(bytes).to_hex().to_string();
+        let _writer = self.lock_shard(&digest, true)?;
         let object_path = self.object_path(&digest);
         let index_path = self.index_path(&digest);
         create_parent(&object_path)?;
         create_parent(&index_path)?;
 
         if !publish_immutable(&object_path, bytes)? {
-            let existing = read_bounded(&object_path, MAX_ARTIFACT_BYTES)?;
-            if existing.len() != bytes.len() || existing.as_slice() != bytes {
-                return Err(invalid_data("existing artifact does not match its digest"));
-            }
+            self.reconcile_object(&digest, bytes)?;
         }
 
         let index = ArtifactIndex {
@@ -186,33 +382,71 @@ impl ArtifactStore {
         };
         let encoded = encode_index(&index)?;
         if !publish_immutable(&index_path, &encoded)? {
-            let existing = read_artifact_index(&index_path)?;
-            validate_artifact_index(&existing, &digest)?;
-            if existing.length != index.length {
-                return Err(invalid_data(
-                    "existing artifact index has a conflicting length",
-                ));
-            }
+            self.reconcile_index(&digest, &encoded, index.length)?;
         }
 
         Ok(digest)
     }
 
     /// Loads an artifact only when its checked index and content digest agree.
+    ///
+    /// A failed verification quarantines the offending entry (index or object)
+    /// under `quarantine/` as preserved evidence and clears the live slot, so
+    /// mutated bytes are never served again and the content address can be
+    /// re-ingested. Missing entries propagate as `NotFound` without quarantine.
     pub fn get(&self, digest: &str) -> io::Result<Vec<u8>> {
         validate_digest(digest)?;
-        let index = read_artifact_index(&self.index_path(digest))?;
-        validate_artifact_index(&index, digest)?;
+        let _reader = self.lock_shard(digest, false)?;
+        let index_path = self.index_path(digest);
+        let index = match read_artifact_index(&index_path) {
+            Ok(index) => index,
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
+            Err(error) => {
+                self.quarantine_index(digest)?;
+                return Err(error);
+            }
+        };
+        if let Err(error) = validate_artifact_index(&index, digest) {
+            self.quarantine_index(digest)?;
+            return Err(error);
+        }
 
-        let bytes = read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES)?;
-        if u64::try_from(bytes.len()).ok() != Some(index.length)
-            || blake3::hash(&bytes).to_hex().as_str() != digest
-        {
+        let object_path = self.object_path(digest);
+        let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
+            Err(error) => {
+                self.quarantine_object(digest)?;
+                return Err(error);
+            }
+        };
+        if blake3::hash(&bytes).to_hex().as_str() != digest {
+            self.quarantine_object(digest)?;
             return Err(invalid_data(
                 "artifact content failed integrity verification",
             ));
         }
+        if u64::try_from(bytes.len()).ok() != Some(index.length) {
+            self.quarantine_index(digest)?;
+            return Err(invalid_data("artifact index length mismatch"));
+        }
         Ok(bytes)
+    }
+
+    // Keep a stale reader from unlinking a replacement after quarantine.
+    // Shard directories are stable across processes and never replaced by repair.
+    fn lock_shard(&self, digest: &str, write: bool) -> io::Result<fs::File> {
+        let path = self.root.join("indexes").join(&digest[..2]);
+        if write {
+            fs::create_dir_all(&path)?;
+        }
+        let shard = fs::File::open(path)?;
+        if write {
+            shard.lock()?;
+        } else {
+            shard.lock_shared()?;
+        }
+        Ok(shard)
     }
 
     fn object_path(&self, digest: &str) -> PathBuf {
@@ -224,6 +458,61 @@ impl ArtifactStore {
             .join("indexes")
             .join(&digest[..2])
             .join(format!("{digest}.rkyv"))
+    }
+
+    /// Revalidates the object slot at the ingest boundary and repairs it: a
+    /// conflicting, malformed, or unreadable entry is quarantined as evidence
+    /// and replaced by the verified bytes under the same content address.
+    fn reconcile_object(&self, digest: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = self.object_path(digest);
+        match read_bounded(&path, MAX_ARTIFACT_BYTES) {
+            Ok(existing) if existing == bytes => return Ok(()),
+            Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(e),
+            _ => self.quarantine_object(digest)?,
+        }
+        if !publish_immutable(&path, bytes)? {
+            return Err(invalid_data("artifact changed during repair"));
+        }
+        Ok(())
+    }
+
+    fn reconcile_index(&self, digest: &str, encoded: &[u8], length: u64) -> io::Result<()> {
+        let path = self.index_path(digest);
+        match read_artifact_index(&path) {
+            Ok(index)
+                if validate_artifact_index(&index, digest).is_ok() && index.length == length =>
+            {
+                return Ok(());
+            }
+            Err(e) if e.kind() != io::ErrorKind::InvalidData => return Err(e),
+            _ => self.quarantine_index(digest)?,
+        }
+        if !publish_immutable(&path, encoded)? {
+            return Err(invalid_data("index changed during repair"));
+        }
+        Ok(())
+    }
+
+    fn quarantine_object(&self, digest: &str) -> io::Result<()> {
+        let destination = self
+            .root
+            .join(QUARANTINE_DIR)
+            .join("objects")
+            .join(&digest[..2])
+            .join(digest);
+        quarantine_no_clobber(&self.object_path(digest), &destination)
+    }
+
+    /// Moves a corrupt index out of the live slot, preserving it as
+    /// quarantine evidence under the same content address.
+    fn quarantine_index(&self, digest: &str) -> io::Result<()> {
+        let destination = self
+            .root
+            .join(QUARANTINE_DIR)
+            .join("indexes")
+            .join(&digest[..2])
+            .join(format!("{digest}.rkyv"));
+        quarantine_no_clobber(&self.index_path(digest), &destination)
     }
 }
 
@@ -331,6 +620,29 @@ fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+/// Preserves a corrupt entry as quarantine evidence without clobbering an
+/// earlier quarantine of the same content address (first corruption wins),
+/// then clears the live slot so the address can be re-ingested. Concurrent
+/// quarantiners are idempotent: a missing source or destination means the
+/// evidence is already preserved.
+fn quarantine_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
+    create_parent(destination)?;
+    match fs::hard_link(source, destination) {
+        Ok(()) => remove_file_if_exists(source),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => remove_file_if_exists(source),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn invalid_input(message: &'static str) -> io::Error {
