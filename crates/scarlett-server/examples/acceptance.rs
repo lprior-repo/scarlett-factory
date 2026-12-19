@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
-const CASES: [&str; 4] = [
+const CASES: [&str; 7] = [
     "publish",
     "reject-unsigned",
     "reject-receipt",
     "reject-stale",
+    "reject-expired",
+    "reject-policy",
+    "reject-authority",
 ];
 
 fn revision() -> Result<String> {
@@ -47,6 +50,7 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
     if mode == "publish" {
         ensure!(
             record["replayed"] == true
+                && record["conflict_rejected"] == true
                 && record["parent"] == "failed"
                 && record["published"] == "passed"
                 && record["test"] == "adds_pair",

@@ -21,7 +21,7 @@ cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scar
 bash scripts/with-compiler.sh bash scripts/verified-one.sh
 ```
 
-For all four cases in one invocation, use `cargo run --locked -p scarlett-server --example acceptance -- live` from the checkout root with the same debug binaries and fixture prerequisites. Use `hybrid` instead to request a live proposal and scripted tool calls. Neither mode falls back to the other. The Rust driver runs the disposable shell fixture, stops on failure, and writes a JSON verdict to stdout with the checkout HEAD, lockfile digest, timings and case records. HEAD identifies the checkout, not the provenance of prebuilt binaries. Private lab paths go to stderr. This checks guided execution with explicit approvals, not autonomous release.
+For all seven cases in one invocation, use `cargo run --locked -p scarlett-server --example acceptance -- live` from the checkout root with the same debug binaries and fixture prerequisites. Use `hybrid` instead to request a live proposal and scripted tool calls. Neither mode falls back to the other. The Rust driver runs the disposable shell fixture, stops on failure, and writes a JSON verdict to stdout with the checkout HEAD, lockfile digest, timings and case records. HEAD identifies the checkout, not the provenance of prebuilt binaries. Private lab paths go to stderr. This checks guided execution with explicit approvals, not autonomous release.
 
 1. Inspect the local review certificate. Require complete deterministic evidence and zero model reviews. Force the strict reviewer offline and require a rejected certificate. This separately tests reviewer availability handling. The board reviews its configured Verified Factory source files.
 2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.
@@ -34,7 +34,7 @@ The printed witness directory contains result.json with the model, execution mod
 
 ## Negative control
 
-Run `bash scripts/verified-one.sh reject-receipt` for a wrong tree, `reject-stale` for a stale generation, or `reject-unsigned` for a missing signature. Each run must reach publication, return a terminal error and leave the branch absent.
+The successful run also checks that changing the request body under the same ID returns HTTP 409 without another start. Run `bash scripts/verified-one.sh reject-receipt` for a wrong tree, `reject-stale` for a stale generation, `reject-unsigned` for a missing signature, `reject-expired` for an expired receipt, `reject-policy` for an unapproved policy, or `reject-authority` for a different signing key. Each run must reach publication, return a terminal error and leave the branch absent.
 
 ## Operator policy
 

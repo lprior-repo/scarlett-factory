@@ -2,11 +2,11 @@
 # Disposable operator replay. No production provider, repository or database arguments.
 set -euo pipefail
 if (( $# > 1 )); then
-  echo 'Usage: verified-one.sh [publish|reject-receipt|reject-stale|reject-unsigned]' >&2
+  echo 'Usage: verified-one.sh [publish|reject-receipt|reject-stale|reject-unsigned|reject-expired|reject-policy|reject-authority]' >&2
   exit 2
 fi
 mode="${1-publish}"
-case "$mode" in publish|reject-receipt|reject-stale|reject-unsigned) ;; *) exit 2 ;; esac
+case "$mode" in publish|reject-receipt|reject-stale|reject-unsigned|reject-expired|reject-policy|reject-authority) ;; *) exit 2 ;; esac
 execution="${SCARLETT_WITNESS_EXECUTION:-live}"
 [[ "$execution" == live || "$execution" == scripted ]] || exit 2
 test "$(id -u)" -ne 0 || { echo 'Use an unprivileged Linux account.'; exit 1; }
@@ -274,7 +274,7 @@ for poll in {1..60}; do grep -q 'listening on' "$LAB/model.log" && break; sleep 
 provider="$(awk '/listening on/{print $4; exit}' "$LAB/model.log")"
 [[ "$provider" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
 else
-  instructions='This is an approved local addition correction. Use exactly one tool per response. Wait for each result. Do not add optional arguments. Execute these four calls in order, using the exact JSON arguments listed below. Copy the patch string verbatim: it ends at the closing brace, with no trailing newline or Git marker. After successful publication answer only Done. On a tool error stop. /no_think'
+  instructions='This is an approved local addition correction. Start with factory_read_file. Do not run any test until factory_apply_patch succeeds. Use exactly one tool per response. Wait for each result. Do not add optional arguments. Execute these four calls in order, using the exact JSON arguments listed below. Copy the patch string verbatim: it ends at the closing brace, with no trailing newline or Git marker. After successful publication answer only Done. On a tool error stop. /no_think'
   for i in 1 2 3 4; do
     instructions+=$'\n'"$i. ${tools[$i]} $(cat "$LAB/a$i")"
   done
@@ -375,10 +375,17 @@ for i in 1 2 3 4; do
       --argjson expires "$(( $(date +%s)+600 ))" \
       '. + $lease + {repository:$repository,branch:$branch,expires:$expires,approved:true}
        | if $mode=="reject-receipt" then .tree="wrong-tree"
+         elif $mode=="reject-expired" then .expires=1
+         elif $mode=="reject-policy" then .policy="unapproved-policy"
          elif $mode=="reject-stale" then .generation-=1 else . end' \
       "$LAB/evidence.json" >"$LAB/receipts/pending"
     if [[ "$mode" != reject-unsigned ]]; then
-      openssl pkeyutl -sign -rawin -inkey "$LAB/verifier.pem" -in "$LAB/receipts/pending" -out "$LAB/receipts/$tree.sig"
+      signer="$LAB/verifier.pem"
+      if [[ "$mode" == reject-authority ]]; then
+        signer="$LAB/untrusted.pem"
+        openssl genpkey -algorithm ED25519 -out "$signer"
+      fi
+      openssl pkeyutl -sign -rawin -inkey "$signer" -in "$LAB/receipts/pending" -out "$LAB/receipts/$tree.sig"
     fi
     mv "$LAB/receipts/pending" "$LAB/receipts/$tree.json"
     test -z "$(git -C "$mirror" for-each-ref "refs/heads/$branch")"
@@ -437,6 +444,11 @@ diff -q <(jq -S . "$LAB/before.json") <(jq -S . "$LAB/after.json")
 post_json "$automation" "$request" >"$LAB/repeated.json"
 jq -e '.status=="committed"' "$LAB/accepted.json" >/dev/null
 jq -e '.status=="replayed"' "$LAB/repeated.json" >/dev/null
+conflicting=$(jq -c '.arguments="Different work under the original request ID."' <<<"$request")
+status=$(curl --max-time 30 -sS --json "$conflicting" -o "$LAB/conflict.json" -w '%{http_code}' "$base$automation")
+test "$status" = 409
+jq -e --argjson request "$request" \
+  '.status=="rejected" and .code=="request_id_conflict" and .requestId==$request.requestId' "$LAB/conflict.json" >/dev/null
 test "$(read_db 'SELECT count(*) FROM factory_deferred_decisions')" = 1
 test "$(read_db 'SELECT count(*) FROM factory_pending_starts')" = 1
 # The remote verifier scans the complete public event record for leaked credentials.
@@ -452,7 +464,8 @@ jq -n --arg tree "$tree" --arg base "$pin" --arg commit "$(git -C "$mirror" rev-
   --argjson total_ms "$(( ($(cat "$LAB/t2")-$(cat "$LAB/llm-start")) / 1000000 ))" \
   --arg model "$live_model" --arg execution "$execution" \
   '{mode:"publish",model:$model,execution:$execution,base:$base,tree:$tree,commit:$commit,
-    test:"adds_pair",parent:"failed",published:"passed",replayed:true,model_ms:$model_ms,total_ms:$total_ms}' > "$LAB/result.json"
+    test:"adds_pair",parent:"failed",published:"passed",replayed:true,conflict_rejected:true,
+    model_ms:$model_ms,total_ms:$total_ms}' > "$LAB/result.json"
 echo "PASS base $pin tree $tree commit $(git -C "$mirror" rev-parse "$branch")"
 printf 'Time from request to closed run in ms %d\n' "$(( ($(cat "$LAB/t1")-$(cat "$LAB/t0")) / 1000000 ))"
 printf 'Time including restart, replay and fresh test in ms %d\n' "$(( ($(cat "$LAB/t2")-$(cat "$LAB/t0")) / 1000000 ))"
