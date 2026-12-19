@@ -154,13 +154,8 @@ impl ResponsesOnce {
         }
         let path = format!("{}{RESPONSES_PATH}", url.path().trim_end_matches('/'));
         url.set_path(&path);
-        let client = reqwest::Client::builder()
-            .no_proxy()
+        let client = super::base_client_builder()
             .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .referer(false)
-            .gzip(true)
-            .deflate(true)
             .connect_timeout(connect_timeout)
             .read_timeout(body_timeout)
             .build()

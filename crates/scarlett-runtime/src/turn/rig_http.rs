@@ -32,15 +32,19 @@ pub struct RigHttp {
     client: ReqwestClient,
 }
 
+fn base_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .referer(false)
+        .retry(reqwest::retry::never())
+        .gzip(true)
+        .deflate(true)
+}
+
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
-        let http = reqwest::Client::builder()
-            .no_proxy()
+        let http = base_client_builder()
             .redirect(reqwest::redirect::Policy::limited(20))
-            .referer(false)
-            .retry(reqwest::retry::never())
-            .gzip(true)
-            .deflate(true)
             .default_headers(fetch_default_headers())
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;

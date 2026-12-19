@@ -368,15 +368,6 @@ where
 {
     match state.run.next_step() {
         Ok(AgentRunStep::CallModel { .. }) => {
-            if state.steps >= MAX_STEPS {
-                return Ok(RoundControl::Break(finished(
-                    state.text.clone(),
-                    "tool-calls",
-                    state.steps,
-                    std::mem::take(&mut state.step_records),
-                    std::mem::take(&mut state.transcript),
-                )));
-            }
             if lifecycle.is_cancelled() {
                 return Err(TurnFailure::Other(FactoryError::new("turn was cancelled")));
             }
@@ -410,20 +401,11 @@ where
         Ok(AgentRunStep::CallTools { calls }) => {
             dispatch_tools(provider, authorizer, lifecycle, wire, tools, state, calls).await
         }
-        Ok(AgentRunStep::Done(_)) => Ok(RoundControl::Break(finished(
-            state.text.clone(),
-            state.finish_reason,
-            state.steps,
-            std::mem::take(&mut state.step_records),
-            std::mem::take(&mut state.transcript),
-        ))),
-        Err(PromptError::MaxTurns { .. }) => Ok(RoundControl::Break(finished(
-            state.text.clone(),
-            "tool-calls",
-            state.steps,
-            std::mem::take(&mut state.step_records),
-            std::mem::take(&mut state.transcript),
-        ))),
+        Ok(AgentRunStep::Done(_)) => Ok(RoundControl::Break(state.finish(None))),
+        Err(PromptError::MaxTurns { .. }) => {
+            state.finish_reason = "tool-calls";
+            Ok(RoundControl::Break(state.finish(None)))
+        }
         Err(error) => Err(run_error(error)),
     }
 }
@@ -470,15 +452,7 @@ where
                     name: call.name().to_string(),
                     input,
                 };
-                let mut output = finished(
-                    state.text.clone(),
-                    state.finish_reason,
-                    state.steps,
-                    std::mem::take(&mut state.step_records),
-                    std::mem::take(&mut state.transcript),
-                );
-                output.parked = Some(parked);
-                return Ok(RoundControl::Break(output));
+                return Ok(RoundControl::Break(state.finish(Some(parked))));
             }
         }
     }
@@ -513,20 +487,16 @@ where
     Ok(RoundControl::Continue)
 }
 
-fn finished<T>(
-    text: String,
-    finish_reason: &'static str,
-    steps: usize,
-    step_records: Vec<StepRecord>,
-    transcript: T,
-) -> TurnOutput<T> {
-    TurnOutput {
-        text,
-        finish_reason,
-        steps,
-        step_records,
-        transcript,
-        parked: None,
+impl<T: Default> TurnStart<T> {
+    fn finish(&mut self, parked: Option<ParkedCall>) -> TurnOutput<T> {
+        TurnOutput {
+            text: std::mem::take(&mut self.text),
+            finish_reason: self.finish_reason,
+            steps: self.steps,
+            step_records: std::mem::take(&mut self.step_records),
+            transcript: std::mem::take(&mut self.transcript),
+            parked,
+        }
     }
 }
 
