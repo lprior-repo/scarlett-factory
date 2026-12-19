@@ -46,6 +46,42 @@ struct Receipt {
     required_tests: Option<Vec<String>>,
 }
 
+/// Typed internal rejection reasons for an otherwise validly signed receipt.
+/// Every variant is classified before any push is attempted so publication can
+/// name why a signed receipt was refused instead of reporting one lump error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReceiptRejection {
+    /// Signed under a policy other than the accepted publication policy.
+    Policy,
+    /// Signed for a different worktree tree than the one being published.
+    Tree,
+    /// Signed without approval authority for this publication: wrong worker
+    /// or the independent approval bit is unset.
+    Authority,
+    /// Validly signed but stale: expired, or fenced out by a superseded
+    /// generation lease.
+    Stale,
+    /// Signed but some other bound field (task, base, branch, repository,
+    /// package, test evidence, toolchain, artifact) does not match exactly.
+    Mismatch,
+}
+
+impl ReceiptRejection {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Policy => "Verification receipt policy is not scarlett-cargo-v1",
+            Self::Tree => "Verification receipt tree does not match the published tree",
+            Self::Authority => {
+                "Verification receipt worker approval does not authorize this publication"
+            }
+            Self::Stale => {
+                "Verification receipt is signed stale: expired or fenced by a newer generation"
+            }
+            Self::Mismatch => "Verification receipt does not match this publication",
+        }
+    }
+}
+
 pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Result<(), String> {
     UnparsedPublicKey::new(&ED25519, binding.public_key)
         .verify(bytes, binding.signature)
@@ -75,9 +111,33 @@ pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Resul
         matches,
         receipt.tree == binding.tree,
     ) {
-        Ok(())
+        return Ok(());
+    }
+    Err(receipt_rejection(&receipt, binding, expires_in_window)
+        .message()
+        .to_owned())
+}
+
+/// Classifies why a signed receipt failed the publication gate, with a fixed
+/// precedence so callers get the most actionable reason first.
+fn receipt_rejection(
+    receipt: &Receipt,
+    binding: ReceiptBinding<'_>,
+    expires_in_window: bool,
+) -> ReceiptRejection {
+    if receipt.policy != "scarlett-cargo-v1" {
+        ReceiptRejection::Policy
+    } else if receipt.tree != binding.tree {
+        ReceiptRejection::Tree
+    } else if receipt.worker_id != binding.worker_id || !receipt.approved {
+        ReceiptRejection::Authority
+    } else if binding.generation == 0
+        || receipt.generation != binding.generation
+        || !expires_in_window
+    {
+        ReceiptRejection::Stale
     } else {
-        Err("Verification receipt does not match this publication".into())
+        ReceiptRejection::Mismatch
     }
 }
 
@@ -317,6 +377,77 @@ mod tests {
         assert!(verify_signed(&with(json!(["adds_pair", "adds_pair"])), expected).is_err());
         assert!(verify_signed(&with(json!([""])), expected).is_err());
         assert!(verify_signed(&with(json!(["   "])), expected).is_err());
+    }
+
+    #[test]
+    fn receipt_classifies_each_signed_rejection_reason_distinctly() {
+        let expected = binding();
+        let bytes = receipt(expected);
+        assert!(verify_signed(&bytes, expected).is_ok());
+
+        let mutate = |key: &str, value: serde_json::Value| {
+            let mut value_json: serde_json::Value =
+                serde_json::from_slice(&bytes).expect("valid JSON");
+            value_json[key] = value;
+            serde_json::to_vec(&value_json).expect("test JSON serializes")
+        };
+        let err_for = |bytes: &[u8], binding: ReceiptBinding<'_>| {
+            verify_signed(bytes, binding).expect_err("a mutated receipt must be rejected")
+        };
+
+        // Wrong policy: signed under an unaccepted policy schema.
+        assert_eq!(
+            err_for(&mutate("policy", json!("scarlett-cargo-v0")), expected),
+            "Verification receipt policy is not scarlett-cargo-v1"
+        );
+
+        // Wrong tree: signed for a different worktree than the one published.
+        assert_eq!(
+            err_for(&mutate("tree", json!("c".repeat(40))), expected),
+            "Verification receipt tree does not match the published tree"
+        );
+
+        // Authority: wrong worker, or the independent approval bit unset.
+        assert_eq!(
+            err_for(&mutate("worker_id", json!("worker-b")), expected),
+            "Verification receipt worker approval does not authorize this publication"
+        );
+        assert_eq!(
+            err_for(&mutate("approved", json!(false)), expected),
+            "Verification receipt worker approval does not authorize this publication"
+        );
+
+        // Signed stale: expired evidence, or evidence fenced by an older
+        // generation lease than the current one.
+        assert_eq!(
+            err_for(&mutate("expires", json!(100)), expected),
+            "Verification receipt is signed stale: expired or fenced by a newer generation"
+        );
+        let superseded = ReceiptBinding {
+            generation: 5,
+            ..expected
+        };
+        assert_eq!(
+            err_for(&bytes, superseded),
+            "Verification receipt is signed stale: expired or fenced by a newer generation"
+        );
+
+        // Every other bound field falls into the catch-all mismatch reason.
+        for (key, replacement) in [
+            ("task_id", json!("task-2")),
+            ("base", json!("d".repeat(40))),
+            ("branch", json!("workers/other")),
+            ("repository", json!("https://example.test/other.git")),
+            ("package", json!("other")),
+            ("toolchain", json!("stable-2026-11-01")),
+            ("artifact_id", json!("artifact-2")),
+        ] {
+            assert_eq!(
+                err_for(&mutate(key, replacement), expected),
+                "Verification receipt does not match this publication",
+                "{key}"
+            );
+        }
     }
 
     #[test]
@@ -600,8 +731,13 @@ mod tests {
 
         // Fresh evidence for the new tree and base verifies, and the retry
         // publishes only on a fresh allowed ref, never over the winner.
-        let fresh_binding =
-            race_binding(&remote, &candidate_a, &tree_rebased, "artifact-b-rebased", 5);
+        let fresh_binding = race_binding(
+            &remote,
+            &candidate_a,
+            &tree_rebased,
+            "artifact-b-rebased",
+            5,
+        );
         let fresh_evidence = receipt(fresh_binding);
         assert!(verify_signed(&fresh_evidence, fresh_binding).is_ok());
         let retry_target = "refs/heads/scarlett/loopback-race-2";
@@ -612,10 +748,7 @@ mod tests {
             format!("{rebased}\t{retry_target}")
         );
         assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate_a);
-        assert_eq!(
-            git_output(&bare, &["rev-parse", retry_target])?,
-            rebased
-        );
+        assert_eq!(git_output(&bare, &["rev-parse", retry_target])?, rebased);
         // Actual Git history: the published rematerialized commit's parent is
         // the winner, whose own parent is still the expected head.
         assert_eq!(
