@@ -397,6 +397,212 @@ mod tests {
         Ok(())
     }
 
+    struct LoopbackDaemon {
+        child: std::process::Child,
+    }
+
+    impl Drop for LoopbackDaemon {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// Serves `repo` (relative to `lab`) over loopback `git://` and returns its URL.
+    fn loopback_remote(
+        lab: &Path,
+        repo: &str,
+    ) -> Result<(LoopbackDaemon, String), Box<dyn std::error::Error>> {
+        for _ in 0..8 {
+            let port = {
+                let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+                listener.local_addr()?.port()
+            };
+            let mut child = Command::new("git")
+                .current_dir(lab)
+                .args([
+                    "daemon",
+                    "--listen=127.0.0.1",
+                    &format!("--port={port}"),
+                    &format!("--base-path={}", lab.display()),
+                    "--export-all",
+                    "--enable=receive-pack",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()?;
+            let url = format!("git://127.0.0.1:{port}/{repo}");
+            let mut ready = false;
+            for _ in 0..50 {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                ready = Command::new("git")
+                    .args(["ls-remote", &url])
+                    .output()
+                    .map(|out| out.status.success())
+                    .unwrap_or(false);
+                if ready {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if ready {
+                return Ok((LoopbackDaemon { child }, url));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Err("loopback git daemon never became ready".into())
+    }
+
+    /// Commits a candidate patch with pinned dates so two same-base candidates
+    /// produce distinct commit hashes.
+    fn candidate_commit(
+        seed: &Path,
+        name: &str,
+        date: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        fs::write(seed.join("value.txt"), format!("{name}\n"))?;
+        let status = Command::new("git")
+            .current_dir(seed)
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .args(["commit", "-qam", name])
+            .status()?;
+        if !status.success() {
+            return Err(format!("candidate commit {name} failed").into());
+        }
+        git_output(seed, &["rev-parse", "HEAD"])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn race_binding<'a>(
+        remote: &'a str,
+        expected_head: &'a str,
+        tree: &'a str,
+        artifact: &'a str,
+        generation: u64,
+    ) -> ReceiptBinding<'a> {
+        ReceiptBinding {
+            task_id: "task-1",
+            generation,
+            worker_id: "worker-a",
+            tree,
+            base: expected_head,
+            branch: "workers/change-1",
+            repository: remote,
+            package: "scarlett",
+            passed: 3,
+            toolchain: "stable-2026-12-01",
+            artifact_id: artifact,
+            public_key: &[0; 32],
+            signature: &[0; 64],
+            now: 100,
+        }
+    }
+
+    #[test]
+    fn loopback_race_elects_one_winner_and_blocks_the_stale_candidate_until_new_evidence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let lab_path = lab.path();
+        let seed = lab_path.join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let bare = lab_path.join("trusted-fixture.git");
+        git_output(
+            lab_path,
+            &[
+                "clone",
+                "--bare",
+                "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let (_daemon, remote) = loopback_remote(lab_path, "trusted-fixture.git")?;
+
+        // Two verified candidates, both built on the same expected head, with
+        // distinct commits.
+        let candidate_a = candidate_commit(&seed, "candidate-a", "@1700000000 +0000")?;
+        let tree_a = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+        git_output(&seed, &["reset", "-q", "--hard", &expected_head])?;
+        let candidate_b = candidate_commit(&seed, "candidate-b", "@1700000001 +0000")?;
+        let tree_b = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+        assert_ne!(candidate_a, candidate_b);
+        assert_ne!(tree_a, tree_b);
+
+        let binding_a = race_binding(&remote, &expected_head, &tree_a, "artifact-a", 4);
+        let binding_b = race_binding(&remote, &expected_head, &tree_b, "artifact-b", 4);
+        let evidence_a = receipt(binding_a);
+        let evidence_b = receipt(binding_b);
+        // Both candidates verified against the same expected head before racing.
+        assert!(verify_signed(&evidence_a, binding_a).is_ok());
+        assert!(verify_signed(&evidence_b, binding_b).is_ok());
+
+        let target = "refs/heads/scarlett/loopback-race";
+        let push = |commit: &str, target: &str| {
+            push_verified(
+                Command::new("git").current_dir(&seed),
+                &remote,
+                commit,
+                target,
+                || true,
+            )
+        };
+        assert!(git_output(&seed, &["ls-remote", &remote, target])?.is_empty());
+
+        // Exactly one candidate wins the race for the empty target.
+        push(&candidate_a, target)?;
+        assert_eq!(
+            git_output(&seed, &["ls-remote", &remote, target])?,
+            format!("{candidate_a}\t{target}")
+        );
+
+        // The losing candidate's verified push is blocked as stale; the winner's
+        // head must not move.
+        let stale = push(&candidate_b, target).expect_err("the losing candidate must be blocked");
+        assert!(stale.contains("re-run independent verification"), "{stale}");
+        assert_eq!(
+            git_output(&seed, &["ls-remote", &remote, target])?,
+            format!("{candidate_a}\t{target}")
+        );
+
+        // The stale evidence cannot be replayed after the generation advanced.
+        let replayed_binding = ReceiptBinding {
+            generation: 5,
+            ..binding_b
+        };
+        assert!(verify_signed(&evidence_b, replayed_binding).is_err());
+
+        // Fresh evidence for the new generation verifies, and the retry publishes
+        // only on a fresh target, never over the winner.
+        let fresh_binding = race_binding(&remote, &expected_head, &tree_b, "artifact-b", 5);
+        let fresh_evidence = receipt(fresh_binding);
+        assert!(verify_signed(&fresh_evidence, fresh_binding).is_ok());
+        let retry_target = "refs/heads/scarlett/loopback-race-2";
+        assert!(git_output(&seed, &["ls-remote", &remote, retry_target])?.is_empty());
+        push(&candidate_b, retry_target)?;
+        assert_eq!(
+            git_output(&seed, &["ls-remote", &remote, retry_target])?,
+            format!("{candidate_b}\t{retry_target}")
+        );
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate_a);
+        assert_eq!(
+            git_output(&bare, &["rev-parse", retry_target])?,
+            candidate_b
+        );
+        assert_eq!(
+            git_output(&bare, &["rev-parse", &format!("{target}^")])?,
+            expected_head
+        );
+        Ok(())
+    }
+
     fn git_output(cwd: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
         let output = Command::new("git").current_dir(cwd).args(args).output()?;
         if !output.status.success() {
