@@ -177,7 +177,7 @@ fn request_ops(request: &JobRequest, scope: &Scope) -> Result<Vec<OsString>, San
             validate_name(package, package_char)?;
             let mut argv = cargo_ops("test", package);
             if let Some(filter) = filter {
-                validate_name(filter, filter_char)?;
+                validate_filter(filter)?;
                 argv.push(OsString::from(filter.as_str()));
             }
             Ok(argv)
@@ -191,18 +191,14 @@ fn request_ops(request: &JobRequest, scope: &Scope) -> Result<Vec<OsString>, San
 }
 
 fn cargo_ops(subcommand: &str, package: &str) -> Vec<OsString> {
-    [
-        "cargo",
-        subcommand,
-        "--locked",
-        "--offline",
-        "--quiet",
-        "-p",
-        package,
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect()
+    let mut args = Vec::with_capacity(7);
+    args.extend(["cargo", subcommand, "--locked", "--offline"].map(OsString::from));
+    // Quiet libtest replaces named results with dots, losing mandatory-test evidence.
+    if subcommand == "check" {
+        args.push("--quiet".into());
+    }
+    args.extend(["-p", package].map(OsString::from));
+    args
 }
 
 fn probe_ops(probe: &Probe, scope: &Scope) -> Result<Vec<OsString>, SandboxError> {
@@ -271,6 +267,19 @@ fn validate_name(value: &str, allowed: fn(char) -> bool) -> Result<(), SandboxEr
             value: value.to_string(),
         })
     }
+}
+
+fn validate_filter(value: &str) -> Result<(), SandboxError> {
+    // A leading '-' makes cargo or libtest parse the filter as a flag
+    // (--doc, --release, --nocapture), collapsing the filtered command
+    // identity into a different run; only positional name filters keep
+    // "test this package, only these names".
+    if value.starts_with('-') {
+        return Err(SandboxError::InvalidName {
+            value: value.to_string(),
+        });
+    }
+    validate_name(value, filter_char)
 }
 
 fn ensure_present(path: &str) -> Result<(), SandboxError> {
@@ -491,7 +500,6 @@ mod tests {
                 OsString::from("test"),
                 OsString::from("--locked"),
                 OsString::from("--offline"),
-                OsString::from("--quiet"),
                 OsString::from("-p"),
                 OsString::from("tiny"),
                 OsString::from("mod::tests::harmless"),
@@ -577,13 +585,25 @@ mod tests {
             cpu_seconds: None,
         };
         let long = "a".repeat(65);
-        for bad in [Some(""), Some("mod test"), Some(long.as_str())] {
+        for bad in [
+            Some(""),
+            Some("mod test"),
+            Some(long.as_str()),
+            // A leading '-' turns the filter into a cargo/libtest flag,
+            // replacing the filtered run with a different command.
+            Some("--exact"),
+            Some("--doc"),
+            Some("--release"),
+            Some("--"),
+            Some("-"),
+        ] {
             assert!(matches!(
                 BwrapPlan::build(&spec(bad), &scope),
                 Err(SandboxError::InvalidName { value }) if value == bad.unwrap_or("")
             ));
         }
         assert!(BwrapPlan::build(&spec(Some("mod::tests")), &scope).is_ok());
+        assert!(BwrapPlan::build(&spec(Some("kebab-case::tests")), &scope).is_ok());
         Ok(())
     }
 

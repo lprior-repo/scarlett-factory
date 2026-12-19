@@ -212,7 +212,7 @@ fn test_count(name: &str, args: &Value, result: &Value) -> Option<u64> {
 
 #[test]
 fn publication_requires_real_test_counts() {
-    let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured"});
+    let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"});
     assert_eq!(test_count("run_cargo_test", &json!({}), &ok), Some(1));
     assert_eq!(test_count("run_cargo_check", &json!({}), &ok), None);
     assert_eq!(
@@ -220,8 +220,9 @@ fn publication_requires_real_test_counts() {
         None
     );
     for n in [
-        "0 passed; 0 failed; 0 ignored;",
-        "1 passed; 0 failed; 1 ignored;",
+        "0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s",
     ] {
         let mut result = ok.clone();
         result["stdout"] = json!(format!("test result: ok. {n}"));
