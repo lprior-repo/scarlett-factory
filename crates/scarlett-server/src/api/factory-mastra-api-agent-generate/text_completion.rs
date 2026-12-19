@@ -2,7 +2,7 @@ use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
-use super::usage::{anthropic_usage, has_counts, js_count, js_number};
+use super::usage::{anthropic_usage, chat_usage};
 use super::{AgentProvider, ChatProvider};
 use axum::http::HeaderMap;
 use scarlett_runtime::turn::turn_wire::WireKind;
@@ -375,37 +375,6 @@ fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<V
         _ => json!({}),
     };
     Some(json!({(chat.name()):metadata}))
-}
-
-fn chat_usage(chat: ChatProvider, response: &Value) -> Value {
-    let raw = &response["usage"];
-    if !has_counts(raw, &["prompt_tokens", "completion_tokens", "total_tokens"]) {
-        return json!({});
-    }
-    let input = js_count(&raw["prompt_tokens"]);
-    let output = js_count(&raw["completion_tokens"]);
-    let total = raw["total_tokens"].as_f64().unwrap_or(input + output);
-    let mut result = json!({
-        "inputTokens":js_number(input),
-        "outputTokens":js_number(output),
-        "totalTokens":js_number(total),
-        "raw":{
-            "inputTokens":{"total":js_number(input),"noCache":js_number(input)},
-            "outputTokens":{"total":js_number(output),"text":js_number(output)},
-            "raw":raw
-        }
-    });
-    if !matches!(chat, ChatProvider::Groq | ChatProvider::Mistral) {
-        let cached = js_count(&raw["prompt_tokens_details"]["cached_tokens"]);
-        let reasoning = js_count(&raw["completion_tokens_details"]["reasoning_tokens"]);
-        result["cachedInputTokens"] = js_number(cached);
-        result["reasoningTokens"] = js_number(reasoning);
-        result["raw"]["inputTokens"]["cacheRead"] = js_number(cached);
-        result["raw"]["inputTokens"]["noCache"] = js_number(input - cached);
-        result["raw"]["outputTokens"]["reasoning"] = js_number(reasoning);
-        result["raw"]["outputTokens"]["text"] = js_number(output - reasoning);
-    }
-    result
 }
 
 fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
