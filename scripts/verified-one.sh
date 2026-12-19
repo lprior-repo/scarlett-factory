@@ -8,7 +8,7 @@ case "${SCARLETT_WITNESS_EXECUTION:-live}" in
   *) exit 2 ;;
 esac
 case "${1-publish}" in
-  publish|reject-receipt|reject-stale|reject-unsigned|reject-expired|reject-policy|reject-authority) ;;
+  publish|reject-receipt|reject-stale|reject-unsigned|reject-expired|reject-policy|reject-authority|reject-inference) ;;
   *) exit 2 ;;
 esac
 exec "${CARGO_TARGET_DIR:?set an absolute target dir}/debug/examples/acceptance" "$execution" "${1-publish}"

@@ -12,14 +12,14 @@ const LIVE_PROVIDER: &str = "http://127.0.0.1:11001";
 
 /// Disjoint, contiguous phase clock: each `mark` records the time since the previous mark,
 /// so the phases always account for `total_ms` (up to millisecond truncation).
-struct Phases {
+pub(super) struct Phases {
     origin: Instant,
     last: Instant,
     rows: Map<String, Value>,
 }
 
 impl Phases {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let now = Instant::now();
         Self {
             origin: now,
@@ -27,13 +27,13 @@ impl Phases {
             rows: Map::new(),
         }
     }
-    fn mark(&mut self, name: &str) {
+    pub(super) fn mark(&mut self, name: &str) {
         let now = Instant::now();
         self.rows
             .insert(name.to_owned(), json!((now - self.last).as_millis()));
         self.last = now;
     }
-    fn finish(mut self) -> Map<String, Value> {
+    pub(super) fn finish(mut self) -> Map<String, Value> {
         let total = (self.last - self.origin).as_millis();
         self.rows.insert("total_ms".to_owned(), json!(total));
         self.rows

@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use rig_core::catalog::ModelFacts;
 use rig_core::completion::message::ToolChoice;
 use rig_core::completion::{
-    CompletionRequest, CompletionResponse, Effort, GenerationOptions, Reasoning,
+    CompletionRequest, CompletionResponse, Effort, FinishReason, GenerationOptions, Reasoning,
 };
 use rig_core::prelude::{Message, ProviderError, Tool};
 use rig_core::providers::anthropic::AnthropicConfig;
@@ -505,6 +505,21 @@ impl RigChatStream {
         &mut self,
         response: &CompletionResponse,
     ) -> Option<Result<Value, FactoryError>> {
+        // Rig normalizes Chat Completions' `delta.refusal` to text events;
+        // the completed response's raw document is where its source survives.
+        let refusal = response
+            .raw
+            .pointer("/choices/0/message/refusal")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty());
+        let content_filtered = response.finish_reason() == Some(FinishReason::ContentFilter);
+        if refusal || content_filtered {
+            if let Some(redactor) = &mut self.stream_redactor {
+                redactor.cancel();
+            }
+            return Some(Err(FactoryError::new("provider refused completion".to_owned())));
+        }
+
         let usage = usage_chunk(&response.usage);
         if let Some(redactor) = &mut self.stream_redactor {
             match redactor.push("", true) {

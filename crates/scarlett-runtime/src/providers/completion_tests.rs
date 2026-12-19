@@ -15,6 +15,16 @@ const OPENAI_ZERO_PRICE: &str = concat!(
     "data: [DONE]\n\n",
 );
 
+const OPENAI_REFUSAL: &str = concat!(
+    "data: {\"id\":\"msg_refusal\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"fixture refusal detail\"},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+
+const OPENAI_CONTENT_FILTER: &str = concat!(
+    "data: {\"id\":\"msg_refusal\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+
 #[derive(Clone)]
 struct FixtureTransport(Bytes);
 
@@ -293,6 +303,20 @@ fn replay_chat(sse: impl Into<Bytes>) -> Replay {
     Replay::new("gateway", || {
         Model::new(wire, FixtureTransport(sse.into())).stream(CompletionRequest::new("hello"))
     })
+}
+
+#[test]
+fn openai_chat_refusal_ends_the_adapter_stream_with_a_generic_failure() {
+    for fixture in [OPENAI_REFUSAL, OPENAI_CONTENT_FILTER] {
+        let mut replay = replay_chat(fixture);
+        let result = replay.stream.by_ref().collect::<Result<Vec<_>, _>>();
+
+        let Err(error) = result else {
+            panic!("a provider refusal must fail the chat stream");
+        };
+        assert_eq!(error.to_string(), "provider refused completion");
+        assert!(replay.stream.next().is_none());
+    }
 }
 
 #[test]

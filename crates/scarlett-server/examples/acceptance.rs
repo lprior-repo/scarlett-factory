@@ -19,6 +19,8 @@ mod proposal;
 mod setup;
 #[path = "acceptance/witness.rs"]
 mod witness;
+#[path = "acceptance/refusal.rs"]
+mod refusal;
 use lab::{ChildGuard, Lab, http_status, output};
 use witness::verify;
 
@@ -31,7 +33,7 @@ const TOOLS: [&str; 4] = [
     "factory_publish",
 ];
 
-const CASES: [&str; 7] = [
+const CASES: [&str; 8] = [
     "publish",
     "reject-unsigned",
     "reject-receipt",
@@ -39,6 +41,7 @@ const CASES: [&str; 7] = [
     "reject-expired",
     "reject-policy",
     "reject-authority",
+    "reject-inference",
 ];
 
 fn proposal_source(transcript: &Value, model: &str) -> Result<String> {
@@ -123,6 +126,10 @@ mod tests {
             record["replay_ms"] = json!(3);
             record["checkout_ms"] = json!(8);
             record["total_ms"] = json!(87);
+        } else if mode == "reject-inference" {
+            record.as_object_mut().unwrap().remove("intake_ms");
+            record["closeout_ms"] = json!(1);
+            record["total_ms"] = json!(66);
         } else {
             record["closeout_ms"] = json!(1);
             record["total_ms"] = json!(73);
@@ -283,10 +290,19 @@ const REJECT_PHASES: [&str; 6] = [
     "execution_ms",
     "closeout_ms",
 ];
+const REFUSAL_PHASES: [&str; 5] = [
+    "setup_ms",
+    "model_ms",
+    "provider_ms",
+    "execution_ms",
+    "closeout_ms",
+];
 
 fn phase_names(mode: &str) -> &'static [&'static str] {
     if mode == "publish" {
         &PUBLISH_PHASES
+    } else if mode == "reject-inference" {
+        &REFUSAL_PHASES
     } else {
         &REJECT_PHASES
     }
@@ -393,8 +409,12 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
 fn run_case(mode: &str, execution: &str, target: &Path) -> Result<Value> {
     let start = Instant::now();
     let lab = Lab::new(target, mode, execution)?;
-    witness::exercise(&lab)?;
-    let record = evidence(&lab.dir, mode, execution)?;
+    let record = if mode == "reject-inference" {
+        refusal::exercise(&lab, execution)?
+    } else {
+        witness::exercise(&lab)?;
+        evidence(&lab.dir, mode, execution)?
+    };
     let elapsed = start.elapsed().as_millis();
     check_metrics(&record, mode, elapsed)?;
     Ok(json!({"case":mode,"elapsed_ms":elapsed,"evidence":record}))
@@ -432,8 +452,17 @@ fn run(report: &mut Value) -> Result<()> {
     let source = revision()?;
     report["source_head"] = json!(source);
     report["lock_blake3"] = json!(blake3::hash(&fs::read("Cargo.lock")?).to_hex().as_str());
-    report["proposal"] = json!("live");
-    report["tool_requests"] = json!(execution);
+    let refusal_only = modes == ["reject-inference"];
+    report["proposal"] = if refusal_only {
+        json!("refusal-fixture")
+    } else {
+        json!("live")
+    };
+    report["tool_requests"] = if refusal_only {
+        json!("none")
+    } else {
+        json!(execution)
+    };
     let mut cases = Vec::with_capacity(modes.len());
     for &mode in modes {
         let result = run_case(mode, execution, &target);

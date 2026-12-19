@@ -95,7 +95,7 @@ impl Lab {
             !rustix::process::getuid().is_root(),
             "unprivileged account required"
         );
-        for port in [4218, 4219, 45731, 55981] {
+        for port in [4218, 4219, 11002, 45731, 55981] {
             TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
                 .with_context(|| format!("private fixture port {port} unavailable"))?;
         }
@@ -369,7 +369,7 @@ impl Lab {
 
 fn request(lab: &Lab, port: u16, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
     ensure!(
-        matches!(port, 4218 | 4219 | 11001) && path.starts_with('/'),
+        matches!(port, 4218 | 4219 | 11001 | 11002) && path.starts_with('/'),
         "unexpected fixture destination"
     );
     let mut cmd = lab.cmd("curl");
