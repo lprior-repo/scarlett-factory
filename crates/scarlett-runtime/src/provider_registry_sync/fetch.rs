@@ -28,7 +28,12 @@ where
 }
 
 async fn attempt(client: &reqwest::Client, url: &str, transform: Transform) -> Option<Gateway> {
-    let response = client.get(url).send().await.ok()?;
+    let response = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?;
     if !response.status().is_success() {
         return None;
     }

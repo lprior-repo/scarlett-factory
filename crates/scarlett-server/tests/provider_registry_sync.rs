@@ -236,6 +236,37 @@ async fn failed_gateway_retries_three_times_and_writes_nothing() -> TestResult {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn stalled_gateway_exhausts_its_budget_without_replacing_the_registry() -> TestResult {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    // Keep the listener open without answering either upstream.
+    let upstreams = Upstreams {
+        models_dev_url: format!("http://{address}/models-dev"),
+        netlify_url: format!("http://{address}/netlify"),
+        mastra: None,
+    };
+    let dir = tempfile::tempdir()?;
+    let targets = targets(dir.path());
+    std::fs::create_dir_all(
+        targets
+            .global_json
+            .parent()
+            .ok_or("missing cache directory")?,
+    )?;
+    std::fs::write(&targets.global_json, b"previous")?;
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let result = tokio::time::timeout(
+        Duration::from_secs(75),
+        sync_once(&client, &upstreams, &targets),
+    )
+    .await??;
+    assert_eq!(result, Outcome::SkippedGatewayFailed);
+    assert_eq!(std::fs::read(&targets.global_json)?, b"previous");
+    assert!(!targets.refresh_time.exists());
+    Ok(())
+}
+
 #[tokio::test]
 async fn failing_gateway_is_retried_then_the_next_gateway_is_requested() -> TestResult {
     const TOLERANCE_MS: i64 = 250;
