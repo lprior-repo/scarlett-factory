@@ -1441,4 +1441,62 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn target_cache_slot_is_held_until_release_and_recovers() -> Result<(), Box<dyn Error>> {
+        let worktree = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        fs::write(
+            worktree.path().join("Cargo.toml"),
+            "[package]\nname='tiny'\n",
+        )?;
+        let key = tree_digest(worktree.path()).ok_or("missing workspace fingerprint")?;
+        let store = CompilerImageStore::new(cache.path())?;
+        let request = crate::sandbox::JobRequest::CargoTest {
+            package: String::from("tiny"),
+            filter: None,
+        };
+        let private = cache.path().join("private-slot");
+        let held = store
+            .prepare_target(
+                worktree.path(),
+                worktree.path(),
+                Some(&key),
+                None,
+                "toolchain",
+                &request,
+                &private,
+            )?
+            .ok_or("target caching unexpectedly disabled")?;
+        // While the live job holds the slot, an identical second job must see
+        // it busy instead of blocking or double-acquiring the same cache.
+        assert!(
+            store
+                .prepare_target(
+                    worktree.path(),
+                    worktree.path(),
+                    Some(&key),
+                    None,
+                    "toolchain",
+                    &request,
+                    &private,
+                )?
+                .is_none()
+        );
+        drop(held);
+        // Cleanup released the slot: the next identical job must acquire it.
+        let recovered = store
+            .prepare_target(
+                worktree.path(),
+                worktree.path(),
+                Some(&key),
+                None,
+                "toolchain",
+                &request,
+                &private,
+            )?
+            .ok_or("released slot was not recovered")?;
+        recovered.publish(false);
+        Ok(())
+    }
 }

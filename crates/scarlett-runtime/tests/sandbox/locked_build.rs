@@ -192,8 +192,36 @@ async fn cancellation_leaves_no_process_group_member() -> TestResult {
     }
     let outcome = handle.await??;
     assert_eq!(outcome.status, JobStatus::Cancelled);
-    let pgid = outcome.process_group.ok_or("missing process group")?;
+    let pgid = outcome
+        .process_group
+        .ok_or("no child started before cancel")?;
     assert!(!has_process_group_member(pgid), "surviving pgid {pgid}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_while_queued_never_starts_the_child() -> TestResult {
+    let worktree = tempfile::tempdir()?;
+    let temp = tempfile::tempdir()?;
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    if tx.send(true).is_err() {
+        return Err("cancel send failed".into());
+    }
+    let outcome = supervisor::run(
+        spec(
+            worktree.path(),
+            temp.path(),
+            JobRequest::Probe(Probe::Sleep { millis: 30_000 }),
+        )?,
+        rx,
+    )
+    .await?;
+    assert_eq!(outcome.status, JobStatus::Cancelled);
+    assert_eq!(
+        outcome.process_group, None,
+        "a cancellation queued before start must not spawn a child"
+    );
+    assert!(outcome.stdout.is_empty() && outcome.stderr.is_empty());
     Ok(())
 }
 

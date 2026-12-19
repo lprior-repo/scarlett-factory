@@ -26,11 +26,45 @@ enum Completion {
     WaitFailed(String),
 }
 
+/// Outcome for a job cancelled before its child was spawned: no process
+/// group exists, so `process_group` stays `None` to mark "never started".
+fn cancelled_outcome(started: Instant) -> JobOutcome {
+    JobOutcome {
+        status: JobStatus::Cancelled,
+        stdout: String::new(),
+        stderr: String::new(),
+        exit_code: None,
+        duration_millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        process_group: None,
+    }
+}
+
+fn spawn_if_active(
+    command: &mut tokio::process::Command,
+    cancel: &watch::Receiver<bool>,
+) -> Result<Option<tokio::process::Child>, SandboxError> {
+    // Serialize the spawn decision with watch::Sender::send, not just its initial read.
+    let cancelled = cancel.borrow();
+    if *cancelled {
+        return Ok(None);
+    }
+    command
+        .spawn()
+        .map(Some)
+        .map_err(|error| SandboxError::Spawn {
+            message: error.to_string(),
+        })
+}
+
 pub async fn run(
     spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
+    // A job cancelled while queued must not pay for staging or start a child.
+    if *cancel.borrow() {
+        return Ok(cancelled_outcome(started));
+    }
     let configured = Scope::new(spec.roots.clone())?;
     let job = tempfile::Builder::new()
         .prefix("job-")
@@ -123,10 +157,13 @@ pub async fn run(
         .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|error| SandboxError::Spawn {
-        message: error.to_string(),
-    })?;
+    let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {
+        return Ok(cancelled_outcome(started));
+    };
     let Some(pgid) = child.id() else {
+        // Never leave an unattended sandbox child behind on the no-pid path.
+        let _ = child.start_kill();
+        let _ = child.wait().await;
         return Err(SandboxError::Spawn {
             message: String::from("sandbox child has no pid"),
         });
@@ -721,6 +758,15 @@ mod tests {
     use super::{lock_packages, stage_vendor_from};
     use crate::sandbox::compiler_image::toolchain_root;
     use crate::sandbox::{SandboxError, Toolchain};
+
+    #[tokio::test]
+    async fn cancellation_after_command_setup_prevents_spawn() -> Result<(), Box<dyn Error>> {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let mut command = tokio::process::Command::new("/usr/bin/true");
+        tx.send(true)?;
+        assert!(super::spawn_if_active(&mut command, &rx)?.is_none());
+        Ok(())
+    }
 
     #[test]
     fn configured_cargo_must_match_the_staged_toolchain() {
