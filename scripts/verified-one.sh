@@ -414,6 +414,10 @@ if [[ "$mode" != publish ]]; then
     (any(.[]; .type=="tool_end" and .toolCallId==$id)|not)' <<<"$events" >/dev/null
   test -z "$(git -C "$mirror" for-each-ref "refs/heads/$branch")"
   ! grep -q 'git-receive-pack' "$LAB/requests" || fail_witness "rejected publish contacted receive-pack"
+  jq -n --arg mode "$mode" --arg execution "$execution" --arg model "$live_model" \
+    --arg base "$pin" --arg tree "$tree" \
+    '{mode:$mode,execution:$execution,model:$model,base:$base,tree:$tree,
+      terminal:"error",branch_created:false,receive_pack:false}' >"$LAB/result.json"
   echo "PASS $mode ended in error and no branch was created"
   exit 0
 fi
@@ -447,7 +451,7 @@ jq -n --arg tree "$tree" --arg base "$pin" --arg commit "$(git -C "$mirror" rev-
   --argjson model_ms "$(( ($(cat "$LAB/llm-end")-$(cat "$LAB/llm-start")) / 1000000 ))" \
   --argjson total_ms "$(( ($(cat "$LAB/t2")-$(cat "$LAB/llm-start")) / 1000000 ))" \
   --arg model "$live_model" --arg execution "$execution" \
-  '{model:$model,execution:$execution,base:$base,tree:$tree,commit:$commit,
+  '{mode:"publish",model:$model,execution:$execution,base:$base,tree:$tree,commit:$commit,
     test:"adds_pair",parent:"failed",published:"passed",replayed:true,model_ms:$model_ms,total_ms:$total_ms}' > "$LAB/result.json"
 echo "PASS base $pin tree $tree commit $(git -C "$mirror" rev-parse "$branch")"
 printf 'Time from request to closed run in ms %d\n' "$(( ($(cat "$LAB/t1")-$(cat "$LAB/t0")) / 1000000 ))"

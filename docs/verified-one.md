@@ -21,6 +21,8 @@ cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scar
 bash scripts/with-compiler.sh bash scripts/verified-one.sh
 ```
 
+For all four cases in one invocation, use `cargo run --locked -p scarlett-server --example acceptance -- live` from the checkout root with the same debug binaries and fixture prerequisites. Use `hybrid` instead to request a live proposal and scripted tool calls. Neither mode falls back to the other. The Rust driver runs the disposable shell fixture, stops on failure, and writes a JSON verdict to stdout with the checkout HEAD, lockfile digest, timings and case records. HEAD identifies the checkout, not the provenance of prebuilt binaries. Private lab paths go to stderr. This checks guided execution with explicit approvals, not autonomous release.
+
 1. Inspect the local review certificate. Require complete deterministic evidence and zero model reviews. Force the strict reviewer offline and require a rejected certificate. This separately tests reviewer availability handling. The board reviews its configured Verified Factory source files.
 2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.
 3. Submit the failing Rust source to Qwen through Scarlett and Rig. Require a persisted answer from that model. Accept a narrow expression or matching function, derive a diff and record the expected tree. An invalid answer stops the run.

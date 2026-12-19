@@ -168,6 +168,18 @@ struct ReadyCall {
     args: Value,
 }
 
+fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {
+    let choice = &chunk["choices"][0];
+    if choice["finish_reason"] == "content_filter"
+        || choice["delta"]["refusal"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    {
+        return Err(FactoryError::new("provider refused completion"));
+    }
+    Ok(chunk)
+}
+
 enum Next {
     Tools,
     Finish(&'static str),
@@ -388,7 +400,7 @@ impl Turn<'_, '_> {
         let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
         let mut first = true;
         for chunk in chunks {
-            let chunk = match chunk {
+            let chunk = match chunk.and_then(reject_refused_completion) {
                 Ok(chunk) => chunk,
                 Err(_) if self.cancelled() => {
                     return self

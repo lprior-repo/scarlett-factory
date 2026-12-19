@@ -1103,6 +1103,26 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
 
 #[test]
 fn interrupted_provider_stream_persists_user_and_redacted_error_not_partial_reply() -> TestResult {
+    for (terminal, reason) in [
+        (
+            json!({"fixtureReadFailure":"private upstream diagnostic"}),
+            "private upstream diagnostic",
+        ),
+        (
+            json!({"choices":[{"delta":{"refusal":"private refusal","tool_calls":[{"index":0,"id":"bad","function":{"name":"read","arguments":"{}"}}]}}]}),
+            "provider refused completion",
+        ),
+        (
+            json!({"choices":[{"delta":{},"finish_reason":"content_filter"}]}),
+            "provider refused completion",
+        ),
+    ] {
+        assert_provider_failure(terminal, reason)?;
+    }
+    Ok(())
+}
+
+fn assert_provider_failure(terminal: Value, reason: &str) -> TestResult {
     let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
     let case = first_approval_case(&fixture)?;
     let mut config = case_config(&fixture, case)?;
@@ -1111,7 +1131,7 @@ fn interrupted_provider_stream_persists_user_and_redacted_error_not_partial_repl
     let provider = ScriptedProvider {
         steps: vec![json!({"kind":"stream", "chunks":[
             {"choices":[{"delta":{"content":"incomplete draft"}}]},
-            {"fixtureReadFailure":"private upstream diagnostic"}
+            terminal
         ]})],
         next: Cell::new(0),
         bodies: RefCell::new(Vec::new()),
@@ -1138,8 +1158,13 @@ fn interrupted_provider_stream_persists_user_and_redacted_error_not_partial_repl
     });
     assert_eq!(
         result.err().ok_or("fault reported as success")?.to_string(),
-        "private upstream diagnostic"
+        reason
     );
+    assert_eq!(provider.next.get(), 1);
+    assert!(!events.iter().any(|e| matches!(
+        e["type"].as_str(),
+        Some("tool_start" | "tool_approval_required")
+    )));
     let [user, error] = sink.0.as_slice() else {
         return Err("expected the user's prompt and one failed reply".into());
     };
