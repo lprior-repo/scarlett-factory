@@ -10,8 +10,9 @@ pub fn default_om_model_id(env_value: Option<&str>) -> String {
     env_value.unwrap_or(FALLBACK_OM_MODEL_ID).to_owned()
 }
 
-fn auto_model_for_provider(provider: &str) -> Option<&'static str> {
+fn auto_model_for_provider<'a>(provider: &str, google_model: &'a str) -> Option<&'a str> {
     match provider {
+        "google" => Some(google_model).filter(|model| !model.is_empty()),
         "anthropic" => Some("anthropic/claude-haiku-4-5"),
         "openai" | "openai-codex" => Some("openai/gpt-6-luna"),
         "deepseek" => Some("deepseek/deepseek-v4-flash"),
@@ -24,7 +25,7 @@ pub fn resolve_auto_model_id(
     google_model: &str,
     can_use_provider: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    if can_use_provider("google") {
+    if can_use_provider("google") && !google_model.is_empty() {
         return Some(google_model.to_owned());
     }
     let main = main_model_id.filter(|id| !id.is_empty())?;
@@ -35,7 +36,7 @@ pub fn resolve_auto_model_id(
     };
     let rest = &main[prefix.len()..];
     let provider = rest.split('/').next().unwrap_or("");
-    match auto_model_for_provider(provider) {
+    match auto_model_for_provider(provider, google_model) {
         Some(pick) => Some(format!("{prefix}{pick}")),
         None => Some(main.to_owned()),
     }
@@ -321,6 +322,22 @@ mod tests {
                 "current={current:?}"
             );
         }
+    }
+
+    #[test]
+    fn google_provider_current_replaces_with_default_when_google_unusable() {
+        // Mirrors oracle vector resolveAutoOMModelId("google/gemini-x", {})
+        // -> "google/gemini-3.5-flash": a google-provider main model must be
+        // swapped for the default even when google is not usable.
+        assert_eq!(
+            resolve_auto_om_model_id(Some("google/gemini-x"), FALLBACK_OM_MODEL_ID, &none_usable),
+            FALLBACK_OM_MODEL_ID
+        );
+        // Empty default google must not short-circuit the provider walk.
+        assert_eq!(
+            resolve_auto_om_model_id(Some("anthropic/claude-sonnet-4-5"), "", &google_usable),
+            "anthropic/claude-haiku-4-5"
+        );
     }
 
     #[test]
