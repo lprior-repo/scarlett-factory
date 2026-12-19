@@ -545,6 +545,50 @@ async fn delta_rollback_hides_open_transaction_root_and_keeps_committed_one()
 }
 
 #[tokio::test]
+async fn trace_list_status_treats_json_null_error_as_absent() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    insert_root(
+        &fx.pool,
+        "json-null-error",
+        "root",
+        "2026-01-01 10:00:00",
+        Some("2026-01-01 10:00:05"),
+    )
+    .await?;
+    insert_root(
+        &fx.pool,
+        "object-error",
+        "root",
+        "2026-01-01 11:00:00",
+        Some("2026-01-01 11:00:05"),
+    )
+    .await?;
+    sqlx::query(r#"UPDATE mastra_ai_spans SET error = 'null'::jsonb WHERE "traceId" = 'json-null-error'"#)
+        .execute(&fx.pool)
+        .await?;
+    sqlx::query(r#"UPDATE mastra_ai_spans SET error = '{"message":"failed"}'::jsonb WHERE "traceId" = 'object-error'"#)
+        .execute(&fx.pool)
+        .await?;
+
+    let (status, success) = get_json(&router, "/api/observability/traces?status=success").await?;
+    assert_eq!(status, StatusCode::OK);
+    let success_spans = success["spans"].as_array().ok_or("spans missing")?;
+    assert_eq!(success_spans.len(), 1);
+    assert_eq!(success_spans[0]["traceId"], json!("json-null-error"));
+    assert_eq!(success_spans[0]["status"], json!("success"));
+
+    let (status, errors) = get_json(&router, "/api/observability/traces?status=error").await?;
+    assert_eq!(status, StatusCode::OK);
+    let error_spans = errors["spans"].as_array().ok_or("spans missing")?;
+    assert_eq!(error_spans.len(), 1);
+    assert_eq!(error_spans[0]["traceId"], json!("object-error"));
+    assert_eq!(error_spans[0]["status"], json!("error"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn delta_latest_root_change_wins_over_older_root_of_same_trace() -> Result<(), Box<dyn Error>>
 {
     let fx = fixture().await?;
