@@ -379,19 +379,21 @@ pub fn cmd_run_factory_agent_stream_cancel_native_only(args: &[String]) -> Resul
         );
     }
     let source_root = fs::canonicalize(&args[0]).map_err(|e| format!("resolve source: {e}"))?;
-    let root = parity_root()?;
     let target_root = env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| {
         let tmp = env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
         format!("{tmp}/scarlett-stream-cancel-native-target")
     });
     fs::create_dir_all(&target_root).map_err(|e| format!("mkdir {target_root}: {e}"))?;
-    let manifest = root.join("../app/Cargo.toml");
+    let repo = repo_root()?;
+    let manifest = repo.join("Cargo.toml");
     let status = Command::new("cargo")
         .args([
             "build",
             "--locked",
             "--manifest-path",
             &manifest.to_string_lossy(),
+            "--package",
+            "scarlett-server",
             "--bin",
             "dev",
         ])
@@ -412,21 +414,24 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("--inner") {
         let lab = PathBuf::from(env::var("LAB").map_err(|_| "LAB required".to_string())?);
         let cargo_bin = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let crate_dir = PathBuf::from(env::var("CRATE").map_err(|_| "CRATE required".to_string())?);
         fs::create_dir_all(lab.join("pgsock")).map_err(|e| format!("mkdir pgsock: {e}"))?;
         fs::create_dir_all(lab.join("home")).map_err(|e| format!("mkdir home: {e}"))?;
         fs::create_dir_all(lab.join("target")).map_err(|e| format!("mkdir target: {e}"))?;
         let mut pg = PgCluster::from_existing(&lab, DEFAULT_PG_PORT);
         pg.start(30)?;
+        let workspace_root = repo_root()?;
         let status = Command::new(&cargo_bin)
             .args([
                 "test",
                 "--locked",
                 "--offline",
                 "--manifest-path",
-                &crate_dir.join("Cargo.toml").to_string_lossy(),
+                &workspace_root.join("Cargo.toml").to_string_lossy(),
+                "--package",
+                "scarlett-runtime",
                 "--test",
-                "controller_turn_messages",
+                "turn_pg_turn_storage",
+                "scoped_turn_",
                 "--",
                 "--ignored",
             ])
@@ -435,7 +440,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
                 "postgres://factory@127.0.0.1:54339/postgres",
             )
             .status()
-            .map_err(|e| format!("cargo test controller_turn_messages: {e}"))?;
+            .map_err(|e| format!("cargo test pg::controller_turn_messages: {e}"))?;
         pg.stop();
         if !status.success() {
             return Err(format!("controller_turn_messages exited with {status}"));
@@ -443,8 +448,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let root = parity_root()?;
-    let crate_dir = root.join("../mastra-pg");
+    let workspace_root = repo_root()?;
     let lab = TempDir::new("pg")?;
     let lab_path = lab.path();
     let _pg = PgCluster::init(lab_path, DEFAULT_PG_PORT)?;
@@ -456,7 +460,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
     let home_str = lab_path.join("home").to_string_lossy().into_owned();
     let target_str = lab_path.join("target").to_string_lossy().into_owned();
     let lab_str = lab_path.to_string_lossy().into_owned();
-    let crate_str = crate_dir.to_string_lossy().into_owned();
+    let repo_str = workspace_root.to_string_lossy().into_owned();
 
     run_self_in_bwrap(
         lab_path,
@@ -469,7 +473,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
             ("CARGO_TARGET_DIR", &target_str),
             ("LAB", &lab_str),
             ("CARGO", "cargo"),
-            ("CRATE", &crate_str),
+            ("SCARLETT_REPO_ROOT", &repo_str),
         ],
         &["run-scoped-turn-lab", "--inner"],
     )
@@ -751,7 +755,7 @@ pub fn cmd_run_dispatch_turn(args: &[String]) -> Result<(), String> {
 pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
     let repo = repo_root()?;
     let mut build = env::var("SCARLETT_NATIVE_BINARY")
-        .unwrap_or_else(|_| format!("{}/target/debug/dev", repo.display()));
+        .unwrap_or_else(|_| repo.join("target/debug/dev").display().to_string());
     let mut port = env_u16("SCARLETT_REPLAY_PORT", 43119)?;
     let mut timeout: u64 = env::var("SCARLETT_REPLAY_TIMEOUT")
         .ok()

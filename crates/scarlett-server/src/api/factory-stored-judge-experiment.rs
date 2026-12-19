@@ -1,0 +1,326 @@
+use std::collections::{BTreeMap, btree_map::Entry};
+
+use super::*;
+
+pub(in super::super) struct ExperimentScore<'a> {
+    pub org_id: &'a str,
+    pub user_id: &'a str,
+    pub experiment_id: &'a str,
+    pub item_id: &'a str,
+    pub dataset_id: &'a str,
+    pub target_id: &'a str,
+    pub attempt: i32,
+    pub input: &'a Value,
+    pub output: &'a Value,
+}
+
+pub(in super::super) struct ExperimentJudgment(Option<Vec<Outcome>>);
+
+enum Outcome {
+    Rejected(String, &'static str),
+    Judged(
+        Definition,
+        Result<(JudgeOutput, Option<Value>), &'static str>,
+    ),
+}
+
+pub(in super::super) async fn published_experiment_pins(
+    pool: &PgPool,
+    org_id: &str,
+    ids: &[&str],
+) -> sqlx::Result<serde_json::Map<String, Value>> {
+    let deadline = Instant::now() + TOTAL_BUDGET;
+    let db = Database { pool, deadline };
+    timeout_at(deadline, async {
+        let mut pins = serde_json::Map::new();
+        for &id in ids
+            .iter()
+            .take(MAX_REFERENCES)
+            .filter(|id| valid_reference(id))
+        {
+            if let Some(definition) = db
+                .run(async |conn| {
+                    resolve(conn, org_id, id, VersionSelection::ActiveOrPinned(None)).await
+                })
+                .await?
+            {
+                pins.insert(id.to_owned(), Value::String(definition.version_id));
+            }
+        }
+        Ok(pins)
+    })
+    .await
+    .map_err(|_| sqlx::Error::PoolTimedOut)?
+}
+
+fn valid_reference(reference: &str) -> bool {
+    !reference.is_empty() && reference.len() <= 256 && !reference.contains('\0')
+}
+
+pub(in super::super) struct ExperimentJudges {
+    pub ids: Vec<String>,
+    pub versions: BTreeMap<String, String>,
+}
+
+pub(in super::super) async fn resolve_experiment_judges(
+    connection: &mut PgConnection,
+    org_id: &str,
+    references: &Value,
+    pins: Option<&Value>,
+) -> sqlx::Result<Option<ExperimentJudges>> {
+    let Some(references) = references
+        .as_array()
+        .filter(|refs| refs.len() <= MAX_REFERENCES)
+    else {
+        return Ok(None);
+    };
+    let mut judges = ExperimentJudges {
+        ids: Vec::with_capacity(references.len()),
+        versions: BTreeMap::new(),
+    };
+    for reference in references {
+        let Some(reference) = reference
+            .as_str()
+            .filter(|reference| valid_reference(reference))
+        else {
+            return Ok(None);
+        };
+        let definition = resolve(
+            connection,
+            org_id,
+            reference,
+            VersionSelection::ActiveOrPinned(pins),
+        )
+        .await?;
+        let Some(definition) = definition.filter(|d| d.model().is_some() && d.range().is_some())
+        else {
+            return Ok(None);
+        };
+        if let Entry::Vacant(entry) = judges.versions.entry(definition.id) {
+            judges.ids.push(entry.key().clone());
+            entry.insert(definition.version_id);
+        }
+    }
+    Ok(Some(judges))
+}
+
+pub(in super::super) async fn judge_experiment(
+    pool: &PgPool,
+    config: &StoredJudgeConfig,
+    run: &ExperimentScore<'_>,
+    references: &[String],
+    pins: Option<&BTreeMap<String, String>>,
+    deadline: Instant,
+) -> ExperimentJudgment {
+    if run.output.is_null() {
+        return ExperimentJudgment::failed();
+    }
+    let Some(gateway) = &config.0 else {
+        return ExperimentJudgment::failed();
+    };
+    let Ok(_permit) = ADMISSION.acquire().await else {
+        return ExperimentJudgment::failed();
+    };
+    let db = Database { pool, deadline };
+    let mut outcomes = Vec::new();
+    let mut seen = HashSet::new();
+    let mut count = 0;
+    let sampling_key = format!("{}:{}:{}", run.experiment_id, run.item_id, run.attempt);
+    let prompt = scoring_prompt(run.input, &[run.output]);
+    for reference in references.iter().take(MAX_REFERENCES) {
+        if count == MAX_JUDGES {
+            outcomes.push(Outcome::Rejected(
+                reference.clone(),
+                "Experiment judge limit reached",
+            ));
+            continue;
+        }
+        let Some(version) = pins.and_then(|pins| pins.get(reference)) else {
+            outcomes.push(Outcome::Rejected(
+                reference.clone(),
+                "Stored experiment judge unavailable",
+            ));
+            continue;
+        };
+        let definition = match db
+            .run(async |conn| {
+                resolve(
+                    conn,
+                    run.org_id,
+                    reference,
+                    VersionSelection::Exact(version),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(Some(definition)) => definition,
+            Ok(None) => {
+                outcomes.push(Outcome::Rejected(
+                    reference.clone(),
+                    "Stored experiment judge unavailable",
+                ));
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "experiment judge lookup failed");
+                outcomes.push(Outcome::Rejected(
+                    reference.clone(),
+                    "Stored experiment judge unavailable",
+                ));
+                continue;
+            }
+        };
+        if !seen.insert(definition.id.clone())
+            || !sampled(None, definition.default_sampling.as_ref(), &sampling_key)
+        {
+            continue;
+        }
+        let result = match (definition.model(), definition.range(), &prompt) {
+            (Some(model), Some(range), Ok(prompt)) => {
+                evaluate(
+                    gateway,
+                    model,
+                    definition.instructions.trim(),
+                    prompt,
+                    range,
+                )
+                .await
+            }
+            _ => Err("Unsupported experiment judge configuration or prompt"),
+        };
+        outcomes.push(Outcome::Judged(definition, result));
+        count += 1;
+    }
+    ExperimentJudgment(Some(outcomes))
+}
+
+pub(in super::super) struct SettledJudgment {
+    pub status: &'static str,
+    pub scores: Value,
+    pub ids: Vec<String>,
+}
+
+impl ExperimentJudgment {
+    pub(in super::super) fn failed() -> Self {
+        Self(None)
+    }
+
+    pub(in super::super) async fn persist(
+        self,
+        connection: &mut PgConnection,
+        run: &ExperimentScore<'_>,
+        job_id: &str,
+        references: &[String],
+    ) -> sqlx::Result<SettledJudgment> {
+        let Some(outcomes) = self.0 else {
+            let scores = references
+                .iter()
+                .map(|id| scoring_error(id, id, "Experiment scoring did not complete"))
+                .collect();
+            return Ok(SettledJudgment {
+                status: "failed",
+                scores: Value::Array(scores),
+                ids: Vec::new(),
+            });
+        };
+        let mut scores = Vec::with_capacity(outcomes.len());
+        let mut ids = Vec::new();
+        let mut status = "completed";
+        for outcome in outcomes {
+            let (score, id) = persist_outcome(connection, run, job_id, outcome).await?;
+            scores.push(score);
+            match id {
+                Some(id) => ids.push(id),
+                None => status = "failed",
+            }
+        }
+        Ok(SettledJudgment {
+            status,
+            scores: Value::Array(scores),
+            ids,
+        })
+    }
+}
+
+async fn persist_outcome(
+    connection: &mut PgConnection,
+    run: &ExperimentScore<'_>,
+    job_id: &str,
+    outcome: Outcome,
+) -> sqlx::Result<(Value, Option<String>)> {
+    let (definition, result) = match outcome {
+        Outcome::Rejected(id, error) => return Ok((scoring_error(&id, &id, error), None)),
+        Outcome::Judged(definition, result) => (definition, result),
+    };
+    let name = if definition.name.trim().is_empty() {
+        &definition.id
+    } else {
+        &definition.name
+    };
+    let (result, usage) = match result {
+        Ok(judged) => judged,
+        Err(error) => return Ok((scoring_error(&definition.id, name, error), None)),
+    };
+    let id = experiment_score_id(job_id, &definition.id);
+    persist_experiment(connection, &id, run, &definition, &result, usage).await?;
+    Ok((
+        json!({"scorerId":definition.id,"scorerName":name,"score":result.score,
+        "reason":result.reason.trim(),"error":null}),
+        Some(id),
+    ))
+}
+
+fn experiment_score_id(job_id: &str, scorer_id: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"stored-experiment-judge-v1\0");
+    digest.update(job_id.as_bytes());
+    digest.update(b"\0");
+    digest.update(scorer_id.as_bytes());
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest.finalize()[..16]);
+    Builder::from_custom_bytes(id).into_uuid().to_string()
+}
+
+fn scoring_error(id: &str, name: &str, error: &str) -> Value {
+    json!({"scorerId":id,"scorerName":name,"score":null,"reason":null,"error":error})
+}
+
+async fn persist_experiment(
+    connection: &mut PgConnection,
+    id: &str,
+    run: &ExperimentScore<'_>,
+    definition: &Definition,
+    judged: &JudgeOutput,
+    usage: Option<Value>,
+) -> sqlx::Result<()> {
+    let now = chrono::Utc::now();
+    let reason = judged.reason.trim();
+    sqlx::query(
+        r#"INSERT INTO public.mastra_scorers
+           (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,reason,
+            input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,
+            "createdAt","updatedAt","createdAtZ","updatedAtZ")
+           VALUES ($1,$2,$3,$4,$5,'DATASET_ITEM',$6,$7,$8,$9,$10,$11,$12,'EVAL',$13,$5,$14,$15,$16,$16,$17,$17)"#,
+    )
+    .bind(id)
+    .bind(run.user_id)
+    .bind(run.org_id)
+    .bind(&definition.id)
+    .bind(run.item_id)
+    .bind(run.experiment_id)
+    .bind(definition.score_metadata())
+    .bind(judged.score)
+    .bind(reason)
+    .bind(run.input)
+    .bind(run.output)
+    .bind(json!({"id":run.target_id,"attempt":run.attempt}))
+    .bind(run.dataset_id)
+    .bind(json!({"score":judged.score,"reason":reason}))
+    .bind(usage.map(|usage| json!({"judgeUsage":usage})))
+    .bind(now.naive_utc())
+    .bind(now)
+    .execute(connection)
+    .await?;
+    Ok(())
+}

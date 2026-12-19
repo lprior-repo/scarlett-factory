@@ -158,36 +158,40 @@ pub fn require_tool(tool: &str) -> Result<(), String> {
     Err(format!("Missing required tool: {tool}"))
 }
 
-pub fn parity_root() -> Result<PathBuf, String> {
-    if let Ok(root) = env::var("PARITY_ROOT") {
-        return Ok(PathBuf::from(root));
-    }
-    let cwd = env::current_dir().map_err(|e| format!("failed to get cwd: {e}"))?;
-    if cwd.join("rust/parity").is_dir() {
-        return Ok(cwd.join("rust/parity"));
-    }
-    if cwd.ends_with("rust/parity") {
-        return Ok(cwd);
-    }
-    let exe = env::current_exe().map_err(|e| format!("failed to get current exe: {e}"))?;
-    for ancestor in exe.ancestors() {
-        if ancestor.join("rust/parity").is_dir() {
-            return Ok(ancestor.join("rust/parity"));
-        }
-    }
-    Ok(cwd)
-}
-
 pub fn repo_root() -> Result<PathBuf, String> {
     if let Ok(root) = env::var("SCARLETT_REPO_ROOT") {
         return Ok(PathBuf::from(root));
     }
-    let parity = parity_root()?;
-    parity
-        .parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .ok_or_else(|| format!("cannot derive repo root from {}", parity.display()))
+    let cwd = env::current_dir().map_err(|e| format!("failed to get cwd: {e}"))?;
+    for ancestor in cwd.ancestors() {
+        if ancestor.join("rust/parity").is_dir() && ancestor.join("Cargo.toml").is_file() {
+            return Ok(ancestor.to_path_buf());
+        }
+        if ancestor.join("crates/scarlett-server/Cargo.toml").is_file() {
+            return Ok(ancestor.to_path_buf());
+        }
+    }
+    let exe = env::current_exe().map_err(|e| format!("failed to get current exe: {e}"))?;
+    for ancestor in exe.ancestors() {
+        if ancestor.join("rust/parity").is_dir() && ancestor.join("Cargo.toml").is_file() {
+            return Ok(ancestor.to_path_buf());
+        }
+        if ancestor.join("crates/scarlett-server/Cargo.toml").is_file() {
+            return Ok(ancestor.to_path_buf());
+        }
+    }
+    Err(format!(
+        "cannot locate repository root from cwd {} or executable {}",
+        cwd.display(),
+        exe.display()
+    ))
+}
+
+pub fn parity_root() -> Result<PathBuf, String> {
+    if let Ok(root) = env::var("PARITY_ROOT") {
+        return Ok(PathBuf::from(root));
+    }
+    Ok(repo_root()?.join("rust/parity"))
 }
 
 pub fn env_u16(key: &str, default: u16) -> Result<u16, String> {

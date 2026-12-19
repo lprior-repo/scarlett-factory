@@ -2,7 +2,7 @@ mod model;
 mod process;
 mod worker;
 
-#[path = "../../parity/velvet-cli.rs"]
+ #[path = "../../velvet-cli.rs"]
 mod cli;
 
 use cli::{once_exit_code, pass_failure};

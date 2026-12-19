@@ -12,7 +12,7 @@ use crate::json::{JsonValue, parse_json, parse_jsonl};
 use crate::util::{
     DEFAULT_ENCRYPTION_KEY, DEFAULT_HTTP_PORT, DEFAULT_PG_PORT, DEFAULT_STATE_SECRET,
     ManagedProcess, PgCluster, TempDir, assert_equal_text, copy_app_tree,
-    ensure_no_runtime_env_files, normalize_uuids_and_timestamps, parity_root, run_psql_file,
+    ensure_no_runtime_env_files, normalize_uuids_and_timestamps, parity_root, repo_root, run_psql_file,
     run_psql_sql, run_self_in_bwrap, sha256_hex, wait_health_ready,
 };
 
@@ -1000,7 +1000,7 @@ pub fn cmd_capture_web_project_source_control(args: &[String]) -> Result<(), Str
             pg.dropdb("scarlett_rust_parity", false)?;
             pg.createdb("scarlett_rust_parity")?;
             for schema in ["mastra", "intake-integrations", "projects-runs"] {
-                let path = root.join(format!("whole-schema-{schema}.sql"));
+                let path = repo_root()?.join("migrations").join(format!("whole-schema-{schema}.sql"));
                 if path.is_file() {
                     run_psql_file(&db, &path)?;
                 }

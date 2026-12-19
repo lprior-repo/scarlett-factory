@@ -1,0 +1,573 @@
+use scarlett_core::contracts::factory_dispatch_cycle::Slot;
+use scarlett_core::contracts::factory_dispatch_policy::{LEASE_MS, SlotsInUse};
+use scarlett_core::contracts::factory_dispatch_wake::WakeAction;
+use scarlett_runtime::dispatcher::Dispatcher;
+use scarlett_runtime::pg::factory_dispatch_cycle::CycleClaims;
+use scarlett_runtime::pg::factory_dispatch_leases::{
+    LeaseClaim, LeaseIdentity, claim_pending_starts, complete_deferred_decision,
+    complete_pending_start,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::error::Error;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const T0: i64 = 1_800_000_000_000;
+const LEASE: i64 = 30_000;
+const ORG: &str = "org-1";
+const PROJECT: &str = "proj-1";
+
+const DDL: &str = "
+CREATE TABLE factory_deferred_decisions (
+    id uuid NOT NULL PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    evaluation_id text NOT NULL,
+    work_item_id text,
+    source_key text,
+    idempotency_key text NOT NULL,
+    causal_chain jsonb NOT NULL,
+    actor jsonb,
+    decision jsonb NOT NULL,
+    status text NOT NULL,
+    attempts integer NOT NULL,
+    claim_generation bigint DEFAULT 0 NOT NULL,
+    delivery_generation integer DEFAULT 0 NOT NULL,
+    failure_occurrence integer DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    lease_owner text,
+    lease_expires_at timestamp with time zone,
+    last_error text,
+    failure_code text,
+    approved_at timestamp with time zone,
+    approved_by text,
+    completed_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+CREATE TABLE factory_pending_starts (
+    id uuid NOT NULL PRIMARY KEY,
+    org_id text NOT NULL,
+    factory_project_id text NOT NULL,
+    binding_id text NOT NULL,
+    kickoff_key text NOT NULL,
+    message text,
+    status text NOT NULL,
+    attempts integer NOT NULL,
+    claim_generation bigint DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    lease_owner text,
+    lease_expires_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+";
+
+async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Error>> {
+    let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
+        eprintln!("skipping {label}: SCARLETT_PG_TEST_URL is not set");
+        return Ok(None);
+    };
+    let schema = format!("dispatcher_{}", label.replace('-', "_"));
+    let admin = PgPool::connect(&url).await?;
+    sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        .execute(&admin)
+        .await?;
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&admin)
+        .await?;
+    admin.close().await;
+
+    let search_path = schema.clone();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(move |conn, _meta| {
+            let search_path = search_path.clone();
+            Box::pin(async move {
+                sqlx::query(&format!("SET search_path TO {search_path}"))
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await?;
+    sqlx::raw_sql(DDL).execute(&pool).await?;
+    Ok(Some((pool, schema)))
+}
+
+async fn drop_schema(pool: PgPool, schema: &str) -> TestResult {
+    pool.close().await;
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let admin = PgPool::connect(&url).await?;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&admin)
+        .await?;
+    admin.close().await;
+    Ok(())
+}
+
+fn uuid(n: u64) -> String {
+    format!("00000000-0000-4000-8000-{n:012x}")
+}
+
+struct Seed<'a> {
+    n: u64,
+    decision: Value,
+    causal_chain: Value,
+    actor: Option<Value>,
+    status: &'a str,
+    available_ms: i64,
+}
+
+async fn seed_decision(pool: &PgPool, seed: Seed<'_>) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions (
+            id, org_id, factory_project_id, evaluation_id, idempotency_key, causal_chain, actor,
+            decision, status, attempts, available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'eval-1', $4, $5, $6, $7, $8, 0,
+                 to_timestamp($9::float8 / 1000::float8),
+                 to_timestamp($10::float8 / 1000::float8),
+                 to_timestamp($10::float8 / 1000::float8))",
+    )
+    .bind(uuid(seed.n))
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(format!("key-{}", seed.n))
+    .bind(seed.causal_chain)
+    .bind(seed.actor)
+    .bind(seed.decision)
+    .bind(seed.status)
+    .bind(seed.available_ms as f64)
+    .bind((T0 + seed.n as i64) as f64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn automated_seed(n: u64) -> Seed<'static> {
+    Seed {
+        n,
+        decision: json!({"type": "invokeSkill"}),
+        causal_chain: json!(["x"]),
+        actor: None,
+        status: "pending",
+        available_ms: T0,
+    }
+}
+
+fn claimed_ids(claims: &CycleClaims) -> Vec<String> {
+    claims
+        .decisions
+        .iter()
+        .map(|claimed| claimed.row.id.clone())
+        .collect()
+}
+
+fn identity<'a>(id: &'a str, owner: &'a str) -> LeaseIdentity<'a> {
+    LeaseIdentity {
+        id,
+        org_id: ORG,
+        factory_project_id: PROJECT,
+        owner_id: owner,
+    }
+}
+
+fn lazy_pool() -> Result<PgPool, Box<dyn Error>> {
+    Ok(PgPoolOptions::new().connect_lazy("postgres://localhost/dispatcher_unit")?)
+}
+
+#[tokio::test]
+async fn dispatcher_starts_with_no_slots() -> TestResult {
+    let dispatcher = Dispatcher::new("owner-a", lazy_pool()?);
+    assert_eq!(dispatcher.owner(), "owner-a");
+    assert_eq!(
+        dispatcher.slots(),
+        SlotsInUse {
+            run: 0,
+            interactive: 0,
+            bookkeeping: 0
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cycle_lease_spans_the_lease_window() -> TestResult {
+    let dispatcher = Dispatcher::new("owner-a", lazy_pool()?);
+    let lease = dispatcher.cycle_lease(T0);
+    assert_eq!(lease.owner_id, "owner-a");
+    assert_eq!(lease.now_ms, T0);
+    assert_eq!(lease.lease_expires_at_ms, T0 + LEASE_MS);
+    assert_eq!(LEASE_MS, LEASE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn wake_before_start_is_ignored() -> TestResult {
+    let mut dispatcher = Dispatcher::new("owner-a", lazy_pool()?);
+    assert_eq!(dispatcher.wake(), WakeAction::Ignored);
+    Ok(())
+}
+
+#[tokio::test]
+async fn wake_while_idle_starts_a_cycle_and_coalesces() -> TestResult {
+    let mut dispatcher = Dispatcher::new("owner-a", lazy_pool()?);
+    dispatcher.start();
+    assert_eq!(dispatcher.wake(), WakeAction::StartCycle);
+    assert_eq!(dispatcher.wake(), WakeAction::Coalesced);
+    assert_eq!(dispatcher.wake(), WakeAction::Coalesced);
+    assert!(dispatcher.finish_cycle());
+    assert!(!dispatcher.finish_cycle());
+    assert_eq!(dispatcher.wake(), WakeAction::StartCycle);
+    dispatcher.stop();
+    assert_eq!(dispatcher.wake(), WakeAction::Ignored);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn future_decision_does_not_block_ready_decision_across_workers() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("due-time-order").await? else {
+        return Ok(());
+    };
+    let mut future = automated_seed(1);
+    future.available_ms = T0 + LEASE;
+    seed_decision(&pool, future).await?;
+    seed_decision(&pool, automated_seed(2)).await?;
+
+    let mut worker_a = Dispatcher::new("owner-a", pool.clone());
+    let mut worker_b = Dispatcher::new("owner-b", pool.clone());
+    let (claims_a, claims_b) = tokio::join!(worker_a.run_cycle(T0), worker_b.run_cycle(T0));
+    let claims_a = claims_a?;
+    let claims_b = claims_b?;
+    let claims = [claims_a, claims_b];
+    let claimed: Vec<_> = claims.iter().flat_map(claimed_ids).collect();
+    assert_eq!(
+        claimed,
+        vec![uuid(2)],
+        "only the immediately eligible decision may be claimed"
+    );
+
+    let (future_status, future_attempts): (String, i32) = sqlx::query_as(
+        "SELECT status, attempts FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(future_status, "pending");
+    assert_eq!(future_attempts, 0);
+
+    let (ready_status, ready_attempts): (String, i32) = sqlx::query_as(
+        "SELECT status, attempts FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(2))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(ready_status, "leased");
+    assert_eq!(ready_attempts, 1);
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("two-worker-race").await? else {
+        return Ok(());
+    };
+    seed_decision(&pool, automated_seed(1)).await?;
+
+    let mut worker_a = Dispatcher::new("owner-a", pool.clone());
+    let mut worker_b = Dispatcher::new("owner-b", pool.clone());
+    let (claims_a, claims_b) = tokio::join!(worker_a.run_cycle(T0), worker_b.run_cycle(T0));
+    let claims_a = claims_a?;
+    let claims_b = claims_b?;
+
+    let total = claims_a.decisions.len() + claims_b.decisions.len();
+    assert_eq!(
+        total, 1,
+        "exactly one worker may claim the single ready decision"
+    );
+    let winner = if claims_a.decisions.len() == 1 {
+        "owner-a"
+    } else {
+        "owner-b"
+    };
+    let loser_slots = if winner == "owner-a" {
+        worker_b.slots()
+    } else {
+        worker_a.slots()
+    };
+    assert_eq!(
+        loser_slots,
+        SlotsInUse {
+            run: 0,
+            interactive: 0,
+            bookkeeping: 0
+        },
+        "the losing worker holds no slot"
+    );
+
+    let (lease_owner, attempts, status): (Option<String>, i32, String) = sqlx::query_as(
+        "SELECT lease_owner, attempts, status FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    let lease_owner = lease_owner.ok_or("claim token missing")?;
+    assert!(lease_owner.starts_with(&format!("{winner}:")));
+    assert_eq!(
+        scarlett_runtime::pg::factory_dispatch_leases::claim_generation(&lease_owner)
+            .map(|generation| generation.get()),
+        Some(1)
+    );
+    assert_eq!(attempts, 1);
+    assert_eq!(status, "leased");
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn wake_while_idle_is_not_lost() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("wake-idle").await? else {
+        return Ok(());
+    };
+    seed_decision(&pool, automated_seed(1)).await?;
+
+    let mut dispatcher = Dispatcher::new("owner-a", pool.clone());
+    dispatcher.start();
+    assert_eq!(dispatcher.wake(), WakeAction::StartCycle);
+
+    let claims = dispatcher.run_cycle(T0).await?;
+    assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
+    assert_eq!(claims.slots.run, 1);
+    assert!(claims.busy);
+
+    let lease_owner = claims.decisions[0]
+        .row
+        .lease_owner
+        .as_deref()
+        .ok_or("claim token missing")?;
+    complete_deferred_decision(&pool, identity(&uuid(1), lease_owner), T0)
+        .await?
+        .ok_or("valid claim token completes row")?;
+    dispatcher.release(Slot::Run);
+    seed_decision(&pool, automated_seed(2)).await?;
+
+    assert_eq!(dispatcher.wake(), WakeAction::Coalesced);
+    assert!(dispatcher.finish_cycle());
+
+    let second = dispatcher.run_cycle(T0 + 1).await?;
+    assert_eq!(claimed_ids(&second), vec![uuid(2)]);
+    assert_eq!(second.slots.run, 1);
+
+    assert!(!dispatcher.finish_cycle());
+    assert_eq!(dispatcher.wake(), WakeAction::StartCycle);
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn kill_restart_recovers_expired_lease() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("kill-restart").await? else {
+        return Ok(());
+    };
+    seed_decision(&pool, automated_seed(1)).await?;
+    let id = uuid(1);
+
+    let mut first = Dispatcher::new("owner-a", pool.clone());
+    let claims = first.run_cycle(T0).await?;
+    assert_eq!(claimed_ids(&claims), vec![id.clone()]);
+    assert_eq!(claims.slots.run, 1);
+
+    let mut second = Dispatcher::new("owner-b", pool.clone());
+    let reclaimed = second.run_cycle(T0 + LEASE).await?;
+    assert_eq!(claimed_ids(&reclaimed), vec![id.clone()]);
+    assert_eq!(reclaimed.decisions[0].row.attempts, 2);
+    let owner = reclaimed.decisions[0]
+        .row
+        .lease_owner
+        .as_deref()
+        .ok_or("reclaim token missing")?;
+    assert!(owner.starts_with("owner-b:"));
+    assert_eq!(
+        scarlett_runtime::pg::factory_dispatch_leases::claim_generation(owner)
+            .map(|generation| generation.get()),
+        Some(2)
+    );
+
+    let stale = claims.decisions[0]
+        .row
+        .lease_owner
+        .as_deref()
+        .ok_or("stale token missing")?;
+    let fenced = complete_deferred_decision(&pool, identity(&id, stale), T0 + LEASE).await?;
+    assert!(
+        fenced.is_none(),
+        "the dead owner must not settle a reclaimed lease"
+    );
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("pending-restart").await? else {
+        eprintln!("skipping pending-start restart proof: SCARLETT_PG_TEST_URL is not set");
+        return Ok(());
+    };
+    let id = uuid(1);
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+            attempts, available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'binding-1', 'kickoff-1', 'start run', 'pending', 0,
+            to_timestamp($4::float8 / 1000.0), to_timestamp($4::float8 / 1000.0),
+            to_timestamp($4::float8 / 1000.0))",
+    )
+    .bind(&id)
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(T0 as f64)
+    .execute(&pool)
+    .await?;
+
+    let first = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-a",
+            now_ms: T0,
+            lease_expires_at_ms: T0 + LEASE,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].attempts, 1);
+    assert!(
+        first[0]
+            .lease_owner
+            .as_deref()
+            .is_some_and(|owner| owner.starts_with("owner-a:"))
+    );
+
+    let restarted = claim_pending_starts(
+        &pool,
+        LeaseClaim {
+            owner_id: "owner-b",
+            now_ms: T0 + LEASE,
+            lease_expires_at_ms: T0 + 2 * LEASE,
+            limit: 1,
+        },
+    )
+    .await?;
+    assert_eq!(restarted.len(), 1);
+    assert_eq!(restarted[0].id, id);
+    assert_eq!(restarted[0].attempts, 2);
+    assert!(
+        complete_pending_start(
+            &pool,
+            identity(
+                &id,
+                first[0]
+                    .lease_owner
+                    .as_deref()
+                    .ok_or("first owner claim token missing")?
+            ),
+            T0 + LEASE
+        )
+        .await?
+        .is_none()
+    );
+    assert!(
+        restarted[0]
+            .lease_owner
+            .as_deref()
+            .is_some_and(|owner| owner.starts_with("owner-b:"))
+    );
+    let stale = first[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("first owner claim token missing")?;
+    let current = restarted[0]
+        .lease_owner
+        .as_deref()
+        .ok_or("restarted claim token missing")?;
+    assert_ne!(stale, current);
+    assert_eq!(
+        scarlett_runtime::pg::factory_dispatch_leases::claim_generation(stale)
+            .map(|generation| generation.get()),
+        Some(1)
+    );
+    assert_eq!(
+        scarlett_runtime::pg::factory_dispatch_leases::claim_generation(current)
+            .map(|generation| generation.get()),
+        Some(2)
+    );
+    assert!(
+        complete_pending_start(&pool, identity(&id, stale), T0 + LEASE)
+            .await?
+            .is_none()
+    );
+    assert!(
+        complete_pending_start(&pool, identity(&id, current), T0 + LEASE + 1)
+            .await?
+            .is_some()
+    );
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn full_slots_block_claims_until_a_slot_is_released() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("release-slot").await? else {
+        return Ok(());
+    };
+    for n in 1..=10 {
+        seed_decision(&pool, automated_seed(n)).await?;
+    }
+
+    let mut dispatcher = Dispatcher::new("owner-a", pool.clone());
+    let first = dispatcher.run_cycle(T0).await?;
+    assert_eq!(first.decisions.len(), 10);
+    assert_eq!(first.slots.run, 10);
+
+    seed_decision(&pool, automated_seed(11)).await?;
+    let blocked = dispatcher.run_cycle(T0 + 1).await?;
+    assert!(
+        blocked.decisions.is_empty(),
+        "a full dispatcher must not claim more work"
+    );
+    assert_eq!(blocked.slots.run, 10);
+
+    for claimed in &first.decisions {
+        complete_deferred_decision(
+            &pool,
+            identity(
+                &claimed.row.id,
+                claimed
+                    .row
+                    .lease_owner
+                    .as_deref()
+                    .ok_or("claim token missing")?,
+            ),
+            T0,
+        )
+        .await?;
+        dispatcher.release(claimed.slot);
+    }
+    assert_eq!(dispatcher.slots().run, 0);
+
+    let third = dispatcher.run_cycle(T0 + 2).await?;
+    assert_eq!(claimed_ids(&third), vec![uuid(11)]);
+    assert_eq!(third.slots.run, 1);
+
+    drop_schema(pool, &schema).await
+}

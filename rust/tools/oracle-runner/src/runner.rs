@@ -495,7 +495,7 @@ fn run_test_binary_oracle(
 
     for fixture in &spec.fixtures {
         if fixture.ends_with(".jsonl") {
-            let src = opts.parity_dir.join(fixture);
+            let src = resolve_fixture_path(&opts.parity_dir, fixture);
             let raw = fs::read_to_string(&src)
                 .map_err(|err| format!("failed to read fixture {}: {err}", src.display()))?;
             if spec.id == "factory-model-credential-reads-oracle" {
@@ -562,10 +562,24 @@ fn run_test_binary_oracle(
     Ok(())
 }
 
+fn resolve_fixture_path(parity_dir: &Path, fixture: &str) -> PathBuf {
+    if Path::new(fixture).starts_with("crates/scarlett-server/assets") {
+        // The manifest names application assets from the workspace root, not rust/parity.
+        let parent = parity_dir.parent().unwrap_or(parity_dir);
+        let root = if parent.ends_with("rust") {
+            parent.parent().unwrap_or(parent)
+        } else {
+            parent
+        };
+        return root.join(fixture);
+    }
+    parity_dir.join(fixture)
+}
+
 fn load_jsonl_inputs(spec: &OracleSpec, parity_dir: &Path) -> Result<Vec<HttpRequestSpec>, String> {
     let mut requests = Vec::new();
     for fixture in spec.jsonl_fixtures() {
-        let path = parity_dir.join(fixture);
+        let path = resolve_fixture_path(parity_dir, fixture);
         if !path.exists() {
             continue;
         }
@@ -652,7 +666,7 @@ fn run_http_phase(
 
 fn apply_sql_fixtures(spec: &OracleSpec, parity_dir: &Path, lab_dir: &Path) -> Result<(), String> {
     for sql_rel in spec.sql_fixtures() {
-        let sql_path = parity_dir.join(sql_rel);
+        let sql_path = resolve_fixture_path(parity_dir, sql_rel);
         if !sql_path.exists() {
             continue;
         }

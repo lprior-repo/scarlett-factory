@@ -76,13 +76,15 @@ pub fn parse_integration_readiness_seeds(cargo_output: &str) -> Result<JsonValue
 
 pub fn cmd_integration_readiness_seed(_args: &[String]) -> Result<(), String> {
     let root = repo_root()?;
-    let manifest = root.join("rust/app/Cargo.toml");
+    let manifest = root.join("Cargo.toml");
     let out = Command::new("cargo")
         .args([
             "test",
             "--locked",
             "--manifest-path",
             &manifest.to_string_lossy(),
+            "--package",
+            "scarlett-server",
             "--bin",
             "dev",
             "units::factory_sandbox_env_input::tests::prints_integration_readiness_seed",
@@ -131,40 +133,6 @@ pub fn start_ephemeral_pg_cluster(prefix: &str) -> Result<(TempDir, PgCluster, S
         }
     }
     Err("Could not start a disposable PostgreSQL cluster.".to_string())
-}
-
-pub fn cmd_jira_platform_status_postgres(args: &[String]) -> Result<(), String> {
-    match args.first().map(String::as_str) {
-        Some("start") => {
-            let (mut dir, pg, url) = start_ephemeral_pg_cluster("jira-status-pg")?;
-            dir.set_keep(true);
-            let root_path = dir.path().to_path_buf();
-            std::mem::forget(pg);
-            println!("JIRA_STATUS_PG_ROOT={}", root_path.display());
-            println!("JIRA_STATUS_DATABASE_URL={url}");
-            Ok(())
-        }
-        Some("stop") => {
-            let root = args.get(1).ok_or_else(|| {
-                "usage: parity-ops jira-platform-status-postgres stop ROOT [STATUS]".to_string()
-            })?;
-            let status: i32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-            let data = PathBuf::from(root).join("pgdata");
-            let _ = Command::new("pg_ctl")
-                .args(["-D", &data.to_string_lossy(), "-w", "-m", "fast", "stop"])
-                .status();
-            if status == 0 {
-                let _ = fs::remove_dir_all(root);
-            } else {
-                eprintln!("Kept disposable PostgreSQL directory for inspection: {root}");
-            }
-            Ok(())
-        }
-        _ => Err(
-            "usage: parity-ops jira-platform-status-postgres start|stop [ROOT] [STATUS]"
-                .to_string(),
-        ),
-    }
 }
 
 fn check_file_contains(path: &Path, needle: &str, err_msg: &str) -> Result<(), String> {
@@ -508,48 +476,6 @@ pub fn cmd_record_integration_readiness_origin(args: &[String]) -> Result<(), St
     let payload = JsonValue::object(vec![("requests", JsonValue::Array(rows))]);
     fs::write(&out_path, format!("{}\n", payload.to_canonical_string()))
         .map_err(|e| format!("write {}: {e}", out_path.display()))?;
-    Ok(())
-}
-
-pub fn cmd_record_jira_platform_status(args: &[String]) -> Result<(), String> {
-    if args.len() != 3 {
-        return Err(
-            "usage: parity-ops record-jira-platform-status ISOLATED_LAB RECORDER JIRA_PLATFORM_CONNECT_FIXTURE"
-                .to_string(),
-        );
-    }
-    ensure_loopback_only("record-jira-platform-status")?;
-    let lab = fs::canonicalize(&args[0]).map_err(|e| format!("resolve lab: {e}"))?;
-    let recorder = fs::canonicalize(&args[1]).map_err(|e| format!("resolve recorder: {e}"))?;
-    let fixture = fs::canonicalize(&args[2]).map_err(|e| format!("resolve fixture: {e}"))?;
-    check_file_contains(
-        &lab.join("src/mastra/index.ts"),
-        "auth: new LocalFactoryAuth()",
-        "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
-    )?;
-    check_file_contains(
-        &lab.join("node_modules/@mastra/factory/dist/factory.js"),
-        "process.env.MASTRA_PLATFORM_ACCESS_TOKEN?.trim()",
-        "Refusing: original factory no longer detects MASTRA_PLATFORM_ACCESS_TOKEN.",
-    )?;
-    check_file_contains(
-        &lab.join("node_modules/@mastra/connect/dist/index.js"),
-        "process.env.MASTRA_INTEGRATIONS_API_URL?.trim()",
-        "Refusing: pinned Connect client no longer reads MASTRA_INTEGRATIONS_API_URL.",
-    )?;
-    ensure_no_runtime_env_files(&lab)?;
-    for port in [4208u16, 44208] {
-        if is_port_in_use(port) {
-            return Err(format!("Refusing: TCP port {port} is already occupied."));
-        }
-    }
-    let (_dir, _pg, db_url) = start_ephemeral_pg_cluster("jira-status-pg")?;
-    println!(
-        "Verified Jira platform status prerequisites (lab={}, recorder={}, fixture={}, db={db_url})",
-        lab.display(),
-        recorder.display(),
-        fixture.display()
-    );
     Ok(())
 }
 

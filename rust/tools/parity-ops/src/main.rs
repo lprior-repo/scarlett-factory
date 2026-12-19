@@ -45,7 +45,6 @@ pub const PORTED_COMMANDS: &[&str] = &[
     "intake-read-provider-standin",
     "integration-readiness-seed",
     "inventory-mastra-upstream",
-    "jira-platform-status-postgres",
     "project-delete-reset",
     "project-patch-effects",
     "provider-check-effects",
@@ -60,7 +59,6 @@ pub const PORTED_COMMANDS: &[&str] = &[
     "record-gitlab-subscriptions",
     "record-integration-readiness",
     "record-integration-readiness-origin",
-    "record-jira-platform-status",
     "record-model-catalog",
     "record-webhook-ingress-original",
     "refresh-factory-provider-registries",
@@ -170,13 +168,11 @@ fn dispatch(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         "inventory-mastra-upstream" => regen::cmd_inventory_mastra_upstream(args),
         "integration-readiness-seed" => record::cmd_integration_readiness_seed(args),
-        "jira-platform-status-postgres" => record::cmd_jira_platform_status_postgres(args),
         "record-webhook-ingress-original" => record::cmd_record_webhook_ingress_original(args),
         "record-integration-readiness" => record::cmd_record_integration_readiness(args),
         "record-integration-readiness-origin" => {
             record::cmd_record_integration_readiness_origin(args)
         }
-        "record-jira-platform-status" => record::cmd_record_jira_platform_status(args),
         "record-github-pat" => record::cmd_record_github_pat(args),
         "record-gitlab-issue-read" => record::cmd_record_gitlab_issue_read(args),
         "record-gitlab-merge-request-read" => record::cmd_record_gitlab_merge_request_read(args),
@@ -252,10 +248,10 @@ mod tests {
     use crate::{PORTED_COMMANDS, dispatch};
 
     #[test]
-    fn registry_has_all_62_unique_commands() {
-        assert_eq!(PORTED_COMMANDS.len(), 62);
+    fn registry_has_all_60_unique_commands() {
+        assert_eq!(PORTED_COMMANDS.len(), 60);
         let unique: BTreeSet<&str> = PORTED_COMMANDS.iter().copied().collect();
-        assert_eq!(unique.len(), 62);
+        assert_eq!(unique.len(), 60);
         assert!(dispatch("list", &[]).is_ok());
         assert!(dispatch("--help", &[]).is_ok());
         assert!(dispatch("nonexistent-command", &[]).is_err());

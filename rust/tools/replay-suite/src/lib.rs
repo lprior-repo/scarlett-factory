@@ -55,18 +55,18 @@ mod tests {
     }
 
     #[test]
-    fn default_manifest_loads_and_validates_all_132_retired_scripts() {
+    fn default_manifest_loads_and_validates_all_129_retired_scripts() {
         let manifest = SuiteManifest::load_default().expect("load default manifest");
         manifest.validate().expect("manifest must validate cleanly");
-        assert_eq!(manifest.retired_replay_scripts, 130);
+        assert_eq!(manifest.retired_replay_scripts, 127);
         assert_eq!(manifest.retired_fixture_scripts, 2);
-        assert_eq!(manifest.retired_total, 132);
-        assert_eq!(manifest.cases.len(), 130);
+        assert_eq!(manifest.retired_total, 129);
+        assert_eq!(manifest.cases.len(), 127);
         assert_eq!(manifest.fixtures.len(), 2);
 
         let counts = manifest.kind_counts();
-        assert_eq!(counts.get("http_recorder"), Some(&97));
-        assert_eq!(counts.get("http_direct"), Some(&18));
+        assert_eq!(counts.get("http_recorder"), Some(&95));
+        assert_eq!(counts.get("http_direct"), Some(&17));
         assert_eq!(counts.get("cargo_test"), Some(&5));
         assert_eq!(counts.get("test_binary"), Some(&4));
         assert_eq!(counts.get("delegate"), Some(&3));
@@ -94,7 +94,7 @@ mod tests {
                 inline_count += 1;
             }
         }
-        assert_eq!(inline_count, 56);
+        assert_eq!(inline_count, 55);
 
         for bundle_id in [
             "factory-intake-dry-run-fixtures",

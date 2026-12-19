@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "source_commit": "f085a442ba512161a64347b117058d2a8f4edb5a",
-  "retired_replay_scripts": 130,
+  "retired_replay_scripts": 127,
   "retired_fixture_scripts": 2,
-  "retired_total": 132,
+  "retired_total": 129,
   "cases": [
     {
       "id": "agent-controller-discovery",
@@ -864,8 +864,8 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": null,
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "pending_decisions_match_the_recorded_original",
         "ignored": false,
@@ -894,8 +894,8 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "captured_mode_routes_match_recorded_receipts",
         "ignored": true,
@@ -928,8 +928,8 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "model_select",
         "ignored": true,
@@ -963,8 +963,8 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "om_overview",
         "ignored": true,
@@ -997,9 +997,9 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
-        "bin": null,
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
+        "bin": "dev",
         "test_filter": "replay_captured_steer_receipts",
         "ignored": true,
         "expected_pass_count": 1
@@ -1033,9 +1033,9 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
-        "bin": null,
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
+        "bin": "dev",
         "test_filter": "replay_captured_thread_create_receipts",
         "ignored": true,
         "expected_pass_count": 1
@@ -1067,8 +1067,8 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "thread_delete",
         "ignored": true,
@@ -1101,9 +1101,9 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": "dev",
-        "bin": null,
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
+        "bin": "dev",
         "test_filter": "replay_captured_thread_rename_receipts",
         "ignored": true,
         "expected_pass_count": 1
@@ -1793,42 +1793,6 @@
       "session_null_ref_field": null
     },
     {
-      "id": "factory-intake-route-again-canonical-jira",
-      "retired_script": "rust/parity/replay-factory-intake-route-again-canonical-jira.sh",
-      "kind": "http_direct",
-      "summary": "canonical Jira fill-only refresh, initial-stage and parked-stage Route Again, repeated no-missing refresh, resolved 409, and matching original/native snapshots: %s",
-      "cli_args": [
-        "<Mastra",
-        "lab>",
-        "<native",
-        "binary>"
-      ],
-      "requires_disposable_db": true,
-      "requires_loopback_only": true,
-      "db_name": "scarlett_rust_parity",
-      "pg_port": 54339,
-      "ports": [
-        43933
-      ],
-      "profiles": [],
-      "ready_probe": null,
-      "ready_timeout_secs": null,
-      "input_files": [],
-      "sql_files": [
-        "factory-intake-order-fixtures.sql",
-        "factory-intake-route-again-canonical-jira-fixtures.sql"
-      ],
-      "fixture_bundles": [],
-      "inline_sql_file": "sql/factory-intake-route-again-canonical-jira.sql",
-      "env_vars": {
-        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
-        "TZ": "UTC"
-      },
-      "cargo_test": null,
-      "delegate_target": null,
-      "session_null_ref_field": null
-    },
-    {
       "id": "factory-intake-route-again-live-rules",
       "retired_script": "rust/parity/replay-factory-intake-route-again-live-rules.sh",
       "kind": "delegate",
@@ -2066,8 +2030,8 @@
         "TZ": "UTC"
       },
       "cargo_test": {
-        "manifest_path": "rust/app/Cargo.toml",
-        "package": null,
+        "manifest_path": "Cargo.toml",
+        "package": "scarlett-server",
         "bin": "dev",
         "test_filter": "mounted_native_reroute_moves_legacy_seed_card_after_startup_split",
         "ignored": false,
@@ -3354,78 +3318,6 @@
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
-      },
-      "cargo_test": null,
-      "delegate_target": null,
-      "session_null_ref_field": null
-    },
-    {
-      "id": "jira-platform-status",
-      "retired_script": "rust/parity/replay-jira-platform-status.sh",
-      "kind": "http_recorder",
-      "summary": "%s request=1 fallback=0",
-      "cli_args": [
-        "ORIGINAL_RECORDING_ROOT",
-        "JIRA_PLATFORM_CONNECT_FIXTURE",
-        "CANDIDATE"
-      ],
-      "requires_disposable_db": true,
-      "requires_loopback_only": true,
-      "db_name": "scarlett_rust_parity",
-      "pg_port": 54339,
-      "ports": [
-        4208,
-        44208
-      ],
-      "profiles": [],
-      "ready_probe": null,
-      "ready_timeout_secs": null,
-      "input_files": [
-        "fixture.jsonl"
-      ],
-      "sql_files": [],
-      "fixture_bundles": [],
-      "inline_sql_file": null,
-      "env_vars": {
-        "FACTORY_STATE_SECRET": "jira-platform-status-native-replay",
-        "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
-        "SCARLETT_PARITY_NATIVE_ONLY": "yes",
-        "TZ": "UTC",
-        "LANG": "C.UTF-8"
-      },
-      "cargo_test": null,
-      "delegate_target": null,
-      "session_null_ref_field": null
-    },
-    {
-      "id": "jira-routes",
-      "retired_script": "rust/parity/replay-jira-routes.sh",
-      "kind": "http_recorder",
-      "summary": "Replay parity verification for jira-routes",
-      "cli_args": [
-        "LAB",
-        "NATIVE_RUST_ANYTHING",
-        "FRONT_DOOR"
-      ],
-      "requires_disposable_db": true,
-      "requires_loopback_only": false,
-      "db_name": "scarlett_rust_parity",
-      "pg_port": 54339,
-      "ports": [],
-      "profiles": [],
-      "ready_probe": null,
-      "ready_timeout_secs": null,
-      "input_files": [
-        "jira-routes-inputs.jsonl"
-      ],
-      "sql_files": [],
-      "fixture_bundles": [],
-      "inline_sql_file": null,
-      "env_vars": {
-        "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
       "delegate_target": null,

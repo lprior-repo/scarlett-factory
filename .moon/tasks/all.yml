@@ -13,11 +13,15 @@ fileGroups:
     - 'assets/**/*'
   dependencies:
     - '/rust/**/*'
+    - '/crates/**/*'
+    - '/Cargo.toml'
+    - '/Cargo.lock'
+    - '/migrations/**/*'
 
 tasks:
   fmt:
     command: 'cargo fmt --all --check'
-    inputs: ['@group(rust)', '/rust/parity/**/*.rs', '/rust/web/src/flow_count.rs']
+    inputs: ['@group(rust)', '/crates/scarlett-web/src/flow_count.rs']
     options:
       runInCI: true
   check:

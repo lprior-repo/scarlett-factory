@@ -1,6 +1,6 @@
 # Scarlett • End-to-end acceptance
 
-Run only with an unprivileged Linux account, a disposable database and the trusted addition fixture. The local model must serve qwen3-1.7b on 127.0.0.1 port 11001. The kit includes the build instructions in START-HERE.md. Keep each extraction private. No external Git write is part of acceptance.
+Run only with an unprivileged Linux account, a disposable database and the trusted addition fixture. The driver uses the first advertised tool-capable model at `http://127.0.0.1:11001/v1/models`. Keep each extraction private. No external Git write is part of acceptance.
 
 ## Final step
 
@@ -17,35 +17,40 @@ The second check runs an independent lab. On a source checkout with the same dep
 ```bash
 export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
+cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
 bash scripts/with-compiler.sh bash scripts/verified-one.sh
 ```
 
 1. Inspect the local review certificate. Require complete deterministic evidence and zero model reviews. Force the strict reviewer offline and require a rejected certificate. This separately tests reviewer availability handling. The board reviews its configured Verified Factory source files.
 2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.
 3. Submit the failing Rust source to Qwen through Scarlett and Rig. Require a persisted answer from that model. Accept a narrow expression or matching function, derive a diff and record the expected tree. An invalid answer stops the run.
-4. Restart with a scripted Rust provider for the four tool requests. Submit automation, approve intake, and check the exact tool name, arguments and call ID before each approval. The read, patch, sandboxed Cargo test, Git operations and persistence execute for real.
-5. Before publication, clone the pinned parent again, apply the proposed diff, check the tree and protected test, run the unfiltered package test with a clean build directory, and check the index and tracked worktree again. Issue the short-lived receipt atomically. Only this fixed, trusted fixture may execute in that host-side verifier.
+4. Restart two workers sharing PostgreSQL. The live model requests the four tools; the operator approves intake and checks each tool and its exact arguments on the owning worker before allowing it. `SCARLETT_WITNESS_EXECUTION=scripted` selects a recorded tool sequence for deterministic replay only.
+5. Before publication, `scarlett-verify` checks the approved patch against the BLAKE3 store, applies it in a separate fresh clone, and runs the package tests in a separate sandbox. The verifier compares the staged tree and test evidence, using its own compiler cache. The operator also checks the protected test and signs the short-lived receipt. A prior evidence record never grants publication.
 6. Publish to the disposable branch. Require a completed run, identical canonical messages after restart, replay of the original request with one decision and one pending start, the expected parent and tree, and green tests from a new clone. Look for PASS with base, tree and commit, and require exit code zero.
 
 The printed witness directory contains result.json with the model, execution mode, tree, commit and elapsed milliseconds. It also contains private database state and keys. Never distribute the directory. The service started by final stays available until `bash scarlett.sh down`. The lab processes stop on exit.
 
 ## Negative control
 
-Run `bash scarlett.sh reject` to deliberately put the wrong tree inside the receipt. The same model and package checks must reach the publication step. The driver requires a terminal error and no branch. This test has a separate witness. It cannot produce a passing publication record.
+Run `bash scripts/verified-one.sh reject-receipt` for a wrong tree, `reject-stale` for a stale generation, or `reject-unsigned` for a missing signature. Each run must reach publication, return a terminal error and leave the branch absent.
 
 ## Operator policy
 
-Automated factory_publish requires successful, unfiltered run_cargo_test from the repository root, a positive test count and zero ignored or failed cases. Every new patch clears the previous result. A check-only build cannot authorize publication. A separate verifier controls an absolute directory named by SCARLETT_VERIFIED_RECEIPTS outside the checkout. Only that verifier should be able to write files there. Set SCARLETT_VERIFIED_TOOLCHAIN to its expected rustc version string. The file name is the staged Git tree ID followed by .json. Use the following schema, replacing all example values.
+Automated factory_publish requires successful, unfiltered run_cargo_test from the repository root, a positive test count and zero ignored or failed cases. Every new patch clears the previous result. A check-only build cannot authorize publication. A separate verifier controls an absolute directory named by SCARLETT_VERIFIED_RECEIPTS outside the checkout. Only that verifier should be able to write files there. Set SCARLETT_VERIFIED_TOOLCHAIN to the complete trimmed output of `SCARLETT_RUSTC -Vv`, using the same pinned compiler executable used by the verifier; receipt toolchain equality is exact. The file name is the staged Git tree ID followed by .json. Use the following schema, replacing all example values.
 
 ```json
 {
   "policy": "scarlett-cargo-v1",
+  "task_id": "<pending start ID>",
+  "generation": 1,
+  "worker_id": "<complete current lease token>",
+  "artifact_id": "<lowercase BLAKE3 of exact patch bytes>",
   "repository": "<mapped URL>",
   "base": "<pinned commit>",
   "tree": "<verified tree>",
   "branch": "<approved destination>",
   "package": "approved_tool_fixture",
-  "toolchain": "<rustc -V>",
+  "toolchain": "<complete trimmed rustc -Vv output>",
   "passed": 1,
   "failed": 0,
   "ignored": 0,
@@ -54,7 +59,9 @@ Automated factory_publish requires successful, unfiltered run_cargo_test from th
 }
 ```
 
-Use Unix seconds for expires, strictly in the future and at most one hour ahead. The fixture uses ten minutes. This is a local filesystem trust boundary. A distributed deployment still needs authenticated receipts, isolated verifiers, a protected test manifest and a policy for artifacts and retention. Interactive Git commit, push and PR actions have a separate human approval boundary. Reconcile audit-pending against Git before retrying. Retry an unresolved PR with the same session, branch, base and HEAD. If the first create failed before a remote PR existed, inspect the intent and remote manually before issuing a new operation.
+Use Unix seconds for expires, strictly in the future and at most one hour ahead. The fixture uses ten minutes. Use the current `claim_generation`, not the retry count. Write a detached Ed25519 signature over the exact JSON bytes to `<tree>.sig` before atomically installing `<tree>.json`. `SCARLETT_VERIFIER_PUBLIC_KEY` names the absolute file containing the raw 32-byte public key. Keep the signing key out of the worker and sandbox. Set `SCARLETT_ARTIFACT_STORE` to the shared artifact directory; use separate, trusted `SCARLETT_COMPILER_IMAGE_DIR` directories for verification and execution. Treat evidence and compiler caches as private to their respective trust domains.
+
+Interactive Git commit, push and PR actions have a separate human approval boundary. Reconcile audit-pending against Git before retrying. Retry an unresolved PR with the same session, branch, base and HEAD. If the first create failed before a remote PR existed, inspect the intent and remote manually before issuing a new operation.
 
 ## Runtime and review limits
 

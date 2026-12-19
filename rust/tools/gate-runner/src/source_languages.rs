@@ -469,10 +469,14 @@ mod tests {
     }
 
     #[test]
-    fn preserves_rust_crates_and_saved_evidence() {
+    fn preserves_new_workspace_crates_and_saved_evidence() {
         for path in [
-            "rust/mastra-settings-core/Cargo.toml",
-            "rust/app-cases/http/luna-mcp-public-url.toml",
+            "crates/scarlett-core/Cargo.toml",
+            "crates/scarlett-runtime/Cargo.toml",
+            "crates/scarlett-server/Cargo.toml",
+            "crates/scarlett-web/Cargo.toml",
+            "rust/outcome/types/Cargo.toml",
+            "rust/verified-factory/Cargo.toml",
             "rust/parity/archived-package.json",
             "rust/obligations-bindings.toml",
             "vendor/mastra-not-an-archive.txt",

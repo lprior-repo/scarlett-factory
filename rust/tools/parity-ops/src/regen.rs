@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::json::{JsonValue, parse_json};
-use crate::util::{TempDir, assert_equal_text, parity_root, repo_root, sha256_hex};
+use crate::util::{TempDir, assert_equal_text, repo_root, sha256_hex};
 
 pub fn canonicalize_scores_registry(raw_json: &str) -> Result<String, String> {
     let parsed = parse_json(raw_json)?;
@@ -32,7 +32,8 @@ pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String
         fs::read_to_string(&source)
             .map_err(|e| format!("failed to read {}: {e}", source.display()))?
     } else if source.is_dir() {
-        let direct = source.join("factory-mastra-api-scores-registry.json");
+        let direct = source
+            .join("crates/scarlett-server/assets/factory-mastra-api-scores-registry.json");
         let nested = source.join("rust/parity/factory-mastra-api-scores-registry.json");
         if direct.is_file() {
             fs::read_to_string(&direct)
@@ -50,7 +51,7 @@ pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String
         ));
     };
     let canonical = canonicalize_scores_registry(&raw_json)?;
-    let root = parity_root()?;
+    let root = repo_root()?.join("crates/scarlett-server/assets");
     let dest = root.join("factory-mastra-api-scores-registry.json");
     if mode == "--write" {
         fs::write(&dest, &canonical)
@@ -97,7 +98,8 @@ pub fn build_status_voice_versions(
     let parsed = parse_json(manifest_json)?;
     let items = parsed
         .as_array()
-        .ok_or_else(|| "mastra-packages.json must be a JSON array".to_string())?;
+        .or_else(|| parsed.get("packages").and_then(JsonValue::as_array))
+        .ok_or_else(|| "Mastra package source must be an array or an object with a packages array".to_string())?;
     let mut pkgs: Vec<(String, JsonValue)> = Vec::new();
     for item in items {
         if let (Some(name), Some(_ver)) = (
@@ -120,7 +122,7 @@ pub fn cmd_regen_factory_status_voice_versions(args: &[String]) -> Result<(), St
     let manifest = args
         .first()
         .map(PathBuf::from)
-        .unwrap_or_else(|| repo.join(".mastra/mastra-packages.json"));
+        .unwrap_or_else(|| repo.join("crates/scarlett-server/assets/factory-mastra-packages-response.json"));
     let mode = args.get(1).map(String::as_str).unwrap_or("--check");
     if mode != "--check" && mode != "--write" {
         return Err(
@@ -134,7 +136,7 @@ pub fn cmd_regen_factory_status_voice_versions(args: &[String]) -> Result<(), St
             manifest.display()
         ));
     }
-    let dest = repo.join("rust/parity/factory-status-voice-versions.json");
+    let dest = repo.join("crates/scarlett-server/assets/factory-status-voice-versions.json");
     let existing_raw = fs::read_to_string(&dest).ok();
     let env_override = env::var("SCARLETT_NODE_VERSION").ok();
     let node_version =
@@ -191,11 +193,12 @@ pub fn cmd_refresh_factory_provider_registries(args: &[String]) -> Result<(), St
                 .to_string(),
         );
     }
-    let script_dir = parity_root()?;
     let repo = repo_root()?;
-    let openrouter = script_dir.join("factory-openrouter-provider-registry.json");
-    let checksum = script_dir.join("factory-openrouter-provider-registry.json.sha256");
-    let registry = script_dir.join("factory-mastra-provider-registry.json");
+    let core_assets = repo.join("crates/scarlett-core/assets");
+    let server_assets = repo.join("crates/scarlett-server/assets");
+    let openrouter = server_assets.join("factory-openrouter-provider-registry.json");
+    let checksum = server_assets.join("factory-openrouter-provider-registry.json.sha256");
+    let registry = core_assets.join("factory-mastra-provider-registry.json");
 
     let lock_raw = fs::read_to_string(repo.join("package-lock.json"))
         .map_err(|e| format!("failed to read package-lock.json: {e}"))?;

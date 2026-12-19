@@ -1138,11 +1138,6 @@
 {"name":"mf-1138-PUT","method":"PUT","path":"/web/intake/sources"}
 {"name":"mf-1139-PATCH","method":"PATCH","path":"/web/intake/sources"}
 {"name":"mf-1140-DELETE","method":"DELETE","path":"/web/intake/sources"}
-{"name":"mf-1141-GET","method":"GET","path":"/web/jira/status"}
-{"name":"mf-1142-POST","method":"POST","path":"/web/jira/status"}
-{"name":"mf-1143-PUT","method":"PUT","path":"/web/jira/status"}
-{"name":"mf-1144-PATCH","method":"PATCH","path":"/web/jira/status"}
-{"name":"mf-1145-DELETE","method":"DELETE","path":"/web/jira/status"}
 {"name":"mf-1146-GET","method":"GET","path":"/web/linear/status"}
 {"name":"mf-1147-POST","method":"POST","path":"/web/linear/status"}
 {"name":"mf-1148-PUT","method":"PUT","path":"/web/linear/status"}

@@ -7,12 +7,13 @@ vcs:
   defaultBranch: main
 
 projects:
+  - 'Cargo.lock'
   - 'rust/*/Cargo.lock'
   - 'rust/tools/*/Cargo.lock'
   - 'rust/parity/*/Cargo.lock'
-  - 'rust/web/proofs/*/Cargo.lock'
+  - 'crates/scarlett-web/proofs/*/Cargo.lock'
 
-defaultProject: app
+defaultProject: scarlett
 
 pipeline:
   installDependencies: false

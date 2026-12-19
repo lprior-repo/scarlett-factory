@@ -393,10 +393,9 @@ fn cmd_turn_pg_lab(args: &[OsString]) -> Result<u8, AppError> {
         Some(path) => path,
         None => match env_var_non_empty("CRATE") {
             Some(path) => PathBuf::from(path),
-            None => find_repo_path("rust/factory-turn-pg/Cargo.toml")
-                .and_then(|p| p.parent().map(Path::to_path_buf))
+            None => find_repo_path("crates/scarlett-runtime/Cargo.toml")
                 .ok_or_else(|| {
-                    AppError::msg("could not locate rust/factory-turn-pg; pass --crate <CRATE_DIR>")
+                    AppError::msg("could not locate crates/scarlett-runtime; pass --crate <CRATE_DIR>")
                 })?,
         },
     };
@@ -520,10 +519,21 @@ fn cmd_turn_pg_lab_inner() -> Result<u8, AppError> {
         return Ok(exit_code_from_status(start_status));
     }
 
+    let repo = find_repo_path("Cargo.toml")
+        .and_then(|manifest| manifest.parent().map(Path::to_path_buf))
+        .ok_or_else(|| AppError::msg("could not locate workspace Cargo.toml"))?;
     let status = Command::new(&cargo_bin)
         .args(["test", "--locked", "--offline", "--manifest-path"])
-        .arg(crate_dir.join("Cargo.toml"))
-        .args(["--test", "turn_storage", "--", "--ignored"])
+        .arg(repo.join("Cargo.toml"))
+        .args([
+            "--package",
+            "scarlett-runtime",
+            "--test",
+            "turn_pg_turn_storage",
+            "scoped_turn_",
+            "--",
+            "--ignored",
+        ])
         .env(
             "SCARLETT_PG_TEST_URL",
             "postgres://factory@127.0.0.1:54339/postgres",

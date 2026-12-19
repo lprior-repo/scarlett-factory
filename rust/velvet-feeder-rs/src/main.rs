@@ -3,7 +3,7 @@ mod effects;
 mod model;
 mod worker;
 
-#[path = "../../parity/velvet-cli.rs"]
+ #[path = "../../velvet-cli.rs"]
 mod cli;
 
 use cli::{once_exit_code, pass_failure};

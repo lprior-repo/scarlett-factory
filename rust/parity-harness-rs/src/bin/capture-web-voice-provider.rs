@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use mastra_contracts::provider_error::{ProviderFailureKind, classify_provider_error};
+use scarlett_core::contracts::provider_error::{ProviderFailureKind, classify_provider_error};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 

@@ -1374,7 +1374,7 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     check(false, false)?;
     let mut attempted = Vec::new();
     let result = (|| -> Res<()> {
-        for service in ["GitHub", "GitLab", "Jira", "Slack", "Linear"] {
+        for service in ["GitHub", "GitLab", "Slack", "Linear"] {
             s.find(&format!(
                 "//section[@data-connection='{service}']//*[@data-connection-guidance]"
             ))?;

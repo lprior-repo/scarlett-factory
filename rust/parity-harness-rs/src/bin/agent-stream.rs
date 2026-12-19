@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 
 use anyhow::{Result, ensure};
-use mastra_contracts::js_json::{parse_js_json, write_js_string, write_js_value};
+use scarlett_core::contracts::js_json::{parse_js_json, write_js_string, write_js_value};
 use regex::{Captures, Regex};
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};

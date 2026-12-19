@@ -1,0 +1,23 @@
+[package]
+name = "scarlett-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dioxus = { version = "0.7.10", default-features = false, features = ["asset", "document", "hooks", "html", "launch", "macro", "mounted", "router", "signals", "web"] }
+futures = { version = "0.3", default-features = false, features = ["async-await"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
+js-sys = "0.3"
+percent-encoding = "2"
+scarlett-core = { path = "../scarlett-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["console", "Crypto", "Document", "DomTokenList", "Element", "EventSource", "HtmlDialogElement", "HtmlElement", "MediaQueryList", "MessageEvent", "ReadableStream", "ReadableStreamDefaultReader", "Storage", "TextDecodeOptions", "TextDecoder", "Window"] }
+
+[lints]
+workspace = true

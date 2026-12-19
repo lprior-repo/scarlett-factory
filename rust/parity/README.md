@@ -142,8 +142,8 @@ Build the loopback server on Linux. Serving UI assets also requires `openat2`. T
 ```sh
 lab=$PWD
 mkdir -p "$lab/health-replay"
-cargo build --locked --manifest-path rust/app/Cargo.toml
-candidate=${CARGO_TARGET_DIR:-$lab/rust/app/target}/debug/dev
+ cargo build --locked -p scarlett-server --bin dev
+ candidate=${CARGO_TARGET_DIR:-$lab/target}/debug/dev
 rust-anything app record "$lab/health-replay" --name health --http --no-traps \
   --inputs "$lab/rust/parity/health-inputs.jsonl" --ready-timeout 30 \
   --db-reset "$reset" -- npm --prefix "$lab" run dev
@@ -168,7 +168,7 @@ The native controller accepts a message, streams model events, waits for tool ap
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
-cargo build --locked --manifest-path rust/app/Cargo.toml
+ cargo build --locked -p scarlett-server --bin dev
 cargo build --locked --manifest-path rust/replay-runner-rs/Cargo.toml
 cargo build --locked --manifest-path rust/loopback-model-rs/Cargo.toml --example serve
 bash rust/parity/run-slice-02-replay.sh
@@ -914,7 +914,7 @@ Once `/health` answers, run the scenario from a second shell **in that same name
 cargo run --locked --manifest-path rust/browser-parity/Cargo.toml -- 4127
 ```
 
-To check the experimental front door, stop the original, reset again, and start `PORT=4127 rust/app/target/debug/dev` in its place. The scenario passed against both builds: it found the newly created project in the collection response and compared every field, read the seeded Work board, created an intake card, saw an initial SSE ping, canceled the card, and confirmed stale and illegal moves returned `409` and `422` without changing the saved stage or revision. This does not cover long-lived feed updates or make those routes native.
+To check the experimental front door, stop the original, reset again, and start `PORT=4127 target/debug/dev` in its place. The scenario passed against both builds: it found the newly created project in the collection response and compared every field, read the seeded Work board, created an intake card, saw an initial SSE ping, canceled the card, and confirmed stale and illegal moves returned `409` and `422` without changing the saved stage or revision. This does not cover long-lived feed updates or make those routes native.
 
 ## Dioxus browser acceptance
 

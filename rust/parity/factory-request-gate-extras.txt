@@ -142,8 +142,6 @@ POST /web/source-control/projects/:id/settings
 GET /web/github/status
 # Source: node_modules/@mastra/factory/dist/routes/surface.js:378
 GET /web/linear/status
-# Source: node_modules/@mastra/factory/dist/routes/surface.js:393
-GET /web/jira/status
 # Source: node_modules/@mastra/factory/dist/routes/surface.js:423
 GET /web/channel-accounts
 # Source: node_modules/@mastra/factory/dist/routes/surface.js:447

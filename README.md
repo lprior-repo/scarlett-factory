@@ -2,6 +2,15 @@
 
 Scarlett is a self-hosted Rust implementation of selected [Mastra Factory](https://factory.mastra.ai/) behavior, customized for velvet-ballistics beads. The native server and workers are installed from `install-native-user-service`. The Rust migration is incomplete; see the port and route gap ledgers under `rust/` before using it for a workload.
 
+The application shares a root Cargo.lock. `scarlett-core` owns deterministic
+decisions, `scarlett-runtime` runs adapters and workers, `scarlett-server`
+serves HTTP, and `scarlett-web` builds the Dioxus interface. Run
+`cargo run --locked -p scarlett-server --example architecture` at the root
+to check the package boundaries and count physical Rust lines. Append
+`-- /path/to/baseline` for a before/after comparison. Application counts
+exclude dedicated tests, examples and proofs but include inline tests.
+See [verified publication](docs/verified-one.md) for the isolated operator flow.
+
 ## Verified Factory reviews
 
 The [Verified Factory v3 workspace](rust/verified-factory/README.md) includes
@@ -16,9 +25,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export SCARLETT_VERIFICATION_ROOT="$PWD/rust/verified-factory"
 cargo build --locked --manifest-path "$SCARLETT_VERIFICATION_ROOT/Cargo.toml" -p factory-cli
 export SCARLETT_VERIFICATION_CLI="$CARGO_TARGET_DIR/debug/factory-cli"
-(cd rust/web && dx build --platform web --release)
+(cd crates/scarlett-web && dx build --platform web --release)
 # Set SCARLETT_DIOXUS_UI_DIST to the absolute public directory printed by dx.
-PORT=4112 cargo run --locked --manifest-path rust/app/Cargo.toml --bin dev
+PORT=4112 cargo run --locked -p scarlett-server --bin dev
 ```
 
 Open `http://127.0.0.1:4112/dioxus/`. The local API exposes
@@ -186,8 +195,7 @@ Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/
 | [Models](https://factory.mastra.ai/configure/models)       | Provider access, personal or organization credentials, and default model. |
 | [GitHub](https://factory.mastra.ai/configure/github)       | Repository access and personal issue intake.                              |
 | [Linear](https://factory.mastra.ai/configure/linear)       | Add a `LinearIntegration` to `integrations`.                              |
-| [Jira](https://factory.mastra.ai/configure/jira)           | Add a `JiraIntegration` to `integrations`.                                |
-| [Slack](https://factory.mastra.ai/configure/slack)         | Add a `SlackIntegration` to `integrations`.                               |
+| [Slack](https://factory.mastra.ai/configure/slack)         | Add a `SlackIntegration` to `integrations`.                              |
 | [Auth](https://factory.mastra.ai/configure/auth)           | Replace `LocalFactoryAuth` with a hosted auth provider for multi-user use. |
 | [Storage](https://factory.mastra.ai/configure/storage)     | Replace `PgFactoryStorage` with another Factory storage adapter.          |
 | [Sandboxes](https://factory.mastra.ai/configure/sandboxes) | Replace `LocalFactorySandbox`, for example with `E2BFactorySandbox`.      |
@@ -266,6 +274,8 @@ SCARLETT_GIT_DISPOSABLE_TOKEN=synthetic-loopback-only
 ```
 
 Use the [repository configuration guide](rust/parity/README.md#working-phases-and-repository-checkouts) to bind the project and repository link to a pinned revision. For [approved publishing](rust/parity/README.md#approved-remote-publishing), set `token_env` to `SCARLETT_GIT_DISPOSABLE_TOKEN` in the map and choose a fresh branch for each run. The example assumes a disposable HTTPS Git server with a private CA. Omit the CA setting for a publicly trusted certificate. Restart the evaluation service after changing its environment.
+
+Automated dispatch accepts optional JSON profiles in `SCARLETT_ROLE_PLANNER`, `SCARLETT_ROLE_CODER`, `SCARLETT_ROLE_REVIEWER` and `SCARLETT_ROLE_REPAIR`. For example, `{"model":"qwen4-35b-a3b","instructions":"Review the change and report findings.","allowed_tools":["factory_read_file"]}` restricts a reviewer to reading files. Profiles can only remove available tools. An explicit session model selection takes precedence over the profile's local model.
 
 ### Native Velvet workers
 

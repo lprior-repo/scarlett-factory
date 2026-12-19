@@ -14,14 +14,10 @@ use crate::util::{
     wait_for_health,
 };
 
-const FIXTURE_BINS: [(&str, &str); 6] = [
+const FIXTURE_BINS: [(&str, &str); 5] = [
     ("provider-check-fixture.rs", "provider-check-fixture"),
     ("gitlab-projects-fixture.rs", "gitlab-projects-fixture"),
     ("gitlab-status-fixture.rs", "gitlab-status-fixture"),
-    (
-        "jira-platform-connect-fixture.rs",
-        "jira-platform-connect-fixture",
-    ),
     ("gitlab-issue-read-fixture.rs", "gitlab-issue-read-fixture"),
     (
         "gitlab-merge-request-read-fixture.rs",
@@ -153,6 +149,7 @@ pub fn run_outer(args: &[String]) -> Result<()> {
             .args([
                 "build",
                 "-q",
+                "--locked",
                 "--target-dir",
                 &target_dir.to_string_lossy(),
                 "--manifest-path",
@@ -197,21 +194,26 @@ pub fn run_outer(args: &[String]) -> Result<()> {
     let units_output = Command::new(&cargo_path)
         .args([
             "test",
+            "--locked",
             "--no-run",
             "--manifest-path",
-            &repo.join("rust/app/Cargo.toml").to_string_lossy(),
+            &repo
+                .join("crates/scarlett-server/Cargo.toml")
+                .to_string_lossy(),
+            "--bin",
+            "dev",
             "--message-format=json",
         ])
         .output()?;
     if !units_output.status.success() {
         return Err(RunnerError::usage(
-            "Could not build the app unit-test binary.",
+            "Could not build the scarlett-server unit-test binary.",
         ));
     }
     let units_test = extract_dev_test_binary(&String::from_utf8_lossy(&units_output.stdout))?;
     if !is_executable(&units_test) {
         return Err(RunnerError::usage(
-            "Built app unit-test binary is not executable.",
+            "Built scarlett-server unit-test binary is not executable.",
         ));
     }
 
@@ -253,6 +255,9 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "--bind",
         &run_root.join("tmp").to_string_lossy(),
         "/tmp",
+        "--ro-bind",
+        &repo.to_string_lossy(),
+        &repo.to_string_lossy(),
     ]);
     if let Ok(rel_tmp) = lab_source.strip_prefix("/tmp") {
         let mount_dir = run_root.join("tmp").join(rel_tmp);

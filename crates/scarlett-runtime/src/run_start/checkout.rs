@@ -1,0 +1,1198 @@
+use std::fs;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::artifacts::ArtifactStore;
+use crate::run_start::session::RunBinding;
+use crate::sandbox::AllowedRoots;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::Deserialize;
+use serde_json::Value;
+use sqlx::PgPool;
+use tempfile::TempDir;
+
+mod publication;
+
+const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
+const GIT_ENV: &str = "SCARLETT_GIT";
+const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
+
+#[derive(Clone)]
+pub struct PublicationLease {
+    pub task_id: String,
+    pub generation: u64,
+    pub worker_id: String,
+    pub pool: PgPool,
+}
+
+pub struct Checkout {
+    pub roots: AllowedRoots,
+    workspace: TempDir,
+    mapping: Mapping,
+    applied_tree: Option<String>,
+    applied_artifact: Option<String>,
+    artifact_store: Option<ArtifactStore>,
+    publication_lease: Option<PublicationLease>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mapping {
+    org_id: String,
+    factory_project_id: String,
+    #[serde(default)]
+    project_repository_id: Option<String>,
+    mirror_path: Option<PathBuf>,
+    remote_url: Option<String>,
+    publish_branch: Option<String>,
+    token_env: Option<String>,
+    revision: String,
+}
+
+struct GitAuth {
+    key: String,
+    header: String,
+}
+
+impl Checkout {
+    pub fn remote_url(&self) -> Option<&str> {
+        self.mapping.remote_url.as_deref()
+    }
+
+    pub fn publish_branch(&self) -> Option<&str> {
+        self.mapping.publish_branch.as_deref()
+    }
+
+    pub fn repository_id(&self) -> Option<&str> {
+        self.mapping.project_repository_id.as_deref()
+    }
+
+    pub fn applied_tree(&self) -> Option<&str> {
+        self.applied_tree.as_deref()
+    }
+
+    pub fn artifact_id(&self) -> Option<&str> {
+        self.applied_artifact.as_deref()
+    }
+
+    pub async fn reserve_publication_lease(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, String> {
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or("Automated publication requires a durable worker lease")?;
+        let generation =
+            i64::try_from(lease.generation).map_err(|_| "Publication generation out of range")?;
+        let mut renewal = lease
+            .pool
+            .begin()
+            .await
+            .map_err(|_| "Could not renew durable publication lease")?;
+        sqlx::query("SET LOCAL lock_timeout = '2s'")
+            .execute(&mut *renewal)
+            .await
+            .map_err(|_| "Could not renew durable publication lease")?;
+        let renewed = sqlx::query_scalar::<_, bool>(
+            "UPDATE factory_pending_starts
+             SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + interval '180 seconds')
+             WHERE id = $1::uuid AND claim_generation = $2 AND lease_owner = $3
+               AND status = 'leased' AND lease_expires_at > clock_timestamp()
+             RETURNING true",
+        )
+        .bind(&lease.task_id)
+        .bind(generation)
+        .bind(&lease.worker_id)
+        .fetch_optional(&mut *renewal)
+        .await
+        .map_err(|_| "Could not renew durable publication lease")?;
+        if renewed != Some(true) {
+            return Err("Durable worker lease expired or was reclaimed".into());
+        }
+        renewal
+            .commit()
+            .await
+            .map_err(|_| "Could not renew durable publication lease")?;
+
+        let mut fence = lease
+            .pool
+            .begin()
+            .await
+            .map_err(|_| "Could not reserve durable publication lease")?;
+        sqlx::query("SET LOCAL lock_timeout = '2s'")
+            .execute(&mut *fence)
+            .await
+            .map_err(|_| "Could not reserve durable publication lease")?;
+        let held = sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM factory_pending_starts
+             WHERE id = $1::uuid AND claim_generation = $2 AND lease_owner = $3
+               AND status = 'leased' AND lease_expires_at > clock_timestamp()
+             FOR UPDATE",
+        )
+        .bind(&lease.task_id)
+        .bind(generation)
+        .bind(&lease.worker_id)
+        .fetch_optional(&mut *fence)
+        .await
+        .map_err(|_| "Could not reserve durable publication lease")?;
+        if held != Some(true) {
+            return Err("Durable worker lease expired or was reclaimed".into());
+        }
+        Ok(fence)
+    }
+
+    pub async fn publication_lease_current(&self) -> Result<bool, String> {
+        let Some(lease) = &self.publication_lease else {
+            return Ok(false);
+        };
+        let generation =
+            i64::try_from(lease.generation).map_err(|_| "Publication generation out of range")?;
+        let active = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                 SELECT 1 FROM factory_pending_starts
+                 WHERE id = $1::uuid AND claim_generation = $2 AND lease_owner = $3
+                   AND status = 'leased' AND lease_expires_at > clock_timestamp()
+             )",
+        )
+        .bind(&lease.task_id)
+        .bind(generation)
+        .bind(&lease.worker_id)
+        .fetch_one(&lease.pool)
+        .await
+        .map_err(|_| "Could not verify the durable publication lease".to_owned())?;
+        Ok(active)
+    }
+
+    pub async fn refresh_publication_lease(
+        &self,
+        fence: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    ) -> Result<bool, String> {
+        let Some(lease) = &self.publication_lease else {
+            return Ok(false);
+        };
+        let generation =
+            i64::try_from(lease.generation).map_err(|_| "Publication generation out of range")?;
+        let active = sqlx::query_scalar::<_, bool>(
+            "UPDATE factory_pending_starts
+             SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + interval '180 seconds')
+             WHERE id = $1::uuid AND claim_generation = $2 AND lease_owner = $3
+               AND status = 'leased' AND lease_expires_at > clock_timestamp()
+             RETURNING true",
+        )
+        .bind(&lease.task_id)
+        .bind(generation)
+        .bind(&lease.worker_id)
+        .fetch_optional(&mut **fence)
+        .await
+        .map_err(|_| "Could not refresh the durable publication lease".to_owned())?;
+        Ok(active == Some(true))
+    }
+
+    pub fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
+        if self.applied_tree.is_some() {
+            return Err("a patch has already been applied to this checkout".to_owned());
+        }
+        if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
+            return Err(
+                "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
+            );
+        }
+        let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        if !git
+            .local(&["status", "--porcelain", "--untracked-files=all"])?
+            .is_empty()
+        {
+            return Err("checkout changed before patch application".into());
+        }
+        let scratch = tempfile::tempdir_in(self.workspace.path()).map_err(|e| e.to_string())?;
+        let input = scratch.path().join("change.patch");
+        fs::write(
+            &input,
+            format!("{}\n", patch.strip_suffix('\n').unwrap_or(patch)),
+        )
+        .map_err(|e| e.to_string())?;
+        let input = input.to_str().ok_or("patch path is not UTF-8")?;
+        git.index = Some(scratch.path().join("index"));
+        git.local(&["read-tree", "HEAD"])?;
+        git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
+        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z"])?)?;
+        let tree = git.local(&["write-tree"])?;
+        git.index = None;
+        git.local(&["apply", "--index", "--whitespace=error", "--", input])?;
+        if git.local(&["write-tree"])? != tree {
+            return Err("applied patch differs from the validated tree".into());
+        }
+        let artifact_id = self
+            .artifact_store
+            .as_ref()
+            .map(|store| {
+                store.put(patch.as_bytes()).map_err(|error| {
+                    format!("could not store exact applied patch artifact: {error}")
+                })
+            })
+            .transpose()?;
+        self.applied_artifact = artifact_id;
+        self.applied_tree = Some(tree.clone());
+        Ok(tree)
+    }
+
+    // The operator owns this directory outside the writable checkout. The agent
+    // cannot provide its own evidence in tool arguments or through stdout.
+    pub fn require_receipt(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+    ) -> Result<(), String> {
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or("Automated publication requires a durable worker lease")?;
+        let root = std::env::var_os("SCARLETT_VERIFIED_RECEIPTS")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
+            .canonicalize()
+            .map_err(|_| "Receipt directory unavailable")?;
+        if paths_overlap(&root, &self.roots.worktree)
+            || paths_overlap(&root, self.workspace.path())
+            || paths_overlap(&root, &self.roots.temp)
+        {
+            return Err(
+                "Verification receipts must live outside checkout and temporary roots".into(),
+            );
+        }
+        let artifact_id = self
+            .applied_artifact
+            .as_deref()
+            .ok_or("Applied patch artifact is unavailable")?;
+        self.artifact_store
+            .as_ref()
+            .ok_or("Artifact store is not configured")?
+            .get(artifact_id)
+            .map_err(|error| format!("applied patch artifact could not be fetched: {error}"))?;
+        if self.applied_tree.as_deref() != Some(tree) {
+            return Err("Verification receipt tree does not match the applied checkout".into());
+        }
+        let receipt_path = root.join(format!("{tree}.json"));
+        let metadata =
+            fs::symlink_metadata(&receipt_path).map_err(|_| "Missing independent tree receipt")?;
+        if !metadata.is_file() || metadata.len() > 16_384 {
+            return Err("Invalid receipt file".into());
+        }
+        let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
+        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
+            .canonicalize()
+            .map_err(|_| "Independent verifier public key is unavailable")?;
+        if paths_overlap(&key_path, &self.roots.worktree)
+            || paths_overlap(&key_path, self.workspace.path())
+            || paths_overlap(&key_path, &self.roots.temp)
+            || paths_overlap(&key_path, &root)
+        {
+            return Err("Verifier public key must live outside checkout, workspace, temp roots, and receipts".into());
+        }
+        let public_key =
+            fs::read(key_path).map_err(|_| "Independent verifier public key is unavailable")?;
+        if public_key.len() != 32 {
+            return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
+        }
+        let signature_path = root.join(format!("{tree}.sig"));
+        let signature_meta = fs::symlink_metadata(&signature_path)
+            .map_err(|_| "Missing independent receipt signature")?;
+        if !signature_meta.is_file() || signature_meta.len() != 64 {
+            return Err("Invalid independent receipt signature".into());
+        }
+        let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
+        let toolchain = std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
+        publication::verify_receipt(
+            &receipt_bytes,
+            publication::ReceiptBinding {
+                task_id: &lease.task_id,
+                generation: lease.generation,
+                worker_id: &lease.worker_id,
+                tree,
+                base: &self.mapping.revision,
+                branch,
+                repository: self
+                    .remote_url()
+                    .ok_or("Missing configured repository URL")?,
+                package,
+                passed,
+                toolchain: &toolchain,
+                artifact_id,
+                public_key: &public_key,
+                signature: &signature,
+                now: chrono::Utc::now().timestamp(),
+            },
+        )
+    }
+
+    pub fn publish(
+        &self,
+        tree: &str,
+        branch: &str,
+        message: &str,
+        active: impl FnMut() -> bool,
+    ) -> Result<String, String> {
+        let expected_tree = self
+            .applied_tree
+            .as_deref()
+            .ok_or_else(|| "publish requires an applied and verified patch".to_owned())?;
+        if tree != expected_tree {
+            return Err("publish tree does not match the applied patch".to_owned());
+        }
+        if message.is_empty() || message.len() > 500 || message.contains('\0') {
+            return Err(
+                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes"
+                    .to_owned(),
+            );
+        }
+        if self.mapping.publish_branch.as_deref() != Some(branch) {
+            return Err("publish branch does not match the operator-approved branch".to_owned());
+        }
+        let remote_url = self
+            .mapping
+            .remote_url
+            .as_deref()
+            .ok_or_else(|| "publishing requires a configured HTTPS remote".to_owned())?;
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        if git.local(&["write-tree"])? != tree {
+            return Err("staged tree changed after verification".into());
+        }
+        let target = format!("refs/heads/{branch}");
+        let remote = Some((&self.mapping, remote_url));
+        let refs = git.run(
+            &["ls-remote", "--symref", remote_url, "HEAD", &target],
+            remote,
+        )?;
+        if !refs
+            .lines()
+            .any(|line| line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD"))
+            || refs.lines().any(|line| {
+                line.ends_with(&format!("\t{target}")) || line == format!("ref: {target}\tHEAD")
+            })
+        {
+            return Err("publishing requires a new non-default branch".into());
+        }
+        let commit = git.local(&[
+            "-c",
+            "user.name=Scarlett",
+            "-c",
+            "user.email=scarlett@localhost",
+            "commit-tree",
+            tree,
+            "-p",
+            &self.mapping.revision,
+            "-m",
+            message,
+        ])?;
+        let mut push = git.command(remote)?;
+        push.args([
+            "push",
+            "--porcelain",
+            &format!("--force-with-lease={target}:"),
+            remote_url,
+            &format!("{commit}:{target}"),
+        ]);
+        push_if_active(&mut push, active)?;
+        Ok(commit)
+    }
+}
+
+pub async fn provision(
+    pool: &PgPool,
+    binding: &RunBinding,
+    roots: &AllowedRoots,
+    publication_lease: Option<PublicationLease>,
+) -> Result<Option<Checkout>, String> {
+    let scope = sqlx::query_as::<_, (String, String, Value)>(
+        "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
+         FROM factory_run_bindings b \
+         JOIN mastra_threads t ON t.id = b.thread_id AND t.\"resourceId\" = b.resource_id \
+         WHERE b.id::text = $1 AND b.session_id = $2 AND b.resource_id = $3 \
+           AND b.thread_id = $4 AND b.status = 'active'",
+    )
+    .bind(&binding.id)
+    .bind(&binding.session_id)
+    .bind(&binding.resource_id)
+    .bind(&binding.thread_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("repository checkout binding lookup failed: {error}"))?
+    .ok_or_else(|| "repository checkout requires the matching active run binding".to_owned())?;
+
+    let (org_id, project_id, metadata) = scope;
+    if binding.resource_id == binding.session_id {
+        return Ok(None);
+    }
+    if project_id != binding.resource_id {
+        return Err("repository checkout project scope changed".to_owned());
+    }
+    let repository_id = metadata
+        .get("factoryProjectRepositoryId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    if let Some(repository_id) = repository_id {
+        let linked = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM factory_project_repositories r \
+             JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id \
+             JOIN factory_projects p ON p.id::text = c.factory_project_id \
+             WHERE r.id::text = $1 AND c.factory_project_id = $2 \
+               AND p.org_id = $3)",
+        )
+        .bind(repository_id)
+        .bind(&project_id)
+        .bind(&org_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| format!("repository checkout link lookup failed: {error}"))?;
+        if !linked {
+            return Err("repository checkout link is outside the bound project".to_owned());
+        }
+    }
+    let session_scope = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT org_id, factory_project_id, project_repository_id \
+         FROM source_control_sessions WHERE session_id = $1",
+    )
+    .bind(&binding.session_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("repository checkout session scope lookup failed: {error}"))?;
+    if let Some((session_org, session_project, session_repository)) = session_scope
+        && (session_org != org_id
+            || session_project != project_id
+            || session_repository.as_deref() != repository_id)
+    {
+        return Err("repository checkout session is outside the bound link scope".to_owned());
+    }
+
+    let Some(map_path) = std::env::var_os(MAP_ENV) else {
+        return if repository_id.is_some() {
+            Err(format!(
+                "{MAP_ENV} must point to the trusted local repository map"
+            ))
+        } else {
+            Ok(None)
+        };
+    };
+    let map_path = PathBuf::from(map_path);
+    let temp_root = roots
+        .temp
+        .canonicalize()
+        .map_err(|error| format!("configured private temp root is unavailable: {error}"))?;
+    let worktree_root = roots
+        .worktree
+        .canonicalize()
+        .map_err(|error| format!("configured worktree root is unavailable: {error}"))?;
+    let repository_id = repository_id.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let mapping = load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let artifact_store = match mapping.publish_branch.as_ref() {
+            Some(_) => {
+                let path = std::env::var_os("SCARLETT_ARTIFACT_STORE")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .ok_or("SCARLETT_ARTIFACT_STORE must be an absolute path")?;
+                let store = ArtifactStore::open(&path)
+                    .map_err(|error| format!("artifact store unavailable: {error}"))?;
+                let store_root = path
+                    .canonicalize()
+                    .map_err(|error| format!("artifact store path unavailable: {error}"))?;
+                if paths_overlap(&store_root, &worktree_root)
+                    || paths_overlap(&store_root, &temp_root)
+                {
+                    return Err(
+                        "Artifact store must be outside writable and sandbox temp roots".into(),
+                    );
+                }
+                Some(store)
+            }
+            None => None,
+        };
+        provision_workspace(mapping, temp_root, artifact_store, publication_lease)
+    })
+    .await
+    .map_err(|error| format!("repository checkout worker failed: {error}"))?
+    .map(Some)
+}
+
+fn load_mapping(
+    map_path: PathBuf,
+    org_id: &str,
+    project_id: &str,
+    repository_id: Option<&str>,
+) -> Result<Mapping, String> {
+    if !map_path.is_absolute() {
+        return Err(format!("{MAP_ENV} must be an absolute path"));
+    }
+    let bytes =
+        fs::read(map_path).map_err(|error| format!("repository map read failed: {error}"))?;
+    let mappings: Vec<Mapping> = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("repository map is invalid: {error}"))?;
+    let mut matching = mappings.into_iter().filter(|mapping| {
+        mapping.org_id == org_id
+            && mapping.factory_project_id == project_id
+            && mapping.project_repository_id.as_deref() == repository_id
+    });
+    let mapping = matching.next().ok_or_else(|| {
+        "no trusted local repository mirror is mapped for this exact project scope".to_owned()
+    })?;
+    if matching.next().is_some() {
+        return Err("repository map contains duplicate entries for this exact scope".to_owned());
+    }
+    Ok(mapping)
+}
+
+#[cfg(target_os = "linux")]
+pub fn materialize_local_snapshot(
+    target: &Path,
+    mirror: &Path,
+    revision: &str,
+    lock: &fs::File,
+) -> Result<(), String> {
+    let format = if revision.len() == 64 {
+        "sha256"
+    } else {
+        "sha1"
+    };
+    let mirror = mirror
+        .canonicalize()
+        .map_err(|err| format!("Local mirror unavailable: {err}"))?;
+    let mirror = mirror.to_str().ok_or("Local mirror path must be UTF-8")?;
+    let target = target
+        .canonicalize()
+        .map_err(|err| format!("Session checkout unavailable: {err}"))?;
+    let git = Git::new(Path::new("/dev/null"), &target)?;
+    let run = |args: &[&str]| git.snapshot(args, lock);
+    if run(&["--git-dir", mirror, "rev-parse", "--is-bare-repository"])? != "true" {
+        return Err("Session workspace requires a bare local mirror".into());
+    }
+    run(&[
+        "init",
+        "--quiet",
+        "--template=",
+        &format!("--object-format={format}"),
+    ])?;
+    run(&[
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "--no-write-fetch-head",
+        "--",
+        mirror,
+        revision,
+    ])?;
+    if run(&["cat-file", "-t", revision])? != "commit" {
+        return Err("Session workspace pin must identify a commit object".into());
+    }
+    run(&[
+        "checkout",
+        "--quiet",
+        "--detach",
+        "--no-recurse-submodules",
+        revision,
+    ])?;
+    if run(&["rev-parse", "HEAD"])? != revision {
+        return Err("Session workspace checkout did not match its pin".into());
+    }
+    Ok(())
+}
+
+fn provision_workspace(
+    mapping: Mapping,
+    temp_root: PathBuf,
+    artifact_store: Option<ArtifactStore>,
+    publication_lease: Option<PublicationLease>,
+) -> Result<Checkout, String> {
+    validate_revision(&mapping.revision)?;
+    validate_mapping_source(&mapping)?;
+    let parent = temp_root
+        .canonicalize()
+        .map_err(|error| format!("configured private temp root is unavailable: {error}"))?;
+    if !parent.is_dir() {
+        return Err("configured private temp root must be a directory".to_owned());
+    }
+    let workspace = tempfile::Builder::new()
+        .prefix("scarlett-run-")
+        .rand_bytes(16)
+        .tempdir_in(&parent)
+        .map_err(|error| format!("private repository workspace creation failed: {error}"))?;
+    set_private_permissions(workspace.path())?;
+    let checkout_path = workspace.path().join("repository");
+    fs::create_dir(&checkout_path).map_err(|error| error.to_string())?;
+    let git = Git::new(workspace.path(), &checkout_path)?;
+    let format = if mapping.revision.len() == 64 {
+        "sha256"
+    } else {
+        "sha1"
+    };
+    git.local(&[
+        "init",
+        "--quiet",
+        "--template=",
+        &format!("--object-format={format}"),
+    ])?;
+    if let Some(branch) = &mapping.publish_branch
+        && git.local(&["check-ref-format", "--branch", branch])? != *branch
+    {
+        return Err("invalid publish branch".into());
+    }
+    let mirror;
+    let (source, remote) = if let Some(url) = mapping.remote_url.as_deref() {
+        (url, Some((&mapping, url)))
+    } else {
+        mirror = mapping
+            .mirror_path
+            .as_ref()
+            .ok_or("missing mirror")?
+            .canonicalize()
+            .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
+        let path = mirror.to_str().ok_or("mirror path is not UTF-8")?;
+        if git.local(&["--git-dir", path, "rev-parse", "--is-bare-repository"])? != "true" {
+            return Err("trusted repository source must be a bare local mirror".into());
+        }
+        (path, None)
+    };
+    git.run(
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--",
+            source,
+            &mapping.revision,
+        ],
+        remote,
+    )?;
+    if git.local(&["cat-file", "-t", &mapping.revision])? != "commit" {
+        return Err("repository revision must identify a commit object".into());
+    }
+    git.local(&[
+        "checkout",
+        "--detach",
+        "--no-recurse-submodules",
+        &mapping.revision,
+    ])?;
+    if git.local(&["rev-parse", "HEAD"])? != mapping.revision {
+        return Err("checkout does not match the pinned revision".into());
+    }
+    let temp_path = workspace.path().join("temp");
+    fs::create_dir(&temp_path)
+        .map_err(|error| format!("private sandbox temp creation failed: {error}"))?;
+    set_private_permissions(&temp_path)?;
+    Ok(Checkout {
+        roots: AllowedRoots {
+            worktree: checkout_path,
+            temp: temp_path,
+        },
+        workspace,
+        mapping,
+        applied_tree: None,
+        applied_artifact: None,
+        artifact_store,
+        publication_lease,
+    })
+}
+
+fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
+    match (&mapping.mirror_path, &mapping.remote_url) {
+        (Some(path), None) if path.is_absolute() => {}
+        (None, Some(url)) => validate_remote_url(url)?,
+        (Some(_), None) => {
+            return Err("trusted repository mirror must be an absolute path".to_owned());
+        }
+        (None, None) => {
+            return Err("repository mapping needs a local mirror or remote URL".to_owned());
+        }
+        (Some(_), Some(_)) => {
+            return Err("repository mapping must select only one source".to_owned());
+        }
+    }
+    if (mapping.publish_branch.is_some() || mapping.token_env.is_some())
+        && mapping.remote_url.is_none()
+    {
+        return Err("publishing and remote credentials require a configured remote URL".to_owned());
+    }
+    if matches!(
+        mapping.publish_branch.as_deref(),
+        Some("" | "main" | "master" | "develop" | "trunk")
+    ) {
+        return Err("publish branch must be a named non-default feature branch".into());
+    }
+    if let Some(name) = &mapping.token_env
+        && !name.strip_prefix("SCARLETT_GIT_").is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+    {
+        return Err("token_env must use the SCARLETT_GIT_ prefix".into());
+    }
+    if mapping.token_env.as_deref() == Some(GIT_CA_ENV) {
+        return Err("token_env cannot use the Git CA file setting".into());
+    }
+    Ok(())
+}
+
+fn validate_remote_url(value: &str) -> Result<(), String> {
+    let url = url::Url::parse(value).map_err(|_| "remote URL is invalid".to_owned())?;
+    let host = url.host_str().unwrap_or_default();
+    let safe = url.as_str() == value
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && (url.scheme() == "https"
+            || (url.scheme() == "http" && host == "127.0.0.1" && url.port().is_some()));
+    if safe {
+        Ok(())
+    } else {
+        Err("remote URL must be HTTPS, or explicit-port loopback HTTP for tests, without credentials or query".to_owned())
+    }
+}
+
+fn git_auth(mapping: &Mapping, remote_url: &str) -> Result<Option<GitAuth>, String> {
+    let Some(name) = mapping.token_env.as_deref() else {
+        return Ok(None);
+    };
+    let secret = std::env::var(name)
+        .map_err(|_| format!("configured Git credential variable {name} is unavailable"))?;
+    if secret.is_empty() || secret.contains(['\r', '\n', '\0']) {
+        return Err("configured Git credential is empty or contains control characters".to_owned());
+    }
+    Ok(Some(make_git_auth(remote_url, secret)))
+}
+
+fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
+    let encoded = BASE64.encode(format!("x-access-token:{secret}"));
+    GitAuth {
+        key: format!("http.{remote_url}.extraHeader"),
+        header: format!("Authorization: Basic {encoded}"),
+    }
+}
+
+fn validate_staged_edits(raw: &str) -> Result<(), String> {
+    let mut fields = raw.split('\0');
+    let mut changes = 0;
+    while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
+        let columns: Vec<_> = record.split_whitespace().collect();
+        if columns.len() != 5 || !columns[0].starts_with(':') {
+            return Err("patch staged an unsupported Git change".to_owned());
+        }
+        let old_mode = columns[0].trim_start_matches(':');
+        let new_mode = columns[1];
+        if columns[4] != "M"
+            || old_mode != new_mode
+            || !matches!(old_mode, "100644" | "100755")
+            || fields.next().is_none_or(str::is_empty)
+        {
+            return Err("patch may modify tracked regular files only".to_owned());
+        }
+        changes += 1;
+    }
+    if changes == 0 {
+        return Err("patch did not modify tracked files".to_owned());
+    }
+    Ok(())
+}
+
+pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+pub fn validate_revision(revision: &str) -> Result<(), String> {
+    if matches!(revision.len(), 40 | 64)
+        && revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        Ok(())
+    } else {
+        Err("repository revision must be a full 40 or 64 character commit hash".to_owned())
+    }
+}
+
+fn git_executable() -> Result<PathBuf, String> {
+    let configured = std::env::var_os(GIT_ENV).map(PathBuf::from);
+    let path = configured.unwrap_or_else(|| PathBuf::from("/usr/bin/git"));
+    if !path.is_absolute() || !path.is_file() {
+        return Err(format!("{GIT_ENV} must name an absolute git executable"));
+    }
+    path.canonicalize()
+        .map_err(|error| format!("git executable is unavailable: {error}"))
+}
+
+struct Git<'a> {
+    index: Option<PathBuf>,
+    executable: PathBuf,
+    home: &'a Path,
+    cwd: &'a Path,
+}
+
+impl<'a> Git<'a> {
+    fn new(home: &'a Path, cwd: &'a Path) -> Result<Self, String> {
+        Ok(Self {
+            executable: git_executable()?,
+            index: None,
+            home,
+            cwd,
+        })
+    }
+    fn local(&self, args: &[&str]) -> Result<String, String> {
+        self.run(args, None)
+    }
+    #[cfg(target_os = "linux")]
+    fn snapshot(&self, args: &[&str], lock: &fs::File) -> Result<String, String> {
+        let lock = lock
+            .try_clone()
+            .map_err(|err| format!("Cannot retain the session lock for Git: {err}"))?;
+        let mut command = self.command(None)?;
+        command
+            .env(
+                "GIT_CEILING_DIRECTORIES",
+                self.cwd.parent().ok_or("Missing staging parent")?,
+            )
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["-c", "core.fsmonitor=false", "-c", "fetch.fsckObjects=true"])
+            .stdin(Stdio::from(lock))
+            .stderr(Stdio::null());
+        let output = command
+            .args(args)
+            .output()
+            .map_err(|err| format!("Local Git failed to start: {err}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Pinned local Git operation failed ({})",
+                output.status
+            ));
+        }
+        String::from_utf8(output.stdout)
+            .map(|value| value.trim_end_matches('\n').to_owned())
+            .map_err(|_| "Unexpected local Git output".into())
+    }
+
+    fn command(&self, remote: Option<(&Mapping, &str)>) -> Result<Command, String> {
+        let mut command = Command::new("/usr/bin/timeout");
+        command
+            .current_dir(self.cwd)
+            .env_clear()
+            .env("HOME", self.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env(
+                "GIT_ALLOW_PROTOCOL",
+                if remote.is_some() {
+                    "https:http"
+                } else {
+                    "file"
+                },
+            );
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        if let Some((_, url)) = remote
+            && let Some(path) = std::env::var_os(GIT_CA_ENV)
+        {
+            if !url.starts_with("https://") {
+                return Err("Git CA file can only be used with an HTTPS remote".to_owned());
+            }
+            let path = PathBuf::from(path);
+            validate_git_ca_file(&path)?;
+            command.env("GIT_SSL_CAINFO", path);
+        }
+        command
+            .args(["--kill-after=5s", "120s"])
+            .arg(&self.executable)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "http.lowSpeedLimit=1024",
+                "-c",
+                "http.lowSpeedTime=30",
+            ]);
+        if let Some((mapping, url)) = remote
+            && let Some(auth) = git_auth(mapping, url)?
+        {
+            command
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", auth.key)
+                .env("GIT_CONFIG_VALUE_0", auth.header);
+        }
+        Ok(command)
+    }
+
+    fn run(&self, args: &[&str], remote: Option<(&Mapping, &str)>) -> Result<String, String> {
+        let output = self
+            .command(remote)?
+            .args(args)
+            .output()
+            .map_err(|e| format!("Git failed to start: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("Git {} failed ({})", args[0], output.status));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches('\n')
+            .to_owned())
+    }
+}
+
+fn validate_git_ca_file(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() || !path.is_file() || fs::File::open(path).is_err() {
+        return Err("Git CA file must be an absolute readable file".to_owned());
+    }
+    Ok(())
+}
+
+fn push_if_active(command: &mut Command, mut active: impl FnMut() -> bool) -> Result<(), String> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    if !active() {
+        return Err("No active writable repository binding".into());
+    }
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Git failed to start: {e}"))?;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("Git push failed ({status})")),
+            Ok(None) if active() => continue,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+    let _ = child.wait();
+    Err("Git push interrupted, verify the remote branch before retrying".into())
+}
+
+fn set_private_permissions(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("private workspace permissions could not be set: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::Cell;
+    use std::error::Error;
+
+    #[test]
+    fn revocation_prevents_spawn_and_interrupts_a_running_push() {
+        let result = push_if_active(&mut Command::new("/nonexistent"), || false);
+        assert_eq!(
+            result,
+            Err("No active writable repository binding".to_owned())
+        );
+        let first = Cell::new(true);
+        let result = push_if_active(Command::new("/usr/bin/sleep").arg("5"), || {
+            first.replace(false)
+        });
+        assert_eq!(
+            result,
+            Err("Git push interrupted, verify the remote branch before retrying".to_owned())
+        );
+    }
+
+    #[test]
+    fn revision_requires_a_full_commit_hash() {
+        assert!(validate_revision(&"a".repeat(40)).is_ok());
+        assert!(validate_revision(&"b".repeat(64)).is_ok());
+        assert!(validate_revision("main").is_err());
+        assert!(validate_revision(&"a".repeat(39)).is_err());
+    }
+
+    #[test]
+    fn remote_urls_and_git_credentials_are_scoped() {
+        assert!(validate_remote_url("https://github.com/org/repo.git").is_ok());
+        assert!(validate_remote_url("http://127.0.0.1:43123/org/repo.git").is_ok());
+        assert!(validate_remote_url("http://example.com/org/repo.git").is_err());
+        assert!(validate_remote_url("https://user:secret@example.com/org/repo.git").is_err());
+        assert!(validate_remote_url("https://example.com/org/repo.git?token=x").is_err());
+        let auth = make_git_auth(
+            "https://github.com/org/repo.git",
+            "fixture-secret".to_owned(),
+        );
+        assert_eq!(auth.key, "http.https://github.com/org/repo.git.extraHeader");
+        assert_eq!(
+            auth.header,
+            format!(
+                "Authorization: Basic {}",
+                BASE64.encode("x-access-token:fixture-secret")
+            )
+        );
+    }
+
+    #[test]
+    fn git_ca_file_requires_an_absolute_readable_file() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let ca = dir.path().join("ca.pem");
+        fs::write(&ca, "local fixture")?;
+        assert!(validate_git_ca_file(&ca).is_ok());
+        assert!(validate_git_ca_file(Path::new("relative.pem")).is_err());
+        assert!(validate_git_ca_file(&dir.path().join("missing.pem")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ca_file_setting_cannot_be_used_as_a_git_token() {
+        let mapping = Mapping {
+            org_id: "org".into(),
+            factory_project_id: "project".into(),
+            project_repository_id: None,
+            mirror_path: None,
+            remote_url: Some("https://example.com/repo.git".into()),
+            publish_branch: None,
+            token_env: Some(GIT_CA_ENV.into()),
+            revision: "a".repeat(40),
+        };
+        assert!(validate_mapping_source(&mapping).is_err());
+    }
+
+    #[test]
+    fn patch_can_only_stage_tracked_regular_file_edits() {
+        assert!(validate_staged_edits(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
+        assert!(validate_staged_edits(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_err());
+        assert!(validate_staged_edits(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
+        assert!(validate_staged_edits(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
+        assert!(validate_staged_edits(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
+    }
+
+    #[test]
+    fn only_one_exact_repository_scope_can_match() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("map.json");
+        let entry = json!({"org_id":"local", "factory_project_id":"a", "project_repository_id":"link",
+            "mirror_path":"/mirror.git", "revision":"a".repeat(40)});
+        fs::write(&path, json!([entry]).to_string())?;
+        let select = |org, project, link| load_mapping(path.clone(), org, project, link);
+        assert_eq!(select("local", "a", Some("link"))?.revision, "a".repeat(40));
+        for (org, project, link) in [
+            ("other", "a", Some("link")),
+            ("local", "b", Some("link")),
+            ("local", "a", None),
+            ("local", "a", Some("other")),
+        ] {
+            assert!(select(org, project, link).is_err());
+        }
+        fs::write(&path, json!([entry, entry]).to_string())?;
+        assert!(select("local", "a", Some("link")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let seed = temp.path().join("seed");
+        let mirror = temp.path().join("trusted.git");
+        let workspaces = temp.path().join("private-temp");
+        fs::create_dir(&workspaces)?;
+        let git = Git::new(temp.path(), temp.path())?;
+        let run = |args: &[&str]| git.local(args);
+        let path = seed.to_str().ok_or("utf8 path")?;
+        run(&["init", "-q", path])?;
+        run(&["-C", path, "config", "user.name", "Fixture"])?;
+        run(&[
+            "-C",
+            path,
+            "config",
+            "user.email",
+            "fixture@example.invalid",
+        ])?;
+        fs::write(seed.join("value.txt"), "pinned\n")?;
+        run(&["-C", path, "add", "value.txt"])?;
+        run(&["-C", path, "commit", "-qm", "fixture"])?;
+        let revision = run(&["-C", path, "rev-parse", "HEAD"])?;
+        run(&["-C", path, "tag", "-a", "tag", "-m", "tag"])?;
+        let tag = run(&["-C", path, "rev-parse", "tag"])?;
+        fs::write(seed.join("value.txt"), "newer")?;
+        run(&["-C", path, "commit", "-qam", "newer"])?;
+        run(&[
+            "clone",
+            "--bare",
+            "--no-local",
+            path,
+            mirror.to_str().ok_or("utf8 path")?,
+        ])?;
+        let mut mapping = Mapping {
+            org_id: "org".into(),
+            factory_project_id: "project".into(),
+            project_repository_id: Some("link".into()),
+            mirror_path: Some(mirror),
+            remote_url: None,
+            token_env: None,
+            publish_branch: None,
+            revision: revision.trim().to_owned(),
+        };
+        let artifact_root = temp.path().join("artifacts");
+        let mut checkout = provision_workspace(
+            mapping.clone(),
+            workspaces.clone(),
+            Some(ArtifactStore::open(&artifact_root)?),
+            None,
+        )?;
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
+            "pinned\n"
+        );
+        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100644\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
+        assert_eq!(
+            checkout.apply_patch(rejected_patch),
+            Err("patch may modify tracked regular files only".into())
+        );
+        assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
+        let git = Git::new(temp.path(), &checkout.roots.worktree)?;
+        assert!(
+            git.local(&["status", "--porcelain", "--untracked-files=all"])?
+                .is_empty()
+        );
+        let patch = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+patched\n";
+        let tree = checkout.apply_patch(patch)?;
+        assert_eq!(checkout.applied_tree(), Some(tree.as_str()));
+        let artifact_id = checkout.artifact_id().ok_or("patch artifact missing")?;
+        assert_eq!(
+            ArtifactStore::open(&artifact_root)?.get(artifact_id)?,
+            patch.as_bytes()
+        );
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
+            "patched\n"
+        );
+        assert!(checkout.apply_patch(patch).is_err());
+        drop(checkout);
+        assert_eq!(fs::read_dir(&workspaces)?.count(), 0);
+        for invalid in [tag.trim().to_owned(), "0".repeat(40)] {
+            mapping.revision = invalid;
+            assert!(provision_workspace(mapping.clone(), workspaces.clone(), None, None).is_err());
+            assert_eq!(fs::read_dir(&workspaces)?.count(), 0);
+        }
+        Ok(())
+    }
+}

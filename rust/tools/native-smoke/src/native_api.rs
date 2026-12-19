@@ -27,7 +27,7 @@ const ORIGIN_HEADER_VALUE: &str = "https://example.org";
 const EXPECTED_VERDICT_COUNT: usize = 9;
 
 /// (path, required field) pairs for the always-on table reads.
-const READ_TABLES: [(&str, &str); 18] = [
+const READ_TABLES: [(&str, &str); 17] = [
     ("/web/config/features", "knowledge"),
     ("/web/config/default-model", "modelId"),
     ("/web/config/providers", "providers"),
@@ -35,7 +35,6 @@ const READ_TABLES: [(&str, &str); 18] = [
     ("/web/factory/projects", "projects"),
     ("/web/factory/skills", "skills"),
     ("/web/linear/status", "enabled"),
-    ("/web/jira/status", "enabled"),
     ("/api/openapi.json", "paths"),
     ("/api/agents", "code-agent"),
     ("/api/agent-controller", "agentControllers"),

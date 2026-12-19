@@ -9,8 +9,8 @@ use crate::json::{JsonValue, parse_json, parse_jsonl};
 use crate::util::{
     DEFAULT_ENCRYPTION_KEY, DEFAULT_HTTP_PORT, DEFAULT_PG_PORT, DEFAULT_STATE_SECRET,
     ManagedProcess, PgCluster, TempDir, assert_equal_text, copy_app_tree,
-    ensure_no_runtime_env_files, env_u16, env_u64, is_uuid_v4, parity_root, require_tool,
-    run_psql_file, run_psql_sql, run_self_in_bwrap, wait_health_ready,
+    ensure_no_runtime_env_files, env_u16, env_u64, is_uuid_v4, parity_root, repo_root,
+    require_tool, run_psql_file, run_psql_sql, run_self_in_bwrap, wait_health_ready,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -729,15 +729,16 @@ pub fn cmd_capture_controller_permissions_write_5090(args: &[String]) -> Result<
 
 pub fn cmd_capture_controller_state_write_glm(args: &[String]) -> Result<(), String> {
     let native_only = env::var("STATE_WRITE_NATIVE_ONLY").unwrap_or_default() == "yes";
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-controller-state-write",
             ])
@@ -761,7 +762,11 @@ pub fn cmd_capture_controller_state_write_glm(args: &[String]) -> Result<(), Str
             let helper = env::var("HELPER").unwrap_or_else(|_| {
                 env::var("CARGO_TARGET_DIR")
                     .map(|d| format!("{d}/debug/capture-controller-state-write"))
-                    .unwrap_or_else(|_| "target/debug/capture-controller-state-write".to_string())
+                    .unwrap_or_else(|_| {
+                        repo_root()
+                            .map(|repo| repo.join("target/debug/capture-controller-state-write").display().to_string())
+                            .unwrap_or_else(|_| "target/debug/capture-controller-state-write".to_string())
+                    })
             });
             let mut pg = PgCluster::from_existing(lab, DEFAULT_PG_PORT);
             pg.start(10)?;
@@ -1147,15 +1152,16 @@ pub fn cmd_capture_controller_thread_create_glm(args: &[String]) -> Result<(), S
 
 pub fn cmd_capture_controller_tool_suspension_glm(args: &[String]) -> Result<(), String> {
     let native_only = env::var("NATIVE_ONLY").unwrap_or_default() == "yes";
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-controller-tool-suspension",
             ])
@@ -1182,7 +1188,9 @@ pub fn cmd_capture_controller_tool_suspension_glm(args: &[String]) -> Result<(),
                 env::var("CARGO_TARGET_DIR")
                     .map(|d| format!("{d}/debug/capture-controller-tool-suspension"))
                     .unwrap_or_else(|_| {
-                        "target/debug/capture-controller-tool-suspension".to_string()
+                        repo_root()
+                            .map(|repo| repo.join("target/debug/capture-controller-tool-suspension").display().to_string())
+                            .unwrap_or_else(|_| "target/debug/capture-controller-tool-suspension".to_string())
                     })
             });
             let mut pg = PgCluster::from_existing(lab, pg_port);
@@ -1306,15 +1314,16 @@ fn dump_tool_suspension_rows(db: &str, exclude_active: bool) -> Result<JsonValue
 }
 
 pub fn cmd_capture_live_controller_http(args: &[String]) -> Result<(), String> {
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-live-controller-http",
             ])

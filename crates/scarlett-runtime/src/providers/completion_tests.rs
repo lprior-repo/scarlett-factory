@@ -1,0 +1,340 @@
+use std::sync::atomic::AtomicBool;
+
+use rig_core::driver::Model;
+use rig_core::http_client::{
+    self, BoxedStream, Bytes, HttpClientExt, LazyBody, MultipartForm, Request, Response,
+    StreamingResponse,
+};
+
+use super::*;
+
+const ANTHROPIC: &str = include_str!("fixtures/anthropic-usage.sse");
+const OPENAI_ZERO_PRICE: &str = concat!(
+    "data: {\"id\":\"msg_test\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"finished\"},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: {\"id\":\"msg_test\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0,\"cost\":0}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+#[derive(Clone)]
+struct FixtureTransport(Bytes);
+
+impl HttpClientExt for FixtureTransport {
+    fn send(
+        &self,
+        _: Request<Bytes>,
+    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
+        async { panic!("fixture supports only SSE streaming") }
+    }
+
+    fn send_multipart(
+        &self,
+        _: Request<MultipartForm>,
+    ) -> impl Future<Output = http_client::Result<Response<LazyBody>>> + 'static {
+        async { panic!("fixture supports only SSE streaming") }
+    }
+
+    async fn send_streaming(&self, _: Request<Bytes>) -> http_client::Result<StreamingResponse> {
+        let body: BoxedStream = Box::pin(futures::stream::iter([Ok(self.0.clone())]));
+        Response::builder()
+            .header("content-type", "text/event-stream")
+            .body(body)
+            .map_err(http_client::Error::Protocol)
+    }
+}
+
+struct Replay {
+    stream: RigChatStream,
+    _driver: tokio::runtime::Runtime,
+    samples: Arc<Mutex<Vec<CompletedUsage>>>,
+    before: SystemTime,
+}
+
+impl Replay {
+    fn new(
+        provider: &str,
+        stream: impl FnOnce() -> Result<CompletionStream, ProviderError>,
+    ) -> Self {
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&samples);
+        let observer = CompletionObserver::new(provider, move |sample| {
+            observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(sample);
+        });
+        let before = SystemTime::now();
+        let streamed = stream().unwrap_or_else(|error| panic!("fixture stream must open: {error}"));
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            panic!("test runtime could not start");
+        };
+        Self {
+            stream: RigChatStream::new(
+                runtime.handle().clone(),
+                streamed,
+                Arc::new(AtomicBool::new(false)),
+                Some(observer),
+                None,
+                None,
+            ),
+            _driver: runtime,
+            samples,
+            before,
+        }
+    }
+
+    fn anthropic(model: &str, sse: impl Into<Bytes>) -> Self {
+        let wire = AnthropicConfig::new("fixture-key").completion(model);
+        Self::new("anthropic", || {
+            Model::new(wire, FixtureTransport(sse.into()))
+                .stream(CompletionRequest::new("hello").max_tokens(64))
+        })
+    }
+
+    fn samples(&self) -> Vec<CompletedUsage> {
+        self.samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn finish(&mut self) -> (CompletedUsage, Value) {
+        let tail = self.stream.by_ref().collect::<Result<Vec<_>, _>>();
+        let Ok(tail) = tail else {
+            panic!("fixture must complete: {tail:?}");
+        };
+        let Ok([sample]) = <[CompletedUsage; 1]>::try_from(self.samples()) else {
+            panic!("expected one completion");
+        };
+        let [usage] = tail.as_slice() else {
+            panic!("expected exactly one final usage chunk, got {tail:?}");
+        };
+        (sample, usage.clone())
+    }
+
+    fn text_only(&mut self) {
+        let Some(Ok(text)) = self.stream.next() else {
+            panic!("fixture text must precede the terminal frame");
+        };
+        assert_eq!(
+            text,
+            json!({
+                "object": "chat.completion.chunk",
+                "choices": [{"index": 0, "delta": {"content": "finished"}, "finish_reason": null}]
+            })
+        );
+        assert!(self.samples().is_empty());
+    }
+}
+
+#[test]
+fn anthropic_replay_hands_off_directional_and_detail_counts_once() {
+    let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
+    replay.text_only();
+    let (sample, legacy) = replay.finish();
+    assert_eq!(sample.provider.as_deref(), Some("anthropic"));
+    assert_eq!(sample.model.as_deref(), Some("fixture-effective-model"));
+    assert!(replay.before <= sample.started_at);
+    assert!(sample.started_at <= sample.ended_at);
+    assert!(sample.ended_at <= SystemTime::now());
+    assert_eq!(sample.input_tokens, Some(23));
+    assert_eq!(sample.output_tokens, Some(3));
+    assert_eq!(
+        sample.cache_read_tokens.map(std::num::NonZeroU64::get),
+        Some(5)
+    );
+    assert_eq!(
+        sample.reasoning_tokens.map(std::num::NonZeroU64::get),
+        Some(2)
+    );
+    assert_eq!(sample.price, None);
+    assert_eq!(
+        legacy,
+        json!({
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": null}],
+            "usage": {"total_tokens": 26, "cost_usd": null}
+        })
+    );
+    assert!(replay.stream.next().is_none());
+    assert_eq!(replay.samples(), [sample]);
+}
+
+#[test]
+fn anthropic_replay_keeps_reported_zero_and_does_not_fill_absent_directions() {
+    let fixture = ANTHROPIC
+        .replace(
+            "\"input_tokens\":11,\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":7",
+            "\"cache_read_input_tokens\":0",
+        )
+        .replace("\"output_tokens\":3", "\"output_tokens\":0")
+        .replace("\"thinking_tokens\":2", "\"thinking_tokens\":0");
+    let mut replay = Replay::anthropic("fixture-request-model", fixture);
+    replay.text_only();
+    let (sample, legacy) = replay.finish();
+    assert_eq!(sample.input_tokens, None);
+    assert_eq!(sample.output_tokens, Some(0));
+    assert_eq!(sample.cache_read_tokens, None);
+    assert_eq!(sample.reasoning_tokens, None);
+    assert_eq!(sample.price, None);
+    assert_eq!(
+        legacy["usage"],
+        json!({"total_tokens": null, "cost_usd": null})
+    );
+
+    let fixture = ANTHROPIC
+        .replace(
+            "\"input_tokens\":11,\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":7",
+            "\"input_tokens\":0",
+        )
+        .replace("\"output_tokens\":3,", "");
+    let mut replay = Replay::anthropic("fixture-request-model", fixture);
+    replay.text_only();
+    let (sample, _) = replay.finish();
+    assert_eq!(sample.input_tokens, Some(0));
+    assert_eq!(sample.output_tokens, None);
+    assert_eq!(
+        sample.reasoning_tokens.map(std::num::NonZeroU64::get),
+        Some(2)
+    );
+}
+
+#[test]
+fn anthropic_replay_keeps_terminal_input_zero_when_no_input_was_in_message_start() {
+    let fixture = ANTHROPIC.replace("\"input_tokens\":11,", "").replace(
+        "\"output_tokens\":3",
+        "\"input_tokens\":0,\"output_tokens\":3",
+    );
+    let mut replay = Replay::anthropic("fixture-request-model", fixture);
+    replay.text_only();
+    let (sample, legacy) = replay.finish();
+    assert_eq!(sample.input_tokens, Some(12));
+    assert_eq!(sample.output_tokens, Some(3));
+    assert_eq!(sample.price, None);
+    assert_eq!(
+        legacy["usage"],
+        json!({"total_tokens": null, "cost_usd": null})
+    );
+}
+
+#[test]
+fn anthropic_replay_keeps_catalog_partial_and_complete_prices() {
+    for (cache_split, expected, legacy_cost) in [
+        ("", UsagePrice::PartialUsd(0.0000795), Value::Null),
+        (
+            ",\"cache_creation\":{\"ephemeral_5m_input_tokens\":7,\"ephemeral_1h_input_tokens\":0}",
+            UsagePrice::CompleteUsd(0.00010575),
+            json!(0.00010575),
+        ),
+    ] {
+        let fixture = ANTHROPIC.replace(
+            "\"cache_creation_input_tokens\":7",
+            &format!("\"cache_creation_input_tokens\":7{cache_split}"),
+        );
+        let mut replay = Replay::anthropic("claude-sonnet-4-6", fixture);
+        replay.text_only();
+        let (sample, legacy) = replay.finish();
+        match (sample.price, expected) {
+            (Some(UsagePrice::PartialUsd(actual)), UsagePrice::PartialUsd(expected))
+            | (Some(UsagePrice::CompleteUsd(actual)), UsagePrice::CompleteUsd(expected)) => {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+            other => panic!("wrong pricing evidence: {other:?}"),
+        }
+        match legacy_cost.as_f64() {
+            None => assert!(legacy["usage"]["cost_usd"].is_null()),
+            Some(expected) => assert!(
+                legacy["usage"]["cost_usd"]
+                    .as_f64()
+                    .is_some_and(|actual| (actual - expected).abs() < 1e-12)
+            ),
+        }
+    }
+}
+
+#[test]
+fn ended_call_with_no_usage_still_has_one_completion_but_no_legacy_usage_chunk() {
+    let fixture = ANTHROPIC
+        .replace(
+            ",\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":7}",
+            "",
+        )
+        .replace(
+            ",\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"thinking_tokens\":2}}",
+            "",
+        );
+    let mut replay = Replay::anthropic("fixture-request-model", fixture);
+    replay.text_only();
+    assert!(replay.stream.next().is_none());
+    let Ok([sample]) = <[CompletedUsage; 1]>::try_from(replay.samples()) else {
+        panic!("expected one no-usage completion");
+    };
+    assert_eq!(sample.input_tokens, None);
+    assert_eq!(sample.output_tokens, None);
+    assert_eq!(sample.cache_read_tokens, None);
+    assert_eq!(sample.reasoning_tokens, None);
+    assert_eq!(sample.price, None);
+}
+
+#[test]
+fn no_completion_is_observed_after_truncation_or_cancellation() {
+    let (incomplete, _) = ANTHROPIC
+        .split_once("event: message_delta")
+        .unwrap_or_else(|| {
+            panic!("fixture must contain a terminal delta");
+        });
+    let mut replay = Replay::anthropic("fixture-request-model", incomplete);
+    replay.text_only();
+    assert!(matches!(replay.stream.next(), Some(Err(_))));
+    assert!(replay.stream.next().is_none());
+    assert!(replay.samples().is_empty());
+
+    let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
+    replay.text_only();
+    replay.stream.cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(replay.stream.next(), Some(Err(_))));
+    assert!(replay.stream.next().is_none());
+    assert!(replay.samples().is_empty());
+}
+
+fn replay_chat(sse: impl Into<Bytes>) -> Replay {
+    let wire = OpenAIConfig::new("fixture-key").chat("fixture-model");
+    Replay::new("gateway", || {
+        Model::new(wire, FixtureTransport(sse.into())).stream(CompletionRequest::new("hello"))
+    })
+}
+
+#[test]
+fn openai_chat_replay_preserves_explicit_zero_price_in_both_handoffs() {
+    let mut replay = replay_chat(OPENAI_ZERO_PRICE);
+    replay.text_only();
+    let (sample, legacy) = replay.finish();
+    assert_eq!(sample.provider.as_deref(), Some("gateway"));
+    assert_eq!(sample.input_tokens, Some(0));
+    assert_eq!(sample.output_tokens, Some(0));
+    assert_eq!(sample.price, Some(UsagePrice::CompleteUsd(0.0)));
+    assert_eq!(legacy["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+}
+
+#[test]
+fn openai_chat_reported_invalid_price_is_not_absent_or_free() {
+    let fixture = OPENAI_ZERO_PRICE.replace("\"cost\":0", "\"cost\":-1");
+    let mut replay = replay_chat(fixture);
+    replay.text_only();
+    let (sample, _) = replay.finish();
+    assert_eq!(sample.price, Some(UsagePrice::InvalidUsd));
+}
+
+#[test]
+fn openai_chat_total_does_not_turn_a_missing_output_into_reported_zero() {
+    let fixture = OPENAI_ZERO_PRICE.replace("\"completion_tokens\":0,", "");
+    let mut replay = replay_chat(fixture);
+    replay.text_only();
+    let (sample, legacy) = replay.finish();
+    assert_eq!(sample.input_tokens, Some(0));
+    assert_eq!(sample.output_tokens, None);
+    assert_eq!(sample.price, Some(UsagePrice::CompleteUsd(0.0)));
+    assert_eq!(legacy["usage"], json!({"total_tokens": 0, "cost_usd": 0.0}));
+}

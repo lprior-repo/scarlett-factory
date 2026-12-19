@@ -30,10 +30,10 @@ The following receipt checklist describes a separate offline review bundle.
 
 ## Inputs and build receipt
 
-Build the Rust `dev` server from `rust/app/Cargo.toml` and the Dioxus web
-application from `rust/web/Cargo.toml` using the same clean source revision.
-Record the commit, target, Rust and Dioxus CLI versions, both Cargo lockfile
-SHA-256 digests, and the exact build commands. Use locked builds. Verify the
+Build the Rust `dev` server from `crates/scarlett-server/Cargo.toml` and the Dioxus web
+application from `crates/scarlett-web/Cargo.toml` using the same clean source revision.
+Record the commit, target, Rust and Dioxus CLI versions, root Cargo.lock
+SHA-256 digest, and the exact build commands. Use locked builds. Verify the
 server dependency closure offline at the recorded native target and the
 web closure offline at `wasm32-unknown-unknown` before treating the build as
 repeatable. The browser build step is documented in
