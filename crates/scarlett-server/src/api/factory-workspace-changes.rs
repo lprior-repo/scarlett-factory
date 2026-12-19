@@ -520,6 +520,15 @@ pub(super) fn inspect(
                 "Session workspace is not available",
             )
         })?;
+    if patch_output.status != Some(0) {
+        response["patches"] = json!({});
+        response["omittedPatches"] = json!({});
+        response["diffError"] = json!(format!(
+            "git diff exited with code {}",
+            patch_output.status.unwrap_or(-1)
+        ));
+        return Ok(response);
+    }
     let total_too_large = patch_output.truncated || patch_output.stdout.len() > MAX_PATCH_SET_BYTES;
     let mut output_sections = sections(&patch_output.stdout);
     if total_too_large {
@@ -554,17 +563,11 @@ pub(super) fn inspect(
             }
         } else if total_too_large {
             omitted.insert(change.path.clone(), json!("total-too-large"));
+        } else {
+            omitted.insert(change.path.clone(), json!("diff-missing"));
         }
     }
     response["patches"] = Value::Object(patches);
     response["omittedPatches"] = Value::Object(omitted);
-    if patch_output.status != Some(0) && !changes.is_empty() {
-        response["patches"] = json!({});
-        response["omittedPatches"] = json!({});
-        response["diffError"] = json!(format!(
-            "git diff exited with code {}",
-            patch_output.status.unwrap_or(-1)
-        ));
-    }
     Ok(response)
 }

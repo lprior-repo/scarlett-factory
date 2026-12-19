@@ -339,3 +339,87 @@ async fn missing_comparison_base_is_not_a_clean_branch() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn invalid_comparison_revision_is_explicit_not_clean() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let checkout = native.checkout();
+    git(&checkout, &["config", "user.name", "Fixture"])?;
+    git(&checkout, &["config", "user.email", "fixture@localhost"])?;
+    fs::write(checkout.join("proof/committed.txt"), "committed file\n")?;
+    git(&checkout, &["add", "proof"])?;
+    git(&checkout, &["commit", "-m", "Diverge from pin"])?;
+    // Point origin/main at a tree object so merge-base rejects it as a revision.
+    let tree = git(&checkout, &["rev-parse", "HEAD^{tree}"])?;
+    git(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/main", &tree],
+    )?;
+    let (status, result) = request(
+        &router,
+        Method::GET,
+        &format!("/web/workspace/changes/patches?workspacePath={PUBLIC}&scope=branch"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_ne!(result["available"], json!(true));
+    assert!(
+        result["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("Comparison base")),
+        "{result}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_git_diff_listing_is_explicit_not_clean() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+    assert_eq!(start(&router).await?.0, StatusCode::OK);
+    let checkout = native.checkout();
+    git(&checkout, &["config", "user.name", "Fixture"])?;
+    git(&checkout, &["config", "user.email", "fixture@localhost"])?;
+    // Only the comparison commit loses its tree. HEAD, status and merge-base
+    // still work, so the request reaches the failing name-status command.
+    let file = checkout.join("proof/comparison.txt");
+    fs::write(&file, "comparison\n")?;
+    git(&checkout, &["add", "proof"])?;
+    git(&checkout, &["commit", "-m", "Comparison"])?;
+    git(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    )?;
+    let tree = git(&checkout, &["rev-parse", "HEAD^{tree}"])?;
+    fs::write(file, "head\n")?;
+    git(&checkout, &["commit", "-am", "Head"])?;
+    fs::remove_file(
+        checkout
+            .join(".git/objects")
+            .join(&tree[..2])
+            .join(&tree[2..]),
+    )?;
+    let (status, result) = request(
+        &router,
+        Method::GET,
+        &format!("/web/workspace/changes/patches?workspacePath={PUBLIC}&scope=branch"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
+    assert_ne!(result["available"], json!(true));
+    assert!(
+        result["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("Git change listing failed")),
+        "{result}"
+    );
+    Ok(())
+}
