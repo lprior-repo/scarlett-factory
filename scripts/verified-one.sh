@@ -270,7 +270,7 @@ for poll in {1..60}; do grep -q 'listening on' "$LAB/model.log" && break; sleep 
 provider="$(awk '/listening on/{print $4; exit}' "$LAB/model.log")"
 [[ "$provider" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
 else
-  instructions='This is an approved local addition correction. Use exactly one tool per response. Wait for each result. Do not add optional arguments. Execute these four calls in order, using the exact JSON arguments listed below. After successful publication answer only Done. On a tool error stop. /no_think'
+  instructions='This is an approved local addition correction. Use exactly one tool per response. Wait for each result. Do not add optional arguments. Execute these four calls in order, using the exact JSON arguments listed below. Copy the patch string verbatim: it ends at the closing brace, with no trailing newline or Git marker. After successful publication answer only Done. On a tool error stop. /no_think'
   for i in 1 2 3 4; do
     instructions+=$'\n'"$i. ${tools[$i]} $(cat "$LAB/a$i")"
   done
@@ -349,7 +349,8 @@ for i in 1 2 3 4; do
     fail_witness "timed out awaiting $name approval event"
   fi
   call=$(events_json | jq -er --argjson i "$i" --arg name "$name" --argjson args "$(cat "$LAB/a$i")" \
-    '[.[]|select(.type=="tool_approval_required")][$i-1] | select(.toolName==$name and .args==$args) | .toolCallId|select(type=="string" and length>0)')
+    '[.[]|select(.type=="tool_approval_required")][$i-1] | select(.toolName==$name and .args==$args) | .toolCallId|select(type=="string" and length>0)') \
+    || fail_witness "refusing approval $i: expected $name with exact fixture arguments and a call ID"
   for ((prior = 1; prior < i; prior++)); do
     [[ "$call" != "${calls[$prior]}" ]] || fail_witness "reused toolCallId for $name approval"
   done
