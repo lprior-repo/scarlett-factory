@@ -1,5 +1,4 @@
 mod agent_run_driver;
-mod agent_tool_catalog;
 mod approval_park;
 mod dyn_tools;
 mod replay_anthropic_wire;

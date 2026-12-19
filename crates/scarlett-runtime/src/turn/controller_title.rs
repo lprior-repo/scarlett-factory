@@ -3,7 +3,9 @@ use std::sync::Arc;
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
-use crate::turn::complete_text::{anthropic_content, anthropic_output_cap, send_json, strip_think};
+use crate::turn::complete_text::{
+    anthropic_content, anthropic_output_cap, chat_message_text, send_json, strip_think,
+};
 use crate::turn::controller_chat::CancelFlag;
 use crate::turn::http_provider::openai_endpoint;
 use crate::turn::http_transport::{HttpTransport, ResponseBody, TransportError};
@@ -153,13 +155,7 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
     }
     let response: Value = serde_json::from_str(&body)
         .map_err(|error| FactoryError::new(format!("title response JSON: {error}")))?;
-    let content = response
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
-        .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
+    let content = chat_message_text(&response)
         .ok_or_else(|| FactoryError::new("title response is missing choices[0].message.content"))?;
     Ok(clean_title(content))
 }

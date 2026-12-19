@@ -29,10 +29,6 @@ impl Registry {
         Ok(Self { tools })
     }
 
-    pub fn restricted(self, active: &BTreeSet<String>) -> Result<TurnTools, FactoryError> {
-        self.for_turn(Some(&active.iter().cloned().collect::<Vec<_>>()))
-    }
-
     pub fn for_turn(self, active: Option<&[String]>) -> Result<TurnTools, FactoryError> {
         let (selected, available): (Vec<Tool>, Vec<String>) = match active {
             Some(names) => (

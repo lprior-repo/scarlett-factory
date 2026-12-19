@@ -273,17 +273,6 @@ pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
     decode_sse(&MessagesDecoder::new(Quirks::anthropic()), bytes)
 }
 
-pub fn anthropic_stream_frames(bytes: &[u8]) -> Option<Vec<Value>> {
-    decode_anthropic_sse(bytes)
-        .into_iter()
-        .filter_map(|event| match event {
-            WireEvent::Known(event) => Some(Some(event.fields)),
-            WireEvent::Unknown { .. } => None,
-            WireEvent::Corrupt(_) => Some(None),
-        })
-        .collect()
-}
-
 pub fn decode_responses_sse(bytes: &[u8]) -> Vec<WireEvent<ResponsesEvent>> {
     decode_sse(&ResponsesDecoder::new(), bytes)
 }

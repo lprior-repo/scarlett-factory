@@ -69,6 +69,34 @@ async fn mounted_agent_tool_detail_returns_assigned_tool_metadata_only() -> Test
 }
 
 #[tokio::test]
+async fn listed_agent_tools_resolve_by_id_with_the_advertised_schema() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, agents) = send(&router, Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    for agent in ["code-agent", "workflow-builder"] {
+        let tools = agents[agent]["tools"].as_object().ok_or("missing tools")?;
+        assert!(!tools.is_empty());
+        for listed in tools.values() {
+            let id = listed["id"].as_str().ok_or("missing tool id")?;
+            let path = format!("/api/agents/{agent}/tools/{id}");
+            let (status, detail) = send(&router, Method::GET, &path, None).await?;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            for field in ["id", "description", "requireApproval", "inputSchema"] {
+                assert_eq!(detail[field], listed[field], "{path}: {field}");
+            }
+            let schema: Value = serde_json::from_str(
+                detail["inputSchema"]
+                    .as_str()
+                    .ok_or("missing input schema")?,
+            )?;
+            assert_eq!(schema["json"]["type"], "object", "{path}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_tool_provider_usage_read_reports_unconfigured_registry() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

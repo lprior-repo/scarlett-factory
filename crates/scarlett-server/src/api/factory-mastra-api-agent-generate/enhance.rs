@@ -141,10 +141,20 @@ pub(in crate::units) async fn execute(
     }
     .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, response) = response_text::send(&http, &wire, headers).await?;
+    parse_enhancement(provider, &response, headers)
+}
+
+fn parse_enhancement(
+    provider: AgentProvider,
+    response: &Value,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    let joined;
     let text = match provider {
-        AgentProvider::Native(WireKind::OpenAi) => super::output_text(&response),
+        AgentProvider::Native(WireKind::OpenAi) => super::output_text(response),
         AgentProvider::Native(WireKind::Anthropic) => {
-            response.pointer("/content/0/text").and_then(Value::as_str)
+            joined = super::text_completion::anthropic_text(response);
+            Some(joined.as_str())
         }
         AgentProvider::Chat(_) => response
             .pointer("/choices/0/message/content")
@@ -159,4 +169,31 @@ pub(in crate::units) async fn execute(
         fields.retain(|key, _| matches!(key.as_str(), "explanation" | "new_prompt"));
     }
     Ok(object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_enhancement_joins_only_text_blocks() {
+        let provider = AgentProvider::Native(WireKind::Anthropic);
+        let headers = HeaderMap::new();
+        let response = json!({"content":[
+            {"type":"thinking","thinking":"not part of the structured output"},
+            {"type":"text","text":"{\"explanation\":\"shorter\","},
+            {"type":"text","text":"\"new_prompt\":\"Be concise.\"}"}
+        ]});
+        assert_eq!(
+            parse_enhancement(provider, &response, &headers).unwrap(),
+            json!({"explanation":"shorter","new_prompt":"Be concise."})
+        );
+        let empty = json!({"content":[{"type":"thinking","thinking":"no answer"}]});
+        assert_eq!(
+            parse_enhancement(provider, &empty, &headers)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_GATEWAY
+        );
+    }
 }

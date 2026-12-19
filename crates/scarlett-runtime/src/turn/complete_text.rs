@@ -245,9 +245,12 @@ pub(crate) async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Valu
         .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))
 }
 
+pub(super) fn chat_message_text(body: &Value) -> Option<&str> {
+    body["choices"][0]["message"]["content"].as_str()
+}
+
 fn chat_content(body: &Value) -> Result<String, FactoryError> {
-    body["choices"][0]["message"]["content"]
-        .as_str()
+    chat_message_text(body)
         .map(str::to_owned)
         .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
 }

@@ -5,7 +5,9 @@ use scarlett_runtime::observation::observe::attachments::{
 use scarlett_runtime::observation::observe::degenerate::{
     describe_degenerate_output, detect_degenerate_repetition,
 };
-use scarlett_runtime::observation::observe::observation_lines::sanitize_observation_lines;
+use scarlett_runtime::observation::observe::observation_lines::{
+    MAX_OBSERVATION_LINE_UNITS, sanitize_observation_lines,
+};
 use scarlett_runtime::observation::observe::observer_output::{
     ParsedObserverOutput, parse_multi_thread_observer_output, parse_observer_output,
 };
@@ -425,6 +427,49 @@ fn assert_parsed(actual: &ParsedObserverOutput, expected: &Value, label: &str) -
         .ok_or("degenerate")?;
     assert_eq!(actual.degenerate, degenerate, "degenerate: {label}");
     Ok(())
+}
+
+#[test]
+fn observer_output_matches_turn_vectors() -> TestResult {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../turn/fixtures/om_observer_parse.json"))?;
+    assert!(!cases.is_empty());
+    for case in cases {
+        let input = str_field(&case, "input")?;
+        let expected = &case["expected"];
+        let actual = parse_observer_output(input, &[]);
+        assert_eq!(
+            actual.observations,
+            expected["observations"].as_str().unwrap_or_default(),
+            "{input}"
+        );
+        assert_eq!(
+            actual.current_task.as_deref(),
+            expected["currentTask"].as_str(),
+            "{input}"
+        );
+        assert_eq!(
+            actual.suggested_continuation.as_deref(),
+            expected["suggestedContinuation"].as_str(),
+            "{input}"
+        );
+        assert_eq!(
+            actual.thread_title.as_deref(),
+            expected["threadTitle"].as_str(),
+            "{input}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn long_line_is_cut_to_whole_characters_within_budget() {
+    let prefix = "a".repeat(MAX_OBSERVATION_LINE_UNITS - 1);
+    let line = format!("{prefix}\u{1F600}");
+    assert_eq!(
+        sanitize_observation_lines(&line),
+        format!("{prefix} \u{2026} [truncated]")
+    );
 }
 
 #[test]
