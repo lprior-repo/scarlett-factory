@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
     thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::mastra_memory::{self, NewMessage};
 use serde_json::json;
 
 #[tokio::test]
@@ -106,36 +106,60 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             .ok_or_else(|| io::Error::other("successor admission vanished"))?;
         assert_eq!(successor.state, AdmissionState::Queued);
 
+        // Even an exact same-content completion from the expired effect owner
+        // cannot become a terminal result after a fresh pool has fenced the
+        // attempt as outcome_unknown. Replaying those same bytes stays fenced;
+        // a stale worker must never race a new result into the transcript.
+        let stale_completion = Settlement::Completed {
+            detail: json!({"status": "ok"}),
+            user: NewMessage {
+                id: "msg-dt-u",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                role: "user",
+                content: v2_text_body("takeover prompt"),
+                created_at: Some("2026-12-16T11:00:00.000Z"),
+            },
+            assistant: NewMessage {
+                id: "msg-dt-a",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                role: "assistant",
+                content: v2_text_body("takeover answer"),
+                created_at: Some("2026-12-16T11:00:01.000Z"),
+            },
+        };
         let stale_settle = settle_admission_turn(
             &fresh_pool,
             RESOURCE,
             THREAD,
             &permission,
-            &Settlement::Completed {
-                detail: json!({"status": "ok"}),
-                user: NewMessage {
-                    id: "msg-stale-user",
-                    thread_id: THREAD,
-                    resource_id: RESOURCE,
-                    role: "user",
-                    content: v2_text_body("prompt stale"),
-                    created_at: Some("2026-12-16T12:00:02.000Z"),
-                },
-                assistant: NewMessage {
-                    id: "msg-stale",
-                    thread_id: THREAD,
-                    resource_id: RESOURCE,
-                    role: "assistant",
-                    content: v2_text_body("stale"),
-                    created_at: Some("2026-12-16T12:00:03.000Z"),
-                },
-            },
+            &stale_completion,
         )
         .await;
         let Err(QueueAdmissionError::NotClaimed { state }) = stale_settle else {
             return Err(io::Error::other(format!("expected NotClaimed, got {stale_settle:?}")).into());
         };
         assert_eq!(state, AdmissionState::OutcomeUnknown);
+
+        // A retry with byte-for-byte identical content is rejected too: the
+        // outcome_unknown receipt is not proof that this completion happened.
+        let same_content_retry = settle_admission_turn(
+            &fresh_pool,
+            RESOURCE,
+            THREAD,
+            &permission,
+            &stale_completion,
+        )
+        .await;
+        let Err(QueueAdmissionError::NotClaimed { state }) = same_content_retry else {
+            return Err(io::Error::other(format!(
+                "expected same-content retry to remain NotClaimed, got {same_content_retry:?}"
+            ))
+            .into());
+        };
+        assert_eq!(state, AdmissionState::OutcomeUnknown);
+        assert_eq!(mastra_memory::count_messages(&fresh_pool, THREAD, RESOURCE).await?, 0);
         fresh_pool.close().await;
         Ok(())
     })

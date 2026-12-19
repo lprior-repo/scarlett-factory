@@ -1,8 +1,91 @@
 use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
-    ClaimOutcome, begin_effect, claim_next_turn, thread_admission_depth,
+    ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
+    thread_admission_depth,
 };
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Builds a one-connection proxy which forwards the claim through PostgreSQL
+/// and cuts the client after the server's COMMIT CommandComplete. This models
+/// a durable reservation whose acknowledgement never reaches its dead owner.
+async fn lost_commit_ack_pool(
+    lab_url: &str,
+    pool: &PgPool,
+) -> Result<PgPool, Box<dyn Error + Send + Sync>> {
+    let rest = lab_url
+        .strip_prefix("postgres://")
+        .ok_or_else(|| io::Error::other("lab URL must use postgres://"))?;
+    let (credentials, host_and_db) = rest
+        .split_once('@')
+        .ok_or_else(|| io::Error::other("lab URL must carry credentials"))?;
+    let (host_port, _) = host_and_db
+        .split_once('/')
+        .ok_or_else(|| io::Error::other("lab URL must name a database"))?;
+    let host_port = if host_port.starts_with('[') && host_port.ends_with(']') {
+        format!("{host_port}:5432")
+    } else if host_port.starts_with('[') || host_port.rsplit_once(':').is_some() {
+        host_port.to_owned()
+    } else {
+        format!("{host_port}:5432")
+    };
+    let database: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(pool)
+        .await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let proxy_port = listener.local_addr()?.port();
+    let server_address = host_port.to_owned();
+    tokio::spawn(async move {
+        let Ok((client, _)) = listener.accept().await else {
+            return;
+        };
+        let Ok(server) = tokio::net::TcpStream::connect(&server_address).await else {
+            return;
+        };
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        let (mut server_read, mut server_write) = tokio::io::split(server);
+        let upstream = tokio::spawn(async move {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match client_read.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) if server_write.write_all(&buffer[..read]).await.is_err() => break,
+                    Ok(_) => {}
+                }
+            }
+            let _ = server_write.shutdown().await;
+        });
+        let mut header = [0u8; 5];
+        while server_read.read_exact(&mut header).await.is_ok() {
+            let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
+            if len < 4 {
+                break;
+            }
+            let mut payload = vec![0u8; len - 4];
+            if server_read.read_exact(&mut payload).await.is_err() {
+                break;
+            }
+            if header[0] == b'C' && payload.starts_with(b"COMMIT") {
+                let _ = client_write.shutdown().await;
+                break;
+            }
+            if client_write.write_all(&header).await.is_err()
+                || client_write.write_all(&payload).await.is_err()
+            {
+                break;
+            }
+        }
+        let _ = upstream.await;
+    });
+    let proxy_url = format!("postgres://{credentials}@127.0.0.1:{proxy_port}/{database}");
+    let options = PgConnectOptions::from_str(&proxy_url)
+        .map_err(|source| io::Error::other(format!("proxy URL rejected: {source}")))?
+        .ssl_mode(sqlx::postgres::PgSslMode::Disable);
+    Ok(PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await?)
+}
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -174,6 +257,149 @@ async fn expired_reservation_cannot_begin_effect_and_reclaims_same_id_next_gener
             "a second effect start must be refused, got {:?}",
             second_start.as_ref().err()
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn death_after_durable_claim_lost_ack_fresh_pool_takes_over_at_higher_generation()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    with_scratch(|pool, options| async move {
+        const THREAD: &str = "death-takeover";
+        const RESOURCE: &str = "resource-alpha";
+        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
+
+        // Cut the real adapter's connection after PostgreSQL commits the
+        // reservation but before the COMMIT acknowledgement reaches the
+        // claimant. The caller sees an ambiguous commit and dies without an
+        // in-memory claim result; the durable reservation is all that remains.
+        let lab_url = std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL")?;
+        let claim_pool = lost_commit_ack_pool(&lab_url, &pool).await?;
+        let lost_ack = claim_next_turn(&claim_pool, RESOURCE, THREAD, "owner-1", 1_000).await;
+        assert!(
+            matches!(
+                lost_ack,
+                Err(QueueAdmissionError::Sql {
+                    operation: "commit_claim",
+                    ..
+                })
+            ),
+            "a committed claim with a cut COMMIT acknowledgement must surface an ambiguous commit, got {lost_ack:?}"
+        );
+        claim_pool.close().await;
+
+        // A completely fresh pool (not the claimant's pool) proves the claim
+        // is durable, expires its lease, and performs the takeover.
+        let fresh = super::queue_pool_options()
+            .max_connections(2)
+            .connect_with(options)
+            .await?;
+        let durable = read_admission(&fresh, RESOURCE, THREAD, &admitted.admission_id)
+            .await?
+            .ok_or_else(|| io::Error::other("durable reservation missing after lost ack"))?;
+        assert_eq!(durable.state, AdmissionState::Reserved);
+        assert_eq!(durable.generation, 1);
+
+        // The holder dies before any begin_effect or settlement: the reserve
+        // lease lapses with the claim still the last durable write.
+        expire_reserve_lease(&fresh, &admitted.admission_id).await?;
+
+        // Take over the durable reservation: same admission id, higher
+        // generation, new owner, reclaim reported.
+        let takeover = claim_next_turn(&fresh, RESOURCE, THREAD, "owner-2", 600_000).await?;
+        let ClaimOutcome::Claimed(row, reclaimed) = takeover else {
+            return Err(io::Error::other(format!("expected takeover Claimed, got {takeover:?}")).into());
+        };
+        assert!(
+            reclaimed,
+            "a fresh-pool takeover of an expired reservation must report reclaim"
+        );
+        assert_eq!(row.admission_id, admitted.admission_id);
+        assert_eq!(
+            row.generation, 2,
+            "takeover must advance generation past the dead holder's"
+        );
+        assert_eq!(row.state, AdmissionState::Reserved);
+
+        // The dead holder resuming at the old generation is refused before
+        // any effect or completion can happen, even with identical intent.
+        let stale = begin_effect(
+            &fresh,
+            RESOURCE,
+            THREAD,
+            &admitted.admission_id,
+            1,
+            "owner-1",
+            600_000,
+        )
+        .await;
+        let Err(QueueAdmissionError::StaleGeneration { expected, found }) = stale else {
+            return Err(io::Error::other(format!(
+                "expected StaleGeneration from the dead holder, got {:?}",
+                stale.as_ref().err()
+            ))
+            .into());
+        };
+        assert_eq!(expected, 1);
+        assert_eq!(found, 2);
+
+        // Exactly one current result: the takeover owner begins, settles the
+        // single pair, and the thread is left with that one terminal result -
+        // no second claim, no residual depth, exactly one transcript pair.
+        let permission = begin_effect(
+            &fresh,
+            RESOURCE,
+            THREAD,
+            &admitted.admission_id,
+            2,
+            "owner-2",
+            600_000,
+        )
+        .await?;
+        let settled = settle_admission_turn(
+            &fresh,
+            RESOURCE,
+            THREAD,
+            &permission,
+            &Settlement::Completed {
+                detail: json!({"status": "ok"}),
+                user: mastra_memory::NewMessage {
+                    id: "msg-dt-u",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "user",
+                    content: v2_text_body("takeover prompt"),
+                    created_at: Some("2026-12-16T11:00:00.000Z"),
+                },
+                assistant: mastra_memory::NewMessage {
+                    id: "msg-dt-a",
+                    thread_id: THREAD,
+                    resource_id: RESOURCE,
+                    role: "assistant",
+                    content: v2_text_body("takeover answer"),
+                    created_at: Some("2026-12-16T11:00:01.000Z"),
+                },
+            },
+        )
+        .await?;
+        assert!(!settled.already_settled);
+        assert_eq!(settled.state, AdmissionState::Completed);
+        assert_eq!(settled.admission_id, admitted.admission_id);
+        assert_eq!(
+            mastra_memory::count_messages(&fresh, THREAD, RESOURCE).await?,
+            2,
+            "exactly one user/assistant pair may exist after the takeover settles"
+        );
+        assert_eq!(thread_admission_depth(&fresh, RESOURCE, THREAD).await?, 0);
+        let after = claim_next_turn(&fresh, RESOURCE, THREAD, "owner-3", 600_000).await?;
+        assert!(
+            matches!(after, ClaimOutcome::NothingToClaim),
+            "the single terminal result must leave nothing claimable, got {after:?}"
+        );
+        fresh.close().await;
         Ok(())
     })
     .await
