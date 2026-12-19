@@ -824,11 +824,13 @@ mod tests {
     use crate::sandbox::{SandboxError, Toolchain};
     use std::error::Error;
     use std::fs;
+    use std::future::Future;
     use std::os::unix::fs::symlink;
     use std::path::Path;
     use std::process::Stdio;
     use std::time::Duration;
     use tempfile::TempDir;
+    use tokio::io::AsyncReadExt;
 
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
@@ -983,6 +985,65 @@ mod tests {
     fn lock_packages_rejects_unsafe_names() {
         let lock = "[[package]]\nname = \"../escape\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
         assert!(lock_packages(lock).is_empty());
+    }
+    #[tokio::test(start_paused = true)]
+    async fn pending_duplex_drain_is_bounded_while_admission_is_occupied()
+    -> Result<(), Box<dyn Error>> {
+        let slots = super::Semaphore::new(1);
+        let (_cancel_tx, mut cancel) = tokio::sync::watch::channel(false);
+        let occupied = super::admit(&slots, &mut cancel)
+            .await?
+            .ok_or("sandbox unexpectedly cancelled")?;
+        let waiting = super::admit(&slots, &mut cancel);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("admitted with an occupied slot: {result:?}"),
+            _ = std::future::ready(()) => {}
+        }
+
+        let (stdout_reader, _stdout_writer) = tokio::io::duplex(64);
+        let (stderr_reader, _stderr_writer) = tokio::io::duplex(64);
+        let stdout_task = tokio::spawn(async move {
+            let mut stdout_reader = stdout_reader;
+            let mut output = Vec::new();
+            let _ = stdout_reader.read_to_end(&mut output).await;
+            output
+        });
+        let stderr_task = tokio::spawn(async move {
+            let mut stderr_reader = stderr_reader;
+            let mut output = Vec::new();
+            let _ = stderr_reader.read_to_end(&mut output).await;
+            output
+        });
+        let abort = [stdout_task.abort_handle(), stderr_task.abort_handle()];
+        let readers = super::join_readers(stdout_task, stderr_task);
+        tokio::pin!(readers);
+        // Let both spawned tasks poll their reads; held-open writers keep them pending.
+        tokio::task::yield_now().await;
+        let mut joined = None;
+        let draining = super::drain_readers(&mut readers, &mut joined, abort);
+        tokio::pin!(draining);
+        // Poll the actual drain once to establish its deadline and prove the
+        // open duplex writers keep both reader tasks pending.
+        std::future::poll_fn(|cx| {
+            assert!(draining.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+
+        tokio::time::advance(super::DRAIN_READ_BUDGET).await;
+        assert_eq!(draining.await, (Vec::new(), Vec::new()));
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("slot was released before its permit: {result:?}"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(occupied);
+        let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
+        drop(next);
+        assert!(slots.try_acquire().is_ok());
+        Ok(())
     }
 
     #[tokio::test]
