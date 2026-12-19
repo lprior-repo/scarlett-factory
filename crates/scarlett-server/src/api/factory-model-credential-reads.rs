@@ -106,14 +106,16 @@ async fn read_secret_rows(
 ) -> Result<Vec<SecretRow>, CredentialReadError> {
     let mine = sqlx::query_as::<_, Row>(
         "SELECT provider, data, refresh_failed_at IS NOT NULL AS refresh_failed
-         FROM model_provider_credentials WHERE org_id = $1 AND user_id = $2",
+         FROM model_provider_credentials WHERE org_id = $1 AND user_id = $2
+         ORDER BY provider",
     )
     .bind(org)
     .bind(user)
     .fetch_all(pool);
     let shared = sqlx::query_as::<_, Row>(
         "SELECT provider, data, refresh_failed_at IS NOT NULL AS refresh_failed
-         FROM model_provider_credentials WHERE org_id = $1 AND user_id IS NULL",
+         FROM model_provider_credentials WHERE org_id = $1 AND user_id IS NULL
+         ORDER BY provider",
     )
     .bind(org)
     .fetch_all(pool);
@@ -318,7 +320,17 @@ async fn matches_installed_factory_credential_reads() {
         .collect();
     assert!(!cases.is_empty());
     let pool = PgPoolOptions::new()
-        .max_connections(2)
+        .max_connections(1)
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::Executor::execute(
+                    conn,
+                    include_str!("../../../../rust/parity/factory-model-credential-reads-seed.sql"),
+                )
+                .await?;
+                Ok(())
+            })
+        })
         .connect(DB)
         .await
         .expect("connect to disposable database");
