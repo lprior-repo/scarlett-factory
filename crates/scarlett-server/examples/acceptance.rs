@@ -25,6 +25,65 @@ fn revision() -> Result<String> {
     Ok(String::from_utf8(result.stdout)?.trim().to_owned())
 }
 
+fn git(lab: &Path, args: &[&str]) -> Result<String> {
+    let result = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg("-C")
+        .arg(lab.join("trusted-fixture.git"))
+        .args(args)
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "cannot inspect fixture Git history"
+    );
+    Ok(String::from_utf8(result.stdout)?.trim_end().to_owned())
+}
+
+fn inspect_destination(lab: &Path, mode: &str, record: &Value) -> Result<()> {
+    let branch = "refs/heads/scarlett/verified";
+    let head = git(lab, &["for-each-ref", "--format=%(objectname)", branch])?;
+    let base = git(lab, &["rev-parse", "refs/heads/main"])?;
+    ensure!(record["base"] == base, "fixture base changed");
+    if mode != "publish" {
+        ensure!(head.is_empty(), "rejected destination exists");
+        let requests = BufReader::new(fs::File::open(lab.join("requests"))?);
+        for line in requests.lines() {
+            ensure!(
+                !line?.contains("git-receive-pack"),
+                "rejected write attempted"
+            );
+        }
+        return Ok(());
+    }
+    ensure!(record["commit"] == head, "published head mismatch");
+    let parents = git(lab, &["show", "-s", "--format=%P", branch])?;
+    ensure!(parents == base, "published parent mismatch");
+    let tree = git(lab, &["rev-parse", "refs/heads/scarlett/verified^{tree}"])?;
+    ensure!(record["tree"] == tree, "published tree mismatch");
+    let changed = git(lab, &["diff", "--no-renames", "--name-only", &base, branch])?;
+    ensure!(
+        changed == "approved-tool-fixture/src/lib.rs",
+        "unexpected published paths"
+    );
+    let protected = git(
+        lab,
+        &[
+            "show",
+            "refs/heads/main:approved-tool-fixture/tests/pair.rs",
+        ],
+    )?;
+    ensure!(
+        protected == "#[test]\nfn adds_pair() { assert_eq!(approved_tool_fixture::add(3,2), 5); }",
+        "protected test mismatch"
+    );
+    Ok(())
+}
+
 fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
     let path = lab.join("result.json");
     ensure!(path.metadata()?.len() <= 16384, "oversized witness record");
@@ -64,6 +123,7 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
             "incomplete negative control"
         );
     }
+    inspect_destination(lab, mode, &record)?;
     Ok(record)
 }
 

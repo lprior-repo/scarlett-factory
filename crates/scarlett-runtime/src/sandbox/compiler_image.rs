@@ -203,7 +203,7 @@ impl CompilerImageStore {
         let mut key_input = Vec::with_capacity(
             vendor_key.len() + request_key.len() + image_key.len() + directory_key.len() + 112,
         );
-        append_field(&mut key_input, b"factory-sandbox-target-v1");
+        append_field(&mut key_input, b"factory-sandbox-target-v2");
         append_field(&mut key_input, directory_key);
         append_field(&mut key_input, image_key.as_bytes());
         append_field(&mut key_input, source_key.as_bytes());
@@ -253,17 +253,42 @@ impl CompilerImageStore {
             vendor_key,
         };
         if let Some(metadata) = metadata {
-            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            if private_target
+                .try_exists()
+                .map_err(|e| staging_error(private_target, e))?
+            {
+                return Err(SandboxError::Staging {
+                    message: "target snapshot destination already exists".into(),
+                });
+            }
+            let payload = session.cached.join("target");
+            let stamp = session.cached.join("integrity");
+            let verified = metadata.is_dir()
+                && fs::symlink_metadata(&payload).is_ok_and(|m| m.is_dir())
+                && fs::symlink_metadata(&stamp).is_ok_and(|m| m.is_file() && m.len() == 64)
+                && tree_size(&payload).is_some_and(|size| size <= CACHE_COPY_LIMIT)
+                && copy_on_write(&payload, private_target).is_ok()
+                && target_digest(private_target).is_some_and(|digest| {
+                    fs::read_to_string(&stamp).is_ok_and(|expected| digest == expected)
+                });
+            if verified {
+                // A hit is a private snapshot, not another producer.
                 session.publish = false;
-            } else if tree_size(&session.cached).is_some_and(|size| size <= CACHE_COPY_LIMIT) {
-                if copy_on_write(&session.cached, private_target).is_err() {
-                    let _ = fs::remove_dir_all(private_target);
-                    fs::create_dir_all(private_target)
-                        .map_err(|error| staging_error(private_target, error))?;
-                    session.publish = false;
-                }
             } else {
-                session.publish = false;
+                if private_target
+                    .try_exists()
+                    .map_err(|e| staging_error(private_target, e))?
+                {
+                    fs::remove_dir_all(private_target)
+                        .map_err(|e| staging_error(private_target, e))?;
+                }
+                let quarantine = tempfile::Builder::new()
+                    .prefix("quarantine-")
+                    .tempdir_in(&targets)
+                    .map_err(|e| staging_error(&targets, e))?;
+                fs::rename(&session.cached, quarantine.path().join(&target_key))
+                    .map_err(|e| staging_error(&session.cached, e))?;
+                let _ = quarantine.keep();
             }
         }
         if !private_target.is_dir() {
@@ -305,15 +330,7 @@ impl TargetCache {
         let Some(parent) = self.cached.parent() else {
             return;
         };
-        let cached_entry = match fs::symlink_metadata(&self.cached) {
-            Ok(metadata) => Some(metadata),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(_) => return,
-        };
-        if cached_entry
-            .as_ref()
-            .is_some_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_dir())
-        {
+        if !matches!(self.cached.try_exists(), Ok(false)) {
             return;
         }
         let staging = match tempfile::Builder::new()
@@ -327,19 +344,13 @@ impl TargetCache {
         if copy_on_write(&self.target, &staged_target).is_err() {
             return;
         }
-        let previous = staging.path().join("previous");
-        let had_cache = cached_entry.is_some();
-        if had_cache && fs::rename(&self.cached, &previous).is_err() {
+        let Some(digest) = target_digest(&staged_target) else {
             return;
-        }
-        if fs::rename(&staged_target, &self.cached).is_err() {
-            if had_cache {
-                let _ = fs::rename(&previous, &self.cached);
-            }
+        };
+        if fs::write(staging.path().join("integrity"), digest).is_err()
+            || fs::rename(staging.path(), &self.cached).is_err()
+        {
             return;
-        }
-        if had_cache {
-            let _ = fs::remove_dir_all(&previous);
         }
         if let Some(lock) = self.lock.take() {
             let _ = lock.unlock();
@@ -891,6 +902,14 @@ fn write_file_contents(
 }
 
 fn tree_digest(root: &Path) -> Option<String> {
+    content_digest(root, true)
+}
+
+fn target_digest(root: &Path) -> Option<String> {
+    content_digest(root, false)
+}
+
+fn content_digest(root: &Path, skip_generated: bool) -> Option<String> {
     let canonical = root.canonicalize().ok()?;
     digest_with(|writer| {
         let mut budget = HashBudget::default();
@@ -902,7 +921,7 @@ fn tree_digest(root: &Path) -> Option<String> {
             &mut budget,
             true,
             Some(CACHE_COPY_LIMIT),
-            true,
+            skip_generated,
         )
     })
 }
@@ -1176,7 +1195,34 @@ mod tests {
             b"successful build output"
         );
         assert!(!preserved_target.join("untrusted").exists());
+        let cached = preserved.cached.clone();
         preserved.publish(false);
+
+        fs::write(cached.join("target/verified"), b"corrupted build output")?;
+        let clean = private.path().join("clean");
+        let replacement = store
+            .prepare_target(
+                worktree.path(),
+                worktree.path(),
+                Some(&key),
+                None,
+                "toolchain",
+                &request,
+                &clean,
+            )?
+            .ok_or("cache recovery disabled")?;
+        assert!(!clean.join("verified").exists());
+        assert!(!cached.exists());
+        let entry = cached.file_name().ok_or("missing target key")?;
+        assert!(
+            fs::read_dir(cache.path().join("targets"))?
+                .flatten()
+                .any(
+                    |e| e.file_name().as_encoded_bytes().starts_with(b"quarantine-")
+                        && e.path().join(entry).join("target/verified").is_file()
+                )
+        );
+        replacement.publish(false);
 
         fs::write(
             worktree.path().join("Cargo.toml"),
