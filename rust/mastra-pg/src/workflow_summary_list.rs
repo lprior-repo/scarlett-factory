@@ -6,6 +6,7 @@ use crate::workflow_state_reads::begin_read_snapshot;
 
 #[path = "workflow_run_list.rs"]
 mod run_list;
+pub use run_list::list_public_v2_workflow_runs as list_public_workflow_runs;
 pub use run_list::{
     PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListPage, WorkflowRunListRow,
     WorkflowRunListTime, list_public_v2_workflow_runs,
