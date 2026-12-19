@@ -62,6 +62,10 @@ impl Clock for SystemClock {
 
 type Hydration = Shared<BoxFuture<'static, Result<(), StartError>>>;
 
+/// How many times `ensure_fresh` reauthorizes when its snapshot is invalidated
+/// while a hydration is in flight before giving up.
+const MAX_HYDRATION_ATTEMPTS: usize = 8;
+
 #[derive(Default)]
 struct Snapshot {
     hydrated: bool,
@@ -146,32 +150,53 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         user_id: &str,
         scope: CredentialScope,
     ) -> Result<(), StartError> {
-        let snapshot = self.store(org_id, user_id, scope);
-        let hydration = {
-            let mut state = lock(&snapshot);
-            if state.hydrated
-                && self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS
-            {
+        let key = (org_id.to_owned(), user_id.to_owned(), scope);
+        for _ in 0..MAX_HYDRATION_ATTEMPTS {
+            let snapshot = self.store(org_id, user_id, scope);
+            let hydration = {
+                let mut state = lock(&snapshot);
+                if state.hydrated
+                    && self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS
+                    && self.store_is_current(&key, &snapshot)
+                {
+                    return Ok(());
+                }
+                match &state.hydrating {
+                    Some((_, hydration)) => hydration.clone(),
+                    None => {
+                        let id = state.next_hydration;
+                        state.next_hydration += 1;
+                        let hydration = self.hydrate(
+                            Arc::downgrade(&snapshot),
+                            id,
+                            org_id.to_owned(),
+                            user_id.to_owned(),
+                            scope.stored(),
+                        );
+                        state.hydrating = Some((id, hydration.clone()));
+                        hydration
+                    }
+                }
+            };
+            hydration.await?;
+            // An invalidation during the hydration orphans this snapshot: its
+            // records predate the credential change that triggered it. Reject
+            // the stale result and reauthorize against the current store.
+            if self.store_is_current(&key, &snapshot) {
                 return Ok(());
             }
-            match &state.hydrating {
-                Some((_, hydration)) => hydration.clone(),
-                None => {
-                    let id = state.next_hydration;
-                    state.next_hydration += 1;
-                    let hydration = self.hydrate(
-                        Arc::downgrade(&snapshot),
-                        id,
-                        org_id.to_owned(),
-                        user_id.to_owned(),
-                        scope.stored(),
-                    );
-                    state.hydrating = Some((id, hydration.clone()));
-                    hydration
-                }
-            }
-        };
-        hydration.await
+        }
+        Err(StartError::unknown(
+            "tenant credential snapshot was invalidated repeatedly during hydration",
+        ))
+    }
+
+    fn store_is_current(&self, key: &StoreKey, snapshot: &SharedSnapshot) -> bool {
+        let stores = lock_stores(&self.stores);
+        stores
+            .by_key
+            .get(key)
+            .is_some_and(|(_, current)| Arc::ptr_eq(current, snapshot))
     }
 
     fn hydrate(
@@ -275,8 +300,8 @@ fn lock_stores(stores: &Mutex<Stores>) -> MutexGuard<'_, Stores> {
 mod tests {
     use std::future::Future;
     use std::pin::Pin;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll};
 
     use futures_util::future::join;
@@ -603,6 +628,151 @@ mod tests {
         prime_all(&h, ORG, "u2")?;
         assert_eq!(calls(&h), 6, "the other user's snapshot is still fresh");
         Ok(())
+    }
+
+    /// A lister whose futures hold mid-hydration until the test releases them,
+    /// and which runs one queued action per fetch before resolving. Each fetch
+    /// serves a versioned credential so a test can tell which hydration a
+    /// snapshot came from.
+    struct GatedLister {
+        calls: Arc<AtomicUsize>,
+        on_fetch: Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>,
+    }
+
+    impl CredentialLister for GatedLister {
+        fn list_credentials(
+            &self,
+            _org_id: &str,
+            _user_id: &str,
+        ) -> impl Future<Output = Result<Vec<CredentialRecord>, StartError>> + Send {
+            let calls = Arc::clone(&self.calls);
+            let on_fetch = Arc::clone(&self.on_fetch);
+            async move {
+                let version = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                YieldOnce(false).await;
+                if let Some(action) = on_fetch
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop()
+                {
+                    action();
+                }
+                Ok(vec![CredentialRecord {
+                    provider: "anthropic".to_owned(),
+                    scope: StoredScope::User,
+                    credential: json!({ "type": "api_key", "key": format!("v{version}") }),
+                }])
+            }
+        }
+    }
+
+    fn gated_harness() -> (
+        Arc<TenantCredentialCache<GatedLister, TestClock>>,
+        Arc<AtomicUsize>,
+        Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>,
+    ) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let on_fetch = Arc::new(Mutex::new(Vec::new()));
+        let cache = Arc::new(TenantCredentialCache::new(
+            GatedLister {
+                calls: Arc::clone(&calls),
+                on_fetch: Arc::clone(&on_fetch),
+            },
+            TestClock(Arc::new(AtomicU64::new(START_MS))),
+        ));
+        (cache, calls, on_fetch)
+    }
+
+    #[test]
+    fn invalidation_during_a_held_hydration_discards_the_stale_snapshot_and_reauthorizes()
+    -> Result<(), StartError> {
+        let (cache, calls, on_fetch) = gated_harness();
+        on_fetch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new({
+                let cache = Arc::clone(&cache);
+                move || cache.invalidate(ORG, Some("u1"))
+            }));
+
+        futures_executor::block_on(cache.ensure_fresh(ORG, "u1", CredentialScope::User))?;
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "the stale hydration is rejected and reauthorized against the current store"
+        );
+        assert_eq!(
+            cache
+                .get(ORG, "u1", CredentialScope::User, "anthropic")
+                .and_then(|credential| credential.get("key").cloned())
+                .and_then(|key| key.as_str().map(str::to_owned)),
+            Some("v2".to_owned()),
+            "the served credential comes from the post-invalidation hydration"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_invalidation_during_hydration_fails_instead_of_serving_stale() {
+        let (cache, calls, on_fetch) = gated_harness();
+        for _ in 0..MAX_HYDRATION_ATTEMPTS {
+            on_fetch
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Box::new({
+                    let cache = Arc::clone(&cache);
+                    move || cache.invalidate(ORG, Some("u1"))
+                }));
+        }
+
+        let result =
+            futures_executor::block_on(cache.ensure_fresh(ORG, "u1", CredentialScope::User));
+
+        assert!(result.is_err(), "stale credentials are never served");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            MAX_HYDRATION_ATTEMPTS,
+            "the retry loop is bounded"
+        );
+        assert!(
+            cache
+                .get(ORG, "u1", CredentialScope::User, "anthropic")
+                .is_none(),
+            "no snapshot invalidated mid-hydration is left serving"
+        );
+
+        futures_executor::block_on(cache.ensure_fresh(ORG, "u1", CredentialScope::User))
+            .expect("an uncontended hydration after the failure succeeds");
+        assert_eq!(calls.load(Ordering::SeqCst), MAX_HYDRATION_ATTEMPTS + 1);
+    }
+
+    #[test]
+    fn invalidation_of_one_scope_leaves_the_other_scope_hydrating_in_isolation() {
+        let (cache, calls, on_fetch) = gated_harness();
+        on_fetch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new({
+                let cache = Arc::clone(&cache);
+                move || cache.invalidate(ORG, Some("u1"))
+            }));
+
+        let factory = futures_executor::block_on(join(
+            cache.ensure_fresh(ORG, "u1", CredentialScope::User),
+            cache.ensure_fresh(ORG, "u1", CredentialScope::Factory),
+        ));
+
+        factory
+            .1
+            .expect("the untouched scope completes its hydration");
+        factory
+            .0
+            .expect("the invalidated scope reauthorizes rather than serving stale");
+        assert!(
+            calls.load(Ordering::SeqCst) >= 3,
+            "each hydration runs against its own store"
+        );
     }
 
     #[test]
