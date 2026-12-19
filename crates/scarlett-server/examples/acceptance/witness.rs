@@ -60,6 +60,8 @@ pub(super) fn verify(
         tree.len() == 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()),
         "invalid tree"
     );
+    setup::protected_inputs_unchanged(&lab.file("worktree"), pin, tree)
+        .context("protected fixture inputs changed before independent evaluation")?;
     let check = lab.file("precheck");
     output(
         lab.cmd("git")
@@ -85,9 +87,9 @@ pub(super) fn verify(
                 "--tree",
                 tree,
                 "--package",
-                "approved_tool_fixture",
+                setup::PACKAGE,
                 "--require-test",
-                "adds_pair",
+                setup::REQUIRED_TESTS[0],
                 "--cache",
             ])
             .arg(lab.file("evidence"))
