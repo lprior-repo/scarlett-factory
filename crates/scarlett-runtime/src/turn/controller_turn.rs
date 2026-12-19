@@ -840,9 +840,10 @@ impl Turn<'_, '_> {
             .decide(&call.id, &call.name, &call.args)
             .map_err(StepFailure::approval)?
         {
-            ApprovalDecision::Approved if self.cancelled() => Err(StepFailure::cancelled(
-                FactoryError::new("controller turn cancelled"),
-            )),
+            // Cancelling a parked turn can release the gate with a synthetic denial.
+            _ if self.cancelled() => Err(StepFailure::cancelled(FactoryError::new(
+                "controller turn cancelled",
+            ))),
             ApprovalDecision::Approved => self
                 .run_approved(thread, mid, index, call, now, true)
                 .map(Some),

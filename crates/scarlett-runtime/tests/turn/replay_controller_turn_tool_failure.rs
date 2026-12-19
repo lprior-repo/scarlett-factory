@@ -99,6 +99,7 @@ impl ApprovalGate for FailingGate {
 
 struct CancelAfterFirst {
     cancel: CancelFlag,
+    released: ApprovalDecision,
 }
 
 impl ApprovalGate for CancelAfterFirst {
@@ -110,6 +111,7 @@ impl ApprovalGate for CancelAfterFirst {
     ) -> Result<ApprovalDecision, FactoryError> {
         if call_id != "call_0" {
             self.cancel.store(true, Ordering::Relaxed);
+            return Ok(self.released.clone());
         }
         Ok(ApprovalDecision::Approved)
     }
@@ -367,6 +369,19 @@ fn failing_sink_on_tool_failure_propagates_sink_error() -> TestResult {
 
 #[test]
 fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
+    for released in [
+        ApprovalDecision::Approved,
+        ApprovalDecision::Denied {
+            reason: "Tool call was not approved by the user".into(),
+        },
+        ApprovalDecision::Detached,
+    ] {
+        check_cancelled_gate(released)?;
+    }
+    Ok(())
+}
+
+fn check_cancelled_gate(released: ApprovalDecision) -> TestResult {
     let chunks = vec![
         tool_call_chunk(0, "call_0", "echo", "{\"text\":\"first\"}"),
         tool_call_chunk(1, "call_1", "boom", "{\"text\":\"second\"}"),
@@ -380,6 +395,7 @@ fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
     let mut sink = SavedRows::default();
     let mut gate = CancelAfterFirst {
         cancel: Arc::clone(&cancel),
+        released,
     };
     let outcome = send_case(chunks, &mut tools, &mut gate, &mut sink, cancel);
     let error = outcome
@@ -389,6 +405,8 @@ fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
     assert_eq!(error.to_string(), "controller turn cancelled");
     assert!(sink.0.is_empty(), "cancelled turn must persist nothing");
     assert_eq!(tools.runs, 1, "only the pre-cancellation call ran");
+    assert_eq!(count_events(&outcome.events, "tool_end"), 1);
+    assert_eq!(outcome.provider_calls, 1);
     Ok(())
 }
 
