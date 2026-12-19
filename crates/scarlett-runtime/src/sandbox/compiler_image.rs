@@ -96,18 +96,25 @@ impl CompilerImageStore {
         match fs::symlink_metadata(&image) {
             Ok(metadata) => {
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    quarantine_corrupt_image(&images, &image)?;
                     return Err(SandboxError::Staging {
                         message: "compiler image cache entry is not a directory".into(),
                     });
-                }
-                if toolchain_metadata_digest(&root).as_deref() != Some(metadata_key.as_str()) {
+                } else if toolchain_metadata_digest(&root).as_deref() != Some(metadata_key.as_str())
+                {
                     return Err(SandboxError::Staging {
                         message: "Rust toolchain changed while its compiler image was selected"
                             .into(),
                     });
+                } else if let Err(error) =
+                    verify_toolchain_image(&image, &staged_toolchain, &image_key)
+                {
+                    // Fail the current grant. Only a later preparation may rebuild.
+                    quarantine_corrupt_image(&images, &image)?;
+                    return Err(error);
+                } else {
+                    return Ok((staged_toolchain, image_key));
                 }
-                verify_toolchain_image(&image, &staged_toolchain, &image_key)?;
-                return Ok((staged_toolchain, image_key));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(staging_error(&image, error)),
@@ -146,7 +153,13 @@ impl CompilerImageStore {
         }
         match fs::rename(staging.path(), &image) {
             Ok(()) => {
-                verify_toolchain_image(&image, &staged_toolchain, &image_key)?;
+                if let Err(error) = verify_toolchain_image(&image, &staged_toolchain, &image_key) {
+                    // The staged bytes were replaced between the integrity
+                    // stamp and the pin: never leave them where a reader
+                    // would bind them.
+                    quarantine_corrupt_image(&images, &image)?;
+                    return Err(error);
+                }
                 Ok((staged_toolchain, image_key))
             }
             Err(error) => Err(staging_error(&image, error)),
@@ -815,6 +828,20 @@ fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn quarantine_corrupt_image(images: &Path, image: &Path) -> Result<(), SandboxError> {
+    let entry = image.file_name().ok_or_else(|| SandboxError::Staging {
+        message: "compiler image cache entry is unnamed".into(),
+    })?;
+    let quarantine = tempfile::Builder::new()
+        .prefix("quarantine-")
+        .tempdir_in(images)
+        .map_err(|error| staging_error(images, error))?;
+    fs::rename(image, quarantine.path().join(entry))
+        .map_err(|error| staging_error(image, error))?;
+    let _ = quarantine.keep();
+    Ok(())
+}
+
 fn verify_toolchain_image(
     image: &Path,
     toolchain: &Path,
@@ -1384,6 +1411,120 @@ mod tests {
             Ok(())
         })?;
         assert_ne!(first_key, second_key);
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_image_with_changed_bytes_is_quarantined_and_restaged() -> Result<(), Box<dyn Error>> {
+        use crate::sandbox::Toolchain;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let bindir = source.path().join("bin");
+        let rustlib = source.path().join("lib/rustlib");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(&rustlib)?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, b"fake tool")?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+        let store = super::CompilerImageStore::new(cache.path())?;
+        let stage = |contents: &'static [u8]| {
+            move |destination: &Path| -> Result<(), crate::sandbox::SandboxError> {
+                fs::create_dir_all(destination.join("bin")).map_err(|error| {
+                    crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    }
+                })?;
+                fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
+                    crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    }
+                })?;
+                for name in ["cargo", "rustc", "rustdoc"] {
+                    let executable = destination.join("bin").join(name);
+                    fs::write(&executable, contents).map_err(|error| {
+                        crate::sandbox::SandboxError::Staging {
+                            message: error.to_string(),
+                        }
+                    })?;
+                    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(
+                        |error| crate::sandbox::SandboxError::Staging {
+                            message: error.to_string(),
+                        },
+                    )?;
+                }
+                fs::write(destination.join("lib/rustlib/marker"), contents).map_err(|error| {
+                    crate::sandbox::SandboxError::Staging {
+                        message: error.to_string(),
+                    }
+                })?;
+                Ok(())
+            }
+        };
+
+        let (image, key) = store.prepare_toolchain(&toolchain, stage(b"original"))?;
+        assert_eq!(fs::read(image.join("bin/rustc"))?, b"original");
+
+        // Mutable replacement after the pin: swap the pinned bytes without
+        // updating the receipt.
+        let pinned = image;
+        fs::set_permissions(pinned.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::write(pinned.join("bin/rustc"), b"replaced")?;
+
+        // A reader must never observe the mismatched bytes, and the corrupt
+        // entry must be quarantined as evidence before a clean image lands.
+        assert!(
+            store
+                .prepare_toolchain(&toolchain, |_| panic!("corrupt hit restaged"))
+                .is_err()
+        );
+        assert!(!pinned.exists());
+        let (fresh, fresh_key) = store.prepare_toolchain(&toolchain, stage(b"original"))?;
+        assert_eq!(fresh_key, key);
+        assert_eq!(fs::read(fresh.join("bin/rustc"))?, b"original");
+        let mut quarantined = None;
+        for evidence in fs::read_dir(cache.path().join("images"))?.flatten() {
+            if !evidence
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"quarantine-")
+            {
+                continue;
+            }
+            let candidate = evidence.path().join(&key).join("toolchain/bin/rustc");
+            if candidate.is_file() {
+                quarantined = Some(fs::read(candidate)?);
+            }
+        }
+        assert_eq!(
+            quarantined
+                .as_deref()
+                .ok_or("corrupt image was not quarantined")?,
+            b"replaced"
+        );
+        assert!(
+            cache
+                .path()
+                .join("images")
+                .join(format!("{key}.lock"))
+                .is_file()
+        );
+
+        // The rebuilt image keeps serving unchanged bytes on later pins.
+        let (again, again_key) = store.prepare_toolchain(&toolchain, |_| {
+            Err(crate::sandbox::SandboxError::Staging {
+                message: "restaged image unexpectedly missed".into(),
+            })
+        })?;
+        assert_eq!(again_key, key);
+        assert_eq!(fs::read(again.join("bin/rustc"))?, b"original");
         Ok(())
     }
 
