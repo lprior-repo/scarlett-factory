@@ -130,6 +130,24 @@ impl Gate {
         }
         Some(Self{pool:pool.clone(),owner:owner.to_owned(),agent_id:agent_id.to_owned(),input:saved,protected, round:resume.map_or(1,|s|s.round),previous:resume.and_then(|s|s.claim.clone()),decisions:resume.map_or_else(Vec::new,|s|s.calls.iter().filter(|c|c["approved"].is_boolean()).map(|c|json!({"id":c["toolCallId"],"approved":c["approved"],"reason":c["reason"]})).collect())})
     }
+    pub fn call_decision(
+        &self,
+        round: usize,
+        call_id: &str,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        if round == self.round
+            && let Some(call) = self.decisions.iter().find(|c| c["id"] == call_id)
+        {
+            return Some(if call["approved"] == true {
+                Ok(())
+            } else {
+                Err(call["reason"].as_str().unwrap_or(DENIED).to_owned())
+            });
+        }
+        None
+    }
+
     pub fn decision(&self, round: usize, id: &str, name: &str) -> Decision<'_> {
         if round == self.round
             && let Some(call) = self.decisions.iter().find(|c| c["id"] == id)

@@ -102,6 +102,16 @@ pub enum Decision<'a> {
 pub trait Resolver: Sync {
     fn resolve(&self, name: &str, arguments: &str) -> impl Future<Output = Resolution> + Send;
 
+    fn resolve_for_call(
+        &self,
+        _round: usize,
+        _call_id: &str,
+        name: &str,
+        arguments: &str,
+    ) -> impl Future<Output = Resolution> + Send {
+        self.resolve(name, arguments)
+    }
+
     fn first_round(&self) -> usize {
         1
     }
@@ -289,7 +299,7 @@ async fn answer_calls(
         let result = match resolve.decision(round, &call_id, &name) {
             Decision::Deny(reason) => Err(reason.to_owned()),
             Decision::Execute => resolve
-                .resolve(&name, &arguments)
+                .resolve_for_call(round, &call_id, &name, &arguments)
                 .await
                 .map_err(Error::Resolve)?
                 .unwrap_or_else(|| Err(unknown_tool_message(&name, available))),
@@ -566,6 +576,82 @@ mod tests {
             })
         );
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn same_name_calls_with_distinct_ids_resolve_per_call_across_rounds() {
+        let provider = Scripted {
+            replies: Mutex::new(VecDeque::from([
+                ok(json!({"id":"r2","output":[{"arguments":"{}","call_id":"b2","id":"fc2","name":"dup","type":"function_call"}]})),
+                ok(json!({"id":"r3","output":[]})),
+            ])),
+            sent: Mutex::new(Vec::new()),
+        };
+        struct PerCall {
+            seen: Mutex<Vec<String>>,
+        }
+        impl Resolver for PerCall {
+            async fn resolve(&self, _name: &str, _arguments: &str) -> Resolution {
+                Err(FactoryError::new("resolve must not be used for per-call routing"))
+            }
+            async fn resolve_for_call(
+                &self,
+                _round: usize,
+                call_id: &str,
+                _name: &str,
+                _arguments: &str,
+            ) -> Resolution {
+                self.seen.lock().unwrap().push(call_id.to_owned());
+                Ok(Some(Ok(json!({"seen": call_id}))))
+            }
+        }
+        let resolver = PerCall { seen: Mutex::new(Vec::new()) };
+        let steps = run_classified(
+            |wire| provider.send(wire),
+            &wire(),
+            ok(json!({"id":"r1","output":[{"arguments":"{}","call_id":"a1","id":"fc1","name":"dup","type":"function_call"}]})),
+            &resolver,
+            &["dup"],
+        )
+        .await
+        .unwrap();
+        let all: Vec<&Step> = steps.iter().collect();
+        let mut ids = Vec::new();
+        for step in all {
+            for call in &step.calls {
+                ids.push(call.call_id.clone());
+                assert_eq!(
+                    call.result,
+                    Ok(json!({"seen": call.call_id.clone()})),
+                    "distinct ID must carry its own result"
+                );
+            }
+        }
+        assert_eq!(ids, ["a1", "b2"]);
+        assert_eq!(
+            steps.count(),
+            3,
+            "two tool rounds and one terminal response"
+        );
+        assert_eq!(
+            steps.terminal().response,
+            json!({"id":"r3","output":[]}),
+            "full terminal reply is the third scripted response"
+        );
+        let resent = steps.terminal().request_body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .map(|item| item["call_id"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            resent,
+            ["a1", "b2"],
+            "each distinct ID is answered and fed back in its own round"
+        );
+        let sent = resolver.seen.into_inner().unwrap();
+        assert_eq!(sent, ["a1", "b2"]);
     }
 
     #[tokio::test]

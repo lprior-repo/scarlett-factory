@@ -1220,6 +1220,25 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         )
     }
 
+    async fn resolve_for_call(
+        &self,
+        round: usize,
+        call_id: &str,
+        name: &str,
+        arguments: &str,
+    ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
+        if let Some(verdict) = self
+            .approval
+            .and_then(|gate| gate.call_decision(round, call_id, name))
+        {
+            return match verdict {
+                Ok(()) => self.resolve(name, arguments).await,
+                Err(reason) => Ok(Some(Err(reason))),
+            };
+        }
+        self.resolve(name, arguments).await
+    }
+
     async fn resolve(
         &self,
         name: &str,
