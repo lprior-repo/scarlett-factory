@@ -7,7 +7,7 @@ use super::usage::usage;
 use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
-pub(in super::super) use scarlett_runtime::turn::responses_wire::output_text;
+pub(in super::super) use scarlett_runtime::turn::responses_wire::{output_text, output_text_item};
 
 pub(super) fn generate_body(
     model_id: &str,
@@ -17,11 +17,9 @@ pub(super) fn generate_body(
     response_headers: &HeaderMap,
     run_id: &str,
 ) -> Value {
-    let text = output_text(provider_response).unwrap_or_default();
+    let (text, item_id) = output_text_item(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
-    let item_id = provider_response["output"][0]["id"]
-        .as_str()
-        .unwrap_or_default();
+    let item_id = item_id.unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = usage(provider_response);
@@ -80,11 +78,9 @@ pub(super) fn generate_body(
 }
 
 pub(super) fn stream_payload(ctx: &StreamContext, provider_response: &Value) -> Value {
-    let text = output_text(provider_response).unwrap_or_default();
+    let (text, item_id) = output_text_item(provider_response).unwrap_or_default();
     let response_id = provider_response["id"].as_str().unwrap_or_default();
-    let item_id = provider_response["output"][0]["id"]
-        .as_str()
-        .unwrap_or_default();
+    let item_id = item_id.unwrap_or_default();
     let raw_reason = provider_response
         .pointer("/incomplete_details/reason")
         .and_then(Value::as_str);

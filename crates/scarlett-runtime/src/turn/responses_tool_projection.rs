@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::responses_tool_loop::{Step, Steps, ToolCall};
-use crate::turn::responses_wire::output_text;
+use crate::turn::responses_wire::{output_text, output_text_item};
 
 pub struct Context<'a> {
     pub model_id: &'a str,
@@ -133,8 +133,7 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
             ui.push(ui_part(call, &part));
             db.push(part);
         }
-        if let Some(text) = output_text(&step.response) {
-            let id = &step.response["output"][0]["id"];
+        if let Some((text, id)) = output_text_item(&step.response) {
             db.push(json!({"type":"text","text":text,"createdAt":ctx.timestamp,"providerMetadata":{"openai":{"itemId":id}}}));
             ui.push(json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":id},"mastra":{"createdAt":ctx.timestamp}}}));
         }
@@ -374,6 +373,25 @@ mod tests {
             message_id: "msg",
             estimate: None,
         })
+    }
+
+    #[test]
+    fn text_metadata_uses_the_message_after_reasoning() -> Result<(), FactoryError> {
+        let mut reply = step(vec![]);
+        reply.response["output"] = json!([
+            {"type":"reasoning","id":"rs_1"},
+            {"type":"message","id":"msg_2","content":[{"type":"output_text","text":"done"}]}
+        ]);
+        let body = with_ctx(|ctx| project(&Steps::new(reply, vec![]), ctx))?;
+        let response = &body["response"];
+        for part in [
+            &response["dbMessages"][0]["content"]["parts"][0],
+            &response["uiMessages"][0]["parts"][0],
+        ] {
+            assert_eq!(part["text"], "done");
+            assert_eq!(part["providerMetadata"]["openai"]["itemId"], "msg_2");
+        }
+        Ok(())
     }
 
     #[test]

@@ -13,13 +13,14 @@ use uuid::Uuid;
 use super::super::factory_request_auth::RequestAuth;
 use super::super::native_json;
 use super::completion::{invalid_request, provider_headers};
+use super::openai::output_text_item;
 use super::provider::openai_responses_wire;
 use super::received_type;
 use super::request::{Turn, provider_request};
 use super::task_wire::TaskText;
 use super::text_completion::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
+use super::tokenx;
 use super::usage::{anthropic_usage, usage};
-use super::{output_text, tokenx};
 use scarlett_runtime::turn::turn_wire::WireKind;
 
 #[path = "notification.rs"]
@@ -580,18 +581,16 @@ struct Reply {
 impl Reply {
     fn new(provider: WireKind, response: &Value) -> Self {
         match provider {
-            WireKind::OpenAi => Self {
-                provider: "openai",
-                text: output_text(response).unwrap_or_default().to_owned(),
-                item_id: Some(
-                    response["output"][0]["id"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                ),
-                usage: usage(response),
-                provider_meta: json!({"openai":{"responseId":response["id"].as_str().unwrap_or_default()}}),
-            },
+            WireKind::OpenAi => {
+                let (text, item_id) = output_text_item(response).unwrap_or_default();
+                Self {
+                    provider: "openai",
+                    text: text.to_owned(),
+                    item_id: Some(item_id.unwrap_or_default().to_owned()),
+                    usage: usage(response),
+                    provider_meta: json!({"openai":{"responseId":response["id"].as_str().unwrap_or_default()}}),
+                }
+            }
             WireKind::Anthropic => Self {
                 provider: "anthropic",
                 text: anthropic_text(response),
@@ -979,7 +978,7 @@ impl Run {
             }
             StreamOutcome::Reply { response, text } => {
                 let item_id = match self.provider {
-                    WireKind::OpenAi => response.pointer("/output/0/id").and_then(Value::as_str),
+                    WireKind::OpenAi => output_text_item(response).and_then(|(_, id)| id),
                     WireKind::Anthropic => None,
                 };
                 (text, item_id, None)

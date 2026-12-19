@@ -5,12 +5,18 @@ use crate::turn::turn_messages::Part;
 use crate::turn::turn_wire::{ModelStep, StopReason};
 
 pub fn output_text(response: &Value) -> Option<&str> {
+    output_text_item(response).map(|(text, _)| text)
+}
+
+/// The message carrying the text may follow reasoning and function-call items.
+pub fn output_text_item(response: &Value) -> Option<(&str, Option<&str>)> {
     response["output"].as_array()?.iter().find_map(|item| {
-        item["content"].as_array()?.iter().find_map(|part| {
+        let text = item["content"].as_array()?.iter().find_map(|part| {
             (part["type"] == "output_text")
                 .then(|| part["text"].as_str())
                 .flatten()
-        })
+        })?;
+        Some((text, item["id"].as_str()))
     })
 }
 

@@ -22,7 +22,9 @@ use super::super::factory_mastra_api_agent_subscribe::ThreadRunGuard;
 use super::AgentProvider;
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
-use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
+use super::openai::{
+    FailedEvent, failed_stream_payload, output_text, output_text_item, stream_payload,
+};
 use super::request::{Turn, turn_messages};
 use super::text_completion;
 use super::usage::js_numbers;
@@ -182,11 +184,8 @@ impl Projection {
         let step = match self.provider {
             AgentProvider::Native(WireKind::OpenAi) => {
                 if self.text_id.is_none() {
-                    let id = response
-                        .pointer("/output/0/id")
-                        .and_then(Value::as_str)
-                        .map_or("", |id| id);
-                    self.text(out, id, output_text(&response).map_or("", |text| text));
+                    let (text, id) = output_text_item(&response).unwrap_or_default();
+                    self.text(out, id.unwrap_or_default(), text);
                 }
                 stream_payload(&self.ctx, &response)
             }

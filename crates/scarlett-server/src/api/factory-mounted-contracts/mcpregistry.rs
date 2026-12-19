@@ -12,6 +12,11 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     assert_eq!(status, StatusCode::OK, "{listing}");
     assert_eq!(listing["total_count"], 1);
     assert_eq!(listing["servers"][0]["id"], "mastra");
+    assert_eq!(listing["servers"][0]["name"], "Mastra");
+    assert_eq!(
+        listing["servers"][0]["transports"],
+        json!(["streamable-http"])
+    );
 
     let (status, detail) = send(&router, Method::GET, "/api/mcp/v0/servers/mastra", None).await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
