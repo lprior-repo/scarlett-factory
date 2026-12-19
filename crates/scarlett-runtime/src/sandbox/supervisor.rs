@@ -8,13 +8,32 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinHandle;
 
 use crate::sandbox::bwrap::BwrapPlan;
 use crate::sandbox::compiler_image::{CompilerImageStore, snapshot_workspace, toolchain_root};
 use crate::sandbox::paths::Scope;
 use crate::sandbox::{JobOutcome, JobSpec, JobStatus, SandboxError, Toolchain};
+
+// Bound concurrent staging and processes across all runner threads in this service.
+static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
+
+async fn admit<'a>(
+    slots: &'a Semaphore,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Option<SemaphorePermit<'a>>, SandboxError> {
+    if *cancel.borrow() {
+        return Ok(None);
+    }
+    tokio::select! {
+        biased;
+        _ = cancel_watched(cancel) => Ok(None),
+        slot = slots.acquire() => slot.map(Some).map_err(|_| SandboxError::Spawn {
+            message: "sandbox admission closed".into(),
+        }),
+    }
+}
 
 const CHUNK_SIZE: usize = 8192;
 const REAP_ROUNDS: u32 = 100;
@@ -61,10 +80,9 @@ pub async fn run(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
-    // A job cancelled while queued must not pay for staging or start a child.
-    if *cancel.borrow() {
+    let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
         return Ok(cancelled_outcome(started));
-    }
+    };
     let configured = Scope::new(spec.roots.clone())?;
     let job = tempfile::Builder::new()
         .prefix("job-")
@@ -758,6 +776,29 @@ mod tests {
     use super::{lock_packages, stage_vendor_from};
     use crate::sandbox::compiler_image::toolchain_root;
     use crate::sandbox::{SandboxError, Toolchain};
+
+    #[tokio::test]
+    async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {
+        let slots = super::Semaphore::new(1);
+        let busy = slots.acquire().await?;
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        let waiting = super::admit(&slots, &mut rx);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("admitted while saturated"),
+            _ = std::future::ready(()) => {}
+        }
+        tx.send(true)?;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+                .await??
+                .is_none()
+        );
+        drop(busy);
+        assert!(slots.try_acquire().is_ok());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn cancellation_after_command_setup_prevents_spawn() -> Result<(), Box<dyn Error>> {

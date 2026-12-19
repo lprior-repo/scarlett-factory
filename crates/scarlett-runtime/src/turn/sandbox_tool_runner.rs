@@ -183,7 +183,7 @@ pub struct SandboxToolRunner {
     toolchain: Toolchain,
     limits: RunnerLimits,
     cancel: Arc<Mutex<Option<watch::Sender<bool>>>>,
-    worker: Worker,
+    worker: Option<Worker>,
 }
 
 impl SandboxToolRunner {
@@ -193,13 +193,12 @@ impl SandboxToolRunner {
 
     pub fn with_limits(roots: AllowedRoots, limits: RunnerLimits) -> Result<Self, FactoryError> {
         let toolchain = toolchain_from_env()?;
-        let worker = Worker::start()?;
         Ok(Self {
             roots,
             toolchain,
             limits,
             cancel: Arc::new(Mutex::new(None)),
-            worker,
+            worker: None,
         })
     }
 
@@ -244,23 +243,28 @@ impl ToolRunner for SandboxToolRunner {
             Ok(mut guard) => *guard = Some(cancel_sender),
             Err(_) => return Err(FactoryError::new("sandbox cancel slot poisoned".to_owned())),
         }
-        let (reply_sender, reply_receiver) = mpsc::channel();
-        self.worker
-            .commands
-            .send(Command {
-                spec,
-                cancel: cancel_receiver,
-                reply: reply_sender,
-            })
-            .map_err(|_| FactoryError::new("sandbox runner worker stopped".to_owned()))?;
-        let outcome = reply_receiver
-            .recv()
-            .map_err(|_| FactoryError::new("sandbox runner worker stopped".to_owned()))?;
+        let outcome = (|| {
+            let worker = match &mut self.worker {
+                Some(worker) => worker,
+                None => self.worker.insert(Worker::start()?),
+            };
+            let (reply, receiver) = mpsc::channel();
+            let stopped = || FactoryError::new("sandbox runner worker stopped".to_owned());
+            worker
+                .commands
+                .send(Command {
+                    spec,
+                    cancel: cancel_receiver,
+                    reply,
+                })
+                .map_err(|_| stopped())?;
+            receiver.recv().map_err(|_| stopped())
+        })();
         if let Ok(mut guard) = self.cancel.lock() {
             *guard = None;
         }
         let outcome =
-            outcome.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
+            outcome?.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
         Ok(outcome_json(&outcome))
     }
 }
