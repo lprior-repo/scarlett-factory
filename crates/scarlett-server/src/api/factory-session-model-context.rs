@@ -292,7 +292,23 @@ mod tests {
         let receipts =
             include_str!("../../../../rust/parity/factory-session-model-context-receipts.jsonl");
         assert!(!receipts.is_empty(), "oracle produced no receipts");
-        let pool = PgPool::connect(URL).await.expect("disposable PostgreSQL");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(|conn, _| {
+                Box::pin(async move {
+                    sqlx::Executor::execute(
+                        conn,
+                        include_str!(
+                            "../../../../rust/parity/factory-session-model-context-seed.sql"
+                        ),
+                    )
+                    .await?;
+                    Ok(())
+                })
+            })
+            .connect(URL)
+            .await
+            .expect("disposable PostgreSQL");
         for line in receipts.lines() {
             let Receipt {
                 name,

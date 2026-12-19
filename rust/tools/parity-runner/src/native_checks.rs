@@ -527,7 +527,7 @@ fn run_inner_with_pg(
             )
             .env(
                 "SCARLETT_REASONING_RECEIPTS",
-                repo.join("rust/parity/factory-model-reasoning-oracle.json"),
+                repo.join("rust/parity/factory-model-reasoning-all.json"),
             )
             .env("MASTRA_EMBED_ORT_DYLIB", &cfg.embed_ort_dylib)
             .env("MASTRA_EMBED_MODEL_DIR", &cfg.embed_model_dir)
@@ -899,12 +899,13 @@ fn walk_manifests(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
             continue;
         }
         if meta.is_dir() {
-            let is_separate_proof_toolchain = dir.file_name().is_some_and(|parent| parent == "verify")
-                && dir
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|parent| parent == "verified-factory")
-                && matches!(name.to_str(), Some("flux-check" | "verus-check"));
+            let is_separate_proof_toolchain =
+                dir.file_name().is_some_and(|parent| parent == "verify")
+                    && dir
+                        .parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|parent| parent == "verified-factory")
+                    && matches!(name.to_str(), Some("flux-check" | "verus-check"));
             if name == "vendor" || name == "target" || is_separate_proof_toolchain {
                 continue;
             }

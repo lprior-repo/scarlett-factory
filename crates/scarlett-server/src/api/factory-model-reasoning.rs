@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires SCARLETT_REASONING_RECEIPTS set to the all-cases output, factory-model-reasoning-oracle.json"]
+    #[ignore = "requires SCARLETT_REASONING_RECEIPTS pointing to factory-model-reasoning-all.json"]
     fn matches_every_installed_reasoning_lookup() {
         let source =
             std::env::var_os("SCARLETT_REASONING_RECEIPTS").expect("all-cases output path");
