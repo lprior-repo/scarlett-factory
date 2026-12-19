@@ -46,15 +46,17 @@ pub struct Step {
     pub calls: Vec<ToolCall>,
 }
 
-pub fn has_tool_calls(response: &Value) -> bool {
+fn function_calls(response: &Value) -> impl Iterator<Item = &Value> {
     response
         .get("output")
         .and_then(Value::as_array)
-        .is_some_and(|items| {
-            items
-                .iter()
-                .any(|item| item.get("type").and_then(Value::as_str) == Some("function_call"))
-        })
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("function_call"))
+}
+
+pub fn has_tool_calls(response: &Value) -> bool {
+    function_calls(response).next().is_some()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -229,18 +231,15 @@ async fn advance(
     available: &[&str],
     count: usize,
 ) -> Result<(Step, Option<Value>), Error> {
-    if response["output"].as_array().is_some_and(|items| {
-        items.iter().any(|item| {
-            item["type"] == "function_call"
-                && matches!(
-                    resolve.decision(
-                        count,
-                        item["call_id"].as_str().unwrap_or_default(),
-                        item["name"].as_str().unwrap_or_default()
-                    ),
-                    Decision::Suspend
-                )
-        })
+    if function_calls(&response).any(|item| {
+        matches!(
+            resolve.decision(
+                count,
+                item["call_id"].as_str().unwrap_or_default(),
+                item["name"].as_str().unwrap_or_default()
+            ),
+            Decision::Suspend
+        )
     }) {
         return Err(Error::Suspended {
             step: Box::new(Step {
@@ -275,14 +274,8 @@ async fn answer_calls(
     available: &[&str],
     round: usize,
 ) -> Result<Vec<ToolCall>, Error> {
-    let Some(items) = response.get("output").and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
     let mut calls = Vec::new();
-    for item in items {
-        if item.get("type").and_then(Value::as_str) != Some("function_call") {
-            continue;
-        }
+    for item in function_calls(response) {
         let field = |key: &str| {
             item.get(key)
                 .and_then(Value::as_str)

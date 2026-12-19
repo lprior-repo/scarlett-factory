@@ -12,21 +12,11 @@ use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-pub(super) fn active_tool_names(input: &Value) -> Vec<&str> {
-    input
-        .get("activeTools")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
-}
-
-pub(super) fn active_tool_definitions(
-    input: &Value,
+pub(super) fn active_tool_definitions<'a>(
+    input: &'a Value,
     agent: &Value,
     tool_policy: ToolPolicy,
-) -> Option<Vec<Value>> {
+) -> Option<(Vec<&'a str>, Vec<Value>)> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
         None => None,
         Some(active) => Some(
@@ -39,7 +29,7 @@ pub(super) fn active_tool_definitions(
     };
     let mut definitions = Vec::new();
     if tool_policy == ToolPolicy::Disabled {
-        return Some(definitions);
+        return Some((Vec::new(), definitions));
     }
     let tools = agent.get("tools").and_then(Value::as_object);
     for tool in tools.into_iter().flat_map(|tools| tools.values()) {
@@ -69,7 +59,7 @@ pub(super) fn active_tool_definitions(
             "parameters":parameters,"strict":false
         }));
     }
-    Some(definitions)
+    Some((active.unwrap_or_default(), definitions))
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {

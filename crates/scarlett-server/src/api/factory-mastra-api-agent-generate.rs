@@ -446,9 +446,8 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             ),
         );
     }
-    let tools = match active_tool_definitions(&input, &agent, tool_policy) {
-        Some(tools) => tools,
-        None => return unavailable(&headers),
+    let Some((active, tools)) = active_tool_definitions(&input, &agent, tool_policy) else {
+        return unavailable(&headers);
     };
     let model = match input.get("model") {
         None => stored_model.as_deref().unwrap_or(""),
@@ -870,7 +869,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         let result = if has_tool_calls && tool_policy == ToolPolicy::Disabled {
             Err(response_text::invalid_response(&headers))
         } else if has_tool_calls {
-            let active = request::active_tool_names(&input);
             let registered: Vec<&str> = tools
                 .iter()
                 .filter_map(|tool| tool.get("name").and_then(Value::as_str))
