@@ -4,7 +4,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 use crate::{ErrorNotice, Route, api, api::ApiError, feed, settings::verification};
-use scarlett_core::operations::QueueCounts;
+use scarlett_core::operations::{QueueCounts, QueueSlots};
 
 const CONTROLLER: &str = "code";
 
@@ -31,6 +31,7 @@ async fn load_runs() -> Result<ActiveRuns, ApiError> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AttentionPage {
+    #[serde(default)]
     kinds: BTreeMap<String, AttentionCounts>,
 }
 
@@ -40,14 +41,67 @@ struct AttentionCounts {
     unread: u64,
 }
 
-async fn load_failures(project: &str) -> Result<(u64, u64), ApiError> {
-    let response: AttentionPage = api::get(&format!(
-        "{}/attention?view=open&kind=automation-failed",
+async fn load_attention(project: &str) -> Result<AttentionPage, ApiError> {
+    api::get(&format!(
+        "{}/attention?view=open",
         api::project_path(project)
     ))
-    .await?;
-    let counts = response.kinds.get("automation-failed");
-    Ok(counts.map_or((0, 0), |counts| (counts.open, counts.unread)))
+    .await
+}
+
+fn kind_counts(page: &AttentionPage, kind: &str) -> (u64, u64) {
+    page.kinds
+        .get(kind)
+        .map_or((0, 0), |counts| (counts.open, counts.unread))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueSnapshot {
+    queued_count: u64,
+    queued_by_lane: QueuedByLane,
+    #[serde(default)]
+    claimed: Vec<serde_json::Value>,
+    #[serde(default)]
+    queued: Vec<QueuedRun>,
+    #[serde(default)]
+    slots: Option<QueueSlots>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuedByLane {
+    automated: u64,
+    interactive: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuedRun {
+    #[serde(rename = "queuedSince")]
+    queued_since: String,
+}
+
+impl QueueSnapshot {
+    fn counts(&self) -> QueueCounts {
+        QueueCounts {
+            queued: self.queued_count,
+            claimed: self.claimed.len() as u64,
+            automated: self.queued_by_lane.automated,
+            interactive: self.queued_by_lane.interactive,
+            slots: self.slots,
+        }
+    }
+}
+
+/// The server emits every `queuedSince` in the same fixed-width UTC RFC 3339
+/// shape, so the lexicographic minimum is the oldest listed run.
+fn oldest_queued_since(queued: &[QueuedRun]) -> Option<&str> {
+    queued.iter().map(|run| run.queued_since.as_str()).min()
+}
+
+async fn load_queue_snapshot(project: &str) -> Result<QueueSnapshot, ApiError> {
+    api::get(&format!("{}/run-queue", api::project_path(project))).await
 }
 
 #[derive(Deserialize)]
@@ -119,7 +173,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
             let _refresh = refresh();
             let _revision = revision();
             let project_id = project_id.clone();
-            async move { load_failures(&project_id).await }
+            async move { load_attention(&project_id).await }
         }
     });
     let queue = use_resource({
@@ -128,7 +182,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
             let _refresh = refresh();
             let _revision = revision();
             let project_id = project_id.clone();
-            async move { crate::board_run_queue::summary(&project_id).await }
+            async move { load_queue_snapshot(&project_id).await }
         }
     });
     let runs = use_resource(move || {
@@ -155,7 +209,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
             header { class: "operations-header",
                 div {
                     h2 { id: "operations-heading", "Operations" }
-                    p { class: "muted", "Live queue, active agents, failure and verification status with observed model usage." }
+                    p { class: "muted", "Live queue age, blocked work, active agents, verification status and observed model usage." }
                 }
                 span { class: "connection", "data-live": "{connected()}", if connected() { "Live updates connected" } else { "Connecting to live updates…" } }
                 button { r#type: "button", onclick: refreshed, "Refresh operations" }
@@ -166,7 +220,28 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     match &*queue.read() {
                         None => rsx! { p { role: "status", "Loading queue…" } },
                         Some(Err(error)) => rsx! { ErrorNotice { message: format!("Queue unavailable: {error}") } },
-                        Some(Ok(queue)) => queue_summary(*queue),
+                        Some(Ok(snapshot)) => {
+                            let counts = snapshot.counts();
+                            let oldest = oldest_queued_since(&snapshot.queued).and_then(|since| {
+                                let age = crate::dates::queue_time(since, &js_sys::Date::new_0());
+                                (!age.is_empty()).then_some((since, age))
+                            });
+                            let unlisted =
+                                counts.queued.saturating_sub(snapshot.queued.len() as u64);
+                            rsx! {
+                                {queue_summary(counts)}
+                                if counts.queued > 0 {
+                                    if let Some((since, age)) = oldest {
+                                        p { class: "muted", "Oldest listed queue entry: "
+                                            time { datetime: "{since}", "{age}" }
+                                        }
+                                    }
+                                    if unlisted > 0 {
+                                        p { class: "muted", "{unlisted} more queued runs are not listed here." }
+                                    }
+                                }
+                            }
+                        }
                     }
                     Link { to: crate::Route::Work { project_id: project_id.clone(), item: None }, "Open work queue" }
                 }
@@ -196,14 +271,28 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     }
                 }
                 section { class: "operations-card", aria_labelledby: "operations-failures-heading",
-                    h3 { id: "operations-failures-heading", "Failures" }
+                    h3 { id: "operations-failures-heading", "Blocked work & failures" }
                     match &*failures.read() {
-                        None => rsx! { p { role: "status", "Loading failed automation…" } },
-                        Some(Err(error)) => rsx! { ErrorNotice { message: format!("Failure summary unavailable: {error}") } },
-                        Some(Ok((open, unread))) => rsx! {
-                            p { class: "operations-number", "{open}" }
-                            p { class: "muted", "Open failed automations · {unread} unread" }
-                        },
+                        None => rsx! { p { role: "status", "Loading blocked work…" } },
+                        Some(Err(error)) => rsx! { ErrorNotice { message: format!("Blocked work summary unavailable: {error}") } },
+                        Some(Ok(page)) => {
+                            let failed = kind_counts(page, "automation-failed");
+                            let proposed = kind_counts(page, "automation-proposed");
+                            let waiting = kind_counts(page, "agent-waiting");
+                            rsx! {
+                                p { class: "operations-number", "{failed.0}" }
+                                p { class: "muted", "Open failed automations · {failed.1} unread" }
+                                if proposed.0 > 0 {
+                                    p { class: "muted", "{proposed.0} proposed automations await a decision · {proposed.1} unread" }
+                                }
+                                if waiting.0 > 0 {
+                                    p { class: "muted", "{waiting.0} agents are waiting for input · {waiting.1} unread" }
+                                }
+                                if failed.0 == 0 && proposed.0 == 0 && waiting.0 == 0 {
+                                    p { class: "muted", "No blocked work is open." }
+                                }
+                            }
+                        }
                     }
                     Link { to: Route::Attention { project_id: project_id.clone() }, "Review failures and blockers" }
                 }
@@ -263,7 +352,7 @@ fn queue_summary(queue: QueueCounts) -> Element {
 fn verification_summary(
     enabled: bool,
     running: bool,
-    certificate: Option<(bool, usize, usize, usize, usize)>,
+    certificate: Option<(verification::Outcome, usize, usize, usize, usize)>,
     error: Option<&str>,
 ) -> Element {
     if !enabled {
@@ -274,9 +363,12 @@ fn verification_summary(
     }
     match (running, certificate) {
         (true, _) => rsx! { p { role: "status", "Verification review is running." } },
-        (false, Some((approved, reviewers_approved, reviewers_total, critical, high))) => rsx! {
-            p { class: if approved { "operations-status good" } else { "operations-status warning" },
-                if approved { "Approved" } else { "Review found issues" }
+        (false, Some((outcome, reviewers_approved, reviewers_total, critical, high))) => rsx! {
+            p { class: if outcome == verification::Outcome::Approved { "operations-status good" } else { "operations-status warning" },
+                "{outcome.heading()}"
+            }
+            if outcome == verification::Outcome::IncompleteEvidence {
+                p { class: "error", role: "alert", "Reviewer evidence is incomplete; this certificate cannot approve the workspace." }
             }
             p { class: "muted", "{reviewers_approved}/{reviewers_total} reviewers approved · {critical} critical · {high} high findings" }
         },
@@ -288,14 +380,13 @@ fn usage_summary(response: &UsageResponse) -> Element {
     if response.rows.is_empty() {
         return rsx! { p { class: "muted", "No observed model calls in this period." } };
     }
-    let unpriced = response
-        .rows
-        .iter()
-        .filter(|row| row.measures.cost.is_none())
-        .count();
+    let (observed_without_cost, without_telemetry) = unpriced_groups(&response.rows);
     rsx! {
-        if unpriced > 0 {
-            p { class: "muted", "Cost is reported only when provider telemetry includes comparable pricing; {unpriced} model groups have no comparable total." }
+        if observed_without_cost > 0 {
+            p { class: "muted", "Usage is observed for {observed_without_cost} model groups without comparable pricing." }
+        }
+        if without_telemetry > 0 {
+            p { class: "muted", "{without_telemetry} model groups report no usage telemetry in this period." }
         }
         div { class: "operations-table-wrap",
             table { class: "overview-table operations-usage",
@@ -329,6 +420,42 @@ fn usage_summary(response: &UsageResponse) -> Element {
     }
 }
 
+/// Splits model groups that report no usable cost into those with pricing
+/// telemetry (usage seen, pricing absent or partial, or mixed units) and those
+/// with none. The split uses the same evidence as `cost_label`, so a call count
+/// or token total alone never counts as telemetry.
+fn unpriced_groups(rows: &[UsageRow]) -> (usize, usize) {
+    let mut observed = 0;
+    let mut missing = 0;
+    for row in rows {
+        let evidence = row.cost.as_ref();
+        if valid_cost(row.measures.cost).is_some() {
+            continue;
+        }
+        if reports_cost_telemetry(evidence) {
+            observed += 1;
+        } else {
+            missing += 1;
+        }
+    }
+    (observed, missing)
+}
+
+fn valid_cost(cost: Option<f64>) -> Option<f64> {
+    cost.filter(|cost| cost.is_finite() && *cost >= 0.0)
+}
+
+fn valid_coverage(evidence: Option<&CostEvidence>) -> Option<f64> {
+    evidence
+        .and_then(|evidence| evidence.coverage)
+        .filter(|coverage| coverage.is_finite() && (0.0..=1.0).contains(coverage))
+}
+
+fn reports_cost_telemetry(evidence: Option<&CostEvidence>) -> bool {
+    evidence.and_then(|evidence| evidence.unit.as_deref()) == Some("mixed")
+        || valid_coverage(evidence).is_some()
+}
+
 fn whole_number(value: Option<f64>) -> String {
     value
         .filter(|value| value.is_finite() && *value >= 0.0)
@@ -340,28 +467,65 @@ fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
     if unit == Some("mixed") {
         return "Mixed units".into();
     }
-    let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) else {
-        return "Not reported".into();
+    let coverage = valid_coverage(evidence);
+    let Some(cost) = valid_cost(cost) else {
+        return match coverage {
+            Some(coverage) if coverage == 0.0 => "Usage seen · no pricing".into(),
+            Some(coverage) => format!("Not reported · {:.0}% priced", coverage * 100.0),
+            None => "No usage telemetry".into(),
+        };
     };
-    let coverage = evidence
-        .and_then(|evidence| evidence.coverage)
-        .filter(|coverage| coverage.is_finite() && (0.0..=1.0).contains(coverage))
-        .map(|coverage| format!(" · {:.0}% priced", coverage * 100.0))
-        .unwrap_or_default();
     let Some(unit) = unit else {
-        return format!("Unit unavailable{coverage}");
+        return format!("Unit unavailable{}", priced_suffix(coverage));
     };
-    if unit == "mixed" {
-        return "Mixed units".into();
-    }
-    format!("{cost:.4} {unit}{coverage}")
+    format!("{cost:.4} {unit}{}", priced_suffix(coverage))
+}
+
+fn priced_suffix(coverage: Option<f64>) -> String {
+    coverage
+        .filter(|coverage| *coverage < 1.0)
+        .map(|coverage| format!(" · {:.0}% priced", coverage * 100.0))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{ActiveRuns, CostEvidence, cost_label, whole_number};
+    use super::{
+        ActiveRuns, AttentionPage, CostEvidence, QueueSnapshot, UsageResponse, cost_label,
+        kind_counts, oldest_queued_since, unpriced_groups, whole_number,
+    };
+
+    #[test]
+    fn call_counts_alone_are_not_usage_telemetry() {
+        let response: UsageResponse = serde_json::from_value(json!({"rows": [
+            {"dimensions": {"provider": "a", "model": "calls-only"},
+             "measures": {"count": 7}},
+            {"dimensions": {"provider": "a", "model": "tokens-only"},
+             "measures": {"count": 3, "tokens.input.sum": 10, "tokens.output.sum": 2}},
+            {"dimensions": {"provider": "a", "model": "unpriced"},
+             "measures": {"count": 2},
+             "cost": {"coverage": 0.0, "unit": "USD"}},
+            {"dimensions": {"provider": "a", "model": "mixed"},
+             "measures": {"count": 2},
+             "cost": {"coverage": null, "unit": "mixed"}},
+            {"dimensions": {"provider": "a", "model": "priced"},
+             "measures": {"count": 1, "cost.sum": 1.5},
+             "cost": {"coverage": 1.0, "unit": "USD"}}
+        ]}))
+        .expect("usage schema should deserialize");
+        // Two groups lack telemetry (and their cells say so); two report
+        // pricing evidence without a usable cost.
+        assert_eq!(unpriced_groups(&response.rows), (2, 2));
+        assert_eq!(
+            cost_label(
+                response.rows[0].measures.cost,
+                response.rows[0].cost.as_ref()
+            ),
+            "No usage telemetry"
+        );
+    }
 
     #[test]
     fn active_runs_deserialize_the_controller_wire_schema() {
@@ -412,8 +576,29 @@ mod tests {
             unit: Some("mixed".into()),
         };
         assert_eq!(cost_label(None, Some(&mixed)), "Mixed units");
-        assert_eq!(cost_label(None, None), "Not reported");
-        assert_eq!(cost_label(Some(f64::NAN), None), "Not reported");
+        assert_eq!(cost_label(None, None), "No usage telemetry");
+        assert_eq!(cost_label(Some(f64::NAN), None), "No usage telemetry");
+        let unpriced_usage = CostEvidence {
+            coverage: Some(0.0),
+            unit: Some("USD".into()),
+        };
+        assert_eq!(
+            cost_label(None, Some(&unpriced_usage)),
+            "Usage seen · no pricing"
+        );
+        let partial_usage = CostEvidence {
+            coverage: Some(0.4),
+            unit: Some("USD".into()),
+        };
+        assert_eq!(
+            cost_label(None, Some(&partial_usage)),
+            "Not reported · 40% priced"
+        );
+        let fully_priced = CostEvidence {
+            coverage: Some(1.0),
+            unit: Some("USD".into()),
+        };
+        assert_eq!(cost_label(Some(2.5), Some(&fully_priced)), "2.5000 USD");
     }
 
     #[test]
@@ -422,5 +607,46 @@ mod tests {
         assert_eq!(whole_number(Some(-1.0)), "—");
         assert_eq!(whole_number(Some(f64::INFINITY)), "—");
         assert_eq!(whole_number(Some(2.4)), "2");
+    }
+
+    #[test]
+    fn queue_snapshot_reads_measured_ages_and_lane_counts() {
+        let snapshot: QueueSnapshot = serde_json::from_value(json!({
+            "queuedCount": 3,
+            "queuedByLane": {"automated": 2, "interactive": 1},
+            "claimed": [{}],
+            "queued": [
+                {"queuedSince": "2026-12-16T12:00:00.000Z"},
+                {"queuedSince": "2026-12-16T09:30:00.000Z"},
+                {"queuedSince": "2026-12-16T11:15:00.000Z"}
+            ],
+            "slots": {"scope": "server", "inUse": 1, "cap": 2,
+                      "interactive": {"inUse": 0, "cap": 1}}
+        }))
+        .expect("run-queue schema should deserialize");
+        let counts = snapshot.counts();
+        assert_eq!(counts.queued, 3);
+        assert_eq!(counts.claimed, 1);
+        assert_eq!(counts.automated, 2);
+        assert_eq!(counts.interactive, 1);
+        assert_eq!(
+            counts.slots.map(|slots| (slots.in_use, slots.cap)),
+            Some((1, 2))
+        );
+        assert_eq!(
+            oldest_queued_since(&snapshot.queued),
+            Some("2026-12-16T09:30:00.000Z")
+        );
+    }
+
+    #[test]
+    fn attention_kinds_fall_back_to_zero_when_a_kind_is_absent() {
+        let page: AttentionPage = serde_json::from_value(json!({
+            "kinds": {"automation-failed": {"open": 2, "unread": 1}}
+        }))
+        .expect("attention schema should deserialize");
+        assert_eq!(kind_counts(&page, "automation-failed"), (2, 1));
+        assert_eq!(kind_counts(&page, "automation-proposed"), (0, 0));
+        assert_eq!(kind_counts(&page, "agent-waiting"), (0, 0));
     }
 }
