@@ -20,6 +20,7 @@ export SCARLETT_CARGO="$(rustup which cargo)" SCARLETT_RUSTC="$(rustup which rus
 export SCARLETT_VERIFIED_TOOLCHAIN="$("$SCARLETT_RUSTC" -Vv)"
 for cmd in psql initdb pg_ctl createdb git curl jq systemd-socket-activate openssl; do command -v "$cmd" >/dev/null; done
 for bin in dev scarlett-verify parity-ops parity-support factory-cli; do test -x "$BIN/$bin"; done
+test -x "$BIN/examples/acceptance" || { echo 'Build the scarlett-server acceptance example first.' >&2; exit 1; }
 test -f rust/parity/slice-03-fixtures/x1_turn_tool_call.jsonl
 new_lab="$(mktemp -d "$ROOT/../witness.XXXXXXXX")"
 LAB="$(cd "$new_lab" && pwd -P)"
@@ -198,53 +199,8 @@ for check in {1..450}; do
   sleep .25
 done
 date +%s%N > "$LAB/llm-end"
-jq -e --arg model "$model" 'any(.messages[]; .role=="assistant" and .content.metadata.modelId==$model)' "$LAB/llm.json" >/dev/null
-expr="$(jq -er '[.messages[]|select(.role=="assistant")|.content.parts[]|select(.type=="text")|.text]|join("")|select(length>0)' "$LAB/llm.json")"
-# Strip only balanced Markdown wrappers before applying the closed Rust grammar.
-# Do not print model text: a rejected response may contain sensitive material.
-expr="${expr#"${expr%%[![:space:]]*}"}"
-expr="${expr%"${expr##*[![:space:]]}"}"
-if [[ "$expr" == *$'\n'* ]]; then
-  first_line="${expr%%$'\n'*}"
-  rest="${expr#*$'\n'}"
-  last_line="${rest##*$'\n'}"
-  body="${rest%$'\n'*}"
-  first_line="${first_line%$'\r'}"
-  last_line="${last_line%$'\r'}"
-  fence_open_re='^[[:blank:]]{0,3}(`{3,}|~{3,})([Rr][Uu][Ss][Tt]|[Rr][Ss])[[:blank:]]*$'
-  if [[ "$first_line" =~ $fence_open_re ]]; then
-    fence="${BASH_REMATCH[1]}"
-    fence_char="${fence:0:1}"
-    fence_count=${#fence}
-    fence_close_re="^[[:blank:]]{0,3}${fence_char}{${fence_count},}[[:blank:]]*$"
-    if [[ "$last_line" =~ $fence_close_re ]]; then expr="$body"; fi
-  fi
-else
-  inline_re='^(`+)'
-  if [[ "$expr" =~ $inline_re ]]; then
-    delimiter="${BASH_REMATCH[1]}"
-    delimiter_len=${#delimiter}
-    if (( ${#expr} >= 2 * delimiter_len )); then
-      closing="${expr: -delimiter_len}"
-      if [[ "$closing" == "$delimiter" ]]; then
-        expr="${expr:delimiter_len:${#expr}-2*delimiter_len}"
-      fi
-    fi
-  fi
-fi
-# A single Rust block expression is allowed; nested or extra braces fail the grammar.
-if [[ "$expr" =~ ^[[:space:]]*\{([^{}]*)\}[[:space:]]*$ ]]; then
-  expr="${BASH_REMATCH[1]}"
-fi
-signature='^pub fn add\(a:i32,b:i32\)->i32 \{ a [-+*/] b \}$'
-if [[ "$expr" =~ $signature ]]; then
-  printf '%s\n' "$expr" > "$src/$file"
-elif [[ "$expr" =~ ^[[:space:]]*a[[:space:]]*([-+*/])[[:space:]]*b[[:space:]]*$ ]]; then
-  printf 'pub fn add(a:i32,b:i32)->i32 { a %s b }\n' "${BASH_REMATCH[1]}" > "$src/$file"
-else
-  echo 'Native controller response disagreed with the permitted Rust grammar; no edit applied.' >&2
-  exit 1
-fi
+"$BIN/examples/acceptance" proposal "$model" <"$LAB/llm.json" >"$LAB/proposal.rs"
+cp "$LAB/proposal.rs" "$src/$file"
 stop_child "$app_pid"; app_pid=
 git -C "$src" diff -- "$file" >"$LAB/change.patch"
 git -C "$src" add "$file"

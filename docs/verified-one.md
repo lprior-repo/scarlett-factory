@@ -18,6 +18,7 @@ The second check runs an independent lab. On a source checkout with the same dep
 export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
 cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
+cargo build --locked -p scarlett-server --example acceptance
 bash scripts/with-compiler.sh bash scripts/verified-one.sh
 ```
 
