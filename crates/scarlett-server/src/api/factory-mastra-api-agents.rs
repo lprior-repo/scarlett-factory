@@ -1227,16 +1227,36 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
         name: &str,
         arguments: &str,
     ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
-        if let Some(verdict) = self
-            .approval
-            .and_then(|gate| gate.call_decision(round, call_id, name))
-        {
+        use scarlett_runtime::turn::responses_tool_loop::Resolution;
+
+        let Some(gate) = self.approval else {
+            return self.resolve(name, arguments).await;
+        };
+        if let Some(result) = gate.executed_result(round, call_id, name) {
+            return Ok(Some(result));
+        }
+        if let Some(verdict) = gate.call_decision(round, call_id, name) {
             return match verdict {
-                Ok(()) => self.resolve(name, arguments).await,
+                Ok(()) => {
+                    let result = match self.resolve(name, arguments).await {
+                        Ok(Some(result)) => result,
+                        Ok(None) => return Ok(None),
+                        Err(error) => return Err(error),
+                    };
+                    gate.persist_executed(round, call_id, name, &result)
+                        .await
+                        .map_err(|error| {
+                            scarlett_runtime::turn::FactoryError::new(format!(
+                                "Could not persist approved tool result: {error}"
+                            ))
+                        })?;
+                    Ok(Some(result))
+                }
                 Err(reason) => Ok(Some(Err(reason))),
             };
         }
-        self.resolve(name, arguments).await
+        let result: Resolution = self.resolve(name, arguments).await;
+        result
     }
 
     async fn resolve(

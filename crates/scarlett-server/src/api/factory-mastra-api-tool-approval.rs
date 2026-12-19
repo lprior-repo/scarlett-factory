@@ -193,7 +193,16 @@ pub(super) async fn handle(
                         )
                         .await
                     };
-                    if let Err(error) = approval::release(&storage.pool, &run_id, &token).await {
+                    if response.status().is_success()
+                        && let Err(error) = approval::release(&storage.pool, &run_id, &token).await
+                    {
+                        return approval::storage_error(error, &headers);
+                    }
+                    if !response.status().is_success()
+                        && path.ends_with("-generate")
+                        && let Err(error) =
+                            approval::mark_retryable(&storage.pool, &run_id, &token).await
+                    {
                         return approval::storage_error(error, &headers);
                     }
                     response
