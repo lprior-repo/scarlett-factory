@@ -44,11 +44,18 @@ mod tests {
     }
 
     #[test]
-    fn write_clock_matches_inherent_now_ms() {
-        assert_eq!(
-            <SystemClock as WriteClock>::now_ms(&SystemClock),
-            SystemClock::now_ms()
-        );
+    fn settlement_clock_reports_current_epoch_milliseconds() {
+        let before = SystemClock::now_ms();
+        let written = WriteClock::now_ms(&SystemClock);
+        let after = SystemClock::now_ms();
+        assert!((before.min(after)..=before.max(after)).contains(&written));
+    }
+
+    #[test]
+    fn settlement_clock_truncates_submillisecond_remainders() {
+        assert_eq!(millis_since_epoch(Duration::from_nanos(999_999)), 0);
+        assert_eq!(millis_since_epoch(Duration::from_nanos(1_000_000)), 1);
+        assert_eq!(millis_since_epoch(Duration::from_nanos(1_999_999)), 1);
     }
 }
 
