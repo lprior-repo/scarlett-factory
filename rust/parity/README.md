@@ -8,35 +8,13 @@ The receipts `factory-controller-approval-original.json` and `factory-controller
 
 The historical thread-rename and thread-delete replay scripts are no longer present. The documented rename scope was 29 requests, seven stream events, and six thread-row snapshots. The documented delete scope was 16 of 17 captured HTTP requests and excluded the active-message POST. Its empty-thread request did not cover the combination with foreign Origin or a removed `sessionScope` query. These are historical coverage limits, not current gate results.
 
-Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
+## Archived run instructions
 
-On Linux, the full suite, standalone replay scripts, Factory oracle runners,
-and worker and UI smoke runners automatically use
-[Target Reaper scratch](https://github.com/lprior-repo/target-reaper/blob/main/docs/automation.md#linux-capped-scratch-for-heavy-jobs).
-Run the commands below directly; no wrapper prefix is needed. Install the
-launcher at `~/.local/bin/target-reaper-scratch`, or point
-`TARGET_REAPER_SCRATCH_LAUNCHER` at its installed path. If it cannot run, the
-job does not fall back to uncapped storage.
+The examples and coverage summaries below describe historical runs. Do not use the archived commands as instructions for current `main`. Several referenced runners and the legacy root Node manifest are no longer present. The old Node requirement applied to the retired original app, not the current native runtime.
 
-Temporary logs, recordings, database data and build intermediates disappear
-on exit. The suite keeps `summary.tsv`; worker recordings, webhook evidence,
-and the UI gap report are kept at the printed evidence paths. Explicit output
-paths are still honored. If a replay needs a disposable database or a built
-candidate, prepare those inputs as documented below; the launcher does not
-substitute them. If you prepare your own Bubblewrap lab, launch it through
-`target-reaper-scratch run --` and pass the scratch `TMPDIR` and
-`TARGET_REAPER_RUN_ROOT` through the lab's clean environment.
+For current native checks, see [Verified Factory reviews in the root README](../../README.md#verified-factory-reviews). Those native smoke checks do not refresh archived receipts or replace a fresh original-app replay.
 
-## Install and discover
-
-```sh
-npm i -g rust-anything
-rust-anything setup
-rust-anything doctor
-rust-anything analyze . --whole-app --json
-```
-
-The verified tool version was 5.1.1. Use Node 22.19 or newer to run Scarlett. On OMP, expose the setup-installed skill directory through `~/.agents/skills/rust-anything`; link the **directory**, not just `SKILL.md`, so the bundled whole-app and TypeScript guides resolve.
+Historical captures used Rust Anything 5.1.1 in a disposable, loopback-only environment with synthetic inputs and isolated PostgreSQL. That records the prior test setup, not a current installation or release result.
 
 `rust-anything go -- npm run build` was tried on the copy. The build's generated dependency installation failed with `ERESOLVE` between `@mastra/mcp` and `@mastra/core`. A smaller `go` run profiled `merge --once` against 1,024 synthetic terminal cards instead. That found no hot approval predicate; the first port was selected as a small parity unit, not as a speed optimization.
 
