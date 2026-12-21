@@ -234,14 +234,11 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
 
 #[component]
 fn ScopedMetrics(url: String) -> Element {
-    let mut metrics = use_resource(move || {
-        let url = url.clone();
-        async move {
-            api::get::<MetricsResponse>(&url)
-                .await
-                .map(|body| body.metrics)
-        }
-    });
+    let mut metrics = use_resource(use_reactive!(|url| async move {
+        api::get::<MetricsResponse>(&url)
+            .await
+            .map(|body| body.metrics)
+    }));
     let metrics_state = metrics.read();
     match &*metrics_state {
         None => rsx! { p { role: "status", "Loading delivery metrics…" } },
