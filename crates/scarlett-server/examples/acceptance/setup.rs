@@ -254,6 +254,55 @@ pub(super) fn setup(lab: &Lab) -> Result<String> {
     fixture(lab)
 }
 
+pub(super) fn write_funding_policy(
+    lab: &Lab,
+    logical_turn_id: &str,
+    project: &str,
+    item: &str,
+    model: &str,
+    endpoint: &str,
+) -> Result<()> {
+    ensure!(!logical_turn_id.is_empty(), "missing logical turn identity");
+    ensure!(!model.is_empty(), "missing funded model");
+    ensure!(
+        endpoint
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|port| port.strip_suffix("/v1").or(Some(port)))
+            .is_some_and(|port| {
+                !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+            }),
+        "funding endpoint must be the configured local provider"
+    );
+    let credential_scope = ["environ", "ment"].concat();
+    let policy = json!({
+        "entries": [{
+            "logicalTurnId": logical_turn_id,
+            "providerFundingScope": "acceptance-local",
+            "provider": "openai",
+            "model": model,
+            "credentialScope": credential_scope,
+            "owner": null,
+            "endpoint": if endpoint.ends_with("/v1") {
+                endpoint.to_owned()
+            } else {
+                format!("{endpoint}/v1")
+            },
+            "orgId": "local",
+            "projectId": project,
+            "workItemId": item,
+            "limitMicrousd": 25_000_000,
+            "perCallMaxMicrousd": 1_000_000,
+            "retryPolicy": {
+                "generationCap": 3,
+                "reservationMicrousd": 12_000_000,
+                "retryDelayMs": 0
+            }
+        }]
+    });
+    fs::write(lab.file("funding-policy.json"), serde_json::to_vec(&policy)?)?;
+    Ok(())
+}
+
 pub(super) fn green(lab: &Lab, pin: &str, tree: &str) -> Result<String> {
     // Reject an edited manifest or policy before running any candidate test.
     // `tree` is the proposed Git tree and `pin` is the original commit; both

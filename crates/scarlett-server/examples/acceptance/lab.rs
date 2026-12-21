@@ -316,9 +316,13 @@ impl Lab {
             .append(true)
             .open(self.file(&format!("app-{port}.log")))?;
         self.ensure_builder_cannot_read_verifier_key()?;
+        let mut command = self.builder_sandbox();
+        command.arg(self.bin.join("dev"));
+        if self.file("funding-policy.json").is_file() {
+            command.env("SCARLETT_FUNDING_POLICY", self.file("funding-policy.json"));
+        }
         let mut child = ChildGuard::spawn(
-            self.builder_sandbox()
-                .arg(self.bin.join("dev"))
+            command
                 .env_remove("SCARLETT_VERIFIER_SIGNING_KEY")
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOST", "127.0.0.1")

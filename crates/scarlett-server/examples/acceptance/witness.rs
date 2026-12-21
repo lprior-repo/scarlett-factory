@@ -308,10 +308,22 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
         }
         _ => anyhow::bail!("tool provider does not match the requested execution mode"),
     };
-    let peer = lab.app(4219, &url, &executor, &instructions)?;
-    let app = lab.app(4218, &url, &executor, &instructions)?;
+    let mut peer = lab.app(4219, &url, &executor, &instructions)?;
+    let mut app = lab.app(4218, &url, &executor, &instructions)?;
     phases.mark("provider_ms");
     let intake = intake::start(lab, &project, &item, &pin).context("request and binding")?;
+    setup::write_funding_policy(
+        lab,
+        &intake.logical_turn_id,
+        &project,
+        &item,
+        &executor,
+        &url,
+    )?;
+    drop(app);
+    drop(peer);
+    peer = lab.app(4219, &url, &executor, &instructions)?;
+    app = lab.app(4218, &url, &executor, &instructions)?;
     let mut streams = [
         lab.stream(4218, &intake.session)?,
         lab.stream(4219, &intake.session)?,

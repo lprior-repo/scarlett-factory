@@ -943,7 +943,32 @@ impl TurnRuntime {
             .then_some((&self.provider_url, &self.api_key, &self.model))
     }
 
-    pub(in crate::units) async fn dispatch(
+    pub(in crate::units) fn dispatch<'a>(
+        &'a self,
+        registry: &'a Registry,
+        storage: &'a ProjectReads,
+        feed: (
+            &'a Arc<Feed>,
+            &'a scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+        ),
+        binding: &'a scarlett_runtime::run_start::session::RunBinding,
+        claim: factory_run_outcome::OutcomeClaim,
+        text: &'a str,
+        admission: FleetAdmission,
+        kickoff: Option<FleetKickoff<FleetPrepareError>>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = Result<(TurnMeter, TurnDisposition), FleetPrepareError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(self.dispatch_inner(
+            registry, storage, feed, binding, claim, text, admission, kickoff,
+        ))
+    }
+
+    async fn dispatch_inner(
         &self,
         registry: &Registry,
         storage: &ProjectReads,
@@ -1560,11 +1585,7 @@ impl TurnRuntime {
                 let scope = authorization.provider_funding_scope().to_owned();
                 let limit = i64::try_from(authorization.limit_microusd())
                     .map_err(|_| TurnStartError::Failed("funding limit exceeds ledger range".to_owned()))?;
-                let grant = if identity.attempt_ordinal == 1 {
-                    authorization.per_call_max_microusd()
-                } else {
-                    authorization.retry_policy().reservation_microusd()
-                };
+                let grant = authorization.retry_policy().reservation_microusd();
                 let grant = i64::try_from(grant)
                     .map_err(|_| TurnStartError::Failed("funding grant exceeds ledger range".to_owned()))?;
                 let mut tx = self.pool.begin().await

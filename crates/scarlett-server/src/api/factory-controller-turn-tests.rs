@@ -858,6 +858,34 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let provider_url = format!("http://{}/v1", listener.local_addr()?);
+    let funding_policy = fixture_root.join("funding-policy.json");
+    std::fs::write(
+        &funding_policy,
+        serde_json::to_vec(&json!({
+            "entries": [{
+                "logicalTurnId": format!("factory-kickoff:{ROLE_PENDING}"),
+                "providerFundingScope": "resumed-role-fixture",
+                "provider": ROLE_PROVIDER_ID,
+                "model": "alpha",
+                "credentialScope": "system",
+                "owner": "local",
+                "endpoint": provider_url,
+                "orgId": "local",
+                "projectId": ROLE_PROJECT,
+                "workItemId": ROLE_CARD,
+                "limitMicrousd": 5_000_000,
+                "perCallMaxMicrousd": 1_000_000,
+                "retryPolicy": {
+                    "generationCap": 3,
+                    "reservationMicrousd": 2_000_000,
+                    "retryDelayMs": 1_500
+                }
+            }]
+        }))?,
+    )?;
+    let funding_policy_path = funding_policy
+        .to_str()
+        .ok_or("funding policy path is not UTF-8")?;
     let server = tokio::spawn(async move { axum::serve(listener, provider).await });
     let test_name = std::thread::current()
         .name()
@@ -876,6 +904,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         .env(RESUMED_ROLE_CHILD, "yes")
         .env(RESUMED_ROLE_DB, database.url())
         .env(RESUMED_ROLE_PROVIDER, provider_url)
+        .env("SCARLETT_FUNDING_POLICY", funding_policy_path)
         .env("SCARLETT_TURN_PROVIDER_URL", "http://127.0.0.1:9/v1")
         .env("SCARLETT_TURN_PROVIDER_KEY", "controller-role-key")
         .env("SCARLETT_TURN_MODEL", "openai/controller-role-default")
@@ -1109,8 +1138,8 @@ async fn resumed_role_child() -> RoleTestResult {
     .await?;
     sqlx::query(
         "INSERT INTO factory_pending_starts \
-         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at) \
-         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now())",
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now(), 1)",
     )
     .bind(ROLE_PENDING)
     .bind(ROLE_PROJECT)
