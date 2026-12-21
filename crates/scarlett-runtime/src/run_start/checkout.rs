@@ -4,6 +4,7 @@ use std::future::Future;
 use std::process::{Command, Stdio};
 
 use crate::artifacts::ArtifactStore;
+use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use crate::artifacts::rejection::{RejectionContext, RejectionCode, VerificationRejection};
 use crate::run_start::session::RunBinding;
 use crate::sandbox::AllowedRoots;
@@ -419,17 +420,12 @@ impl Checkout {
             publication::PublishError::InactiveBinding | publication::PublishError::Interrupted => error,
             _ => publication::PublishError::RemoteProbeFailed,
         })?;
-        if !refs
-            .lines()
-            .any(|line| line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD"))
-            || refs.lines().any(|line| {
-                line.ends_with(&format!("\t{target}")) || line == format!("ref: {target}\tHEAD")
-            })
-        {
-            return Err(publication::PublishError::InvalidRequest(
-                "publishing requires a new non-default branch; select a fresh target and re-run independent verification".into(),
-            ));
-        }
+        publication::check_remote_parent(
+            &refs,
+            &target,
+            &self.observed_parent,
+            MovedParentBoundary::Seal,
+        )?;
         let commit_command = git.command(None).map_err(publication::PublishError::GitStart)?;
         if !active().await {
             return Err(publication::PublishError::InactiveBinding);
@@ -448,8 +444,7 @@ impl Checkout {
         }
         let push = git.command(remote).map_err(publication::PublishError::GitStart)?;
         let probe = git.command(remote).map_err(publication::PublishError::GitStart)?;
-        let parent_probe = git.command(remote).map_err(publication::PublishError::GitStart)?;
-        publication::push_verified(push, probe, parent_probe, remote_url, &commit, &target, &self.observed_parent, active).await?;
+        publication::push_verified(push, probe, remote_url, &commit, &target, &self.observed_parent, active).await?;
         Ok(commit.to_owned())
     }
 }

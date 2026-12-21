@@ -147,7 +147,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let store = ArtifactStore::open(directory.path())?;
         let digest = store.put(b"pinned image")?;
-        let mut pin = store.pin(&digest)?;
+        let pin = store.pin(&digest)?;
         assert_eq!(pin.digest(), digest);
         assert_eq!(pin.bytes(), b"pinned image");
 
@@ -341,7 +341,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let store = ArtifactStore::open(directory.path())?;
         let digest = store.put(b"stable image")?;
-        let mut pin = store.pin(&digest)?;
+        let pin = store.pin(&digest)?;
         let index_path = store.index_path(&digest);
         fs::remove_file(&index_path)?;
         fs::write(&index_path, b"replacement index")?;

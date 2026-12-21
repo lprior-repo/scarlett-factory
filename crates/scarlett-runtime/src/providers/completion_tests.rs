@@ -64,8 +64,9 @@ struct Replay {
 impl Replay {
     fn new(
         provider: &str,
-        stream: impl FnOnce() -> Result<CompletionStream, ProviderError>,
+        stream: impl FnOnce(CapturedModel) -> Result<CompletionStream, ProviderError>,
     ) -> Self {
+        let captured_model = Arc::new(Mutex::new(CapturedResponse::default()));
         let samples = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&samples);
         let observer = CompletionObserver::new(provider, move |sample| {
@@ -83,7 +84,9 @@ impl Replay {
                 .push(sample);
         });
         let before = SystemTime::now();
-        let streamed = stream().unwrap_or_else(|error| panic!("fixture stream must open: {error}"));
+        let reported_model = Arc::clone(&captured_model);
+        let streamed = stream(Arc::clone(&captured_model))
+            .unwrap_or_else(|error| panic!("fixture stream must open: {error}"));
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -97,6 +100,7 @@ impl Replay {
                 Arc::new(AtomicBool::new(false)),
                 Some(observer),
                 Some(interrupted_observer),
+                reported_model,
                 None,
                 None,
             ),
@@ -108,9 +112,13 @@ impl Replay {
     }
 
     fn anthropic(model: &str, sse: impl Into<Bytes>) -> Self {
-        let wire = AnthropicConfig::new("fixture-key").completion(model);
-        Self::new("anthropic", || {
-            Model::new(wire, FixtureTransport(sse.into()))
+        let config = AnthropicConfig::new("fixture-key");
+        let sse = sse.into();
+        let model = model.to_owned();
+        Self::new("anthropic", move |captured_model| {
+            config
+                .connect(ModelCaptureClient::new(FixtureTransport(sse), captured_model))
+                .completion(model)
                 .stream(CompletionRequest::new("hello").max_tokens(64))
         })
     }
@@ -339,9 +347,30 @@ fn interrupted_usage_is_observed_once_after_truncation_or_cancellation() {
     assert_eq!(replay.partial_samples(), [partial]);
 }
 
+#[test]
+fn immediate_cancellation_records_only_available_partial_usage() {
+    let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
+    replay.stream.cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(replay.stream.next(), Some(Err(_))));
+    assert!(replay.stream.next().is_none());
+    assert!(replay.samples().is_empty());
+    let Ok([partial]) = <[PartialUsage; 1]>::try_from(replay.partial_samples()) else {
+        panic!("expected exactly one partial usage record after immediate cancellation");
+    };
+    assert_eq!(partial.provider.as_deref(), Some("anthropic"));
+    assert_eq!(partial.model.as_deref(), Some("fixture-request-model"));
+    assert_eq!(partial.usage.input_tokens, None);
+    assert_eq!(partial.usage.output_tokens, None);
+    assert_eq!(partial.usage.cached_input_tokens, None);
+    assert_eq!(partial.usage.cache_creation_input_tokens, None);
+    assert_eq!(partial.usage.total_tokens, None);
+    assert!(partial.started_at <= partial.interrupted_at);
+    assert_eq!(replay.partial_samples(), [partial]);
+}
+
 fn replay_chat(sse: impl Into<Bytes>) -> Replay {
     let wire = OpenAIConfig::new("fixture-key").chat("fixture-model");
-    Replay::new("gateway", || {
+    Replay::new("gateway", |_| {
         Model::new(wire, FixtureTransport(sse.into())).stream(CompletionRequest::new("hello"))
     })
 }

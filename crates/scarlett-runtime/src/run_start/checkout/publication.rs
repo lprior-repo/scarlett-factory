@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command as AsyncCommand;
 
+use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 
@@ -274,9 +275,6 @@ fn required_tests_valid(required: Option<&Vec<String>>, passed: u64) -> bool {
         .all(|(index, name)| !name.trim().is_empty() && !tests[..index].contains(name))
 }
 
-/// Pushes the verified commit with an exact no-clobber lease. A rejected target
-/// means the remote branch moved or appeared after verification: classify it as
-/// such so publication demands fresh re-verification instead of a bare retry.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublishError {
     InactiveBinding,
@@ -285,7 +283,9 @@ pub enum PublishError {
     GitStart(String),
     PushFailed,
     OutputLimitExceeded,
-    MovedTarget { observed_parent: String },
+    TargetOccupied,
+    MovedParentAtSeal { observed_parent: String },
+    MovedParentAtDelivery { observed_parent: String },
     Interrupted,
     RemoteProbeFailed,
 }
@@ -303,9 +303,14 @@ impl From<&str> for PublishError {
 }
 
 impl PublishError {
-    pub fn moved_target_parent(&self) -> Option<&str> {
+    pub fn moved_parent(&self) -> Option<(&str, MovedParentBoundary)> {
         match self {
-            Self::MovedTarget { observed_parent } => Some(observed_parent),
+            Self::MovedParentAtSeal { observed_parent } => {
+                Some((observed_parent, MovedParentBoundary::Seal))
+            }
+            Self::MovedParentAtDelivery { observed_parent } => {
+                Some((observed_parent, MovedParentBoundary::Deliver))
+            }
             _ => None,
         }
     }
@@ -316,13 +321,67 @@ impl PublishError {
             Self::NotVerified => "publish requires an applied and verified patch".to_owned(),
             Self::InvalidRequest(error) => error.clone(),
             Self::GitStart(error) => format!("Git failed to start: {error}"),
-            Self::PushFailed => "Git push failed; the remote branch may have moved or appeared; re-run independent verification before retrying".to_owned(),
+            Self::PushFailed => "Git push failed; publication state could not be confirmed".to_owned(),
             Self::OutputLimitExceeded => "Git command output exceeded the publication limit".to_owned(),
-            Self::MovedTarget { .. } => "Git push was rejected because the target branch now exists; re-run independent verification against its observed head before retrying".to_owned(),
+            Self::TargetOccupied => "Git push was rejected because the destination branch already exists; choose a fresh target and re-run independent verification".to_owned(),
+            Self::MovedParentAtSeal { .. } => "The repository parent moved before publication; the current attempt must be retired and reverified against the new parent".to_owned(),
+            Self::MovedParentAtDelivery { .. } => "The repository parent moved during publication; the current attempt must be retired and reverified against the new parent".to_owned(),
             Self::Interrupted => "Git push interrupted, verify the remote branch before retrying".to_owned(),
             Self::RemoteProbeFailed => "Git push failed and the target branch could not be inspected".to_owned(),
         }
     }
+}
+
+pub(super) fn check_remote_parent(
+    refs: &str,
+    target: &str,
+    pinned_parent: &str,
+    boundary: MovedParentBoundary,
+) -> Result<String, PublishError> {
+    let mut head_ref = None;
+    let mut head_oid = None;
+    let mut target_exists = false;
+    for line in refs.lines() {
+        let Some((value, name)) = line.split_once('\t') else {
+            return Err(PublishError::RemoteProbeFailed);
+        };
+        if name == "HEAD" {
+            if let Some(branch) = value.strip_prefix("ref: refs/heads/") {
+                if branch.is_empty() || head_ref.replace(format!("refs/heads/{branch}")).is_some() {
+                    return Err(PublishError::RemoteProbeFailed);
+                }
+            } else {
+                super::validate_revision(value).map_err(|_| PublishError::RemoteProbeFailed)?;
+                if head_oid.replace(value).is_some() {
+                    return Err(PublishError::RemoteProbeFailed);
+                }
+            }
+        } else if name == target {
+            target_exists = true;
+        }
+    }
+    let head_ref = head_ref.ok_or(PublishError::RemoteProbeFailed)?;
+    let head_oid = head_oid.ok_or(PublishError::RemoteProbeFailed)?;
+    classify_parent(head_oid, pinned_parent, boundary)?;
+    if target_exists || head_ref == target {
+        return Err(PublishError::TargetOccupied);
+    }
+    Ok(head_oid.to_owned())
+}
+
+fn classify_parent(
+    observed_parent: &str,
+    pinned_parent: &str,
+    boundary: super::MovedParentBoundary,
+) -> Result<(), PublishError> {
+    if observed_parent == pinned_parent {
+        return Ok(());
+    }
+    let observed_parent = observed_parent.to_owned();
+    Err(match boundary {
+        MovedParentBoundary::Seal => PublishError::MovedParentAtSeal { observed_parent },
+        MovedParentBoundary::Deliver => PublishError::MovedParentAtDelivery { observed_parent },
+    })
 }
 
 const MAX_PUBLICATION_OUTPUT: usize = 64 * 1024;
@@ -462,7 +521,6 @@ where
 pub(super) async fn push_verified<F, Fut>(
     command: Command,
     probe: Command,
-    parent_probe: Command,
     remote: &str,
     commit: &str,
     target: &str,
@@ -482,15 +540,12 @@ where
         .arg(format!("{commit}:{target}"));
     let mut probe = AsyncCommand::from(probe);
     probe.kill_on_drop(true);
-    let mut parent_probe = AsyncCommand::from(parent_probe);
-    parent_probe.kill_on_drop(true);
-    publish_push(&mut command, &mut probe, &mut parent_probe, remote, target, pinned_parent, &mut active).await
+    publish_push(&mut command, &mut probe, remote, target, pinned_parent, &mut active).await
 }
 
 async fn publish_push<F, Fut>(
     command: &mut AsyncCommand,
     probe: &mut AsyncCommand,
-    parent_probe: &mut AsyncCommand,
     remote: &str,
     target: &str,
     pinned_parent: &str,
@@ -522,15 +577,13 @@ where
                 }
                 Ok(_) => {
                     process_group.stop();
-                    return match observe_target(probe, parent_probe, remote, target, active).await {
-                        Ok(observed_parent) if observed_parent != pinned_parent => {
-                            Err(PublishError::MovedTarget { observed_parent })
-                        }
+                    return match observe_target(probe, remote, target, pinned_parent, active).await {
                         Ok(_) => Err(PublishError::PushFailed),
                         Err(PublishError::InactiveBinding | PublishError::Interrupted) => {
                             Err(PublishError::Interrupted)
                         }
-                        Err(_) => Err(PublishError::RemoteProbeFailed),
+                        Err(PublishError::TargetOccupied) => Err(PublishError::TargetOccupied),
+                        Err(error) => Err(error),
                     };
                 }
                 Err(_) => break,
@@ -551,9 +604,9 @@ where
 
 async fn observe_target<F, Fut>(
     fetch: &mut AsyncCommand,
-    parent_probe: &mut AsyncCommand,
     remote: &str,
     target: &str,
+    pinned_parent: &str,
     active: &mut F,
 ) -> Result<String, PublishError>
 where
@@ -563,18 +616,19 @@ where
     if !active().await {
         return Err(PublishError::InactiveBinding);
     }
-    let observed_ref = format!("refs/scarlett-observed-target/{}", uuid::Uuid::new_v4());
-    let refspec = format!("+{target}:{observed_ref}");
-    fetch.args(["fetch", "--no-tags", "--no-recurse-submodules", "--", remote, &refspec]);
-    run_async_bounded(fetch, active).await?;
-    parent_probe.args(["rev-parse", "--verify", &observed_ref]);
-    let output = run_async_bounded(parent_probe, active).await?;
-    let parent = output;
-    let parent = parent.trim();
-    if super::validate_revision(parent).is_err() {
-        return Err(PublishError::RemoteProbeFailed);
-    }
-    Ok(parent.to_owned())
+    fetch.args(["ls-remote", "--symref", remote, "HEAD", target]);
+    let refs = run_async_bounded(fetch, active)
+        .await
+        .map_err(|error| match error {
+            PublishError::InactiveBinding | PublishError::Interrupted => error,
+            _ => PublishError::RemoteProbeFailed,
+        })?;
+    check_remote_parent(
+        &refs,
+        target,
+        pinned_parent,
+        super::MovedParentBoundary::Deliver,
+    )
 }
 
 #[cfg(test)]
@@ -586,6 +640,59 @@ mod tests {
     use std::fs;
     use std::os::unix::process::CommandExt;
     use std::path::Path;
+
+    #[test]
+    fn seal_probe_distinguishes_parent_movement_target_occupation_and_probe_failure() {
+        let pinned = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let moved = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let base = format!("ref: refs/heads/main\tHEAD\n{pinned}\tHEAD\n{pinned}\trefs/heads/main\n");
+        assert_eq!(
+            check_remote_parent(&base, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            Ok(pinned.to_owned())
+        );
+        let direct_head = format!("{pinned}\tHEAD\n{pinned}\trefs/heads/main\n");
+        assert_eq!(
+            check_remote_parent(&direct_head, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            Err(PublishError::RemoteProbeFailed)
+        );
+        let moved_parent = base.replace(pinned, moved);
+        assert_eq!(
+            check_remote_parent(&moved_parent, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            Err(PublishError::MovedParentAtSeal { observed_parent: moved.to_owned() })
+        );
+        assert_eq!(
+            check_remote_parent(&moved_parent, "refs/heads/change", pinned, MovedParentBoundary::Deliver),
+            Err(PublishError::MovedParentAtDelivery { observed_parent: moved.to_owned() })
+        );
+        let occupied = format!("{base}{pinned}\trefs/heads/change\n");
+        assert_eq!(
+            check_remote_parent(&occupied, "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            Err(PublishError::TargetOccupied)
+        );
+        assert_eq!(
+            check_remote_parent(&base, "refs/heads/main", pinned, MovedParentBoundary::Seal),
+            Err(PublishError::TargetOccupied)
+        );
+        assert_eq!(
+            check_remote_parent("", "refs/heads/change", pinned, MovedParentBoundary::Seal),
+            Err(PublishError::RemoteProbeFailed)
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_remote_probe_is_not_classified_as_parent_movement() {
+        let mut fetch = AsyncCommand::new("/usr/bin/git");
+        let error = observe_target(
+            &mut fetch,
+            "file:///nonexistent/scarlett-parent-probe.git",
+            "refs/heads/change",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            &mut || std::future::ready(true),
+        )
+        .await
+        .expect_err("transport failure must fail closed");
+        assert_eq!(error, PublishError::RemoteProbeFailed);
+    }
 
     fn binding<'a>() -> ReceiptBinding<'a> {
         ReceiptBinding {
@@ -1089,17 +1196,15 @@ mod tests {
         let mut never = || std::future::ready(false);
         let mut command = AsyncCommand::new("/nonexistent");
         let mut probe = AsyncCommand::new("/nonexistent");
-        let mut parent_probe = AsyncCommand::new("/nonexistent");
         command.kill_on_drop(true);
-        let result = publish_push(&mut command, &mut probe, &mut parent_probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut never).await;
+        let result = publish_push(&mut command, &mut probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut never).await;
         assert_eq!(result, Err(PublishError::InactiveBinding));
 
         let first = Cell::new(true);
         let mut command = AsyncCommand::new("/usr/bin/sleep");
         command.arg("5").kill_on_drop(true);
         let mut probe = AsyncCommand::new("/nonexistent");
-        let mut parent_probe = AsyncCommand::new("/nonexistent");
-        let result = publish_push(&mut command, &mut probe, &mut parent_probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut || std::future::ready(first.replace(false))).await;
+        let result = publish_push(&mut command, &mut probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut || std::future::ready(first.replace(false))).await;
         assert_eq!(result, Err(PublishError::Interrupted));
     }
 
@@ -1167,7 +1272,6 @@ mod tests {
             push_verified(
                 push_command(),
                 push_command(),
-                push_command(),
                 remote,
                 &commit,
                 target,
@@ -1182,7 +1286,7 @@ mod tests {
         let moved = push()
             .await
             .expect_err("a competing creation must win");
-        assert!(moved.message().contains("re-run independent verification"), "{moved}");
+        assert_eq!(moved, PublishError::TargetOccupied);
         assert_eq!(git_output(&bare, &["rev-parse", target])?, revision);
         git_output(&bare, &["update-ref", "-d", target])?;
         push().await.expect("empty target push succeeds");
@@ -1214,15 +1318,20 @@ mod tests {
         lab: &Path,
         repo: &str,
     ) -> Result<(LoopbackDaemon, String), Box<dyn std::error::Error>> {
+        let exec_path = Command::new("git").arg("--exec-path").output()?;
+        if !exec_path.status.success() {
+            return Err("could not resolve Git executable path".into());
+        }
+        let exec_path = std::str::from_utf8(&exec_path.stdout)?.trim();
+        let git_daemon = Path::new(exec_path).join("git-daemon");
         for _ in 0..8 {
             let port = {
                 let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
                 listener.local_addr()?.port()
             };
-            let mut child = Command::new("git")
+            let mut child = Command::new(&git_daemon)
                 .current_dir(lab)
                 .args([
-                    "daemon",
                     "--listen=127.0.0.1",
                     &format!("--port={port}"),
                     &format!("--base-path={}", lab.display()),
@@ -1355,7 +1464,6 @@ mod tests {
             push_verified(
                 async_git_command(seed),
                 async_git_command(seed),
-                async_git_command(seed),
                 remote,
                 commit,
                 target,
@@ -1399,7 +1507,7 @@ mod tests {
         let stale = push_candidate(&seed, &remote, &candidate_b, target, &expected_head)
             .await
             .expect_err("the losing candidate must be blocked");
-        assert!(stale.message().contains("re-run independent verification"), "{stale}");
+        assert_eq!(stale, PublishError::TargetOccupied);
         assert_eq!(
             git_output(&seed, &["ls-remote", &remote, target])?,
             format!("{candidate_a}\t{target}")

@@ -83,6 +83,7 @@ impl Repository {
         observed_parent: &str,
         tree: &str,
         branch: &str,
+        boundary: MovedParentBoundary,
     ) -> Result<RetirementOutcome, FactoryError> {
         let (Some(identity), Some(authorization)) = (
             self.funding_identity.as_ref(),
@@ -123,8 +124,12 @@ impl Repository {
                     "tree": tree,
                     "artifactId": self.checkout.artifact_id(),
                     "branch": branch,
+                    "boundary": match boundary {
+                        MovedParentBoundary::Seal => "seal",
+                        MovedParentBoundary::Deliver => "deliver",
+                    },
                 }),
-                boundary: MovedParentBoundary::Deliver,
+                boundary,
                 now_ms,
             },
             authorization,
@@ -314,12 +319,12 @@ impl Repository {
         {
             Ok(commit) => commit,
             Err(error) => {
-                let Some(observed_parent) = error.moved_target_parent() else {
+                let Some((observed_parent, boundary)) = error.moved_parent() else {
                     return Err(FactoryError::new(error.message()));
                 };
                 drop(lease_fence);
                 let outcome = self
-                    .retire_moved_parent(observed_parent, input.tree, input.branch)
+                    .retire_moved_parent(observed_parent, input.tree, input.branch, boundary)
                     .await?;
                 self.published = true;
                 self.checked_tree = None;

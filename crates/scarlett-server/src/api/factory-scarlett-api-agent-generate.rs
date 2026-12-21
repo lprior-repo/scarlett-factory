@@ -114,7 +114,7 @@ use code_agent::code_agent_stream_error;
 use completion::invalid_request;
 use memory::Memory;
 use openai::output_text;
-use provider::provider_http;
+use provider::provider_http_scoped;
 use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use scarlett_runtime::turn::provider::WireRequest;
 use scarlett_runtime::turn::responses_tool_loop;
@@ -663,9 +663,24 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
             response_text::apply_openai_instruction_roles(model_id, &mut wire.body);
         }
+        let tenant = format!("org:{}:user:{}", auth.org_id, auth.user_id);
+        let transport_policy = format!(
+            "agent-generation:{}:{}:{}:{}",
+            provider.name(),
+            model_id,
+            is_stream,
+            key_override.is_some(),
+        );
         let endpoint = |wire: &mut WireRequest| match provider {
-            AgentProvider::Native(kind) => provider_http(kind, wire),
-            AgentProvider::Chat(chat) => Some(provider::chat_http(chat, wire)),
+            AgentProvider::Native(kind) => {
+                provider_http_scoped(kind, wire, &tenant, &transport_policy)
+            }
+            AgentProvider::Chat(chat) => Some(provider::chat_http_scoped(
+                chat,
+                wire,
+                &tenant,
+                &transport_policy,
+            )),
         };
         #[cfg(not(test))]
         let endpoint = endpoint(&mut wire);

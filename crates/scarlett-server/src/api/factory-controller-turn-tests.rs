@@ -72,6 +72,8 @@ mod fleet;
 
 #[path = "factory-controller-model-discovery-refusal-tests.rs"]
 mod model_discovery_refusal;
+#[path = "factory-controller-credential-scope-tests.rs"]
+mod credential_scope;
 
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {

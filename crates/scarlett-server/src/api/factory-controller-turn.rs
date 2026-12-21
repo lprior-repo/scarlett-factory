@@ -1143,10 +1143,28 @@ impl TurnRuntime {
                     .ok_or_else(|| {
                         TurnStartError::CredentialUnavailable(missing_key(None, provider, model))
                     })?;
+                let tenant = format!("resource:{}", address.resource);
+                let transport_policy = format!(
+                    "fleet:{}:{}:{}:{}",
+                    provider,
+                    model,
+                    route.provider_funding_scope(),
+                    if dedicated { "responses-low" } else { "chat" },
+                );
                 let client = if dedicated {
-                    RigChatProvider::dedicated_responses_low(&endpoint, &key)?
+                    RigChatProvider::dedicated_responses_low_scoped(
+                        &endpoint,
+                        &key,
+                        &tenant,
+                        &transport_policy,
+                    )?
                 } else {
-                    RigChatProvider::new(&endpoint, &key)?
+                    RigChatProvider::scoped_chat(
+                        &endpoint,
+                        &key,
+                        &tenant,
+                        &transport_policy,
+                    )?
                 };
                 (client, None, endpoint, None)
             } else {
@@ -1161,9 +1179,18 @@ impl TurnRuntime {
                         })?;
                 let provider_redactor = custom.redactor.clone();
                 let stream_redactor = custom.redactor.clone();
-                let client = RigChatProvider::custom_with_error_redactor(
+                let tenant = format!("resource:{}", address.resource);
+                let transport_policy = format!(
+                    "fleet:{}:{}:{}:custom-no-redirect",
+                    provider,
+                    model,
+                    route.provider_funding_scope(),
+                );
+                let client = RigChatProvider::custom_with_error_redactor_scoped(
                     &custom.url,
                     custom.headers,
+                    &tenant,
+                    &transport_policy,
                     Arc::new(move |message| provider_redactor.message(message)),
                     Arc::new(move || Box::new(stream_redactor.streaming())),
                 )?;
@@ -1197,7 +1224,12 @@ impl TurnRuntime {
             return Ok((
                 "openai".to_owned(),
                 self.model.clone(),
-                RigChatProvider::new(&self.provider_url, &self.api_key)?,
+                RigChatProvider::scoped_chat(
+                    &self.provider_url,
+                    &self.api_key,
+                    &format!("resource:{}", address.resource),
+                    "factory-default:openai:chat:no-proxy:limited-redirects:never-retry",
+                )?,
                 None,
                 true,
                 RouteAuthorization {
@@ -1229,6 +1261,10 @@ impl TurnRuntime {
             return Err(TurnStartError::ModelUnavailable);
         }
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        let scope_name = match policy.scope() {
+            CredentialScope::Factory => "factory",
+            CredentialScope::User => "user",
+        };
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
         let (client, redactor, endpoint) = if matches!(provider, "openai" | "anthropic") {
             let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
@@ -1245,9 +1281,29 @@ impl TurnRuntime {
                 "anthropic" => WireKind::Anthropic.configured_base()?,
                 _ => return Err(TurnStartError::ModelUnavailable),
             };
+            let tenant = format!("resource:{}:{}:{}", address.resource, scope_name, policy.owner());
+            let transport_policy = format!(
+                "factory:{}:{}:selected:{}:{}",
+                provider,
+                model,
+                thinking.unwrap_or_default(),
+                scope_name,
+            );
             let client = match provider {
-                "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
-                "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
+                "openai" => RigChatProvider::selected_scoped(
+                    WireKind::OpenAi,
+                    &key,
+                    thinking,
+                    &tenant,
+                    &transport_policy,
+                )?,
+                "anthropic" => RigChatProvider::selected_scoped(
+                    WireKind::Anthropic,
+                    &key,
+                    thinking,
+                    &tenant,
+                    &transport_policy,
+                )?,
                 _ => return Err(TurnStartError::ModelUnavailable),
             };
             (client, None, endpoint)
@@ -1274,9 +1330,18 @@ impl TurnRuntime {
             let endpoint = custom.url.clone();
             let provider_redactor = custom.redactor.clone();
             let stream_redactor = custom.redactor.clone();
-            let client = RigChatProvider::custom_with_error_redactor(
+            let tenant = format!("resource:{}:{}:{}", address.resource, scope_name, policy.owner());
+            let transport_policy = format!(
+                "factory:{}:{}:custom-no-redirect:{}",
+                provider,
+                model,
+                scope_name,
+            );
+            let client = RigChatProvider::custom_with_error_redactor_scoped(
                 &custom.url,
                 custom.headers,
+                &tenant,
+                &transport_policy,
                 Arc::new(move |message| provider_redactor.message(message)),
                 Arc::new(move || Box::new(stream_redactor.streaming())),
             )?;

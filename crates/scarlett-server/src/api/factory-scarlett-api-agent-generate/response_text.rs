@@ -6,9 +6,9 @@ use scarlett_runtime::turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
 use super::{
-    ToolPolicy, native_json, provider_http, provider_status_error, provider_transport_error,
-    request,
+    ToolPolicy, native_json, provider_status_error, provider_transport_error, request,
 };
+use super::provider::provider_http;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in super::super) enum TextFormat {

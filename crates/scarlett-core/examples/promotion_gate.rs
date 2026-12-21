@@ -168,19 +168,7 @@ fn main() -> ExitCode {
         }
     };
     if args.mode == Mode::Live {
-        let report = json!({
-            "schema": SCHEMA,
-            "mode": "live",
-            "passed": false,
-            "decision": "blocked_live_evidence_unavailable",
-            "rollout_authorized": false,
-            "evidence": [{
-                "check": "live_provenance",
-                "passed": false,
-                "reason": "available rollback, environment, dispatch, kernel, and cohort trial producers emit offline evidence only"
-            }]
-        });
-        println!("{report}");
+        println!("{}", live_denial_report());
         return ExitCode::FAILURE;
     }
     let report = evaluate_offline(&args);
@@ -191,6 +179,21 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn live_denial_report() -> Value {
+    json!({
+        "schema": SCHEMA,
+        "mode": "live",
+        "passed": false,
+        "decision": "blocked_live_evidence_unavailable",
+        "rollout_authorized": false,
+        "evidence": [{
+            "check": "live_provenance",
+            "passed": false,
+            "reason": "available rollback, environment, dispatch, kernel, and cohort trial producers emit offline evidence only"
+        }]
+    })
 }
 
 fn evaluate_offline(args: &Args) -> Value {
@@ -335,16 +338,26 @@ fn record(evidence: &mut Vec<Value>, check: &'static str, result: Result<Value, 
 }
 
 fn validate_rollback(
-    rollback: &Value,
+    envelope: &Value,
     baseline_sha: &str,
     shadow_sha: &str,
 ) -> Result<Value, String> {
-    if rollback["scope"].as_str()
-        != Some("offline aggregate comparison and injected lease rehearsal")
+    let rollback = envelope
+        .get("evidence")
+        .ok_or_else(|| "rollback report lacks its retained evidence envelope".to_owned())?;
+    let payload = serde_json::to_vec(rollback)
+        .map_err(|_| "rollback evidence cannot be serialized".to_owned())?;
+    if envelope["evidence_sha256"].as_str() != Some(sha256(&payload).as_str()) {
+        return Err("rollback evidence digest is missing or invalid".to_owned());
+    }
+    if rollback["schema"].as_str() != Some("scarlett.rollback-trial.v1")
+        || rollback["mode"].as_str() != Some("rehearsal")
+        || rollback["scope"].as_str()
+            != Some("offline aggregate comparison and injected lease rehearsal")
         || rollback["release_authorized"].as_bool() != Some(false)
     {
         return Err(
-            "rollback report has missing/unknown scope or claims rollout authority".to_owned(),
+            "rollback report has missing/unknown schema, mode, scope, or claims rollout authority".to_owned(),
         );
     }
     if rollback["baseline_sha256"].as_str() != Some(baseline_sha)
@@ -360,24 +373,50 @@ fn validate_rollback(
     let trials = rollback["trials"]
         .as_array()
         .ok_or_else(|| "rollback report lacks rehearsal evidence".to_owned())?;
-    let expected = ["correctness", "cost", "unknown_cost"];
+    let expected = [
+        ("correctness", Some(false), Some(80_u64)),
+        ("cost", Some(true), Some(101_u64)),
+        ("unknown_cost", Some(true), None),
+    ];
     if trials.len() != expected.len() {
         return Err("rollback report has incomplete injected rollback trials".to_owned());
     }
-    for (trial, reason) in trials.iter().zip(expected) {
+    for (trial, (reason, correctness, observed_cost)) in trials.iter().zip(expected) {
+        let metrics = &trial["observed"];
+        let epochs_valid = trial["epochs"].as_array().is_some_and(|epochs| {
+            match (
+                epochs.first().and_then(Value::as_u64),
+                epochs.get(1).and_then(Value::as_u64),
+                epochs.get(2).and_then(Value::as_u64),
+            ) {
+                (Some(old), Some(candidate), Some(restored)) => {
+                    old > 0 && candidate > old && restored > candidate
+                }
+                _ => false,
+            }
+        });
         if trial["injected"].as_str() != Some(reason)
             || trial["restored"].as_str() != Some("incumbent")
             || trial["pending"].as_u64() != Some(0)
-            || trial["epochs"]
-                .as_array()
-                .is_none_or(|epochs| epochs.len() != 3)
+            || !epochs_valid
+            || metrics["correctness_passed"].as_bool() != correctness
+            || metrics["observed_cost_units"].as_u64() != observed_cost
+            || metrics["cost_ceiling_units"].as_u64() != Some(100)
         {
-            return Err(format!("rollback rehearsal {reason} is missing or failed"));
+            return Err(format!("rollback rehearsal {reason} is missing, inconsistent, or failed"));
         }
     }
-    Ok(
-        json!({"baseline_sha256": baseline_sha, "shadow_sha256": shadow_sha, "rollback_cases": expected}),
-    )
+    Ok(json!({
+        "baseline_sha256": baseline_sha,
+        "shadow_sha256": shadow_sha,
+        "rollback_cases": expected.map(|(reason, _, _)| reason),
+        "mode": "rehearsal",
+        "live_authorization": false,
+    }))
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn compare_environments(baseline: &Value, shadow: &Value) -> Result<Value, String> {
@@ -890,6 +929,84 @@ fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     Ok(
         json!({"integrations_per_hour": {"baseline": base_rate, "shadow": shadow_rate}, "cost_usd": {"baseline": base_cost, "shadow": shadow_cost}, "uncached_tokens": {"baseline": base_tokens, "shadow": shadow_tokens}, "unknown_usage": 0}),
     )
+}
+
+#[cfg(test)]
+mod rollback_evidence_tests {
+    use super::*;
+
+    fn retained_rehearsal() -> Value {
+        let trials = [
+            ("correctness", false, Some(80_u64)),
+            ("cost", true, Some(101_u64)),
+            ("unknown_cost", true, None),
+        ]
+        .into_iter()
+        .map(|(reason, correctness, cost)| {
+            json!({
+                "injected": reason,
+                "observed": {
+                    "correctness_passed": correctness,
+                    "observed_cost_units": cost,
+                    "cost_ceiling_units": 100
+                },
+                "epochs": [1, 2, 3],
+                "pending": 0,
+                "restored": "incumbent"
+            })
+        })
+        .collect::<Vec<_>>();
+        let evidence = json!({
+            "schema": "scarlett.rollback-trial.v1",
+            "mode": "rehearsal",
+            "scope": "offline aggregate comparison and injected lease rehearsal",
+            "release_authorized": false,
+            "baseline_sha256": "a".repeat(64),
+            "shadow_sha256": "b".repeat(64),
+            "shadow_matches": true,
+            "trials": trials
+        });
+        let payload = serde_json::to_vec(&evidence).expect("serialize rehearsal evidence");
+        json!({"evidence": evidence, "evidence_sha256": sha256(&payload)})
+    }
+
+    #[test]
+    fn typed_rehearsal_evidence_is_accepted_but_never_authorizes_live_rollout() {
+        let envelope = retained_rehearsal();
+        let accepted = validate_rollback(&envelope, &"a".repeat(64), &"b".repeat(64))
+            .expect("complete typed rehearsal evidence");
+        assert_eq!(accepted["live_authorization"], false);
+        assert_eq!(accepted["mode"], "rehearsal");
+
+        let mut live_claim = envelope.clone();
+        live_claim["evidence"]["mode"] = json!("live");
+        let payload = serde_json::to_vec(&live_claim["evidence"]).expect("serialize live claim");
+        live_claim["evidence_sha256"] = json!(sha256(&payload));
+        assert!(validate_rollback(&live_claim, &"a".repeat(64), &"b".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn live_gate_cannot_consume_rehearsal_evidence_as_live_authority() {
+        let report = live_denial_report();
+        assert_eq!(report["mode"], "live");
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["rollout_authorized"], false);
+        let rehearsal = retained_rehearsal();
+        assert!(validate_rollback(&rehearsal, &"a".repeat(64), &"b".repeat(64)).is_ok());
+        assert_eq!(rehearsal["evidence"]["mode"], "rehearsal");
+    }
+    #[test]
+    fn rollback_evidence_requires_typed_observations_and_a_valid_digest() {
+        let mut envelope = retained_rehearsal();
+        envelope["evidence"]["trials"][1]["observed"]["observed_cost_units"] = json!(100);
+        let payload = serde_json::to_vec(&envelope["evidence"]).expect("serialize altered evidence");
+        envelope["evidence_sha256"] = json!(sha256(&payload));
+        assert!(validate_rollback(&envelope, &"a".repeat(64), &"b".repeat(64)).is_err());
+
+        let mut bad_digest = retained_rehearsal();
+        bad_digest["evidence_sha256"] = json!("0".repeat(64));
+        assert!(validate_rollback(&bad_digest, &"a".repeat(64), &"b".repeat(64)).is_err());
+    }
 }
 
 fn required_u64(value: &Value, key: &str) -> Result<u64, String> {

@@ -7,6 +7,7 @@ mod dispatch_latency;
 mod factory_board_workflow;
 mod factory_board_workflow_native;
 mod factory_dispatch_cycle_atomic;
+mod factory_dispatch_differential_replay;
 mod factory_dispatch_lease_renewal;
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]

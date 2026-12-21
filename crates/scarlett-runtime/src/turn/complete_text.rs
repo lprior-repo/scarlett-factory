@@ -20,23 +20,39 @@ pub async fn complete_text(
     model_id: &str,
     turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
+    let tenant = uuid::Uuid::new_v4().to_string();
+    complete_text_scoped(provider, model_id, turns, &tenant, "unscoped-isolated").await
+}
+
+pub async fn complete_text_scoped(
+    provider: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
+) -> Result<String, FactoryError> {
     if provider == "scarlett" {
         return Err(FactoryError::new("provider scarlett is retired"));
     }
 
     let text = match provider {
-        "openai" => openai(model_id, turns).await?,
-        "anthropic" => anthropic(model_id, turns).await?,
-        "google" => google(model_id, turns).await?,
-        other => models_dev_text(other, model_id, turns).await?,
+        "openai" => openai(model_id, turns, tenant, policy).await?,
+        "anthropic" => anthropic(model_id, turns, tenant, policy).await?,
+        "google" => google(model_id, turns, tenant, policy).await?,
+        other => models_dev_text(other, model_id, turns, tenant, policy).await?,
     };
     Ok(strip_think(&text))
 }
 
-async fn openai(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+async fn openai(
+    model_id: &str,
+    turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
+) -> Result<String, FactoryError> {
     let api_key = api_key("openai")?;
     let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
-    responses_text(&api_key, &base, model_id, turns).await
+    responses_text(&api_key, &base, model_id, turns, tenant, policy).await
 }
 
 async fn responses_text(
@@ -44,6 +60,8 @@ async fn responses_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
 ) -> Result<String, FactoryError> {
     let exchange = Exchange {
         model: model_id,
@@ -51,7 +69,8 @@ async fn responses_text(
         turns,
     };
     let wire = responses_body(api_key, &exchange, Mode::Unary)?;
-    let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
+    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let body = send_json(&http, &wire).await?;
     let text: String = body["output"]
         .as_array()
         .into_iter()
@@ -64,11 +83,16 @@ async fn responses_text(
     Ok(text)
 }
 
-async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+async fn anthropic(
+    model_id: &str,
+    turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
+) -> Result<String, FactoryError> {
     let api_key = api_key("anthropic")?;
     let base =
         models_dev::base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE.to_owned());
-    anthropic_text(&api_key, &base, model_id, turns).await
+    anthropic_text(&api_key, &base, model_id, turns, tenant, policy).await
 }
 
 async fn anthropic_text(
@@ -76,6 +100,8 @@ async fn anthropic_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
 ) -> Result<String, FactoryError> {
     let exchange = Exchange {
         model: model_id,
@@ -83,7 +109,8 @@ async fn anthropic_text(
         turns,
     };
     let wire = anthropic_unary(api_key, &exchange)?;
-    let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
+    let http = scoped_http(origin(base), &wire, tenant, policy)?;
+    let body = send_json(&http, &wire).await?;
     Ok(anthropic_content(&body))
 }
 
@@ -114,10 +141,15 @@ pub fn anthropic_output_cap(model_id: &str) -> u64 {
     })
 }
 
-async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
+async fn google(
+    model_id: &str,
+    turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
+) -> Result<String, FactoryError> {
     let api_key = api_key("google")?;
     let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
-    google_text(&api_key, &base, model_id, turns).await
+    google_text(&api_key, &base, model_id, turns, tenant, policy).await
 }
 
 async fn google_text(
@@ -125,8 +157,15 @@ async fn google_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
 ) -> Result<String, FactoryError> {
-    let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
+    let http = RigHttp::with_pool_scope(
+        base.trim_end_matches('/').to_owned(),
+        tenant,
+        api_key,
+        policy,
+    )?;
     let mut text = String::new();
     let mut continuation: Option<String> = None;
     loop {
@@ -178,6 +217,8 @@ async fn models_dev_text(
     provider: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
 ) -> Result<String, FactoryError> {
     if models_dev::provider(provider).is_none() {
         return Err(FactoryError::new(format!(
@@ -193,10 +234,14 @@ async fn models_dev_text(
         models_dev::npm(provider, model_id),
     );
     match wire {
-        Wire::Responses => responses_text(&api_key, &base, model_id, turns).await,
-        Wire::AnthropicMessages => anthropic_text(&api_key, &base, model_id, turns).await,
-        Wire::GenerateContent => google_text(&api_key, &base, model_id, turns).await,
-        Wire::Chat => chat_text(&api_key, &base, model_id, turns).await,
+        Wire::Responses => responses_text(&api_key, &base, model_id, turns, tenant, policy).await,
+        Wire::AnthropicMessages => {
+            anthropic_text(&api_key, &base, model_id, turns, tenant, policy).await
+        }
+        Wire::GenerateContent => {
+            google_text(&api_key, &base, model_id, turns, tenant, policy).await
+        }
+        Wire::Chat => chat_text(&api_key, &base, model_id, turns, tenant, policy).await,
         Wire::VercelGateway => Err(FactoryError::new(format!(
             "complete_text does not yet speak the {provider} gateway wire"
         ))),
@@ -208,11 +253,35 @@ async fn chat_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    tenant: &str,
+    policy: &str,
 ) -> Result<String, FactoryError> {
-    let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
     let wire = chat_request(api_key, model_id, turns);
+    let http = RigHttp::with_pool_scope(
+        base.trim_end_matches('/').to_owned(),
+        tenant,
+        api_key,
+        policy,
+    )?;
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
+}
+
+fn scoped_http(
+    base: String,
+    wire: &WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Result<RigHttp, FactoryError> {
+    let mut credential_hasher = blake3::Hasher::new();
+    for (name, value) in &wire.headers {
+        credential_hasher.update(&(name.len() as u64).to_be_bytes());
+        credential_hasher.update(name.as_bytes());
+        credential_hasher.update(&(value.len() as u64).to_be_bytes());
+        credential_hasher.update(value.as_bytes());
+    }
+    let credential = credential_hasher.finalize();
+    RigHttp::with_pool_scope(base, tenant, credential.to_hex().as_str(), policy)
 }
 
 fn api_key(provider: &str) -> Result<String, FactoryError> {

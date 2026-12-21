@@ -1,0 +1,18 @@
+{
+  "lostWake": {
+    "nowOffsetMs": 0,
+    "dueOffsetMs": 60000,
+    "busy": false,
+    "wakeDelivered": false,
+    "expectedDelayMs": 60000
+  },
+  "claimRace": {
+    "decisionId": "00000000-0000-4000-8000-000000000001",
+    "decisionType": "invokeSkill",
+    "lane": "automated",
+    "workerCount": 2,
+    "maxInFlight": 1,
+    "maxInteractiveInFlight": 1,
+    "expectedUniqueClaims": 1
+  }
+}

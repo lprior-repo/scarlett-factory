@@ -81,6 +81,8 @@ pub(in crate::units) async fn execute(
     instructions: &str,
     comment: &str,
     headers: &HeaderMap,
+    tenant: &str,
+    policy: &str,
 ) -> Result<Value, Response> {
     let (provider_id, model_id) = model
         .split_once('/')
@@ -135,9 +137,10 @@ pub(in crate::units) async fn execute(
 
     let http = match provider {
         AgentProvider::Native(kind) => {
-            provider::provider_http(kind, &mut wire).ok_or_else(|| missing_provider(headers))?
+            provider::provider_http_scoped(kind, &mut wire, tenant, policy)
+                .ok_or_else(|| missing_provider(headers))?
         }
-        AgentProvider::Chat(chat) => provider::chat_http(chat, &mut wire),
+        AgentProvider::Chat(chat) => provider::chat_http_scoped(chat, &mut wire, tenant, policy),
     }
     .map_err(|error| provider_transport_error(&error, headers))?;
     let (_, response) = response_text::send(&http, &wire, headers).await?;

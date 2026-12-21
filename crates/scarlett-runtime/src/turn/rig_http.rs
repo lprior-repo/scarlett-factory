@@ -1,3 +1,5 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -24,6 +26,8 @@ const DEFAULT_STREAM_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Buffered replies send headers only after the whole generation finished.
 const DEFAULT_BUFFERED_HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_BODY_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_SCOPED_CLIENTS: usize = 64;
+const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 2;
 
 pub struct StreamReply {
     pub status: u16,
@@ -40,7 +44,7 @@ pub struct RawReply {
 #[derive(Clone)]
 pub struct RigHttp {
     base_url: String,
-    client: reqwest::Client,
+    client: Arc<reqwest::Client>,
     stream_headers_timeout: Duration,
     buffered_headers_timeout: Duration,
     body_timeout: Duration,
@@ -53,12 +57,131 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .gzip(true)
         .deflate(true)
+        .pool_max_idle_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ClientKey([u8; 32]);
+
+#[derive(Default)]
+struct ClientPool {
+    clients: HashMap<ClientKey, Arc<reqwest::Client>>,
+    insertion_order: VecDeque<ClientKey>,
+}
+
+impl ClientPool {
+    fn get(
+        &mut self,
+        base_url: &str,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+        transport_policy: &str,
+        build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
+    ) -> Result<Arc<reqwest::Client>, FactoryError> {
+        let key = client_key(base_url, tenant, credential, policy, transport_policy);
+        if let Some(client) = self.clients.get(&key) {
+            return Ok(Arc::clone(client));
+        }
+
+        let client = Arc::new(build()?);
+        if self.clients.len() == MAX_SCOPED_CLIENTS {
+            if let Some(oldest) = self.insertion_order.pop_front() {
+                self.clients.remove(&oldest);
+            }
+        }
+        self.clients.insert(key, Arc::clone(&client));
+        self.insertion_order.push_back(key);
+        Ok(client)
+    }
+}
+
+fn client_key(
+    base_url: &str,
+    tenant: &str,
+    credential: &str,
+    policy: &str,
+    transport_policy: &str,
+) -> ClientKey {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    let key = KEY.get_or_init(|| *blake3::hash(uuid::Uuid::new_v4().as_bytes()).as_bytes());
+    let mut hasher = blake3::Hasher::new_keyed(key);
+    for value in [base_url, tenant, credential, policy, transport_policy] {
+        hasher.update(&(value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    ClientKey(*hasher.finalize().as_bytes())
+}
+
+static CLIENT_POOL: OnceLock<Mutex<ClientPool>> = OnceLock::new();
+
+fn client_pool() -> &'static Mutex<ClientPool> {
+    CLIENT_POOL.get_or_init(|| {
+        Mutex::new(ClientPool {
+            clients: HashMap::with_capacity(MAX_SCOPED_CLIENTS),
+            insertion_order: VecDeque::with_capacity(MAX_SCOPED_CLIENTS),
+        })
+    })
+}
+
+fn pooled_client(
+    base_url: &str,
+    tenant: &str,
+    credential: &str,
+    policy: &str,
+    transport_policy: &str,
+    build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
+) -> Result<Arc<reqwest::Client>, FactoryError> {
+    client_pool()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(base_url, tenant, credential, policy, transport_policy, build)
+}
+
+pub(crate) fn pooled_transport_client(
+    base_url: &str,
+    tenant: &str,
+    credential: &str,
+    policy: &str,
+    transport_policy: &str,
+    build: impl FnOnce() -> Result<reqwest::Client, FactoryError>,
+) -> Result<Arc<reqwest::Client>, FactoryError> {
+    pooled_client(base_url, tenant, credential, policy, transport_policy, build)
+}
+
+fn build_client(connect_timeout: Duration) -> Result<reqwest::Client, FactoryError> {
+    base_client_builder()
+        .redirect(reqwest::redirect::Policy::limited(20))
+        .default_headers(fetch_default_headers())
+        .connect_timeout(connect_timeout)
+        .build()
+        .map_err(|error| FactoryError::new(format!("rig http client: {error}")))
 }
 
 impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
-        Self::with_stage_timeouts(
+        let base_url = base_url.into();
+        let client = Arc::new(build_client(DEFAULT_CONNECT_TIMEOUT)?);
+        Ok(Self {
             base_url,
+            client,
+            stream_headers_timeout: DEFAULT_STREAM_HEADERS_TIMEOUT,
+            buffered_headers_timeout: DEFAULT_BUFFERED_HEADERS_TIMEOUT,
+            body_timeout: DEFAULT_BODY_TIMEOUT,
+        })
+    }
+
+    pub(crate) fn with_pool_scope(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Result<Self, FactoryError> {
+        Self::with_scoped_stage_timeouts(
+            base_url,
+            tenant,
+            credential,
+            policy,
             DEFAULT_CONNECT_TIMEOUT,
             DEFAULT_STREAM_HEADERS_TIMEOUT,
             DEFAULT_BUFFERED_HEADERS_TIMEOUT,
@@ -73,13 +196,15 @@ impl RigHttp {
         headers_timeout: Duration,
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
-        Self::with_stage_timeouts(
+        let base_url = base_url.into();
+        let client = Arc::new(build_client(connect_timeout)?);
+        Ok(Self {
             base_url,
-            connect_timeout,
-            headers_timeout,
-            headers_timeout,
+            client,
+            stream_headers_timeout: headers_timeout,
+            buffered_headers_timeout: headers_timeout,
             body_timeout,
-        )
+        })
     }
 
     /// Separate header deadlines per mode. The body deadline is total and is
@@ -93,14 +218,39 @@ impl RigHttp {
         buffered_headers_timeout: Duration,
         body_timeout: Duration,
     ) -> Result<Self, FactoryError> {
-        let client = base_client_builder()
-            .redirect(reqwest::redirect::Policy::limited(20))
-            .default_headers(fetch_default_headers())
-            .connect_timeout(connect_timeout)
-            .build()
-            .map_err(|error| FactoryError::new(format!("rig http client: {error}")))?;
+        let base_url = base_url.into();
+        let client = Arc::new(build_client(connect_timeout)?);
         Ok(Self {
-            base_url: base_url.into(),
+            base_url,
+            client,
+            stream_headers_timeout,
+            buffered_headers_timeout,
+            body_timeout,
+        })
+    }
+
+    fn with_scoped_stage_timeouts(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+        connect_timeout: Duration,
+        stream_headers_timeout: Duration,
+        buffered_headers_timeout: Duration,
+        body_timeout: Duration,
+    ) -> Result<Self, FactoryError> {
+        let base_url = base_url.into();
+        let transport_policy = format!("rig-http-v1:connect-nanos={}", connect_timeout.as_nanos());
+        let client = pooled_client(
+            &base_url,
+            tenant,
+            credential,
+            policy,
+            &transport_policy,
+            || build_client(connect_timeout),
+        )?;
+        Ok(Self {
+            base_url,
             client,
             stream_headers_timeout,
             buffered_headers_timeout,
@@ -213,6 +363,22 @@ impl RigProvider {
         })
     }
 
+    pub fn with_pool_scope(
+        base_url: impl Into<String>,
+        tenant: &str,
+        credential: &str,
+        policy: &str,
+    ) -> Result<Self, FactoryError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        Ok(Self {
+            http: RigHttp::with_pool_scope(base_url, tenant, credential, policy)?,
+            runtime,
+        })
+    }
+
     pub fn send_raw_blocking(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
         self.runtime.block_on(self.http.send_raw(request))
     }
@@ -241,6 +407,81 @@ impl AsyncProvider for RigHttp {
             body: parse_json(&reply.body)?,
             raw: String::from_utf8_lossy(&reply.body).into_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    fn get(pool: &mut ClientPool, tenant: &str, credential: &str, policy: &str) -> Arc<reqwest::Client> {
+        pool.get(
+            "https://provider.example/v1",
+            tenant,
+            credential,
+            policy,
+            "transport-a",
+            || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+        )
+        .expect("test client builds")
+    }
+
+    #[test]
+    fn reuses_a_client_only_for_the_exact_endpoint_credential_policy_and_tenant() {
+        let mut pool = ClientPool::default();
+        let tenant_a = get(&mut pool, "tenant-a", "credential-a", "policy-a");
+        let same_scope = get(&mut pool, "tenant-a", "credential-a", "policy-a");
+        let other_tenant = get(&mut pool, "tenant-b", "credential-a", "policy-a");
+        let other_credential = get(&mut pool, "tenant-a", "credential-b", "policy-a");
+        let other_policy = get(&mut pool, "tenant-a", "credential-a", "policy-b");
+        let other_endpoint = pool
+            .get(
+                "https://other-provider.example/v1",
+                "tenant-a",
+                "credential-a",
+                "policy-a",
+                "transport-a",
+                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+            )
+            .expect("test client builds");
+
+        assert!(Arc::ptr_eq(&tenant_a, &same_scope));
+        assert!(!Arc::ptr_eq(&tenant_a, &other_tenant));
+        assert!(!Arc::ptr_eq(&tenant_a, &other_credential));
+        assert!(!Arc::ptr_eq(&tenant_a, &other_policy));
+        assert!(!Arc::ptr_eq(&tenant_a, &other_endpoint));
+        let other_transport = pool
+            .get(
+                "https://provider.example/v1",
+                "tenant-a",
+                "credential-a",
+                "policy-a",
+                "transport-b",
+                || base_client_builder().build().map_err(|error| FactoryError::new(error.to_string())),
+            )
+            .expect("test client builds");
+        assert!(!Arc::ptr_eq(&tenant_a, &other_transport));
+        assert_eq!(pool.clients.len(), 6);
+    }
+
+    #[test]
+    fn pool_evicts_oldest_scope_at_its_fixed_capacity() {
+        let mut pool = ClientPool::default();
+        let oldest = client_key(
+            "https://provider.example/v1",
+            "tenant-0",
+            "credential",
+            "policy",
+            "transport-a",
+        );
+        for tenant in 0..=MAX_SCOPED_CLIENTS {
+            let tenant = format!("tenant-{tenant}");
+            let _ = get(&mut pool, &tenant, "credential", "policy");
+        }
+
+        assert_eq!(pool.clients.len(), MAX_SCOPED_CLIENTS);
+        assert_eq!(pool.insertion_order.len(), MAX_SCOPED_CLIENTS);
+        assert!(!pool.clients.contains_key(&oldest));
     }
 }
 

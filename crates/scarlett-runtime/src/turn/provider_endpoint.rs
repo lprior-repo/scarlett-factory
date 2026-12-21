@@ -144,7 +144,34 @@ pub fn provider_http(
     if !has_key {
         return None;
     }
-    Some(configure_http(wire, base))
+    Some(configure_http_isolated(wire, base))
+}
+
+pub fn provider_http_scoped(
+    provider: WireKind,
+    wire: &mut WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Option<Result<RigHttp, FactoryError>> {
+    let base = match provider.configured_base() {
+        Ok(base) => base,
+        Err(error) => return Some(Err(error)),
+    };
+    let has_key = match provider {
+        WireKind::OpenAi => wire
+            .headers
+            .get("authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .is_some_and(|key| !key.is_empty()),
+        WireKind::Anthropic => wire
+            .headers
+            .get("x-api-key")
+            .is_some_and(|key| !key.is_empty()),
+    };
+    if !has_key {
+        return None;
+    }
+    Some(configure_http(wire, base, tenant, policy))
 }
 
 pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
@@ -155,7 +182,7 @@ pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, Fact
         })
         .filter(|_| is_safe_root(base))
         .ok_or_else(|| FactoryError::new("Invalid loopback provider base"))?;
-    configure_http(wire, url.as_str().trim_end_matches('/').to_owned())
+    configure_http_isolated(wire, url.as_str().trim_end_matches('/').to_owned())
 }
 
 pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
@@ -175,16 +202,70 @@ pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHt
             ))
         })?;
     let base = base.trim_end_matches('/').to_owned();
-    configure_http(wire, base)
+    configure_http_isolated(wire, base)
 }
 
-fn configure_http(wire: &mut WireRequest, base: String) -> Result<RigHttp, FactoryError> {
+pub fn chat_http_scoped(
+    provider: ChatProvider,
+    wire: &mut WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Result<RigHttp, FactoryError> {
+    let name = provider.name();
+    let base = models_dev::base_url(name)
+        .or_else(|| match provider {
+            ChatProvider::Cerebras => Some("https://api.cerebras.ai/v1".into()),
+            ChatProvider::DeepInfra => Some("https://api.deepinfra.com/v1".into()),
+            ChatProvider::Together => Some("https://api.together.xyz/v1".into()),
+            _ => None,
+        })
+        .filter(|url| is_safe_root(url))
+        .ok_or_else(|| {
+            FactoryError::new(format!(
+                "Invalid or unsafe {}_BASE_URL",
+                name.to_ascii_uppercase()
+            ))
+        })?;
+    configure_http(wire, base.trim_end_matches('/').to_owned(), tenant, policy)
+}
+
+fn configure_http_isolated(
+    wire: &mut WireRequest,
+    base: String,
+) -> Result<RigHttp, FactoryError> {
+    configure_wire(wire);
+    RigHttp::new(base)
+}
+
+fn configure_http(
+    wire: &mut WireRequest,
+    base: String,
+    tenant: &str,
+    policy: &str,
+) -> Result<RigHttp, FactoryError> {
+    configure_wire(wire);
+    let mut credential_hasher = blake3::Hasher::new();
+    for (name, value) in &wire.headers {
+        credential_hasher.update(&(name.len() as u64).to_be_bytes());
+        credential_hasher.update(name.as_bytes());
+        credential_hasher.update(&(value.len() as u64).to_be_bytes());
+        credential_hasher.update(value.as_bytes());
+    }
+    let credential = credential_hasher.finalize();
+    RigHttp::with_pool_scope(
+        base,
+        tenant,
+        credential.to_hex().as_str(),
+        policy,
+    )
+}
+
+fn configure_wire(wire: &mut WireRequest) {
     wire.headers
         .insert("user-agent".to_owned(), SCARLETT_USER_AGENT.to_owned());
     if wire.path.starts_with("/v1/") {
         wire.path.drain(..3);
     }
-    RigHttp::new(base)
 }
 
 #[cfg(test)]

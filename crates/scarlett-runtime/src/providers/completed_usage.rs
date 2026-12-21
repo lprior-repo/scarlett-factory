@@ -175,6 +175,7 @@ fn reported_model(response: &CompletionResponse, redact: Option<&ErrorRedactor>)
     response
         .model()
         .and_then(accepted_model)
+        .or_else(|| response.raw.get("model").and_then(Value::as_str).and_then(accepted_model))
         .or_else(|| accepted_model(&response.origin.model))
 }
 
