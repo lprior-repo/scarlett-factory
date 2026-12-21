@@ -261,6 +261,41 @@ fn hex(bytes: &[u8]) -> String {
     result
 }
 
+fn run_worker_stage(
+    gateway: &Gateway,
+    files: &Certificates,
+    cert: &Path,
+    key: &Path,
+    worker_id: &str,
+    work_id: &str,
+    repo_id: &str,
+    reservation_id: &str,
+    generation: i64,
+    digest: &str,
+    output: &Path,
+) -> TestResult<Output> {
+    let generation = generation.to_string();
+    Ok(Command::new(env!("CARGO_BIN_EXE_worker-stage"))
+        .env_clear()
+        .args([
+            gateway.url.as_str(),
+            path(&files.ca),
+            path(cert),
+            path(key),
+            worker_id,
+            work_id,
+            repo_id,
+            reservation_id,
+            &generation,
+            digest,
+            path(output),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?)
+}
+
 #[track_caller]
 fn assert_refused(response: CurlResponse) {
     assert!(!response.success, "unexpected successful TLS connection");
@@ -380,6 +415,102 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
         let artifact = curl(&gateway.url, &format!("/v1/artifacts/{artifact_digest}"), &files.ca, identity, &[])?;
         assert_eq!(artifact.status, "200");
         assert_eq!(artifact.body, ARTIFACT);
+        let stage_root = TempDir::new()?;
+        let staged_path = stage_root.path().join("verified-artifact.bin");
+        let staged = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &artifact_digest,
+            &staged_path,
+        )?;
+        assert!(staged.status.success(), "worker-stage failed: {}", String::from_utf8_lossy(&staged.stderr));
+        assert_eq!(fs::read(&staged_path)?, ARTIFACT);
+
+        let clobber_path = stage_root.path().join("existing.bin");
+        fs::write(&clobber_path, b"keep existing bytes")?;
+        let clobber = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &artifact_digest,
+            &clobber_path,
+        )?;
+        assert!(!clobber.status.success());
+        assert_eq!(fs::read(&clobber_path)?, b"keep existing bytes");
+
+        let wrong_identity = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            "wrong-worker",
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &artifact_digest,
+            &stage_root.path().join("wrong-identity.bin"),
+        )?;
+        assert!(!wrong_identity.status.success());
+        assert!(!stage_root.path().join("wrong-identity.bin").exists());
+        let wrong_generation = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation + 1,
+            &artifact_digest,
+            &stage_root.path().join("wrong-generation.bin"),
+        )?;
+        assert!(!wrong_generation.status.success());
+        assert!(!stage_root.path().join("wrong-generation.bin").exists());
+        let unlisted_artifact = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &unlisted_digest,
+            &stage_root.path().join("unlisted.bin"),
+        )?;
+        assert!(!unlisted_artifact.status.success());
+        assert!(!stage_root.path().join("unlisted.bin").exists());
+        let wrong_certificate = run_worker_stage(
+            &gateway,
+            &files,
+            &files.unlisted_cert,
+            &files.unlisted_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &artifact_digest,
+            &stage_root.path().join("wrong-certificate.bin"),
+        )?;
+        assert!(!wrong_certificate.status.success());
+        assert!(!stage_root.path().join("wrong-certificate.bin").exists());
         let index_path = artifact_root.join("indexes").join(&artifact_digest[..2]).join(format!("{artifact_digest}.rkyv"));
         let object_path = artifact_root.join("objects").join(&artifact_digest[..2]).join(&artifact_digest);
         fs::remove_file(&index_path)?;
@@ -461,6 +592,21 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
             .await?;
         assert_http_refused(curl(&gateway.url, "/v1/grant", &files.ca, identity, &[])?);
         assert_http_refused(curl(&gateway.url, &format!("/v1/artifacts/{artifact_digest}"), &files.ca, identity, &[])?);
+        let revoked_grant = run_worker_stage(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            &artifact_digest,
+            &stage_root.path().join("revoked-grant.bin"),
+        )?;
+        assert!(!revoked_grant.status.success());
+        assert!(!stage_root.path().join("revoked-grant.bin").exists());
         sqlx::query("UPDATE public.scarlett_fleet_reservations SET status = 'running' WHERE reservation_id = $1")
             .bind(&reservation_id)
             .execute(&database.pool)
