@@ -8,19 +8,56 @@
 //! wins, never overwritten) and clears the live slot, so mutated bytes are
 //! never served and the content address can be re-ingested with verified bytes.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
+#[cfg(not(unix))]
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests {
-    use super::{ArtifactStore, MAX_ARTIFACT_BYTES};
+    use super::{read_bounded, ArtifactStore, MAX_ARTIFACT_BYTES};
     use super::access::{ArtifactAccessScope, AuthorizedAccess};
     use ring::signature::KeyPair;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Barrier};
+    #[test]
+    fn bounded_reader_preserves_content_missing_and_size_limit() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let file = directory.path().join("artifact");
+        fs::write(&file, b"proof")?;
+
+        assert_eq!(read_bounded(&file, 5)?, b"proof");
+        assert_eq!(read_bounded(&file, 4).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        fs::write(&file, b"")?;
+        assert_eq!(read_bounded(&file, 0)?, b"");
+        assert_eq!(read_bounded(&directory.path().join("missing"), 5).err().map(|error| error.kind()), Some(io::ErrorKind::NotFound));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_reader_rejects_symlinks_and_nonregular_files() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let regular = directory.path().join("regular");
+        fs::write(&regular, b"contents")?;
+        let link = directory.path().join("link");
+        std::os::unix::fs::symlink(&regular, &link)?;
+        assert_eq!(read_bounded(&link, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        assert_eq!(read_bounded(directory.path(), 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+
+        let fifo = directory.path().join("pipe");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::Mode::from_bits_retain(0o600),
+        )?;
+        assert_eq!(read_bounded(&fifo, 64).err().map(|error| error.kind()), Some(io::ErrorKind::InvalidData));
+        Ok(())
+    }
+
     use std::thread;
 
     fn test_access(store: &ArtifactStore) -> io::Result<AuthorizedAccess> {
@@ -883,28 +920,59 @@ fn create_parent(path: &Path) -> io::Result<()> {
 }
 
 fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() {
-        return Err(invalid_data("store entry is not a regular file"));
-    }
     let maximum =
         u64::try_from(limit).map_err(|_| invalid_input("read limit is not representable"))?;
-    if metadata.len() > maximum {
-        return Err(invalid_data(
-            "store entry exceeds its configured size limit",
-        ));
-    }
+    #[cfg(unix)]
+    let (file, length) = {
+        use rustix::fs::{fstat, open, FileType, Mode, OFlags};
+        use rustix::io::Errno;
 
-    let file = OpenOptions::new().read(true).open(path)?;
-    let capacity = usize::try_from(metadata.len())
+        let descriptor = open(
+            path,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| match error {
+            Errno::NOENT => io::Error::from(error),
+            Errno::LOOP => invalid_data("store entry is a symbolic link"),
+            _ => io::Error::from(error),
+        })?;
+        let metadata = fstat(&descriptor)?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+            return Err(invalid_data("store entry is not a regular file"));
+        }
+        let length = u64::try_from(metadata.st_size)
+            .map_err(|_| invalid_data("store entry length is not representable"))?;
+        if length > maximum {
+            return Err(invalid_data(
+                "store entry exceeds its configured size limit",
+            ));
+        }
+        (File::from(descriptor), length)
+    };
+    #[cfg(not(unix))]
+    let (file, length) = {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.file_type().is_file() {
+            return Err(invalid_data("store entry is not a regular file"));
+        }
+        let length = metadata.len();
+        if length > maximum {
+            return Err(invalid_data(
+                "store entry exceeds its configured size limit",
+            ));
+        }
+        (OpenOptions::new().read(true).open(path)?, length)
+    };
+
+    let capacity = usize::try_from(length)
         .map_err(|_| invalid_data("store entry length is not representable"))?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve(capacity)
         .map_err(|_| io::Error::other("could not reserve bounded read buffer"))?;
-    let read_limit = u64::try_from(limit)
-        .ok()
-        .and_then(|value| value.checked_add(1))
+    let read_limit = maximum
+        .checked_add(1)
         .ok_or_else(|| invalid_input("read limit is not representable"))?;
     file.take(read_limit).read_to_end(&mut bytes)?;
     if bytes.len() > limit {

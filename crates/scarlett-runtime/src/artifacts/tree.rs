@@ -7,6 +7,9 @@ pub const TREE_ENCODING_VERSION: u16 = 1;
 const MAX_TREE_ENTRIES: usize = 1_000_000;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_SYMLINK_TARGET_BYTES: usize = 4096;
+const MAX_SYMLINK_CHAIN_HOPS: usize = 256;
+const MAX_SYMLINK_CHAIN_STEPS: usize = 4096;
+const MAX_TREE_SYMLINK_RESOLUTION_STEPS: usize = MAX_TREE_ENTRIES * 4;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TreeEntry {
@@ -142,6 +145,7 @@ fn validate_entries(entries: &[TreeEntry]) -> io::Result<()> {
         return Err(invalid_input("tree contains too many entries"));
     }
     let mut previous: Option<&[u8]> = None;
+    let mut resolution_budget = MAX_TREE_SYMLINK_RESOLUTION_STEPS;
     for (entry_index, entry) in entries.iter().enumerate() {
         validate_path(&entry.path)?;
         if let Some(previous_path) = previous {
@@ -166,7 +170,10 @@ fn validate_entries(entries: &[TreeEntry]) -> io::Result<()> {
                 decode_digest(digest)?;
             }
             TreeEntryKind::Directory => {}
-            TreeEntryKind::Symlink { target } => validate_symlink_target(&entry.path, target)?,
+            TreeEntryKind::Symlink { target } => {
+                validate_symlink_target(&entry.path, target)?;
+                validate_symlink_resolution(entries, &entry.path, target, &mut resolution_budget)?;
+            }
         }
     }
     Ok(())
@@ -228,15 +235,167 @@ fn validate_symlink_target(path: &[u8], target: &[u8]) -> io::Result<()> {
                 return Err(invalid_input("symlink target is not canonical"));
             }
             _ => {
-                if component == b".." {
-                    continue;
-                }
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| invalid_input("symlink target depth overflow"))?;
             }
         }
     }
+    Ok(())
+}
+
+struct ResolutionFrame<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+fn validate_symlink_resolution(
+    entries: &[TreeEntry],
+    path: &[u8],
+    target: &[u8],
+    budget: &mut usize,
+) -> io::Result<()> {
+    let parent = path
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map(|slash| &path[..slash])
+        .unwrap_or_default();
+    let mut components: Vec<&[u8]> = Vec::new();
+    let mut frames = Vec::new();
+    let mut resolved = Vec::new();
+    let mut resolved_len = 0;
+    let mut steps = 0;
+    let mut hops = 0;
+
+    components
+        .try_reserve(parent.len().min(MAX_SYMLINK_CHAIN_STEPS))
+        .map_err(|_| io::Error::other("could not reserve symlink resolution components"))?;
+    for component in parent.split(|byte| *byte == b'/').filter(|part| !part.is_empty()) {
+        consume_symlink_resolution_step(&mut steps, budget)?;
+        push_component(component, &mut components, &mut resolved_len)?;
+    }
+    frames
+        .try_reserve(1)
+        .map_err(|_| io::Error::other("could not reserve symlink resolution frames"))?;
+    frames.push(ResolutionFrame {
+        bytes: target,
+        offset: 0,
+    });
+
+    while let Some(component) = next_resolution_component(&mut frames)? {
+        consume_symlink_resolution_step(&mut steps, budget)?;
+        if component == b".." {
+            pop_component(&mut components, &mut resolved_len)?;
+            continue;
+        }
+        push_component(component, &mut components, &mut resolved_len)?;
+        if resolved_len > MAX_PATH_BYTES {
+            continue;
+        }
+        let Some(link_target) = find_symlink_target(entries, &components, resolved_len, &mut resolved)? else {
+            continue;
+        };
+        hops += 1;
+        if hops > MAX_SYMLINK_CHAIN_HOPS {
+            return Err(invalid_input("symlink chain exceeds its configured limit"));
+        }
+        pop_component(&mut components, &mut resolved_len)?;
+        if frames.len() >= MAX_SYMLINK_CHAIN_STEPS {
+            return Err(invalid_input("symlink resolution has too many pending paths"));
+        }
+        frames
+            .try_reserve(1)
+            .map_err(|_| io::Error::other("could not grow symlink resolution frames"))?;
+        frames.push(ResolutionFrame {
+            bytes: link_target,
+            offset: 0,
+        });
+    }
+    Ok(())
+}
+
+fn next_resolution_component<'a>(frames: &mut Vec<ResolutionFrame<'a>>) -> io::Result<Option<&'a [u8]>> {
+    let Some(frame) = frames.last() else {
+        return Ok(None);
+    };
+    let rest = frame
+        .bytes
+        .get(frame.offset..)
+        .ok_or_else(|| invalid_input("symlink resolution frame offset is invalid"))?;
+    let length = rest.iter().position(|byte| *byte == b'/').unwrap_or(rest.len());
+    let component = &rest[..length];
+    let next_offset = frame.offset.saturating_add(length).saturating_add(1);
+    if next_offset >= frame.bytes.len() {
+        frames.pop();
+    } else if let Some(frame) = frames.last_mut() {
+        frame.offset = next_offset;
+    }
+    Ok(Some(component))
+}
+
+fn find_symlink_target<'a>(
+    entries: &'a [TreeEntry],
+    components: &[&[u8]],
+    resolved_len: usize,
+    resolved: &mut Vec<u8>,
+) -> io::Result<Option<&'a [u8]>> {
+    resolved.clear();
+    resolved
+        .try_reserve(resolved_len)
+        .map_err(|_| io::Error::other("could not reserve resolved symlink path"))?;
+    for part in components {
+        if !resolved.is_empty() {
+            resolved.push(b'/');
+        }
+        resolved.extend_from_slice(part);
+    }
+    Ok(entries
+        .binary_search_by(|entry| entry.path.as_slice().cmp(resolved))
+        .ok()
+        .and_then(|index| entries.get(index))
+        .and_then(|entry| match &entry.kind {
+            TreeEntryKind::Symlink { target } => Some(target.as_slice()),
+            _ => None,
+        }))
+}
+
+fn consume_symlink_resolution_step(steps: &mut usize, budget: &mut usize) -> io::Result<()> {
+    *steps = steps
+        .checked_add(1)
+        .filter(|steps| *steps <= MAX_SYMLINK_CHAIN_STEPS)
+        .ok_or_else(|| invalid_input("symlink resolution exceeds its configured work limit"))?;
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| invalid_input("tree symlink resolution exceeds its work limit"))?;
+    Ok(())
+}
+
+fn push_component<'a>(
+    component: &'a [u8],
+    components: &mut Vec<&'a [u8]>,
+    resolved_len: &mut usize,
+) -> io::Result<()> {
+    *resolved_len = resolved_len
+        .checked_add(if components.is_empty() { 0 } else { 1 })
+        .and_then(|length| length.checked_add(component.len()))
+        .ok_or_else(|| invalid_input("symlink resolution path length overflow"))?;
+    if components.len() >= MAX_SYMLINK_CHAIN_STEPS {
+        return Err(invalid_input("symlink resolution has too many components"));
+    }
+    components
+        .try_reserve(1)
+        .map_err(|_| io::Error::other("could not grow symlink resolution components"))?;
+    components.push(component);
+    Ok(())
+}
+
+fn pop_component(components: &mut Vec<&[u8]>, resolved_len: &mut usize) -> io::Result<()> {
+    let removed = components
+        .pop()
+        .ok_or_else(|| invalid_input("symlink target escapes the tree root"))?;
+    *resolved_len = resolved_len
+        .checked_sub(removed.len() + if components.is_empty() { 0 } else { 1 })
+        .ok_or_else(|| invalid_input("symlink resolution path length underflow"))?;
     Ok(())
 }
 
@@ -353,10 +512,54 @@ fn invalid_input(message: &'static str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode, ArtifactStore, TreeEntry, TreeEntryKind, TREE_ENCODING_VERSION};
+    use super::{
+        encode, ArtifactStore, TreeEntry, TreeEntryKind, MAX_SYMLINK_CHAIN_HOPS,
+        TREE_ENCODING_VERSION,
+    };
     use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
     use ring::signature::KeyPair;
     use std::io;
+    fn symlink_chain(link_count: usize) -> Vec<TreeEntry> {
+        (0..link_count)
+            .map(|index| {
+                let target = if index + 1 < link_count {
+                    format!("link-{:04}", index + 1).into_bytes()
+                } else {
+                    b"dangling-target".to_vec()
+                };
+                entry(
+                    format!("link-{index:04}").as_bytes(),
+                    TreeEntryKind::Symlink { target },
+                )
+            })
+            .collect()
+    }
+
+    fn encode_unvalidated(entries: &[TreeEntry]) -> io::Result<Vec<u8>> {
+        let mut bytes = b"SCARLETT-TREE\0\0\0".to_vec();
+        bytes.extend_from_slice(&TREE_ENCODING_VERSION.to_le_bytes());
+        bytes.extend_from_slice(
+            &u64::try_from(entries.len())
+                .map_err(|_| io::Error::other("test entry count overflow"))?
+                .to_le_bytes(),
+        );
+        for entry in entries {
+            super::append_length_prefixed(&mut bytes, &entry.path)?;
+            bytes.push(super::entry_tag(&entry.kind));
+            bytes.extend_from_slice(&entry.mode.to_le_bytes());
+            match &entry.kind {
+                TreeEntryKind::File { digest } => {
+                    bytes.extend_from_slice(&super::decode_digest(digest)?);
+                }
+                TreeEntryKind::Directory => {}
+                TreeEntryKind::Symlink { target } => {
+                    super::append_length_prefixed(&mut bytes, target)?;
+                }
+            }
+        }
+        Ok(bytes)
+    }
+
     fn entry(path: &[u8], kind: TreeEntryKind) -> TreeEntry {
         let mode = match &kind {
             TreeEntryKind::File { .. } => 0o644,
@@ -602,6 +805,90 @@ mod tests {
         assert!(encoded.starts_with(b"SCARLETT-TREE\0\0\0"));
         assert_eq!(super::decode(&encoded)?, entries);
         assert_eq!(encode(&[])?.len(), 26);
+        Ok(())
+    }
+
+    #[test]
+    fn symlink_chains_stay_inside_root_and_cycles_are_bounded() -> io::Result<()> {
+        let safe = [
+            entry(b"a", TreeEntryKind::Symlink { target: b"dir/mid".to_vec() }),
+            entry(b"dangling", TreeEntryKind::Symlink { target: b"missing/child".to_vec() }),
+            entry(b"dir", TreeEntryKind::Directory),
+            entry(b"dir/mid", TreeEntryKind::Symlink { target: b"target".to_vec() }),
+            entry(b"dir/target", TreeEntryKind::Directory),
+        ];
+        assert_eq!(super::decode(&encode(&safe)?)?, safe);
+
+        let escaping_chain = [
+            entry(b"a", TreeEntryKind::Directory),
+            entry(b"a/b", TreeEntryKind::Directory),
+            entry(b"a/b/up", TreeEntryKind::Symlink { target: b"../..".to_vec() }),
+            entry(b"outer", TreeEntryKind::Symlink { target: b"a/b/up/..".to_vec() }),
+        ];
+        assert_eq!(
+            encode(&escaping_chain).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput),
+        );
+
+        let cycle = [
+            entry(b"a", TreeEntryKind::Symlink { target: b"b".to_vec() }),
+            entry(b"b", TreeEntryKind::Symlink { target: b"a".to_vec() }),
+        ];
+        assert_eq!(
+            encode(&cycle).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn symlink_chain_limit_is_enforced_on_encode_and_decode() -> io::Result<()> {
+        let at_limit = symlink_chain(MAX_SYMLINK_CHAIN_HOPS + 1);
+        let encoded = encode(&at_limit)?;
+        assert_eq!(super::decode(&encoded)?, at_limit);
+
+        let over_limit = symlink_chain(MAX_SYMLINK_CHAIN_HOPS + 2);
+        assert_eq!(
+            encode(&over_limit).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput),
+        );
+        assert_eq!(
+            super::decode(&encode_unvalidated(&over_limit)?)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn decoder_rejects_symlink_cycles() -> io::Result<()> {
+        let cycle = [
+            entry(b"a", TreeEntryKind::Symlink { target: b"b".to_vec() }),
+            entry(b"b", TreeEntryKind::Symlink { target: b"a".to_vec() }),
+        ];
+        assert_eq!(
+            super::decode(&encode_unvalidated(&cycle)?)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn decoder_rejects_symlink_chain_that_escapes_root() -> io::Result<()> {
+        let entries = [
+            entry(b"a", TreeEntryKind::Directory),
+            entry(b"a/b", TreeEntryKind::Directory),
+            entry(b"a/b/up", TreeEntryKind::Symlink { target: b"../..".to_vec() }),
+            entry(b"outer", TreeEntryKind::Symlink { target: b"a/b/up/..".to_vec() }),
+        ];
+        let bytes = encode_unvalidated(&entries)?;
+        assert_eq!(
+            super::decode(&bytes).err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData),
+        );
         Ok(())
     }
 }

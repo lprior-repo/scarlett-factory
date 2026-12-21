@@ -3,10 +3,8 @@
 //! Stable subscriber IDs let callers cancel their own demand without erasing
 //! another caller's interest. Claims use monotonically increasing generations
 //! so a worker that resumes after lease takeover cannot publish stale output.
-//! Artifact-store verification and all other object I/O happen outside database
-//! transactions.
 
-use std::{io, time::Duration};
+use std::{future::Future, io, time::Duration};
 
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
@@ -361,13 +359,6 @@ impl ActionFlightLedger {
         }))
     }
 
-    /// Publishes a verified immutable object if this exact lease is still live.
-    ///
-    /// Store verification intentionally completes before starting the database
-    /// transaction. Access is authorized against the logical artifact scope,
-    /// independently of the action key. The row update is fenced by action key,
-    /// generation, owner, and database-clock lease expiry. A stale generation gets the
-    /// typed [`FlightError::StaleGeneration`] rejection, even after publication.
     pub async fn publish(
         &self,
         lease: &ActionLease,
@@ -375,8 +366,26 @@ impl ActionFlightLedger {
         store: &ArtifactStore,
         access: &AuthorizedAccess,
     ) -> Result<bool, FlightError> {
+        self.publish_inner(lease, artifact_digest, store, access, || async { Ok(()) })
+            .await
+    }
+
+    async fn publish_inner<F, Fut>(
+        &self,
+        lease: &ActionLease,
+        artifact_digest: &str,
+        store: &ArtifactStore,
+        access: &AuthorizedAccess,
+        before_pin_finish: F,
+    ) -> Result<bool, FlightError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = io::Result<()>>,
+    {
         validate_artifact_digest(artifact_digest)?;
-        let mut verified_pin = match store.pin_scoped(artifact_digest, access) {
+        let verified_pin = match
+            Self::pin_scoped_off_runtime(store, artifact_digest, access).await
+        {
             Ok(pin) => pin,
             Err(error) => {
                 if matches!(
@@ -417,29 +426,61 @@ impl ActionFlightLedger {
                     attempted_digest: artifact_digest.to_owned(),
                 });
             }
-            tx.commit().await?;
-            match verified_pin.finish() {
-                Ok(_) => return Ok(false),
-                Err(error) => {
-                    self.invalidate_action_result(&lease.action_key, artifact_digest)
-                        .await?;
+            if let Err(error) = before_pin_finish().await {
+                tx.rollback().await?;
+                return Err(FlightError::ArtifactStore(error));
+            }
+            if let Err(error) = Self::finish_pin_off_runtime(verified_pin).await {
+                let result = invalidate_locked_result(
+                    &mut tx,
+                    &lease.action_key,
+                    lease.generation,
+                    artifact_digest,
+                )
+                .await?;
+                if !result {
+                    tx.rollback().await?;
                     return Err(FlightError::ArtifactStore(error));
                 }
+                tx.commit().await?;
+                return Err(FlightError::ArtifactStore(error));
             }
+            tx.commit().await?;
+            return Ok(false);
         }
         let current_owner: Option<String> = row.try_get("owner_id")?;
         let lease_expires_at: Option<DateTime<Utc>> = row.try_get("lease_expires_at")?;
         let database_now: DateTime<Utc> = row.try_get("now")?;
+        let lease_expires_at = lease_expires_at.ok_or(FlightError::LeaseLost)?;
         if current_owner.as_deref() != Some(lease.owner_id.as_str())
-            || !lease_expires_at.is_some_and(|expires_at| expires_at > database_now)
+            || lease_expires_at <= database_now
         {
             return Err(FlightError::LeaseLost);
         }
-        if let Err(error) = verified_pin.verify() {
+        if let Err(error) = before_pin_finish().await {
             tx.rollback().await?;
             self.invalidate_lease(lease).await?;
             return Err(FlightError::ArtifactStore(error));
         }
+        if let Err(error) = Self::finish_pin_off_runtime(verified_pin).await {
+            let invalidated = sqlx::query(&format!(
+                "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+                     artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
+                 WHERE action_key = $1 AND generation = $2 AND owner_id = $3 AND artifact_digest IS NULL"
+            ))
+            .bind(lease.action_key.as_slice())
+            .bind(lease.generation)
+            .bind(&lease.owner_id)
+            .execute(&mut *tx)
+            .await?;
+            if invalidated.rows_affected() != 1 {
+                tx.rollback().await?;
+                return Err(FlightError::ArtifactStore(error));
+            }
+            tx.commit().await?;
+            return Err(FlightError::ArtifactStore(error));
+        }
+
         let accepted = sqlx::query(&format!(
             "UPDATE {FLIGHTS} \
              SET artifact_digest = $4, owner_id = NULL, lease_expires_at = NULL, \
@@ -459,11 +500,6 @@ impl ActionFlightLedger {
             return Err(FlightError::LeaseLost);
         }
         tx.commit().await?;
-        if let Err(error) = verified_pin.finish() {
-            self.invalidate_action_result(&lease.action_key, artifact_digest)
-                .await?;
-            return Err(FlightError::ArtifactStore(error));
-        }
         Ok(true)
     }
 
@@ -480,6 +516,30 @@ impl ActionFlightLedger {
         .await?;
         Ok(())
     }
+
+    async fn pin_scoped_off_runtime(
+        store: &ArtifactStore,
+        artifact_digest: &str,
+        access: &AuthorizedAccess,
+    ) -> io::Result<crate::artifacts::ArtifactPin> {
+        let store = ArtifactStore {
+            root: store.root.clone(),
+        };
+        let artifact_digest = artifact_digest.to_owned();
+        let access = access.clone();
+        tokio::task::spawn_blocking(move || store.pin_scoped(&artifact_digest, &access))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    async fn finish_pin_off_runtime(
+        pin: crate::artifacts::ArtifactPin,
+    ) -> io::Result<()> {
+        tokio::task::spawn_blocking(move || pin.finish().map(drop))
+            .await
+            .map_err(io::Error::other)?
+    }
+
 
     async fn invalidate_action_result(
         &self,
@@ -611,6 +671,25 @@ async fn lock_action(
     Ok(())
 }
 
+async fn invalidate_locked_result(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    key: &[u8; 32],
+    generation: i64,
+    artifact_digest: &str,
+) -> Result<bool, FlightError> {
+    let result = sqlx::query(&format!(
+        "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+             artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
+         WHERE action_key = $1 AND generation = $2 AND artifact_digest = $3"
+    ))
+    .bind(key.as_slice())
+    .bind(generation)
+    .bind(artifact_digest)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ActionFlightLedger, ClaimResult, FLIGHTS, SUBSCRIBERS};
@@ -621,6 +700,7 @@ mod tests {
         },
         action_key::{ActionIdentity, ActionInputs},
     };
+    use chrono::{DateTime, Utc};
     use ring::signature::KeyPair;
     use sqlx::postgres::PgPoolOptions;
     use std::{io, str::FromStr, time::Duration};
@@ -1084,6 +1164,171 @@ mod tests {
             assert_eq!(
                 fixture.ledger.lookup(&inputs, &store, &access).await?.as_deref(),
                 Some(replacement_digest.as_str())
+            );
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }
+        .await;
+        let cleanup = fixture.cleanup().await;
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(error.into()),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "test failed ({error}); schema cleanup failed ({cleanup})"
+            ))
+            .into()),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn publication_pin_failure_is_not_visible_and_invalidates_only_its_generation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = PgFixture::new().await?;
+        let directory = tempfile::tempdir()?;
+        let store = test_store(directory.path())?;
+        let access = test_access(&store, "tenant-a", "repository-a")?;
+        let unrelated_key = [9_u8; 32];
+        let unrelated_digest = blake3::hash(b"unrelated result").to_hex().to_string();
+        let result = async {
+            sqlx::query(&format!(
+                "INSERT INTO {FLIGHTS} (action_key, generation, artifact_digest) VALUES ($1, 7, $2)"
+            ))
+            .bind(unrelated_key.as_slice())
+            .bind(&unrelated_digest)
+            .execute(&fixture.pool)
+            .await?;
+            let inputs = test_inputs().candidate(ActionIdentity::immutable("new-result"));
+            let lease = match fixture
+                .ledger
+                .claim(&inputs, "new-worker", Duration::from_secs(30))
+                .await?
+            {
+                ClaimResult::Acquired(lease) => lease,
+                other => {
+                    return Err(io::Error::other(format!("expected lease, got {other:?}")).into());
+                }
+            };
+            let digest = store.put_scoped(&access, b"new publication")?;
+            let object_path = store.object_path(&digest);
+            let key = inputs.digest().ok_or_else(|| io::Error::other("missing action key"))?;
+            let pool = fixture.pool.clone();
+            let key_for_check = key;
+            let error = fixture
+                .ledger
+                .publish_inner(&lease, &digest, &store, &access, || async move {
+                    std::fs::write(&object_path, b"changed during publication")?;
+                    let visible = sqlx::query_scalar::<_, Option<String>>(&format!(
+                        "SELECT artifact_digest FROM {FLIGHTS} WHERE action_key = $1"
+                    ))
+                    .bind(key_for_check.as_slice())
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(io::Error::other)?
+                    .flatten();
+                    if visible.is_some() {
+                        return Err(io::Error::other("uncommitted result was externally visible"));
+                    }
+                    Ok(())
+                })
+                .await
+                .err()
+                .ok_or_else(|| io::Error::other("changed artifact was published"))?;
+            assert!(matches!(&error, super::FlightError::ArtifactStore(error)
+                if error.kind() == io::ErrorKind::InvalidData));
+            let row = sqlx::query(&format!(
+                "SELECT generation, owner_id, artifact_digest FROM {FLIGHTS} WHERE action_key = $1"
+            ))
+            .bind(key.as_slice())
+            .fetch_one(&fixture.pool)
+            .await?;
+            assert_eq!(
+                sqlx::Row::try_get::<i64, _>(&row, "generation")?,
+                lease.generation() + 1
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&row, "owner_id")?,
+                None
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&row, "artifact_digest")?,
+                None
+            );
+            let unrelated_row = sqlx::query(&format!(
+                "SELECT generation, artifact_digest FROM {FLIGHTS} WHERE action_key = $1"
+            ))
+            .bind(unrelated_key.as_slice())
+            .fetch_one(&fixture.pool)
+            .await?;
+            assert_eq!(
+                sqlx::Row::try_get::<i64, _>(&unrelated_row, "generation")?,
+                7
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&unrelated_row, "artifact_digest")?,
+                Some(unrelated_digest.clone())
+            );
+
+            let existing_inputs =
+                test_inputs().candidate(ActionIdentity::immutable("existing-result"));
+            let existing_lease = match fixture
+                .ledger
+                .claim(&existing_inputs, "existing-worker", Duration::from_secs(30))
+                .await?
+            {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected existing lease, got {other:?}")).into()),
+            };
+            let existing_digest = store.put_scoped(&access, b"existing publication")?;
+            assert!(fixture
+                .ledger
+                .publish(&existing_lease, &existing_digest, &store, &access)
+                .await?);
+            let existing_key = existing_inputs
+                .digest()
+                .ok_or_else(|| io::Error::other("missing existing action key"))?;
+            let published_row = sqlx::query(&format!(
+                "SELECT artifact_digest, owner_id, lease_expires_at FROM {FLIGHTS} WHERE action_key = $1"
+            ))
+            .bind(existing_key.as_slice())
+            .fetch_one(&fixture.pool)
+            .await?;
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&published_row, "artifact_digest")?,
+                Some(existing_digest.clone())
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&published_row, "owner_id")?,
+                None
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<DateTime<Utc>>, _>(&published_row, "lease_expires_at")?,
+                None
+            );
+            let existing_object = store.object_path(&existing_digest);
+            let error = fixture
+                .ledger
+                .publish_inner(&existing_lease, &existing_digest, &store, &access, || async {
+                    std::fs::write(&existing_object, b"changed after publication")
+                })
+                .await
+                .err()
+                .ok_or_else(|| io::Error::other("changed existing artifact was accepted"))?;
+            assert!(matches!(&error, super::FlightError::ArtifactStore(error)
+                if error.kind() == io::ErrorKind::InvalidData));
+            let row = sqlx::query(&format!(
+                "SELECT generation, artifact_digest FROM {FLIGHTS} WHERE action_key = $1"
+            ))
+            .bind(existing_key.as_slice())
+            .fetch_one(&fixture.pool)
+            .await?;
+            assert_eq!(
+                sqlx::Row::try_get::<i64, _>(&row, "generation")?,
+                existing_lease.generation() + 1
+            );
+            assert_eq!(
+                sqlx::Row::try_get::<Option<String>, _>(&row, "artifact_digest")?,
+                None
             );
             Ok::<(), Box<dyn std::error::Error>>(())
         }
